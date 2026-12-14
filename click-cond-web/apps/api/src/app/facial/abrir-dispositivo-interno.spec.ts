@@ -150,7 +150,7 @@ describe('FacialService.abrirDispositivoInterno', () => {
 
   it('acionamento que devolve ok:false grava falha_acionamento e devolve { ok:false, erro }', async () => {
     const comErro = build(aparelho('botoeira'), async () => ({ ok: false, error: 'Agente offline' }));
-    expect(await comErro.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'Agente offline' });
+    expect(await comErro.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'Agente offline', incerto: true });
     expect(comErro.acessos).toEqual([
       expect.objectContaining({
         evento: 'falha_acionamento',
@@ -160,7 +160,7 @@ describe('FacialService.abrirDispositivoInterno', () => {
     ]);
 
     const soStatus = build(aparelho('catraca'), async () => ({ ok: false, statusCode: 503 }));
-    expect(await soStatus.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'HTTP 503' });
+    expect(await soStatus.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'HTTP 503', incerto: true });
     expect(soStatus.acessos[0].evento).toBe('falha_acionamento');
   });
 
@@ -171,7 +171,7 @@ describe('FacialService.abrirDispositivoInterno', () => {
 
     const r = await svc.abrirDispositivoInterno(20, ctx);
 
-    expect(r).toEqual({ ok: false, erro: 'socket hang up' });
+    expect(r).toEqual({ ok: false, erro: 'socket hang up', incerto: true });
     expect(acessos).toEqual([
       expect.objectContaining({ evento: 'falha_acionamento', nome_pessoa: 'Ana (FALHA ao acionar Aparelho facial)' }),
     ]);
@@ -186,17 +186,42 @@ describe('FacialService.abrirDispositivoInterno', () => {
 
   it('aparelho inexistente ou inativo devolve dispositivo_indisponivel sem acionar nem gravar', async () => {
     const inexistente = build(null);
-    expect(await inexistente.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'dispositivo_indisponivel' });
+    expect(await inexistente.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'dispositivo_indisponivel', incerto: false });
     expect(inexistente.client.triggerRelay).not.toHaveBeenCalled();
     expect(inexistente.acessos).toHaveLength(0);
 
     const inativo = build(aparelho('botoeira', { ativo: 0 }));
-    expect(await inativo.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'dispositivo_indisponivel' });
+    expect(await inativo.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'dispositivo_indisponivel', incerto: false });
     expect(inativo.client.triggerRelay).not.toHaveBeenCalled();
     expect(inativo.acessos).toHaveLength(0);
     expect(inativo.prisma.facial_Devices.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 20, ativo: 1 } }),
     );
+  });
+
+  // Grave 14/12: só a falha em que é certo que nada chegou ao aparelho deixa quem chama tentar outro caminho
+  // (DTMF do interfone); o resto é incerto — o relé pode ter disparado e a resposta se perdido.
+  it('falha com certeza de que nada foi enviado (naoAcionou) devolve incerto:false', async () => {
+    const { svc, acessos } = build(aparelho('facial'), async () => ({
+      ok: false,
+      error: 'Tempo esgotado: o agente local não respondeu.',
+      naoAcionou: true,
+    }));
+    expect(await svc.abrirDispositivoInterno(20, ctx)).toEqual({
+      ok: false,
+      erro: 'Tempo esgotado: o agente local não respondeu.',
+      incerto: false,
+    });
+    expect(acessos[0].evento).toBe('falha_acionamento');
+  });
+
+  it('tempo esgotado sem a certeza (comando entregue ao agente) devolve incerto:true', async () => {
+    const { svc } = build(aparelho('facial'), async () => ({ ok: false, error: 'Tempo esgotado: o agente local não respondeu.' }));
+    expect(await svc.abrirDispositivoInterno(20, ctx)).toEqual({
+      ok: false,
+      erro: 'Tempo esgotado: o agente local não respondeu.',
+      incerto: true,
+    });
   });
 
   it('triggerDevice (rota manual) continua recusando aparelho do tipo facial', async () => {

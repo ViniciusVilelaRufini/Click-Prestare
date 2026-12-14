@@ -710,7 +710,7 @@ describe('pedido do portão — responder', () => {
 
   it('agente falhou e sem DTMF: autorizado, mas portao_aberto false e nada gravado na chamada', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const idChamada = await chamada(m);
     const p = await m.pedidos.criar(entrada(idChamada));
     await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: false });
@@ -722,7 +722,7 @@ describe('pedido do portão — responder', () => {
 
   it('agente falhou com DTMF configurado e a chamada ativa → abre pelo DTMF', async () => {
     const m = montar({ dtmf: '#1' });
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const idChamada = await chamada(m);
     const p = await m.pedidos.criar(entrada(idChamada));
     await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: true });
@@ -892,7 +892,7 @@ describe('pedido do portão — o evento da abertura leva o visitante e o morado
 
   it('o portão não abriu: a entrada da visita fica vazia', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     m.tabelas['visitas'].push({ id: 1000072, id_condominio: 1, id_apartamento: 100, id_pessoa: null, data_entrada: null, data_saida: null });
     const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', cadastrar: true }));
     pedidoRow(m, p.id).id_visita = 1000072;
@@ -902,7 +902,7 @@ describe('pedido do portão — o evento da abertura leva o visitante e o morado
 
   it('pelo DTMF: a abertura externa leva o mesmo visitante e a marca do pedido', async () => {
     const m = montar({ dtmf: '#' });
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', cadastrar: true }));
     await m.pedidos.responder(p.id, 7, 'autorizar');
     expect(m.facial.registrarAberturaExterna).toHaveBeenCalledWith(12, expect.objectContaining({ nomePessoa: 'Carlos Souza', credencial: `interfone:pedido:${p.id}`, nota: 'DTMF' }));
@@ -1000,7 +1000,7 @@ describe('pedido do portão — correções da revisão (uma abertura por chamad
 
   it('pedido que não conseguiu abrir (agente fora, sem DTMF) não gasta a abertura da chamada', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const idChamada = await chamada(m);
     const a = await m.pedidos.criar(entrada(idChamada));
     await expect(m.pedidos.responder(a.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: false });
@@ -1132,6 +1132,27 @@ describe('pedido do portão — correções da revisão (uma abertura por chamad
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
 
+  // Grave 14/12: o relé pode ter disparado e a resposta se perdido. A marca fica: o próximo pedido da chamada
+  // não manda um segundo pulso (em motor de botão único ele para ou inverte o portão).
+  it('pedido cuja abertura ficou incerta (tempo esgotado depois da entrega) mantém a marca: o próximo não abre de novo', async () => {
+    const m = montar();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'Tempo esgotado: o agente local não respondeu.', incerto: true } as any);
+    const idChamada = await chamada(m);
+    const a = await m.pedidos.criar(entrada(idChamada));
+    await expect(m.pedidos.responder(a.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: false });
+    expect(chamadaRow(m, idChamada).pedido_aberto_em).not.toBeNull();
+    m.relogio.t = AGORA + 30_000;
+    await expect(m.acoes.abrirPorPedido(idChamada, { uid: 7, nome: 'Ana' })).resolves.toEqual({ ok: false, motivo: 'ja_aberto_por_pedido' });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+
+  it('abrirPorPedido com abertura incerta devolve abertura_nao_confirmada', async () => {
+    const m = montar();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'socket hang up', incerto: true } as any);
+    const idChamada = await chamada(m);
+    await expect(m.acoes.abrirPorPedido(idChamada, { uid: 7, nome: 'Ana' })).resolves.toEqual({ ok: false, motivo: 'abertura_nao_confirmada' });
+  });
+
   it('teto absoluto: chamada criada há 15 min ou menos ainda abre', async () => {
     const m = montar();
     const idChamada = await chamada(m, { created_at: new Date(AGORA - 10 * MIN) });
@@ -1144,7 +1165,7 @@ describe('pedido do portão — correções da revisão (uma abertura por chamad
 describe('pedido do portão — datas com milissegundo (DATETIME(0))', () => {
   it('pedido que não abriu libera a marca da chamada mesmo com o relógio fora do segundo cheio', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const idChamada = await chamada(m);
     m.relogio.t = AGORA + 30_600;
     const a = await m.pedidos.criar(entrada(idChamada));
@@ -1236,7 +1257,7 @@ describe('pedido do portão — entrega liberada vai para o Delivery (bancada 01
     await m.pedidos.responder(s.id, 7, 'autorizar');
     const n = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
     await m.pedidos.responder(n.id, 7, 'negar');
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const f = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
     await expect(m.pedidos.responder(f.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: false });
     await m.esperar();

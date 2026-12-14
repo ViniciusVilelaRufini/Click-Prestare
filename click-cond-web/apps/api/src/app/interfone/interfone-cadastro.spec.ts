@@ -312,7 +312,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
 
   it('o portão não abriu (agente fora, sem DTMF): cadastra, mas sem entrada gravada', async () => {
     const m = montar();
-    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     const { idPedido } = await pedidoDaIa(m);
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();

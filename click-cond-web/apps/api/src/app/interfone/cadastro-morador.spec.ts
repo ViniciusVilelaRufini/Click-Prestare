@@ -365,7 +365,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
 
   it('cadastrou mas o portão não abriu: ok true, aberto false, motivo_abrir; a entrada não é marcada', async () => {
     const m = montar();
-    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     expect(r).toMatchObject({ ok: true, aberto: false, motivo_abrir: 'falha_ao_abrir', id_visita: expect.any(Number) });
     expect(m.tabelas['visitas'][0].data_entrada ?? null).toBeNull();
@@ -374,7 +374,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
   it('produção 01/12 (chamada 182): cadastrou sem o portão abrir e depois tocou em "Abrir": o evento sai com o visitante, a marca do morador e a entrada', async () => {
     const m = montar();
     await ouviu(m);
-    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     expect(r).toMatchObject({ ok: true, aberto: false });
     const visita = m.tabelas['visitas'][0];
@@ -922,7 +922,7 @@ describe('melhorias 30/11 — cadastrar-e-abrir: validade, motivo e entrega', ()
       await m.esperar();
       expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith(expect.objectContaining({ nomeEntregador: 'Carlos Souza' }));
       const f = montar();
-      f.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+      f.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
       await f.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
       await f.esperar();
       expect(f.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
@@ -948,7 +948,7 @@ describe('melhorias 30/11 — cadastrar-e-abrir: validade, motivo e entrega', ()
 
     it('portão não abriu: ok true, aberto false, motivo_abrir', async () => {
       const m = montar();
-      m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+      m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
       await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA)).resolves.toEqual({ ok: true, aberto: false, motivo_abrir: 'falha_ao_abrir' });
     });
 

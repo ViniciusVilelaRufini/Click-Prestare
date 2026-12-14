@@ -235,7 +235,7 @@ describe('cadastro rápido do morador na unidade_facial', () => {
     const m = montar();
     const id = await verPortaoAtendido(m);
     await ouviu(m, id);
-    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     await expect(m.acoes.cadastrarEAbrirPeloMorador(id, ANA, CORPO)).resolves.toMatchObject({ ok: true, aberto: false });
     const visita = m.tabelas['visitas'][0];
     expect(m.tabelas['interfone_Chamadas'].find((c) => c.id === id)?.id_visita_cadastro).toBe(visita.id);

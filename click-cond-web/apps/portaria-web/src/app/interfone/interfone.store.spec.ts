@@ -6,7 +6,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
 import { InterfoneApi } from './interfone.api';
-import { InterfoneStore } from './interfone.store';
+import { InterfoneStore, mensagemDoAbrir } from './interfone.store';
 import { SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
 import {
@@ -1144,6 +1144,18 @@ describe('InterfoneStore', () => {
       api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 8, pin: null, aberto: false, motivo_abrir: 'falha_ao_abrir' }) as never);
       await store.cadastrar({ ...CORPO, abrir: true });
       expect(msg()?.texto).toBe('Visitante cadastrado, mas o portão não abriu: Não foi possível abrir o portão.');
+    });
+
+    // Grave 14/12: o relé pode ter disparado sem confirmação — não dizer "o portão não abriu".
+    it('cadastrado e abertura não confirmada: pede para conferir o portão', async () => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 8, pin: null, aberto: false, motivo_abrir: 'abertura_nao_confirmada' }) as never);
+      await store.cadastrar({ ...CORPO, abrir: true });
+      expect(msg()?.texto).toBe('Visitante cadastrado. A central não confirmou a abertura. Confira o portão.');
+    });
+
+    it('mensagemDoAbrir: abertura_nao_confirmada usa o texto de abertura não confirmada', () => {
+      expect(mensagemDoAbrir('abertura_nao_confirmada')).toBe('A central não confirmou a abertura. Confira o portão.');
     });
 
     it('produção 01/12 (chamada 185): cpf_de_outra_pessoa → erro com a dica mascarada do nome (nunca o CPF) e o formulário fica aberto', async () => {

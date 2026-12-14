@@ -125,6 +125,8 @@ const MOTIVOS: Record<string, string> = {
 };
 
 const FALHA_ABRIR = 'Não foi possível abrir o portão.';
+/** Grave 14/12: o relé pode ter disparado sem confirmação (a API não manda DTMF): o porteiro confere. */
+const ABRIR_NAO_CONFIRMADO = 'A central não confirmou a abertura. Confira o portão.';
 
 /** Janela da API para cadastrar sem abrir depois do fim da chamada. */
 const JANELA_CADASTRO_MS = 5 * 60_000;
@@ -198,6 +200,7 @@ const MOTIVOS_ABRIR: Record<string, string> = {
   sem_portao: 'Esta chamada não tem portão para abrir.',
   indisponivel: 'Abertura do portão indisponível agora.',
   falha_ao_abrir: FALHA_ABRIR,
+  abertura_nao_confirmada: ABRIR_NAO_CONFIRMADO,
   chamada_expirada: 'A chamada já terminou.',
   aguarde: 'Aguarde alguns segundos para abrir de novo.',
   modulo_desligado: MOTIVOS['modulo_desligado'],
@@ -678,7 +681,7 @@ export class InterfoneStore {
       error: (e: HttpErrorResponse) => {
         this.abrindo.set(false);
         this.mostrarAviso(
-          e instanceof TimeoutError ? 'A central não confirmou a abertura. Confira o portão.' : mensagemDoAbrir(e?.error?.motivo),
+          e instanceof TimeoutError ? ABRIR_NAO_CONFIRMADO : mensagemDoAbrir(e?.error?.motivo),
         );
       },
     });
@@ -730,7 +733,10 @@ export class InterfoneStore {
     const entrega = corpo.tipo === 'entrega';
     let texto: string;
     if (r.aberto === true) texto = entrega ? 'Portão aberto para a entrega.' : 'Visitante cadastrado e portão aberto.';
-    else if (r.aberto === false) {
+    else if (r.aberto === false && r.motivo_abrir === 'abertura_nao_confirmada') {
+      // Pode ter aberto: não dizer "o portão não abriu".
+      texto = `${entrega ? '' : 'Visitante cadastrado. '}${ABRIR_NAO_CONFIRMADO}`;
+    } else if (r.aberto === false) {
       texto = `${entrega ? 'O portão não abriu' : 'Visitante cadastrado, mas o portão não abriu'}: ${mensagemDoAbrir(r.motivo_abrir)}`;
     } else texto = 'Visitante cadastrado.';
     if (r.pin) texto += ` PIN: ${r.pin}`;

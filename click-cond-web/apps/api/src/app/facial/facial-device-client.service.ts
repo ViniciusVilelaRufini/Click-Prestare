@@ -6,6 +6,23 @@ import * as crypto from 'crypto';
 import { AgentBridgeService, type AgentResult } from './agent-bridge.service';
 import { agentesSemRedeInterna, lookupSeguro, urlExternaSegura } from '../common/url-segura.util';
 import { FABRICANTE_GENERICO, normalizarFabricante, protocoloSemHttp } from './fabricantes';
+import { ERRO_CONDOMINIO_INATIVO } from './agente-condominio-inativo.util';
+
+/**
+ * Grave 14/12: falhas do `open_door` em que é CERTO que nada foi enviado ao aparelho. As do agente
+ * repetem agent/src/core/despacho.js (ERRO_EXPIRADO, ERRO_PRAZO_ABRIR, ERRO_FORA_DA_LISTA); a do
+ * condomínio inativo é a nuvem recusando na entrega. Texto de agente antigo que não esteja aqui fica
+ * incerto — o lado seguro: sem segundo pulso pelo DTMF.
+ */
+const ERROS_SEM_ACIONAR = new Set<string>([
+  'expirado na fila do agente',
+  'prazo do comando acabou antes de acionar a porta (nada foi enviado ao aparelho)',
+  'aparelho não está mais na lista da nuvem',
+  ERRO_CONDOMINIO_INATIVO,
+]);
+
+/** HTTP direto: a conexão nem abriu (nada chegou ao aparelho). Timeout/reset no meio é incerto. */
+const CODIGOS_SEM_CONEXAO = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN']);
 
 export interface FacialDeviceConfig {
   id: number;
@@ -210,8 +227,12 @@ export class FacialDeviceClientService {
 
   private async exigirDestinoPermitido(device: FacialDeviceConfig): Promise<void> {
     if (!(await this.destinoPermitido(device))) {
-      throw new Error(
-        `Endereço do terminal (${device.ip}) é de rede interna: só o Agente Local alcança. Verifique se o agente está conectado.`,
+      // `semEnvio`: recusado antes de qualquer requisição (o triggerRelay sabe que nada foi enviado).
+      throw Object.assign(
+        new Error(
+          `Endereço do terminal (${device.ip}) é de rede interna: só o Agente Local alcança. Verifique se o agente está conectado.`,
+        ),
+        { semEnvio: true },
       );
     }
   }
@@ -479,11 +500,17 @@ export class FacialDeviceClientService {
    *
    * IMPORTANTE: nunca retorne ok=true em caso de falha. O operador precisa
    * saber se a porta abriu ou não — visitante esperando do outro lado.
+   *
+   * `naoAcionou: true` (grave 14/12): certeza de que nada foi enviado ao
+   * aparelho (agente fora e endereço interno, comando que não saiu da fila,
+   * conexão recusada...). Sem ele, a falha é incerta: o relé pode ter
+   * disparado e a resposta se perdido — não tente abrir por outro caminho.
    */
   async triggerRelay(device: FacialDeviceConfig): Promise<{
     ok: boolean;
     statusCode?: number;
     error?: string;
+    naoAcionou?: boolean;
   }> {
     // Modo simulador: ip "sim" indica botoeira virtual (HTML).
     if (this.isSim(device)) {
@@ -504,7 +531,8 @@ export class FacialDeviceClientService {
     // Caminho padrão em produção: delega ao Agente Local da LAN.
     if (this.agent.isOnline(device.id)) {
       const r = await this.agent.enqueue(device.id, { type: 'open_door' });
-      return { ok: r.ok, statusCode: r.statusCode, error: r.error };
+      const naoAcionou = !r.ok && (r.naoEntregue === true || (typeof r.error === 'string' && ERROS_SEM_ACIONAR.has(r.error)));
+      return { ok: r.ok, statusCode: r.statusCode, error: r.error, ...(naoAcionou ? { naoAcionou: true } : {}) };
     }
 
     // Fabricante que não fala HTTP — não há como acionar por requisição.
@@ -512,6 +540,7 @@ export class FacialDeviceClientService {
       return {
         ok: false,
         error: `${device.fabricante} usa ${protocoloSemHttp(device.fabricante)} — não aceita acionamento via HTTP. Use uma botoeira/relé HTTP genérico ou um bridge SDK.`,
+        naoAcionou: true,
       };
     }
 
@@ -556,7 +585,8 @@ export class FacialDeviceClientService {
       this.logger.warn(
         `Trigger relay falhou no device ${device.id} (${device.ip}): ${msg}`,
       );
-      return { ok: false, statusCode, error: msg };
+      const naoAcionou = statusCode === undefined && (err?.semEnvio === true || CODIGOS_SEM_CONEXAO.has(err?.code));
+      return { ok: false, statusCode, error: msg, ...(naoAcionou ? { naoAcionou: true } : {}) };
     }
   }
 

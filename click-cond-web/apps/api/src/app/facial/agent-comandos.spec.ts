@@ -247,13 +247,14 @@ describe('tempo de espera por tipo de comando', () => {
     await jest.advanceTimersByTimeAsync(14_999);
     expect(estado.porta).toBeNull();
     await jest.advanceTimersByTimeAsync(1);
-    expect(estado.porta).toEqual({ ok: false, error: 'Tempo esgotado: o agente local não respondeu.' });
+    // Grave 14/12: ninguém fez poll — o comando nunca saiu da fila (naoEntregue).
+    expect(estado.porta).toEqual({ ok: false, error: 'Tempo esgotado: o agente local não respondeu.', naoEntregue: true });
     expect(estado.rosto).toBeNull();
 
     await jest.advanceTimersByTimeAsync(9_999);
     expect(estado.rosto).toBeNull();
     await jest.advanceTimersByTimeAsync(1);
-    expect(estado.rosto).toEqual({ ok: false, error: 'Tempo esgotado: o agente local não respondeu.' });
+    expect(estado.rosto).toEqual({ ok: false, error: 'Tempo esgotado: o agente local não respondeu.', naoEntregue: true });
   });
 
   it('a validade gravada no banco (expira_em) acompanha o tempo do tipo', async () => {
@@ -470,5 +471,88 @@ describe('falha ao gravar o comando no banco', () => {
     expect(r).toEqual({ ok: false, error: 'Falha ao enfileirar o comando para o agente local.' });
     expect(erros.join('\n')).toContain('P2000');
     expect(erros.join('\n')).not.toContain('SegredoSip999');
+  });
+});
+
+/**
+ * Grave 14/12: o tempo esgotado só diz "nada foi enviado" (`naoEntregue`) quando o comando nunca saiu da fila
+ * (o agente não pegou). Entregue e sem resposta é incerto: o driver pode ter aberto o relé e a resposta se perdido.
+ */
+describe('tempo esgotado: entregue ou não ao agente', () => {
+  const TEMPO_ESGOTADO = 'Tempo esgotado: o agente local não respondeu.';
+
+  it('em memória, nunca entregue: naoEntregue e sai da fila (o poll seguinte não executa)', async () => {
+    jest.useFakeTimers();
+    const b = criar();
+    jest.spyOn((b as any).logger, 'warn').mockImplementation(() => undefined);
+    b.heartbeat(5);
+    let r: any = null;
+    void b.enqueue(5, { type: 'open_door' }).then((v) => (r = v));
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(r).toEqual({ ok: false, error: TEMPO_ESGOTADO, naoEntregue: true });
+    expect(await b.poll(5)).toEqual([]);
+  });
+
+  it('em memória, entregue e sem resposta: incerto (sem naoEntregue)', async () => {
+    jest.useFakeTimers();
+    const b = criar();
+    jest.spyOn((b as any).logger, 'warn').mockImplementation(() => undefined);
+    b.heartbeat(5);
+    let r: any = null;
+    void b.enqueue(5, { type: 'open_door' }).then((v) => (r = v));
+    expect(await b.poll(5)).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(r).toEqual({ ok: false, error: TEMPO_ESGOTADO });
+  });
+
+  it('no banco, ainda pendente: apagado da fila e naoEntregue', async () => {
+    jest.useFakeTimers();
+    const { prisma, comandos } = bancoFalso();
+    const b = criar(prisma);
+    jest.spyOn((b as any).logger, 'warn').mockImplementation(() => undefined);
+    b.heartbeat(5);
+    let r: any = null;
+    void b.enqueue(5, { type: 'open_door' }).then((v) => (r = v));
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(r).toEqual({ ok: false, error: TEMPO_ESGOTADO, naoEntregue: true });
+    expect(comandos.size).toBe(0);
+  });
+
+  it('no banco, já entregue ao agente: incerto (sem naoEntregue) e a linha fica para o resultado atrasado', async () => {
+    jest.useFakeTimers();
+    const { prisma, comandos } = bancoFalso();
+    const b = criar(prisma);
+    jest.spyOn((b as any).logger, 'warn').mockImplementation(() => undefined);
+    b.heartbeat(5);
+    let r: any = null;
+    void b.enqueue(5, { type: 'open_door' }).then((v) => (r = v));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await b.poll(5)).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(r).toEqual({ ok: false, error: TEMPO_ESGOTADO });
+    expect([...comandos.values()][0].status).toBe('entregue');
+  });
+
+  it('no banco, apagar falhou: incerto (não dá para afirmar que não saiu)', async () => {
+    jest.useFakeTimers();
+    const { prisma } = bancoFalso();
+    const b = criar(prisma);
+    jest.spyOn((b as any).logger, 'warn').mockImplementation(() => undefined);
+    b.heartbeat(5);
+    let r: any = null;
+    void b.enqueue(5, { type: 'open_door' }).then((v) => (r = v));
+    await jest.advanceTimersByTimeAsync(0);
+    prisma.agente_Comandos.deleteMany.mockRejectedValueOnce(new Error('banco fora'));
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(r).toEqual({ ok: false, error: TEMPO_ESGOTADO });
+  });
+
+  it('o agente não consegue forjar naoEntregue no resultado que posta', async () => {
+    const b = criar();
+    b.heartbeat(5);
+    const p = b.enqueue(5, { type: 'open_door' });
+    const [cmd] = await b.poll(5);
+    await b.submitResult(cmd.id, { ok: false, error: 'timeout', naoEntregue: true } as any, [5]);
+    await expect(p).resolves.toEqual({ ok: false, error: 'timeout' });
   });
 });

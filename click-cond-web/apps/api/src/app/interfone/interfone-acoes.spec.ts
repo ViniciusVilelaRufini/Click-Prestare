@@ -309,18 +309,44 @@ describe('abrir', () => {
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(2);
   });
 
-  it('agente falhou e o facial tem DTMF → abre pelo DTMF', async () => {
+  it('agente falhou com certeza de que nada foi enviado e o facial tem DTMF → abre pelo DTMF', async () => {
     const m = montar({ dtmf: '#1' });
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const id = await atendidaPorAna(m);
     await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: true });
     expect(m.voz.dtmf).toHaveBeenCalledWith(id, '#1');
     expect(m.tabelas['interfone_Chamadas'][0].porta_aberta_como).toBe('dtmf');
   });
 
+  // Grave 14/12: o relé pode ter disparado e a resposta se perdido (rede lenta no condomínio). O DTMF seria um
+  // segundo pulso — em motor de botão único ele para ou inverte o portão. Não manda DTMF e diz que não confirmou.
+  it.each([
+    ['incerto', { ok: false, erro: 'Tempo esgotado: o agente local não respondeu.', incerto: true }],
+    ['sem classificação', { ok: false, erro: 'socket hang up' }],
+  ])('agente falhou (%s) e o facial tem DTMF → não manda DTMF; abertura_nao_confirmada; nada gravado', async (_n, falha) => {
+    const m = montar({ dtmf: '#1' });
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce(falha as any);
+    const id = await atendidaPorAna(m);
+    await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: false, motivo: 'abertura_nao_confirmada' });
+    expect(m.voz.dtmf).not.toHaveBeenCalled();
+    expect(m.facial.registrarAberturaExterna).not.toHaveBeenCalled();
+    expect(m.tabelas['interfone_Chamadas'][0].porta_aberta_em).toBeNull();
+    expect(m.tabelas['interfone_Chamadas'][0].porta_aberta_como ?? null).toBeNull();
+    expect(m.auditoria.registrar).not.toHaveBeenCalled();
+  });
+
+  it('DTMF certo mas a ligação não aceitou o DTMF → falha_ao_abrir (nada abriu)', async () => {
+    const m = montar({ dtmf: '#1' });
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
+    m.voz.dtmf.mockResolvedValueOnce(false);
+    const id = await atendidaPorAna(m);
+    await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: false, motivo: 'falha_ao_abrir' });
+    expect(m.facial.registrarAberturaExterna).not.toHaveBeenCalled();
+  });
+
   it('agente falhou sem DTMF → {ok:false, motivo} e nada gravado', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const id = await atendidaPorAna(m);
     const r = await m.acoes.abrir(id, ANA);
     expect(r.ok).toBe(false);
@@ -842,7 +868,7 @@ describe('correções da revisão 2', () => {
 
     it('abertura por DTMF entra no histórico de acessos como sucesso', async () => {
       const m = montar({ dtmf: '#1' });
-      m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+      m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
       const id = await atendidaPorAna(m);
       await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: true });
       expect(m.facial.registrarAberturaExterna).toHaveBeenCalledWith(12, {
@@ -1805,7 +1831,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
 
   it('bancada 01/12: entrega cujo portão não abriu não vai para o Delivery; visita nunca vai', async () => {
     const m = montarCadastro();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const id = await atendidaPeloPorteiro(m);
     await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega' })).resolves.toMatchObject({ aberto: false });
     const v = montarCadastro();
@@ -1819,7 +1845,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
   it('portão não abriu (agente fora): cadastro fica, aberto false e motivo_abrir', async () => {
     const m = montarCadastro();
     await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, data_entrada: null } });
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
     const id = await atendidaPeloPorteiro(m);
     await expect(m.acoes.cadastrarNaChamada(id, CARLOS, CORPO)).resolves.toEqual({
       ok: true,
@@ -1934,7 +1960,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     it('cadastrar e abrir cujo portão não abriu (agente fora): o "Abrir portão" seguinte sai com a pessoa e marca a entrada', async () => {
       const m = montarCadastro();
       await comJoao(m);
-      m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+      m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline', incerto: false } as any);
       const id = await atendidaPeloPorteiro(m);
       await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...PRESTADOR, abrir: true })).resolves.toMatchObject({ aberto: false });
       expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toBeNull();

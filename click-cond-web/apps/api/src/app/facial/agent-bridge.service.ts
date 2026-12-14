@@ -430,13 +430,27 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `Comando ${id} (${command.type}) device ${deviceId} expirou sem resposta do agente`,
         );
+        const esgotado: AgentResult = { ok: false, error: 'Tempo esgotado: o agente local não respondeu.' };
         // Não entregue ainda? Some da fila — o agente não executa um comando
         // que a nuvem já deu como perdido (ex.: abrir a porta 1 min depois).
-        db?.agente_Comandos.deleteMany({ where: { id, status: 'pendente' } }).catch(() => undefined);
-        resolve({
-          ok: false,
-          error: 'Tempo esgotado: o agente local não respondeu.',
-        });
+        // Grave 14/12: e só nesse caso é CERTO que nada chegou ao aparelho
+        // (`naoEntregue`). Entregue e sem resposta, o driver pode ter aberto o
+        // relé e a resposta se perdido: quem abre portão não tenta outro caminho.
+        const q = this.queue.get(deviceId);
+        const naFila = q ? q.indexOf(id) : -1;
+        if (naFila >= 0) {
+          q!.splice(naFila, 1);
+          resolve({ ...esgotado, naoEntregue: true });
+          return;
+        }
+        if (!db) {
+          resolve(esgotado);
+          return;
+        }
+        db.agente_Comandos
+          .deleteMany({ where: { id, status: 'pendente' } })
+          .then((r: any) => resolve(Number(r?.count ?? 0) === 1 ? { ...esgotado, naoEntregue: true } : esgotado))
+          .catch(() => resolve(esgotado));
       }, timeoutMs);
 
       const pendente: PendingCommand = {
@@ -579,6 +593,11 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     // O corpo da rota é público: um objeto aqui viraria filtro do Prisma.
     if (typeof commandId !== 'string' || !commandId) return;
+    // `naoEntregue` é só da nuvem (grave 14/12): o agente não diz que o comando não chegou nele.
+    if (result && typeof result === 'object' && 'naoEntregue' in result) {
+      result = { ...result };
+      delete result.naoEntregue;
+    }
     // Mesma instância que enfileirou: entrega direto, sem esperar a conferência.
     const pendente = this.pending.get(commandId);
     if (pendente) {
@@ -1003,6 +1022,11 @@ export interface AgentResult {
   ok: boolean;
   statusCode?: number;
   error?: string;
+  /**
+   * Só da nuvem (nunca do agente — `submitResult` descarta): o prazo acabou com o comando ainda na
+   * fila, sem ter sido entregue ao agente. Certeza de que nada chegou ao aparelho (grave 14/12).
+   */
+  naoEntregue?: boolean;
   /**
    * Classificação da falha feita pelo agente (ex.: 'credencial',
    * 'sem_resposta', 'recusado', 'protocolo_inesperado'). Agente antigo não

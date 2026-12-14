@@ -2840,8 +2840,14 @@ export class FacialService {
    * controller.
    *
    * `ctx.credencial` é um rótulo (ex.: `cred:<id>`), nunca o código lido.
-   * Nunca lança: falha vira `{ ok: false, erro }` e evento
+   * Nunca lança: falha vira `{ ok: false, erro, incerto }` e evento
    * `falha_acionamento`.
+   *
+   * `incerto` (grave 14/12): false só quando é certo que nada chegou ao
+   * aparelho (indisponível, agente fora, comando que não saiu da fila...).
+   * true = o relé pode ter disparado e a resposta se perdido (ex.: tempo
+   * esgotado com o comando já com o agente): quem chama NÃO abre por outro
+   * caminho — um segundo pulso para ou inverte motor de portão de botão único.
    */
   async abrirDispositivoInterno(
     idDevice: number,
@@ -2854,22 +2860,27 @@ export class FacialService {
       /** Origem/pessoa tipadas já conhecidas por quem abre (chamada, pedido, visita, Pessoa). */
       refs?: RefsEvento | null;
     },
-  ): Promise<{ ok: boolean; erro?: string }> {
+  ): Promise<{ ok: boolean; erro?: string; incerto?: boolean }> {
     let device: any;
     try {
       device = await this.prisma.facial_Devices.findFirst({ where: { id: idDevice, ativo: 1 } });
     } catch (err: any) {
       this.logger.warn(`Abertura interna: falha ao carregar o dispositivo ${idDevice}: ${err?.message ?? err}`);
-      return { ok: false, erro: 'dispositivo_indisponivel' };
+      return { ok: false, erro: 'dispositivo_indisponivel', incerto: false };
     }
-    if (!device) return { ok: false, erro: 'dispositivo_indisponivel' };
+    if (!device) return { ok: false, erro: 'dispositivo_indisponivel', incerto: false };
 
     let ok = false;
     let erro: string | undefined;
+    // Sem a certeza do client, a falha é incerta (inclusive exceção no meio do acionamento).
+    let naoAcionou = false;
     try {
       const result = await this.client.triggerRelay(this.toConfig(device));
       ok = result.ok === true;
-      if (!ok) erro = result.error ?? `HTTP ${result.statusCode ?? 'sem resposta'}`;
+      if (!ok) {
+        erro = result.error ?? `HTTP ${result.statusCode ?? 'sem resposta'}`;
+        naoAcionou = result.naoAcionou === true;
+      }
     } catch (err: any) {
       erro = err?.message ?? String(err);
     }
@@ -2890,8 +2901,10 @@ export class FacialService {
     }
 
     if (!ok) {
-      this.logger.warn(`Abertura interna (${ctx.origem}) falhou no dispositivo ${device.id} (${device.nome}): ${erro}`);
-      return { ok: false, erro };
+      this.logger.warn(
+        `Abertura interna (${ctx.origem}) falhou no dispositivo ${device.id} (${device.nome})${naoAcionou ? '' : ' [incerta: o relé pode ter disparado]'}: ${erro}`,
+      );
+      return { ok: false, erro, incerto: !naoAcionou };
     }
     return { ok: true };
   }

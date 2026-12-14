@@ -231,7 +231,7 @@ describe('na conversa com o facial', () => {
   it('agente falhou e o facial tem DTMF → abre pelo DTMF da ligação', async () => {
     const m = montar();
     m.tabelas['facial_Devices'][0].interfone_dtmf = '#1';
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     const id = await atendida(m);
     await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
     expect(m.voz.dtmf).toHaveBeenCalledWith(id, '#1');

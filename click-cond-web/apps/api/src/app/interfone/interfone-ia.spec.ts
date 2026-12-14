@@ -3308,7 +3308,7 @@ describe('portaria virtual — aviso proativo quando o morador responde', () => 
 
   it('autorizado sem abrir (agente fora, sem DTMF) → "o portão não abriu"', async () => {
     const m = montar();
-    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, incerto: false } as any);
     const { id, pedido } = await pedidoNaIa(m);
     await m.pedidos.responder(pedido, 7, 'autorizar');
     await m.esperar();

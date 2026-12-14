@@ -171,6 +171,18 @@ export function chamadaNaJanelaDeAbrirPorPedido(
   return !!c.encerrada_em && agoraMs - c.encerrada_em.getTime() <= PEDIDO_JANELA_ABRIR_MS;
 }
 
+/** Resultado físico do abrir: 'incerto' = o relé pode ter disparado sem confirmação (grave 14/12). */
+type ResultadoAbertura = 'aberto' | 'nada' | 'incerto';
+
+/**
+ * `{ ok, motivo }` do abrir. 'abertura_nao_confirmada' (grave 14/12): o console diz "A central não
+ * confirmou a abertura. Confira o portão." em vez de "não foi possível abrir".
+ */
+function resultadoDaAbertura(a: ResultadoAbertura): { ok: boolean; motivo?: string } {
+  if (a === 'aberto') return { ok: true };
+  return { ok: false, motivo: a === 'incerto' ? 'abertura_nao_confirmada' : 'falha_ao_abrir' };
+}
+
 /** O que vai para o evento da abertura (Acessos_Facial) via FacialService.abrirDispositivoInterno. */
 export interface ContextoAbertura {
   origem: 'interfone';
@@ -806,7 +818,7 @@ export class InterfoneAcoesService {
       : contexto
       ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${contexto.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
-    const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
+    const abertura = await this.abrirPortaoDaChamada(c, unidade, quem, {
       descricao,
       detalhes: {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
@@ -819,11 +831,11 @@ export class InterfoneAcoesService {
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
       },
     }, contexto);
-    if (aberto && doCadastro) {
+    if (abertura === 'aberto' && doCadastro) {
       await this.marcarEntradaDaVisita(doCadastro.idVisita, `abertura à parte na chamada ${c.id}`);
       await this.consumirCadastroDaChamada(c.id, doCadastro.idVisita);
     }
-    return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
+    return resultadoDaAbertura(abertura);
   }
 
   /**
@@ -1419,7 +1431,7 @@ export class InterfoneAcoesService {
     // O visitante do pedido no evento da abertura (e a visita já vinculada, para marcar a entrada).
     const doPedido = extra.idPedido ? await this.visitanteDoPedido(extra.idPedido, c) : null;
     // Se lançar depois de acionar (gravação/auditoria), a marca fica: falha fechado.
-    const aberto = await this.abrirPortaoDaChamada(
+    const abertura = await this.abrirPortaoDaChamada(
       c,
       unidade,
       { papel: 'morador', uid: morador.uid, nome },
@@ -1429,19 +1441,21 @@ export class InterfoneAcoesService {
       },
       doPedido?.ctx,
     );
-    if (aberto && doPedido?.idVisita) {
+    if (abertura === 'aberto' && doPedido?.idVisita) {
       // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
       await this.prisma.visitas
         .updateMany({ where: { id: doPedido.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita do pedido ${extra.idPedido} não gravada: ${e?.message ?? e}`));
     }
-    if (!aberto) {
+    if (abertura === 'nada') {
       // Nada abriu (agente fora, sem DTMF): o próximo pedido da chamada ainda pode tentar.
+      // Grave 14/12: abertura incerta (o relé pode ter disparado) NÃO solta a marca — o próximo
+      // pedido seria um segundo pulso. Quem atendeu ainda abre pelo botão, se o portão não abriu.
       await this.prisma.interfone_Chamadas
         .updateMany({ where: { id: c.id, pedido_aberto_em: marca }, data: { pedido_aberto_em: null } })
         .catch(() => undefined);
     }
-    return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
+    return resultadoDaAbertura(abertura);
   }
 
   /**
@@ -1472,7 +1486,8 @@ export class InterfoneAcoesService {
    * Parte física de abrir o portão do facial da chamada, comum ao `abrir` e ao `abrirPorPedido`:
    * agente local (relé) e, se falhar e o facial tiver DTMF, o DTMF pela ligação; grava a abertura
    * na chamada (`porta_aberta_*`) e a auditoria INTERFONE_ABRIR. Quem chama já conferiu quem pode,
-   * o portão e a janela. False se nada abriu (nada é gravado).
+   * o portão e a janela. 'nada' se nada abriu; 'incerto' se o relé pode ter disparado sem
+   * confirmação (grave 14/12: sem DTMF). Nos dois, nada é gravado na chamada nem na auditoria.
    */
   private async abrirPortaoDaChamada(
     c: ChamadaComPortao,
@@ -1480,8 +1495,8 @@ export class InterfoneAcoesService {
     autor: { papel: Quem['papel']; uid: number; nome: string },
     registro: { descricao: string; detalhes: Record<string, unknown> },
     ctxPedido?: ContextoAbertura,
-  ): Promise<boolean> {
-    if (!this.facial) return false;
+  ): Promise<ResultadoAbertura> {
+    if (!this.facial) return 'nada';
     // Sem pedido nem cadastro na chamada (porteiro/central abrindo direto): o nome da unidade.
     // facial_portaria não tem unidade: o visitante discou a portaria.
     const ctx: ContextoAbertura = ctxPedido
@@ -1490,12 +1505,18 @@ export class InterfoneAcoesService {
     let como: 'agente' | 'dtmf' | null = null;
     const r = await this.facial.abrirDispositivoInterno(c.id_facial, ctx);
     if (r.ok) como = 'agente';
-    else if (c.facial.interfone_dtmf && (await this.voz.dtmf(c.id, c.facial.interfone_dtmf))) {
+    else if (r.incerto !== false) {
+      // Grave 14/12: o agente pode ter aberto o relé e a resposta se perdido (rede lenta). O DTMF seria
+      // um segundo pulso — em motor de botão único ele para ou inverte o portão. Sem classificação
+      // (incerto ausente) também não arrisca.
+      this.logger.warn(`Interfone: abertura da chamada ${c.id} sem confirmação do agente (${r.erro ?? 'sem erro'}) — DTMF não enviado.`);
+      return 'incerto';
+    } else if (c.facial.interfone_dtmf && (await this.voz.dtmf(c.id, c.facial.interfone_dtmf))) {
       como = 'dtmf';
       // O histórico de acessos já tem a falha do agente; registra a abertura que deu certo.
       await this.facial.registrarAberturaExterna(c.id_facial, { ...ctx, nota: 'DTMF' });
     }
-    if (!como) return false;
+    if (!como) return 'nada';
 
     // Segundo cheio (DATETIME(0)): o pedido compara porta_aberta_em >= respondido_em.
     const agora = segundoCheio(this.agora());
@@ -1514,7 +1535,7 @@ export class InterfoneAcoesService {
       descricao: registro.descricao,
       detalhes: { como, papel: autor.papel, id_facial: c.id_facial, ...registro.detalhes },
     });
-    return true;
+    return 'aberto';
   }
 
   /**
