@@ -8,8 +8,9 @@ export const PREFIXO_ESCUTA = 'prestare-ia-escuta-';
 export const JANELA_TRECHOS = 3;
 export const JANELA_MAX_CARACTERES = 600;
 /**
- * R-lgpd (auditoria 30/11): aviso curto de voz no início da escuta ("Esta chamada pode ser
- * registrada."), tocado só no canal do visitante (deploy/gerar-sons.sh, aviso-registro).
+ * R-lgpd (auditoria 30/11): aviso curto de voz no início da escuta ("Esta chamada e a sua imagem
+ * podem ser registradas.", texto de 14/12), tocado só no canal do visitante (deploy/gerar-sons.sh,
+ * aviso-registro).
  */
 export const SOM_AVISO_REGISTRO = 'sound:prestare/aviso-registro';
 /** As falas da janela vão uma por linha: a API nunca junta o CPF de falas diferentes. */

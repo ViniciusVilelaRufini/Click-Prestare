@@ -31,11 +31,11 @@ declare -A TEXTOS=(
   [aguarde-para-chamar]="Aguarde um pouco para chamar novamente."
   # Portaria virtual: a IA não pôde atender (desligada, lotada ou erro do Bedrock).
   [portaria-virtual-indisponivel]="A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite."
-  # R-lgpd (30/11): tocado só para o visitante no início da escuta (porteiro/00 e morador no app).
-  [aviso-registro]="Esta chamada pode ser registrada."
+  # R-lgpd (30/11; texto com a imagem desde 14/12): tocado só para o visitante no início da escuta (porteiro/00 e morador no app).
+  [aviso-registro]="Esta chamada e a sua imagem podem ser registradas."
   # C09 (12/12): o aviso da portaria virtual tocado antes da IA (VOZ_IA_AVISO_SOM=1); o mesmo texto do
   # AVISO_GRAVACAO de src/ia/prompt.js (teste em configs.test.js).
-  [aviso-ia]="Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada."
+  [aviso-ia]="Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual. A conversa e a sua imagem podem ser registradas."
 )
 
 # quer <nome>: sem nomes na linha de comando, todos; senão só os citados.

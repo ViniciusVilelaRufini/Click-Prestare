@@ -4,7 +4,7 @@ import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergenci
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
-const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
+const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual. A conversa e a sua imagem podem ser registradas.';
 
 const ctx = (over = {}) => ({
   condominio: 'Residencial Boa Vista',
@@ -43,11 +43,13 @@ test('prompt manda a primeira fala ser o aviso de gravação, numa voz só', () 
 
 // C09 (12/12): a versão longa (com a câmera e a finalidade) piorou o sintético; o aviso segue curto, o
 // de produção — a câmera fica na placa do facial e na política de privacidade.
-test('C09: o aviso de gravação é o curto de produção (título + uma frase, sem a palavra câmera)', () => {
+// LGPD 14/12: ganhou a frase da imagem ("A conversa e a sua imagem podem ser registradas.").
+test('C09 + 14/12: o aviso de gravação é curto (título + duas frases, cita a imagem, sem a palavra câmera)', () => {
   assert.equal(AVISO_GRAVACAO, AVISO);
   assert.doesNotMatch(AVISO_GRAVACAO, /câmera/);
-  assert.equal(AVISO_GRAVACAO.split('. ').length, 2, 'o título e uma frase');
-  assert.ok(AVISO_GRAVACAO.length <= 110);
+  assert.match(AVISO_GRAVACAO, /a sua imagem podem ser registradas\.$/);
+  assert.equal(AVISO_GRAVACAO.split('. ').length, 3, 'o título e duas frases');
+  assert.ok(AVISO_GRAVACAO.length <= 130);
 });
 
 // C09: com VOZ_IA_AVISO_SOM o aviso é tocado (som fixo) antes de o áudio ir ao motor; a IA só o diz

@@ -12,9 +12,11 @@ import { horaSaoPaulo, horaPorExtenso, FUSO } from './hora.js';
  * visitante sintético e voltou atrás: 3,5 s a mais antes da primeira pergunta (o visitante já
  * respondia por cima) e 17 cenários a menos. A câmera e a finalidade ficam na placa do facial e na
  * política de privacidade; a fala segue a curta, validada em produção (decisão de 28/11).
+ * LGPD 14/12 (decisão do dono): o aviso passa a citar a imagem ("a conversa e a sua imagem podem ser
+ * registradas") — a foto da chamada fica no evento; sem a palavra câmera e sem a finalidade.
  */
 export const AVISO_GRAVACAO =
-  'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
+  'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual. A conversa e a sua imagem podem ser registradas.';
 
 const ENTREGAS_PADRAO = 'avise o morador e diga ao entregador para aguardar a resposta';
 /** Teto da instrução de entregas escrita pelo síndico (texto livre do condomínio). */
@@ -109,16 +111,16 @@ const regraNaoAtendeu = (semResposta) =>
 const REGRA_ESTRANGEIRO =
   '3a. Se a pessoa falar espanhol, inglês ou outra língua, responda na língua dela, com frases simples, e não faça o cadastro: não pergunte documento, rosto, idade nem convite e não chame esperados_hoje nem tirar_foto. Pergunte só o nome dela e, se a unidade ainda não foi identificada, para qual unidade é (identificar_unidade), e chame avisar_morador com tipo visita, o nome que ela disse, motivo "visitante estrangeiro" e consentimento_rosto falso. Depois diga, na língua dela, que avisou o morador e que ele responde pelo aplicativo. Nome ou sobrenome estrangeiro (Dias, Del Nero, Yamamoto, Schmidt) e palavras soltas como ok, delivery ou please não querem dizer outra língua: na dúvida, pergunte de forma simples se ela fala português antes de mudar o atendimento.';
 /**
- * C08 (auditoria 12/12): o que muda para quem recusa o rosto (ou cuja foto não deu certo). "Sem foto o
- * cadastro sai só com o PIN" era falso: a imagem da câmera fica na ficha como foto de registro (decisão
- * do dono de 30/11), só não vai ao terminal. A fala diz só o que é verdade: sem o facial, entra pelo PIN.
+ * C08 (auditoria 12/12): o que muda para quem recusa o rosto (ou cuja foto não deu certo). A fala diz só
+ * o que é verdade: sem o facial, entra pelo PIN. (Desde 14/12, LGPD "opção A", a ficha também fica sem
+ * foto sem o consentimento; a imagem da chamada fica só no evento.)
  */
 export const FALA_SEM_ROSTO = 'Tudo bem, sem o reconhecimento facial; se o morador autorizar, a entrada é só pelo PIN.';
 /**
  * IA completa o cadastro (14/12): fala do cadastro incompleto (desenho docs/superpowers/specs/
  * 2026-12-14-ia-completa-cadastro-design.md, item 5). Sem `cadastro` ou com `falta` vazia: o fluxo de sempre.
  */
-// Sem a expressão "sem foto" (C08, 12/12: a ficha sempre guarda a foto de registro).
+// Sem a expressão "sem foto" (C08, 12/12; a frase segue a mesma depois da opção A de 14/12).
 export const FALA_CADASTRO_SEM_FOTO = 'Encontrei o seu cadastro, mas ainda falta a sua foto.';
 export const FALA_CADASTRO_SEM_CPF = 'Encontrei o seu cadastro, mas ele está sem o CPF. Se quiser, diga o número do seu CPF.';
 const REGRA_CADASTRO_INCOMPLETO =

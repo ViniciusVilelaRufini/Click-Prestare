@@ -72,7 +72,7 @@ test('montagem: pergunta à API antes de criar canal; snoop e escuta numa ponte 
   assert.equal(escuta.ativa(), true);
 });
 
-test('R-lgpd: com a escuta montada, o aviso "Esta chamada pode ser registrada." toca só no canal do visitante', async () => {
+test('R-lgpd: com a escuta montada, o aviso "Esta chamada e a sua imagem podem ser registradas." toca só no canal do visitante', async () => {
   const { escuta, ops } = montar();
   assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: true });
   await espera();

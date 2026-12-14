@@ -205,7 +205,7 @@ test('conta e número da lista: atende, externalMedia ulaw, ponte com os dois, m
   assert.equal(m.modelo, 'amazon.nova-2-sonic-v1:0');
   assert.equal(m.opcoes.voz, 'carolina');
   assert.equal(m.opcoes.sensibilidade, 'MEDIUM');
-  assert.match(m.opcoes.sistema, /Portaria virtual Prestare\. Esta conversa é atendida por um assistente virtual e pode ser registrada\./);
+  assert.match(m.opcoes.sistema, /Portaria virtual Prestare\. Esta conversa é atendida por um assistente virtual\. A conversa e a sua imagem podem ser registradas\./);
   assert.match(m.opcoes.sistema, /hora_atual/);
   assert.deepEqual(m.opcoes.ferramentas.map((f) => f.nome), ['hora_atual']);
   assert.deepEqual(m.textos, ['[sistema] A chamada começou. Cumprimente o visitante.']);
