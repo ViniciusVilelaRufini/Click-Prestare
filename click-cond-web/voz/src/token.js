@@ -17,7 +17,7 @@ const agora = () => Math.floor(Date.now() / 1000);
 export function assinarTokenVoz(c, segredo, agoraSeg = agora()) {
   if (!segredo) throw new Error('VOZ_TOKEN_SECRET ausente');
   return jwt.sign(
-    { cid: c.cid, papel: c.papel, uid: c.uid, nome: c.nome, iat: agoraSeg, exp: agoraSeg + VALIDADE_TOKEN_S },
+    { cid: c.cid, papel: c.papel, uid: c.uid, nome: c.nome, ...(c.modo ? { modo: c.modo } : {}), iat: agoraSeg, exp: agoraSeg + VALIDADE_TOKEN_S },
     segredo,
     { algorithm: 'HS256' },
   );
@@ -45,5 +45,7 @@ export function verificarTokenVoz(t, segredo, agoraSeg = agora(), { folgaExpirad
   if (!Number.isInteger(p.exp) || p.exp - agoraSeg > VALIDADE_TOKEN_S + TOLERANCIA_RELOGIO_S) return null;
   // Emitido "no futuro" além da tolerância: relógio muito fora, ou token forjado com o segredo.
   if (p.iat !== undefined && (!Number.isInteger(p.iat) || p.iat - agoraSeg > TOLERANCIA_RELOGIO_S)) return null;
-  return { cid: p.cid, papel: p.papel, uid: p.uid, nome: p.nome };
+  // Observador da portaria virtual (14/12): o único modo aceito.
+  if (p.modo !== undefined && p.modo !== 'observar') return null;
+  return { cid: p.cid, papel: p.papel, uid: p.uid, nome: p.nome, ...(p.modo ? { modo: p.modo } : {}) };
 }

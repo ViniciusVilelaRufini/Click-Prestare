@@ -107,4 +107,14 @@ describe('montarDadosEntrada', () => {
       ],
     });
   });
+
+  it('modo observar vai no token e volta na verificação (observador da portaria virtual)', () => {
+    const segredo = 'segredo-de-teste-bem-comprido';
+    const agora = 1_800_000_000;
+    const claims = { cid: 12, papel: 'morador' as const, uid: 7, nome: 'Ana' };
+    const t = assinarTokenVoz({ ...claims, modo: 'observar' }, segredo, agora);
+    const [, c] = t.split('.');
+    expect(JSON.parse(Buffer.from(c, 'base64url').toString())).toMatchObject({ modo: 'observar' });
+    expect(verificarTokenVoz(t, segredo, agora)).toEqual({ ...claims, modo: 'observar' });
+  });
 });

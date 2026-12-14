@@ -103,3 +103,15 @@ test('token com papel central é aceito', () => {
 test('papel desconhecido continua recusado', () => {
   assert.equal(verificarTokenVoz(jwtManual({ ...CLAIMS, papel: 'centralx', exp: AGORA + 60 }), SEGREDO, AGORA), null);
 });
+
+// Observador da portaria virtual (14/12): modo opcional, só 'observar'.
+test('modo observar volta na verificação; sem modo, a chave não aparece', () => {
+  const t = assinarTokenVoz({ ...CLAIMS, modo: 'observar' }, SEGREDO, AGORA);
+  assert.deepEqual(verificarTokenVoz(t, SEGREDO, AGORA), { ...CLAIMS, modo: 'observar' });
+  assert.equal('modo' in verificarTokenVoz(assinarTokenVoz(CLAIMS, SEGREDO, AGORA), SEGREDO, AGORA), false);
+});
+
+test('modo desconhecido → token recusado', () => {
+  const t = jwtManual({ ...CLAIMS, modo: 'espiar', iat: AGORA, exp: AGORA + 120 });
+  assert.equal(verificarTokenVoz(t, SEGREDO, AGORA), null);
+});

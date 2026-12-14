@@ -23,6 +23,8 @@ export interface ClaimsVoz {
   papel: PapelVoz;
   uid: number;
   nome: string;
+  /** Observador da portaria virtual (14/12): entra mudo na ponte da IA, depois do aviso gravado. */
+  modo?: 'observar';
 }
 
 export interface IceServer {
@@ -52,7 +54,15 @@ function assinar(dados: string, segredo: string): string {
 export function assinarTokenVoz(c: ClaimsVoz, segredo: string, agoraSeg: number = agoraS()): string {
   if (!segredo) throw new Error('VOZ_TOKEN_SECRET ausente');
   const h = b64url({ alg: 'HS256', typ: 'JWT' });
-  const p = b64url({ cid: c.cid, papel: c.papel, uid: c.uid, nome: c.nome, iat: agoraSeg, exp: agoraSeg + TOKEN_VOZ_VALIDADE_S });
+  const p = b64url({
+    cid: c.cid,
+    papel: c.papel,
+    uid: c.uid,
+    nome: c.nome,
+    ...(c.modo ? { modo: c.modo } : {}),
+    iat: agoraSeg,
+    exp: agoraSeg + TOKEN_VOZ_VALIDADE_S,
+  });
   return `${h}.${p}.${assinar(`${h}.${p}`, segredo)}`;
 }
 
@@ -73,7 +83,8 @@ export function verificarTokenVoz(t: string, segredo: string, agoraSeg: number =
     if (!Number.isInteger(c.cid) || !Number.isInteger(c.uid) || typeof c.nome !== 'string' || !PAPEIS.has(c.papel)) {
       return null;
     }
-    return { cid: c.cid, papel: c.papel, uid: c.uid, nome: c.nome };
+    if (c.modo !== undefined && c.modo !== 'observar') return null;
+    return { cid: c.cid, papel: c.papel, uid: c.uid, nome: c.nome, ...(c.modo ? { modo: c.modo } : {}) };
   } catch {
     return null;
   }
