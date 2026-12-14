@@ -52,6 +52,29 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
      * 'failed': arquivo de som ausente); no prazo, undefined. C09 (12/12): o aviso gravado que não tocou
      * volta para a IA dizer.
      */
+    /**
+     * Observador da portaria virtual (14/12): toca na PONTE (o visitante no facial ouve) e resolve com o
+     * estado do fim, como `tocar`. O observador só entra depois de 'done'.
+     */
+    tocarNaPonteAteFim(ponte, media) {
+      const playback = client.Playback();
+      return new Promise((resolve, reject) => {
+        const acabar = (estado) => { clearTimeout(t); finais.delete(playback.id); resolve(estado); };
+        const t = setTimeout(acabar, timeoutTocarMs);
+        finais.set(playback.id, acabar);
+        client.bridges.play({ bridgeId: ponte, media, playbackId: playback.id }).catch((e) => {
+          clearTimeout(t);
+          finais.delete(playback.id);
+          reject(e);
+        });
+      });
+    },
+    /** Microfone do canal (direção `in`: o que o canal manda à ponte). Observador entra mudo. */
+    mutar: (canal, ligado) =>
+      ligado
+        ? client.channels.mute({ channelId: canal, direction: 'in' })
+        : client.channels.unmute({ channelId: canal, direction: 'in' }),
+
     tocar(canal, media) {
       const playback = client.Playback();
       return new Promise((resolve, reject) => {

@@ -461,3 +461,13 @@ test('README do voz tem a seção "Portaria virtual" com travas, variáveis, IAM
     assert.ok(secao.includes(t), t);
   }
 });
+
+// Observador (14/12): os dois sons novos são gerados e conferidos na instalação (sem o aviso, ninguém observa).
+test('sons do observador: gerados pelo gerar-sons.sh e conferidos pelo instalar.sh', () => {
+  const g = readFileSync(new URL('../deploy/gerar-sons.sh', import.meta.url), 'utf8');
+  const i = readFileSync(new URL('../deploy/instalar.sh', import.meta.url), 'utf8');
+  for (const som of ['o-morador-esta-acompanhando', 'vou-passar-para-o-morador']) {
+    assert.ok(g.includes(`[${som}]=`), som);
+    assert.match(i, new RegExp(`for som in [^\n]*${som}`), som);
+  }
+});

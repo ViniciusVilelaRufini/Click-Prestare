@@ -36,6 +36,10 @@ declare -A TEXTOS=(
   # C09 (12/12): o aviso da portaria virtual tocado antes da IA (VOZ_IA_AVISO_SOM=1); o mesmo texto do
   # AVISO_GRAVACAO de src/ia/prompt.js (teste em configs.test.js).
   [aviso-ia]="Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual. A conversa e a sua imagem podem ser registradas."
+  # Observador (14/12, LGPD): tocado na ponte antes de o morador começar a ver e ouvir pelo app.
+  [o-morador-esta-acompanhando]="O morador está acompanhando pela câmera."
+  # Observador (14/12): o morador assumiu a conversa; a IA sai.
+  [vou-passar-para-o-morador]="Vou passar para o morador."
 )
 
 # quer <nome>: sem nomes na linha de comando, todos; senão só os citados.

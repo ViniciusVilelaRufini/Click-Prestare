@@ -156,7 +156,7 @@ chmod 640 /etc/asterisk/pjsip_prestare.conf
 for arq in /etc/asterisk/keys/voz.crt /etc/asterisk/keys/voz.key /etc/prestare-voz/tls/fullchain.pem /etc/prestare-voz/tls/privkey.pem; do
   [ -s "$arq" ] || falhar "certificado ausente: $arq (rodar o certbot e o hook de renovação)"
 done
-for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro aviso-ia; do
+for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro aviso-ia o-morador-esta-acompanhando vou-passar-para-o-morador; do
   ls /usr/share/asterisk/sounds/prestare/"$som".* >/dev/null 2>&1 \
     || log "AVISO: som prestare/$som ausente (ver deploy/gerar-sons.sh)"
 done

@@ -13,6 +13,7 @@ const servico = {
   forcarIa: (id) => { chamadas.push(['ia', id]); return id === 7; },
   avisoIa: (id, texto) => { chamadas.push(['ia-aviso', id, texto]); return id === 7; },
   pararEscuta: (id) => { chamadas.push(['escuta-parar', id]); return id === 9; },
+  assumir: (id, uid) => { chamadas.push(['assumir', id, uid]); return id === 7 && uid === 42; },
 };
 
 let servidor;
@@ -99,4 +100,17 @@ test('POST /escuta-parar: com token chama pararEscuta(id); sem token 401; id sem
   assert.deepEqual(await pedir('POST', '/controle/chamadas/9/escuta-parar'), { status: 200, corpo: { ok: true } });
   assert.deepEqual(await pedir('POST', '/controle/chamadas/8/escuta-parar'), { status: 404, corpo: { ok: false } });
   assert.deepEqual(chamadas, [['escuta-parar', 9], ['escuta-parar', 8]]);
+});
+
+// Observador da portaria virtual (14/12): o morador toma a conversa da IA.
+test('POST /assumir: exige token e uid inteiro; assumiu 200, não assumiu 409', async () => {
+  chamadas.length = 0;
+  assert.equal((await pedir('POST', '/controle/chamadas/7/assumir', { token: null, corpo: { uid: 42 } })).status, 401);
+  for (const corpo of [{}, { uid: '42' }, { uid: 0 }, { uid: 1.5 }]) {
+    assert.equal((await pedir('POST', '/controle/chamadas/7/assumir', { corpo })).status, 400, JSON.stringify(corpo));
+  }
+  assert.equal(chamadas.length, 0);
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/7/assumir', { corpo: { uid: 42 } }), { status: 200, corpo: { ok: true } });
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/7/assumir', { corpo: { uid: 43 } }), { status: 409, corpo: { ok: false } });
+  assert.deepEqual(chamadas, [['assumir', 7, 42], ['assumir', 7, 43]]);
 });

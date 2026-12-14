@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 
-const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar|ia|ia-aviso|escuta-parar)$/;
+const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar|ia|ia-aviso|escuta-parar|assumir)$/;
 const DIGITOS = /^[0-9*#]{1,10}$/;
 const MAX_AVISO_IA = 300;
 const LIMITE_CORPO = 4096;
@@ -77,6 +77,13 @@ export function criarControle({ vozToken, servico, saudeAri = () => false, saude
         const digitos = corpo?.digitos;
         if (typeof digitos !== 'string' || !DIGITOS.test(digitos)) return responder(res, 400, { ok: false });
         ok = await servico.dtmf(id, digitos);
+      } else if (acao === 'assumir') {
+        // Observador da portaria virtual (14/12): o morador toma a conversa. 409 = não assumiu.
+        const corpo = await lerCorpo(req);
+        const uid = corpo?.uid;
+        if (!Number.isInteger(uid) || uid <= 0) return responder(res, 400, { ok: false });
+        const assumiu = await servico.assumir(id, uid);
+        return responder(res, assumiu ? 200 : 409, { ok: Boolean(assumiu) });
       } else if (acao === 'ia-aviso') {
         const corpo = await lerCorpo(req);
         const texto = corpo?.texto;

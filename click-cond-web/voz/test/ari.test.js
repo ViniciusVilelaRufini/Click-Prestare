@@ -141,3 +141,29 @@ test('C23 (12/12): contatos — assina os eventos dos endpoints PJSIP e repassa 
   ouvintes.ContactStatusChange({ type: 'ContactStatusChange' }); // malformado: ignorado
   assert.deepEqual(vistos, [{ conta: 'fac12', uri: 'sip:fac12@200.1.2.3:5062', estado: 'Created' }]);
 });
+
+// Observador da portaria virtual (14/12): mudo no canal e o aviso na ponte esperando o fim.
+test('mutar liga e desliga o microfone do canal (direção in)', async () => {
+  const c = clienteFalso();
+  c.channels.mute = async (arg) => { c.chamadas.push(['channels.mute', arg]); };
+  c.channels.unmute = async (arg) => { c.chamadas.push(['channels.unmute', arg]); };
+  const ari = adaptarAri(c);
+  await ari.mutar('app1', true);
+  await ari.mutar('app1', false);
+  assert.deepEqual(c.chamadas, [
+    ['channels.mute', { channelId: 'app1', direction: 'in' }],
+    ['channels.unmute', { channelId: 'app1', direction: 'in' }],
+  ]);
+});
+
+test('tocarNaPonteAteFim toca na ponte e resolve com o estado do fim', async () => {
+  const ouvintes = {};
+  const c = clienteFalso();
+  c.on = (ev, fn) => { ouvintes[ev] = fn; };
+  const ari = adaptarAri(c);
+  const p = ari.tocarNaPonteAteFim('b1', 'sound:prestare/o-morador-esta-acompanhando');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(c.chamadas.at(-1), ['bridges.play', { bridgeId: 'b1', media: 'sound:prestare/o-morador-esta-acompanhando', playbackId: 'pb1' }]);
+  ouvintes.PlaybackFinished({}, { id: 'pb1', state: 'done' });
+  assert.equal(await p, 'done');
+});

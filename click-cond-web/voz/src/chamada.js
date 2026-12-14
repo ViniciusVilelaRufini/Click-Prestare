@@ -423,6 +423,11 @@ export function criarChamada({
       return acoes;
     },
 
+    /** O aviso de LGPD não tocou: o próximo observador toca de novo (ninguém entra sem o aviso). */
+    avisoObservadorFalhou() {
+      avisoObservadorTocou = false;
+    },
+
     /** O canal de um observador caiu (app fechado, rede). */
     observadorSaiu(canal) {
       for (const [uid, c] of observadores) {

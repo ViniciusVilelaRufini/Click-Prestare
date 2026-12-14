@@ -38,6 +38,8 @@ const FORMATOS_FACIAL = 'ulaw,alaw,h264';
 const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
 const MAX_AVISO_IA = 300;
 const PREFIXO_IA = 'prestare-ia-'; // canais externalMedia da IA e de apoio (prova e agente)
+/** Aviso de LGPD ao visitante quando um morador passa a acompanhar pela câmera (14/12). */
+const SOM_OBSERVADOR = 'o-morador-esta-acompanhando';
 
 const MENSAGEM_POR_MOTIVO = {
   nao_encontrado: 'apto-nao-encontrado',
@@ -459,6 +461,43 @@ export function criarServico({
     log.info(`[chamada ${c.id}] morador da IA movido para ponte nova`);
   }
 
+  /** O aviso de LGPD na ponte (uma vez por chamada); true só se tocou inteiro. */
+  function tocarAvisoObservador(c) {
+    if (!c.ponte || !ari.tocarNaPonteAteFim) return Promise.resolve(false);
+    return Promise.resolve()
+      .then(() => ari.tocarNaPonteAteFim(c.ponte, som(SOM_OBSERVADOR)))
+      .then((estado) => estado === 'done', (e) => {
+        log.warn(`[chamada ${c.id}] aviso do observador não tocou: ${e.message}`);
+        return false;
+      });
+  }
+
+  /**
+   * Observador: espera o aviso (o dele, ou o de quem chegou antes) e só então entra na ponte. Aviso que
+   * não tocou: ninguém entra (LGPD) e o próximo observador toca de novo.
+   */
+  async function entrarObservador(c, a) {
+    if (a.aviso) c.avisoObservador = tocarAvisoObservador(c);
+    const ok = await (c.avisoObservador ?? Promise.resolve(false));
+    if (!ok) {
+      if (a.aviso) {
+        c.maquina.avisoObservadorFalhou();
+        c.avisoObservador = null;
+      }
+      if (c.maquina.observadores.get(a.uid) === a.canal) {
+        porCanal.delete(a.canal);
+        processar(c, c.maquina.observadorSaiu(a.canal));
+        await desligar(a.canal);
+      }
+      return;
+    }
+    // Saiu, foi trocado ou a IA acabou enquanto o aviso tocava: não entra.
+    if (c.maquina.observadores.get(a.uid) !== a.canal || c.maquina.estado !== 'ia' || !c.ponte) return;
+    await ari.adicionarNaPonte(c.ponte, [a.canal]);
+    (c.observadoresNaPonte ??= new Set()).add(a.canal);
+    await fixarVideo(c);
+  }
+
   async function executarAcao(c, a) {
     switch (a.acao) {
       case 'tocar_origem':
@@ -574,6 +613,28 @@ export function criarServico({
         return;
       case 'mover_ponte':
         await moverParaPonteNova(c);
+        return;
+      // Observador da portaria virtual (14/12): mudo, entra na ponte só depois do aviso gravado.
+      case 'mutar_canal':
+        await Promise.resolve(ari.mutar?.(a.canal, true)).catch((e) => log.warn(`[chamada ${c.id}] mudo de ${a.canal} falhou: ${e.message}`));
+        return;
+      case 'desmutar_canal':
+        await Promise.resolve(ari.mutar?.(a.canal, false)).catch((e) => log.warn(`[chamada ${c.id}] desmutar ${a.canal} falhou: ${e.message}`));
+        return;
+      case 'observador_entrar':
+        porCanal.set(a.canal, { id: c.id, papel: 'observador' });
+        c.agente?.observadorPresente?.();
+        rastrear(entrarObservador(c, a));
+        return;
+      case 'desligar_observadores':
+        for (const canal of a.canais) {
+          porCanal.delete(canal);
+          c.observadoresNaPonte?.delete(canal);
+        }
+        await Promise.all(a.canais.map((canal) => desligar(canal)));
+        return;
+      case 'tocar_ponte':
+        if (c.ponte) rastrear(Promise.resolve(ari.tocarNaPonte(c.ponte, som(a.som))).catch(() => {}));
         return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);
@@ -725,7 +786,7 @@ export function criarServico({
 
   function juntar(c, canal, claims) {
     c.webrtc.add(canal);
-    const acoes = entradaNaIa(c, canal, () => c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal }));
+    const acoes = entradaNaIa(c, canal, () => c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal, modo: claims.modo }));
     if (c.maquina.canalAtendido === canal) porCanal.set(canal, { id: c.id, papel: 'participante' });
     processar(c, acoes);
   }
@@ -933,6 +994,10 @@ export function criarServico({
     const c = chamadas.get(ref.id);
     if (!c) return;
     if (ref.papel === 'origem') processar(c, c.maquina.origemDesligou());
+    else if (ref.papel === 'observador') {
+      c.observadoresNaPonte?.delete(canal);
+      processar(c, c.maquina.observadorSaiu(canal));
+    }
     else if (ref.papel === 'participante') processar(c, c.maquina.participanteDesligou(canal));
     else if (ref.papel === 'monitor') c.monitores.delete(canal);
     else if (ref.papel === 'destino') {
@@ -956,6 +1021,25 @@ export function criarServico({
   // ------------------------------------------------- comandos do controle
 
   return {
+    /**
+     * Controle `assumir` (API, 14/12): o observador `uid` toma a conversa da IA. Só quem já está na ponte
+     * (o aviso tocou) e com o agente ativo; false = não assumiu (a API devolve 409).
+     */
+    assumir(id, uid) {
+      const c = chamadas.get(id);
+      if (!c || !c.agente?.ativo()) return false;
+      const canal = c.maquina.observadores.get(uid);
+      if (canal === undefined || !c.observadoresNaPonte?.has(canal)) return false;
+      const acoes = c.maquina.assumir(uid);
+      if (!acoes.length) return false;
+      c.observadoresNaPonte.delete(canal);
+      porCanal.set(canal, { id: c.id, papel: 'participante' });
+      c.atendidos?.add(canal);
+      c.agente.moradorEntrando?.();
+      processar(c, acoes);
+      return true;
+    },
+
     forcarPortaria(id) {
       const c = chamadas.get(id);
       if (c) {

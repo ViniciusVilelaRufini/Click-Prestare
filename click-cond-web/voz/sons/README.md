@@ -13,6 +13,8 @@ Mensagens tocadas ao visitante no facial (`sound:prestare/<nome>`), em
 | `portaria-virtual-indisponivel` | A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite. |
 | `aviso-registro` | Esta chamada e a sua imagem podem ser registradas. |
 | `aviso-ia` | Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual. A conversa e a sua imagem podem ser registradas. |
+| `o-morador-esta-acompanhando` | O morador está acompanhando pela câmera. (LGPD: toca antes de o morador ver e ouvir pelo app — sem ele tocar, o observador não entra) |
+| `vou-passar-para-o-morador` | Vou passar para o morador. (o morador assumiu a conversa da IA) |
 
 Os arquivos não ficam no repositório. Para gerar de novo (Amazon Polly, voz
 Camila neural; precisa de `polly:SynthesizeSpeech`, por exemplo no CloudShell):
