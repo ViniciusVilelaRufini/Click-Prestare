@@ -134,3 +134,74 @@ test('IA chama o morador e ele atende: o observador sai antes de a ponte mudar',
   const entrou = idx(t, (o) => o[0] === 'adicionarNaPonte' && o[2].includes('app1'));
   assert.ok(saiu >= 0 && saiu < entrou);
 });
+
+// Revisão final (14/12): saídas do observador que não podem deixá-lo preso nem entrar sem mudo/aviso.
+const SISTEMA_OBS = '[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.';
+
+test('observador desliga logo depois do INVITE (antes das ações): sai, avisa a API e não entra', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42, modo: 'observar' })]);
+  t.ari.fim('app1');
+  await assentar(30);
+  assert.ok(t.api.eventos().some((e) => e.evento === 'observador_saiu' && e.uid === 42));
+  assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app1')));
+  // A vaga e o registro foram liberados: dois observadores novos entram.
+  await observar(t, 'app2', 43);
+  await observar(t, 'app3', 44);
+  assert.ok(t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app3')));
+});
+
+test('mudo do servidor falhou: o observador sai sem entrar e o próximo toca o aviso', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.falharMutar = true;
+  await observar(t, 'app1', 42);
+  assert.ok(t.ari.desligados().includes('app1'));
+  assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app1')));
+  assert.ok(t.api.eventos().some((e) => e.evento === 'observador_saiu' && e.uid === 42));
+  t.ari.falharMutar = false;
+  await observar(t, 'app2', 43);
+  assert.ok(t.ari.de('tocarNaPonteAteFim').length >= 1);
+  assert.ok(t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app2')));
+});
+
+test('adicionarNaPonte do observador falhou: ele sai e avisa a API', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.falharAdicionar.add('app1');
+  await observar(t, 'app1', 42);
+  assert.ok(t.ari.desligados().includes('app1'));
+  assert.ok(t.api.eventos().some((e) => e.evento === 'observador_saiu' && e.uid === 42));
+});
+
+test('a IA só sabe do observador depois que ele entrou; aviso que falhou não avisa a IA', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  t.ari.resultadoTocarPonte = 'failed';
+  await observar(t, 'app1', 42);
+  assert.ok(!m.textos.includes(SISTEMA_OBS), 'aviso falhou: a IA não é avisada');
+  t.ari.resultadoTocarPonte = 'done';
+  await observar(t, 'app2', 43);
+  assert.ok(m.textos.includes(SISTEMA_OBS));
+  const entrou = t.ari.ops.findIndex((o) => o[0] === 'adicionarNaPonte' && o[2].includes('app2'));
+  assert.ok(entrou >= 0);
+});
+
+test('o agente parou durante o aviso: o observador não entra e sai', async () => {
+  const t = montar();
+  await ateIa(t);
+  let soltar;
+  t.ari.segurarTocarPonte = new Promise((r) => { soltar = r; });
+  await observar(t, 'app1', 42);
+  const m = t.motores[0];
+  await m.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' });
+  await t.tempo.avancar(10_000);
+  await assentar(20);
+  // O aviso só termina depois de a IA ter encerrado a conversa.
+  soltar();
+  await assentar(20);
+  assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app1')));
+  assert.ok(t.ari.desligados().includes('app1'));
+});

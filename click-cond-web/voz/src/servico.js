@@ -461,6 +461,14 @@ export function criarServico({
     log.info(`[chamada ${c.id}] morador da IA movido para ponte nova`);
   }
 
+  /** Tira o observador (cai, mudo falhou, não pôde entrar): avisa a máquina/API e desliga o canal. */
+  function tirarObservador(c, canal) {
+    porCanal.delete(canal);
+    c.observadoresNaPonte?.delete(canal);
+    processar(c, c.maquina.observadorSaiu(canal));
+    rastrear(desligar(canal));
+  }
+
   /** O aviso de LGPD na ponte (uma vez por chamada); true só se tocou inteiro. */
   function tocarAvisoObservador(c) {
     if (!c.ponte || !ari.tocarNaPonteAteFim) return Promise.resolve(false);
@@ -484,17 +492,26 @@ export function criarServico({
         c.maquina.avisoObservadorFalhou();
         c.avisoObservador = null;
       }
-      if (c.maquina.observadores.get(a.uid) === a.canal) {
-        porCanal.delete(a.canal);
-        processar(c, c.maquina.observadorSaiu(a.canal));
-        await desligar(a.canal);
-      }
+      if (c.maquina.observadores.get(a.uid) === a.canal) tirarObservador(c, a.canal);
       return;
     }
-    // Saiu, foi trocado ou a IA acabou enquanto o aviso tocava: não entra.
-    if (c.maquina.observadores.get(a.uid) !== a.canal || c.maquina.estado !== 'ia' || !c.ponte) return;
-    await ari.adicionarNaPonte(c.ponte, [a.canal]);
+    // Saiu ou foi trocado enquanto o aviso tocava: não entra.
+    if (c.maquina.observadores.get(a.uid) !== a.canal) return;
+    // A IA acabou ou está saindo: não entra numa ponte que vai perder o facial.
+    if (c.maquina.estado !== 'ia' || !c.ponte || !c.agente?.ativo()) {
+      tirarObservador(c, a.canal);
+      return;
+    }
+    try {
+      await ari.adicionarNaPonte(c.ponte, [a.canal]);
+    } catch (e) {
+      log.warn(`[chamada ${c.id}] observador ${a.canal} não entrou na ponte: ${e.message}`);
+      tirarObservador(c, a.canal);
+      return;
+    }
     (c.observadoresNaPonte ??= new Set()).add(a.canal);
+    // A IA só fica sabendo quando é verdade: o aviso tocou e o morador está na ponte.
+    c.agente?.observadorPresente?.();
     await fixarVideo(c);
   }
 
@@ -616,14 +633,24 @@ export function criarServico({
         return;
       // Observador da portaria virtual (14/12): mudo, entra na ponte só depois do aviso gravado.
       case 'mutar_canal':
-        await Promise.resolve(ari.mutar?.(a.canal, true)).catch((e) => log.warn(`[chamada ${c.id}] mudo de ${a.canal} falhou: ${e.message}`));
+        // Sem o mudo do servidor o observador não entra (revisão 14/12): sai antes do observador_entrar.
+        try {
+          await ari.mutar(a.canal, true);
+        } catch (e) {
+          log.warn(`[chamada ${c.id}] mudo de ${a.canal} falhou: ${e.message}; observador sai`);
+          tirarObservador(c, a.canal);
+        }
         return;
       case 'desmutar_canal':
         await Promise.resolve(ari.mutar?.(a.canal, false)).catch((e) => log.warn(`[chamada ${c.id}] desmutar ${a.canal} falhou: ${e.message}`));
         return;
       case 'observador_entrar':
+        // Já saiu (caiu, mudo falhou): não toca o aviso por ele; se era o dele, o próximo toca.
+        if (c.maquina.observadores.get(a.uid) !== a.canal) {
+          if (a.aviso) c.maquina.avisoObservadorFalhou();
+          return;
+        }
         porCanal.set(a.canal, { id: c.id, papel: 'observador' });
-        c.agente?.observadorPresente?.();
         rastrear(entrarObservador(c, a));
         return;
       case 'desligar_observadores':
@@ -788,6 +815,8 @@ export function criarServico({
     c.webrtc.add(canal);
     const acoes = entradaNaIa(c, canal, () => c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal, modo: claims.modo }));
     if (c.maquina.canalAtendido === canal) porCanal.set(canal, { id: c.id, papel: 'participante' });
+    // Observador aceito: registrado já (revisão 14/12) — se o app cair antes de as ações rodarem, o aoFim o tira.
+    if (claims.modo === 'observar' && c.maquina.observadores.get(claims.uid) === canal) porCanal.set(canal, { id: c.id, papel: 'observador' });
     processar(c, acoes);
   }
 

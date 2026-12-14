@@ -75,7 +75,10 @@ export function ariFalso() {
     async hangup(c, m) { ops.push(['hangup', c, m]); },
     async tocar(c, media) { ops.push(['tocar', c, media]); },
     async criarPonte() { pontes += 1; ops.push(['criarPonte', `p${pontes}`]); return `p${pontes}`; },
-    async adicionarNaPonte(p, canais) { ops.push(['adicionarNaPonte', p, canais]); },
+    async adicionarNaPonte(p, canais) {
+      ops.push(['adicionarNaPonte', p, canais]);
+      if (canais.some((c) => ari.falharAdicionar?.has(c))) throw new Error('canal sumiu');
+    },
     async removerDaPonte(p, canais) { ops.push(['removerDaPonte', p, canais]); },
     async definirVideo(p, c) { ops.push(['definirVideo', p, c]); },
     async tocarNaPonte(p, media) { ops.push(['tocarNaPonte', p, media]); },
@@ -87,7 +90,13 @@ export function ariFalso() {
       if (ari.segurarTocarPonte) await ari.segurarTocarPonte;
       return ari.resultadoTocarPonte;
     },
-    async mutar(c, ligado) { ops.push([ligado ? 'mutar' : 'desmutar', c]); },
+    falharMutar: false,
+    async mutar(c, ligado) {
+      ops.push([ligado ? 'mutar' : 'desmutar', c]);
+      if (ari.falharMutar) throw new Error('ARI fora');
+    },
+    // Canais cujo adicionarNaPonte falha (observador da portaria virtual, 14/12).
+    falharAdicionar: new Set(),
     async destruirPonte(p) { ops.push(['destruirPonte', p]); },
     async midiaExterna(o) { ops.push(['midiaExterna', o.canal]); },
     async originar(o) { ops.push(['originar', o]); },
