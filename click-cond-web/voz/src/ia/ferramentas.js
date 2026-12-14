@@ -30,7 +30,14 @@ function motivoEstrangeiro(motivo) {
 }
 const PEDIDO_PENDENTE = 'pedido_pendente';
 const ORIENTACAO_PEDIDO_PENDENTE = 'O morador já foi avisado e ainda não respondeu. Diga que ele já recebeu o aviso e que você segue aguardando a resposta; nunca diga que não conseguiu falar com ele.';
-const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, 'limite_pedidos', DOCUMENTO_INVALIDO]);
+// nao_permitido (14/12): pessoa bloqueada com o PIN certo do convite — a IA não insiste.
+const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, 'limite_pedidos', DOCUMENTO_INVALIDO, 'nao_permitido']);
+// 14/12 (spec 2026-12-14-ia-convite-pin): o PIN do convite dito pelo convidado.
+const PIN_INCORRETO = 'pin_incorreto';
+const PIN_BLOQUEADO = 'pin_bloqueado';
+const ORIENTACAO_PIN_CERTO = 'O PIN conferiu e o portão foi liberado. Diga à pessoa que pode entrar, sem repetir o PIN, e despeça-se.';
+const ORIENTACAO_PIN_INCORRETO = 'O PIN não conferiu. Peça para a pessoa dizer o PIN de novo, um número de cada vez, só esta vez, e chame avisar_morador de novo com ele. Nunca repita o PIN.';
+const ORIENTACAO_PIN_BLOQUEADO = 'Não dá para conferir o PIN agora. Diga que vai avisar o morador e chame avisar_morador de novo sem pin_convite, com o mesmo cadastro.';
 // Ciclos 14/12 (item 4): o morador já autorizou um pedido nesta chamada (a API recusa o aviso repetido);
 // sem a orientação a IA caía no "não deu certo" e avisava de novo.
 const JA_AUTORIZADO = 'ja_autorizado';
@@ -139,6 +146,8 @@ export const FERRAMENTAS = Object.freeze([
         type: 'boolean',
         description: 'Obrigatório quando consentimento_rosto é verdadeiro: verdadeiro só se a pessoa disse com clareza que tem 18 anos ou mais.',
       },
+      // 14/12 (spec 2026-12-14-ia-convite-pin).
+      pin_convite: texto('Só quando esperados_hoje respondeu convite e a pessoa disse o PIN do convite: os seis números, sem espaço. O sistema confere; certo, o portão é liberado sem o morador responder. Omita se ela não disse.', 20),
     }, ['nome', 'motivo', 'tipo']),
   },
   {
@@ -396,6 +405,9 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const estrangeiro = motivoEstrangeiro(motivo);
       const consentimentoRosto = estrangeiro ? false : a.consentimento_rosto;
       const pedido = { nome, motivo, tipo: a.tipo };
+      // PIN do convite (14/12): só os dígitos; a API confere (e conta os errados).
+      const pin = typeof a.pin_convite === 'string' || typeof a.pin_convite === 'number' ? String(a.pin_convite).replace(/\D/g, '') : '';
+      if (pin) pedido.pin_convite = pin;
       if (documento) pedido.documento = documento;
       if (documento && documentoTipo) pedido.documento_tipo = documentoTipo;
       if (empresa) pedido.empresa = empresa;
@@ -423,6 +435,12 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
           log.info(`${tag} avisar_morador: documento recusado de novo; o aviso sai sem documento`);
           r = await pedirAviso(pedido);
         }
+      }
+      if (r?.ok === true && r?.pelo_convite === true) return { ok: true, estado: 'autorizado', pelo_convite: true, orientacao: ORIENTACAO_PIN_CERTO };
+      // PIN errado ou bloqueado: nenhum pedido saiu — não gasta o uso do aviso.
+      if (r?.motivo === PIN_INCORRETO || r?.motivo === PIN_BLOQUEADO) {
+        usos.avisar_morador -= 1;
+        return { ok: false, motivo: r.motivo, orientacao: r.motivo === PIN_INCORRETO ? ORIENTACAO_PIN_INCORRETO : ORIENTACAO_PIN_BLOQUEADO };
       }
       if (r?.ok === true) {
         const ok = { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };

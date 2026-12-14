@@ -948,3 +948,17 @@ test('ciclos 14/12: item 9, "não" solto na confirmação do nome com a unidade'
   assert.ok(p.includes(t));
   assert.ok(p.indexOf(t) < p.indexOf('Se ela disser que não ou corrigir'));
 });
+
+// 14/12 (spec 2026-12-14-ia-convite-pin): o convidado de hoje que diz o PIN do convite entra sem o morador responder.
+test('convite: depois do rosto, a pergunta do PIN; PIN dito vai em pin_convite e nunca é repetido; sem PIN, avisa o morador', () => {
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Convidado:'));
+  assert.match(regra, /Você tem o PIN do convite\? Se tiver, diga os seis números\./);
+  assert.match(regra, /pin_convite/);
+  assert.match(regra, /nunca repita o PIN/i);
+  assert.match(regra, /sem pin_convite/);
+  // convite_fora_do_horario segue sem PIN.
+  assert.match(regra, /não oriente usar o QR Code nem o PIN/);
+  // A regra 1 conta a liberação pelo PIN conferido pelo sistema.
+  assert.match(p, /1\. .*PIN certo do convite/);
+});

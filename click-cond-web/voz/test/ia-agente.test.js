@@ -367,7 +367,7 @@ test('avisar_morador manda nome, documento e empresa (opcionais) e o tipo; sem e
   assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123, consentimento_rosto: false })), { ...invalido, campo: 'documento' });
   assert.equal(api.de('iaPedido').length, 2);
   const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
-  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'documento_tipo', 'empresa', 'maior_idade', 'motivo', 'nome', 'tipo']);
+  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'documento_tipo', 'empresa', 'maior_idade', 'motivo', 'nome', 'pin_convite', 'tipo']);
   assert.deepEqual(avisar.inputSchema.required, ['nome', 'motivo', 'tipo']);
 });
 
@@ -3544,4 +3544,41 @@ test('chamar_morador com o morador assistindo: morador_acompanhando com orienta�
     orientacao: 'O morador já está acompanhando pela câmera e pode falar com a pessoa a qualquer momento. Diga isso e continue o atendimento normalmente; não ligue de novo.',
   });
   assert.deepEqual(t.chamadasMorador, []);
+});
+
+// 14/12 (spec 2026-12-14-ia-convite-pin): o PIN do convite no avisar_morador.
+test('avisar_morador com pin_convite: só os dígitos vão à API; PIN certo volta autorizado com a orientação', async () => {
+  const enviados = [];
+  const api = apiFalsa({ async iaPedido(_id, p) { enviados.push(p); return { ok: true, estado: 'autorizado', pelo_convite: true }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const r = await ex('avisar_morador', { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '4 5 1-2 3 3' });
+  assert.equal(enviados[0].pin_convite, '451233');
+  assert.equal(r.ok, true);
+  assert.equal(r.estado, 'autorizado');
+  assert.equal(r.pelo_convite, true);
+  assert.match(r.orientacao, /portão foi liberado/);
+  assert.doesNotMatch(JSON.stringify(r), /451233/);
+});
+
+test('avisar_morador: pin_incorreto e pin_bloqueado voltam com a orientação e não gastam o uso do aviso', async () => {
+  const respostas = [{ ok: false, motivo: 'pin_incorreto' }, { ok: false, motivo: 'pin_bloqueado' }, { ok: false, motivo: 'pin_incorreto' }, { ok: false, motivo: 'pin_incorreto' }, { ok: true, estado: 'pendente' }];
+  const api = apiFalsa({ async iaPedido() { return respostas.shift(); } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const aviso = (pin) => ex('avisar_morador', { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, ...(pin ? { pin_convite: pin } : {}) });
+  const r1 = await aviso('111111');
+  assert.equal(r1.motivo, 'pin_incorreto');
+  assert.match(r1.orientacao, /de novo/);
+  const r2 = await aviso('222222');
+  assert.equal(r2.motivo, 'pin_bloqueado');
+  assert.match(r2.orientacao, /sem pin_convite/);
+  await aviso('333333');
+  await aviso('444444');
+  // Quatro respostas de PIN e o aviso de verdade ainda sai (o limite do avisar_morador é 4).
+  assert.deepEqual(await aviso(null), { ok: true, estado: 'pendente' });
+});
+
+test('avisar_morador: nao_permitido da API (pessoa bloqueada com PIN) passa adiante', async () => {
+  const api = apiFalsa({ async iaPedido() { return { ok: false, motivo: 'nao_permitido' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '451233' }), { ok: false, motivo: 'nao_permitido' });
 });
