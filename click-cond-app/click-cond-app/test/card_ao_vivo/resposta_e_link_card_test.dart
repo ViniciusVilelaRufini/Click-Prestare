@@ -224,4 +224,23 @@ void main() {
     // Sem id (aberto pelo menu): nunca troca de tela.
     expect(pedidoSaiuDosPendentes(null, const []), isFalse);
   });
+
+  // Revisão final (14/12): o card do pedido do portão com o app aberto (Android) não abre o diálogo de
+  // visitante (o id é de Interfone_Pedidos, não de visitante): abre a tela do pedido.
+  test('card com o app aberto: visitante abre o diálogo; portão abre a tela do pedido; delivery nada', () {
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'visitante', fase: 'aguardando'), AcaoCardAberto.dialogoVisitante);
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'visita', fase: 'aguardando'), AcaoCardAberto.dialogoVisitante);
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'visitante', fase: 'negado'), AcaoCardAberto.fecharDialogo);
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'portao', fase: 'aguardando'), AcaoCardAberto.telaPedido);
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'portao', fase: 'liberado'), AcaoCardAberto.nenhuma);
+    expect(acaoDoCardEmPrimeiroPlano(origem: 'delivery', fase: 'aguardando'), AcaoCardAberto.nenhuma);
+  });
+
+  test('AUTORIZAR pelo card do portão recusado: texto legível, nunca o código', () {
+    expect(mensagemDoAutorizarPeloCard('pedido_assumido'), 'Outro morador assumiu a conversa.');
+    expect(mensagemDoAutorizarPeloCard('pedido_expirado'), 'O pedido expirou.');
+    expect(mensagemDoAutorizarPeloCard('pedido_respondido'), 'O pedido já foi respondido.');
+    expect(mensagemDoAutorizarPeloCard(null), 'Não foi possível autorizar.');
+    expect(mensagemDoAutorizarPeloCard('qualquer_codigo'), 'Não foi possível autorizar.');
+  });
 }

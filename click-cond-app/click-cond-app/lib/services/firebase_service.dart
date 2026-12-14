@@ -207,9 +207,9 @@ class FirebaseService {
       if (type == 'card_portaria') {
         // Nunca lança; pushes do mesmo card em fila (A8).
         unawaited(CardAndroid.exibir(message.data));
-        // Diálogo de visitante só para a portaria remota; o delivery fica na
+        // Portaria remota: diálogo de visitante; pedido do portão: a tela do pedido; delivery: só a
         // notificação fixa (RECUSAR/AUTORIZAR nela mesma).
-        if (message.data['origem'] != 'delivery') _cardPortariaEmPrimeiroPlano(message.data);
+        _cardPortariaEmPrimeiroPlano(message.data);
       } else if (type == 'autorizacao_visitante') {
         final idStr = message.data['id']?.toString();
         final id = int.tryParse(idStr ?? '');
@@ -260,10 +260,16 @@ class FirebaseService {
     } catch (_) {}
     final fase = '${data['fase'] ?? conteudo?['fase'] ?? ''}';
     final rodada = rodadaDoPedido(conteudo?['chegouEm']);
-    if (fase == 'aguardando') {
-      mostrarDialogoAutorizacaoVisitante(id: id, nome: conteudo?['nome']?.toString(), rodada: rodada);
-    } else if (fasesFinaisDoPedido.contains(fase)) {
-      ControleAutorizacoes.instance.pedidoEncerrado(id, fase, rodada: rodada);
+    switch (acaoDoCardEmPrimeiroPlano(origem: '${data['origem'] ?? ''}', fase: fase)) {
+      case AcaoCardAberto.dialogoVisitante:
+        mostrarDialogoAutorizacaoVisitante(id: id, nome: conteudo?['nome']?.toString(), rodada: rodada);
+      case AcaoCardAberto.fecharDialogo:
+        ControleAutorizacoes.instance.pedidoEncerrado(id, fase, rodada: rodada);
+      case AcaoCardAberto.telaPedido:
+        // Como o push `interfone_pedido` com o app aberto: a tela, sem ligar a câmera sozinha.
+        unawaited(PedidoPortaoPage.abrir({'id': '$id', 'nome': conteudo?['nome'], 'tipo': conteudo?['tipo']}));
+      case AcaoCardAberto.nenhuma:
+        break;
     }
   }
 
@@ -281,7 +287,7 @@ class FirebaseService {
       try {
         await InterfoneApi.responderPedido(idPedido, 'autorizar');
       } on PedidoPortaoErro catch (e) {
-        erro = e.motivo ?? 'Não foi possível autorizar.';
+        erro = mensagemDoAutorizarPeloCard(e.motivo);
       }
       unawaited(PedidoPortaoPage.abrirPeloAviso({'id': '$idPedido'}));
       if (erro != null) {

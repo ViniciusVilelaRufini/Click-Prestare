@@ -53,3 +53,31 @@ ToqueCard? toqueDoLinkCard(Uri uri) {
       return null;
   }
 }
+
+/// O que o push do card faz com o app aberto (Android).
+enum AcaoCardAberto { dialogoVisitante, fecharDialogo, telaPedido, nenhuma }
+
+/// Revisão final (14/12): o card do pedido do portão traz o id de Interfone_Pedidos — nunca vai ao diálogo
+/// de visitante (que responde /visitantes/{id}); em AGUARDANDO abre a tela do pedido. Delivery fica na
+/// notificação fixa.
+AcaoCardAberto acaoDoCardEmPrimeiroPlano({required String origem, required String fase}) {
+  if (origem == 'delivery') return AcaoCardAberto.nenhuma;
+  if (origem == 'portao') return fase == 'aguardando' ? AcaoCardAberto.telaPedido : AcaoCardAberto.nenhuma;
+  if (fase == 'aguardando') return AcaoCardAberto.dialogoVisitante;
+  const finais = {'liberado', 'negado', 'expirado', 'entrou', 'encerrado'};
+  return finais.contains(fase) ? AcaoCardAberto.fecharDialogo : AcaoCardAberto.nenhuma;
+}
+
+/// Texto do AUTORIZAR do card do portão recusado pela API (nunca o código cru).
+String mensagemDoAutorizarPeloCard(String? motivo) {
+  switch (motivo) {
+    case 'pedido_assumido':
+      return 'Outro morador assumiu a conversa.';
+    case 'pedido_expirado':
+      return 'O pedido expirou.';
+    case 'pedido_respondido':
+      return 'O pedido já foi respondido.';
+    default:
+      return 'Não foi possível autorizar.';
+  }
+}
