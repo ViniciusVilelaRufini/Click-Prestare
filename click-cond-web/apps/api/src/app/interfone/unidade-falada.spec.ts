@@ -279,6 +279,20 @@ describe('unidade falada — respostas naturais (desencontros 12/12)', () => {
     expect(numeroDaUnidade('cento e seis', PREDIO)).toBe('106');
     expect(numeroDaUnidade('Peraí, um minuto', PREDIO)).toBeNull();
   });
+
+  // Ciclos 14/12 (item 1): palavras de cortesia em volta da letra não podem engolir o bloco.
+  it.each([
+    ['bloco A, moço', 'A 106'],
+    ['é o bloco a sim', 'A 106'],
+    ['a letra A', 'A 106'],
+    ['bê, isso', 'B 106'],
+    ['é o B, por favor', 'B 106'],
+    ['bloco A de amor', 'A 106'],
+    ['B de bola, moço', 'B 106'],
+  ])('escolha do bloco com palavras em volta: %s', (r, esperado) => {
+    const aptos = [apto(1, '106', 'A'), apto(2, '106', 'B')];
+    expect(achou(comNumeroAnterior(r, '106', aptos), aptos)).toBe(esperado);
+  });
 });
 
 describe('unidade falada — "a cento" colado pelo reconhecimento de fala (sintético 12/12, cenário 37)', () => {
