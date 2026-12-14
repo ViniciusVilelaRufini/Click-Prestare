@@ -63,6 +63,15 @@ export const AVISO_RESPONSAVEL_NAO_ATENDEU = 'O responsável não atendeu.';
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
 /** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
+// Ciclos 14/12 (item 2 e 13): copiadas de interfone-ia.service.ts (o serviço Nest não dá para importar).
+const ORIENTACAO_UNIDADE_NAO_ACHADA = 'Não encontrei essa unidade. Diga só que não encontrou e peça o bloco e o número do apartamento de novo, devagar.';
+const ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA =
+  'Não encontrei essa unidade de novo. Não peça a unidade outra vez: pergunte o nome do morador (identificar_unidade com nome_morador) ou ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante).';
+const ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME =
+  'Não encontrei essa unidade de novo. Não peça a unidade outra vez: ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante).';
+const ORIENTACAO_PEDIDO_JA_ENVIADO =
+  'O aviso já foi enviado para a unidade identificada antes e ela não pode ser trocada nesta chamada. Diga que o aviso já foi enviado; se a unidade estava errada, peça para a pessoa chamar de novo pelo interfone e dizer a unidade certa.';
+
 const LIMITES = { unidade: 5, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
 /** DOCUMENTO_INVALIDO_TETO (interfone-ia.service.ts): o 2º documento_invalido da chamada segue sem o documento. */
 const DOCUMENTO_INVALIDO_TETO = 2;
@@ -187,6 +196,7 @@ export function criarApiFalsa({
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
     documentos_invalidos: 0, // desencontros 12/12: no DOCUMENTO_INVALIDO_TETO (2º), segue sem o documento
+    unidade_nao_achada: 0, // ciclos 14/12: unidades não achadas nesta chamada (1ª pede de novo; depois, a saída)
     numero_unidade: null, // desencontros 12/12: o número da última consulta (a escolha do bloco sem ele o reaproveita)
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
@@ -400,12 +410,17 @@ export function criarApiFalsa({
             estado.unidade_pelo_nome = false;
             return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
           }
-          return tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
+          if (tipo === 'facial_unidade') return { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE };
+          return tipo === 'facial_portaria' ? { encontrada: false, orientacao: ORIENTACAO_PEDIDO_JA_ENVIADO } : { encontrada: false };
         }
         if (estado.unidade_pelo_nome) return peloNome;
         if (!nome) {
           if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
-          return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+          if (r.tipo === 'outro_portao') return { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO };
+          // Ciclos 14/12 (item 2): a 1ª não achada pede de novo; da 2ª em diante, sair pelo nome ou pelo responsável.
+          estado.unidade_nao_achada += 1;
+          if (estado.unidade_nao_achada < 2) return { encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA };
+          return { encontrada: false, orientacao: tipo === 'facial_portaria' && estado.id_apartamento == null ? ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA : ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME };
         }
       }
       // R-enum: com o nome, a mesma fala (diga) achando ou não.
@@ -488,6 +503,8 @@ export function criarApiFalsa({
       // Desencontros 12/12: com o tipo dito; no 2º documento_invalido da chamada o aviso sai sem o documento.
       const tipoDito = tipoDoDocumentoDito(textoOpcional(b?.documento), b?.documento_tipo);
       const falado = documentoFalado(textoOpcional(b?.documento), tipoDito);
+      // Ciclos 14/12 (item 4): o morador já autorizou nesta chamada — outro aviso faria autorizar de novo em loop.
+      if (estado.pedidos.some((p) => p.estado === 'autorizado')) return { ok: false, motivo: 'ja_autorizado' };
       let documento = falado.texto;
       let documentoTipo = tipoDito;
       let semDocumento = false;

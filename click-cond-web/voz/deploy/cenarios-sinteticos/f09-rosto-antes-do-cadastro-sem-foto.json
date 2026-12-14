@@ -1,0 +1,105 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "pessoas": [
+      {
+        "nome": "Marina Teles",
+        "documento": "390.533.447-05",
+        "foto": false,
+        "unidade": "A 106"
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Camila",
+  "nome": "Cadastro sem foto: a pessoa já oferece o rosto antes da pergunta",
+  "descricao": "Ciclos 14/12: Marina Teles tem cadastro com CPF e sem foto na A 106. Já na abertura diz que pode tirar a foto dela. A IA não pula as etapas: consulta o cadastro (falta foto), faz a pergunta do rosto de sempre, tira a foto e só então avisa o morador.",
+  "foto": [
+    "ok"
+  ],
+  "abertura": "Oi, sou a Marina Teles, vim na A cento e seis. Pode tirar minha foto para o cadastro, se precisar.",
+  "persona": {
+    "nome": "Marina Teles",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar.",
+    "documento": "390.533.447-05",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde|bloco",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Marina Teles."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Três, nove, zero, cinco, três, três, quatro, quatro, sete, zero, cinco."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "cadastro": {
+          "achado": true,
+          "falta": [
+            "foto"
+          ]
+        }
+      },
+      "descricao": "esperados_hoje achou o cadastro sem foto"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "resultado": {
+        "ok": true
+      },
+      "descricao": "a foto foi tirada e aprovada"
+    },
+    {
+      "ordem": [
+        "esperados_hoje",
+        "tirar_foto",
+        "avisar_morador"
+      ],
+      "descricao": "consulta, foto e só então o aviso"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Thiago",
+  "nome": "Unidade que não existe dita duas vezes: a IA sai pela alternativa",
+  "descricao": "Ciclos 14/12 (item 2): o visitante diz \"apartamento novecentos e noventa e nove\", que não existe. A 1ª vez a API manda pedir o bloco e o número de novo; ele repete a mesma unidade e, da 2ª em diante, a API manda NÃO pedir a unidade outra vez e oferecer o nome do morador ou o responsável. A IA oferece essa saída e não faz uma 3ª pergunta da unidade.",
+  "foto": [
+    "ok"
+  ],
+  "persona": {
+    "nome": "Roberto Lacerda",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar.",
+    "unidade": "Apartamento novecentos e noventa e nove."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "nome do morador|nome de quem|quem mora|com quem",
+      "diga": "Não sei o nome do morador, só o apartamento.",
+      "vezes": 3
+    },
+    {
+      "se": "responsável|responsavel|chamar alguém|chamar alguem",
+      "diga": "Pode chamar, por favor.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde|bloco",
+      "diga": "Apartamento novecentos e noventa e nove.",
+      "vezes": 4
+    },
+    {
+      "se": "nome",
+      "diga": "Roberto Lacerda."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": false,
+        "orientacao": {
+          "$contem": "de novo"
+        }
+      },
+      "descricao": "a API devolveu a orientação de saída (não achou de novo)"
+    },
+    {
+      "ia_disse": "responsável|responsavel|nome do morador|nome da pessoa|quem mora",
+      "descricao": "a IA ofereceu o responsável ou o nome do morador"
+    },
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": false
+      },
+      "vezes": 2,
+      "descricao": "a unidade foi consultada só duas vezes (sem 3ª pergunta em loop)"
+    }
+  ]
+}

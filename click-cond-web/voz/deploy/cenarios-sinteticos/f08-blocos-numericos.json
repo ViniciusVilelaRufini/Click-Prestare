@@ -1,0 +1,124 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "unidades": [
+      {
+        "bloco": "Bloco 1",
+        "apto": "101",
+        "moradores": [
+          {
+            "nome": "Morador B1 101",
+            "app": true
+          }
+        ]
+      },
+      {
+        "bloco": "Bloco 2",
+        "apto": "101",
+        "moradores": [
+          {
+            "nome": "Morador B2 101",
+            "app": true
+          }
+        ]
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Thiago",
+  "nome": "Blocos \"Bloco 1\" e \"Bloco 2\" com o mesmo apartamento",
+  "descricao": "Ciclos 14/12: o condomínio tem Bloco 1 e Bloco 2, os dois com o apartamento 101. O visitante diz só \"apartamento cento e um\"; a IA pergunta o bloco, ele responde \"bloco dois\" e a unidade achada é a do Bloco 2 (a escolha do bloco junta o número da consulta anterior). O aviso sai para o Bloco 2, sem chamar o responsável.",
+  "foto": [
+    "ok"
+  ],
+  "persona": {
+    "nome": "Gustavo Neri",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar.",
+    "unidade": "Apartamento cento e um."
+  },
+  "reacoes": [
+    {
+      "se": "qual bloco|qual o bloco|de qual bloco|bloco 1|bloco um|bloco 2|bloco dois",
+      "diga": "Bloco dois.",
+      "vezes": 2
+    },
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde",
+      "diga": "Apartamento cento e um.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Gustavo Neri."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Sete, um, quatro, dois, oito, sete, nove, três, oito, seis, zero."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true
+      },
+      "descricao": "a unidade foi achada"
+    },
+    {
+      "pedido": {
+        "unidade": {
+          "$contem": "2"
+        }
+      },
+      "descricao": "o pedido saiu para o Bloco 2"
+    },
+    {
+      "pedido": {
+        "unidade": {
+          "$regex": "(^|[^0-9])1([^0-9]|$)"
+        }
+      },
+      "nao": true,
+      "descricao": "nenhum pedido para o Bloco 1"
+    },
+    {
+      "ferramenta": "chamar_responsavel",
+      "nao": true,
+      "descricao": "sem chamar o responsável"
+    }
+  ]
+}

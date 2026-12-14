@@ -421,6 +421,35 @@ export function numeroDaUnidade(texto, aptos) {
 /** Palavras do começo da resposta à escolha do bloco que não são o bloco ("é o B", "do B", "bloco B"). */
 const ANTES_DA_ESCOLHA = new Set(['e', 'o', 'a', 'os', 'as', 'do', 'da', 'no', 'na', 'eh', 'isso', 'sim', ...PALAVRAS_BLOCO]);
 /**
+ * Ciclos 14/12 (item 1): "bloco A, moço" virava "bloco moco 106" porque o corte das palavras de cortesia também
+ * tira o artigo "a". Procura entre as palavras, antes do corte, o bloco (letra, nome da letra ou chave) que existe
+ * entre as unidades do número: vale o que vem depois de bloco/letra, ou a única letra que não é artigo solto
+ * (a, o, e), sempre antes de "de <palavra>" ("B de bola"). Sem um único bloco certo, devolve null.
+ */
+function blocoEscolhidoNoTexto(palavras, numero, aptos) {
+    const chaveNumero = normalizarApto(numero);
+    const existentes = new Set(aptos.filter((a) => normalizarApto(a.apto) === chaveNumero).map((a) => chaveDoBloco(a.bloco)));
+    if (!existentes.size)
+        return null;
+    const corte = palavras.indexOf('de', 1);
+    const ate = corte > 0 ? palavras.slice(0, corte) : palavras;
+    const chaveDe = (p) => {
+        if (!p)
+            return null;
+        const k = Object.hasOwn(LETRA_FALADA, p) ? LETRA_FALADA[p] : p;
+        return existentes.has(k) ? k : null;
+    };
+    for (let i = 0; i < ate.length - 1; i++) {
+        if (ate[i] === 'bloco' || ate[i] === 'letra') {
+            const k = chaveDe(ate[i + 1]);
+            if (k)
+                return k;
+        }
+    }
+    const soltas = new Set(ate.filter((p) => !ARTIGOS.has(p)).map(chaveDe).filter((k) => !!k));
+    return soltas.size === 1 ? [...soltas][0] : null;
+}
+/**
  * Desencontros 12/12 (unidade#2, prompt-x-codigo#5): a resposta à escolha do bloco vem sem o número ("B", "o bê",
  * "bloco B", "B de bola", "Jacarandá", "o dois" com os blocos 01 e 02) e voltava "não achada" — junta o número da
  * consulta anterior da chamada ("bloco b 106"). Com o número da unidade no texto (um que não é só um bloco do
@@ -434,6 +463,9 @@ export function comNumeroAnterior(texto, numero, aptos = []) {
     if (ditos.length && !soBloco)
         return texto;
     const palavras = textoSimples(texto).split(' ').filter(Boolean);
+    const escolhido = blocoEscolhidoNoTexto(palavras, numero, aptos);
+    if (escolhido)
+        return `bloco ${escolhido} ${numero}`;
     while (palavras.length > 1 && ANTES_DA_ESCOLHA.has(palavras[0]))
         palavras.shift();
     return palavras.length ? `bloco ${palavras.join(' ')} ${numero}` : texto;

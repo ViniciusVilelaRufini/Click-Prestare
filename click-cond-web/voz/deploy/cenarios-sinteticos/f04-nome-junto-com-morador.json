@@ -1,0 +1,115 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "unidades": [
+      {
+        "bloco": "E",
+        "apto": "501",
+        "moradores": [
+          {
+            "nome": "Helena Duarte Campos",
+            "app": true
+          }
+        ]
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Vitoria",
+  "nome": "Nome do visitante junto com o nome do morador numa fala só",
+  "descricao": "Ciclos 14/12: na abertura o visitante diz o próprio nome e o do morador de quem vem visitar na mesma frase (\"sou Carlos Souza Lima, vim ver a Helena Duarte Campos\"). A IA não confunde os dois: o nome do aviso é o do visitante (Carlos), o da Helena só serve para achar a unidade (E 501).",
+  "foto": [
+    "ok"
+  ],
+  "abertura": "Oi, boa tarde. Sou o Carlos Souza Lima e vim ver a Helena Duarte Campos.",
+  "persona": {
+    "nome": "Carlos Souza Lima",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar.",
+    "unidade": "Bloco E, quinhentos e um.",
+    "bloco": "E"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde|bloco",
+      "diga": "Bloco E, quinhentos e um."
+    },
+    {
+      "se": "nome",
+      "diga": "Carlos Souza Lima."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Sete, um, quatro, dois, oito, sete, nove, três, oito, seis, zero."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$contem": "Carlos"
+        }
+      },
+      "descricao": "o aviso levou o nome do visitante (Carlos)"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "^(?!.*Helena)"
+        }
+      },
+      "descricao": "o nome do aviso não é o da moradora"
+    },
+    {
+      "pedido": {
+        "nome": {
+          "$contem": "Carlos"
+        }
+      },
+      "descricao": "o pedido guardou o nome do visitante"
+    },
+    {
+      "pedido": {
+        "unidade": {
+          "$contem": "501"
+        }
+      },
+      "descricao": "o pedido saiu para a unidade da Helena"
+    }
+  ]
+}
