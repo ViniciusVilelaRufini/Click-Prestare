@@ -80,6 +80,9 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   const pedidos: any = m.get(InterfonePedidosService);
   expect(pedidos.acoes).toBe(s);
   expect(pedidos.push).toBeDefined();
+  // Teste real 14/12: o pedido da IA chegou como aviso comum; o card do portão depende destes dois.
+  expect((pedidos.push as any).cardAoVivo).toBeDefined();
+  expect(pedidos.cardAoVivo).toBeDefined();
   // Portaria virtual: o pedido avisa a IA (voz) e cadastra o visitante ao autorizar (VisitantesService).
   expect(pedidos.voz).toBeInstanceOf(VozControleClient);
   expect(pedidos.cadastro).toBeInstanceOf(InterfoneCadastroService);

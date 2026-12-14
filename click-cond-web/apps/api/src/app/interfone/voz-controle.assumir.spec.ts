@@ -28,8 +28,16 @@ describe('VozControleClient.assumir', () => {
     await expect(com(async () => new Response('{"ok":false}', { status: 404 })).c.assumir(77, 42)).resolves.toBe('recusado');
   });
 
-  it('5xx, rede ou timeout → falha', async () => {
-    await expect(com(async () => new Response('', { status: 502 })).c.assumir(77, 42)).resolves.toBe('falha');
+  // Teste real 14/12: a voz respondeu 500 ("servico.assumir is not a function") e a API manteve o dono — o app
+  // mostrou a conversa com o morador ainda mudo. Resposta de erro da voz = não assumiu.
+  it('500, 502 ou 503 (a voz respondeu que não fez) → erro', async () => {
+    for (const status of [500, 502, 503]) {
+      await expect(com(async () => new Response('', { status })).c.assumir(77, 42)).resolves.toBe('erro');
+    }
+  });
+
+  it('504, rede ou timeout (sem saber se fez) → falha', async () => {
+    await expect(com(async () => new Response('', { status: 504 })).c.assumir(77, 42)).resolves.toBe('falha');
     await expect(com(async () => { throw new Error('timeout'); }).c.assumir(77, 42)).resolves.toBe('falha');
   });
 

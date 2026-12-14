@@ -54,7 +54,7 @@ export class VozControleClient {
    * (409/404: não estava na ponte, outro assumiu, chamada acabou); `falha`: sem resposta (rede, timeout,
    * 5xx, sem token) — a voz pode ter assumido.
    */
-  async assumir(id: number, uid: number): Promise<'ok' | 'recusado' | 'falha'> {
+  async assumir(id: number, uid: number): Promise<'ok' | 'recusado' | 'falha' | 'erro'> {
     if (!Number.isInteger(uid) || uid <= 0) return 'recusado';
     const token = process.env['VOZ_INTERNAL_TOKEN'];
     if (!token || !Number.isInteger(id) || id <= 0) return 'falha';
@@ -68,7 +68,8 @@ export class VozControleClient {
       if (r.status === 409 || r.status === 404) return 'recusado';
       if (!r.ok) {
         this.logger.warn(`Interfone: controle assumir da chamada ${id} respondeu ${r.status}`);
-        return 'falha';
+        // A voz respondeu que não fez (teste real 14/12: 500) — diferente de não responder (504/rede/timeout).
+        return r.status === 500 || r.status === 502 || r.status === 503 ? 'erro' : 'falha';
       }
       const j: any = await r.json().catch(() => null);
       return j?.ok === true ? 'ok' : 'falha';

@@ -74,7 +74,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
     dtmf: jest.fn(async () => true),
     encerrar: jest.fn(async () => true),
     avisoIa: jest.fn(async () => true),
-    assumir: jest.fn(async () => 'ok' as 'ok' | 'recusado' | 'falha'),
+    assumir: jest.fn(async () => 'ok' as 'ok' | 'recusado' | 'falha' | 'erro'),
   };
   const realtime = {
     porteirosOnline: jest.fn(async () => false),
@@ -1359,6 +1359,16 @@ describe('pedido do portão — observar e assumir', () => {
     m.voz.assumir.mockResolvedValueOnce('recusado');
     await expect(m.pedidos.assumir(id, 7)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'nao_observando' }) });
     expect(pedidoRow(m, id).assumido_por_id).toBeNull();
+  });
+
+  // Teste real 14/12: a voz respondeu erro (500) — não assumiu. O app não pode mostrar a conversa.
+  it('a voz respondeu erro: 503 voz_falhou e o pedido volta a não ter dono', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    m.voz.assumir.mockResolvedValueOnce('erro');
+    await expect(m.pedidos.assumir(id, 7)).rejects.toMatchObject({ status: 503, response: expect.objectContaining({ motivo: 'voz_falhou' }) });
+    expect(pedidoRow(m, id).assumido_por_id).toBeNull();
+    expect(m.auditoria.registrar).not.toHaveBeenCalledWith(expect.objectContaining({ acao: 'INTERFONE_ASSUMIR' }));
   });
 
   // Revisão final (14/12): sem resposta da voz (timeout/rede) ela pode ter assumido — o dono fica.

@@ -403,7 +403,11 @@ export class InterfonePushService {
     dados: DadosPedidoPush,
     reserva: { titulo: string; corpo: string; dados: Record<string, string> },
   ): Promise<Set<string>> {
-    if (!this.cardAoVivo || !dados.card || !alvos.length) return new Set();
+    if (!this.cardAoVivo || !dados.card || !alvos.length) {
+      // Teste real 14/12: o card não saiu sem rastro; isto separa "sem o serviço" de "o aparelho não desenha".
+      if (alvos.length) this.logger.warn(`Interfone: pedido ${idPedido} sem card (${!this.cardAoVivo ? 'sem o serviço do card' : 'sem dados do card'})`);
+      return new Set();
+    }
     try {
       return await this.cardAoVivo.abrirPortao(
         {

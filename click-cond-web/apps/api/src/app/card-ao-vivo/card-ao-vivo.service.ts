@@ -418,6 +418,12 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Card ao vivo (aparelho do usuário ${a.id_user}): ${e?.message ?? e}`);
       }
     }));
+    // Teste real 14/12: o pedido da IA saiu como aviso comum sem rastro do porquê. Um resumo por pedido do portão
+    // diz, aparelho a aparelho, o que decidiu (sem token: só plataforma, versão e se há token de início).
+    if (o.origem === 'portao') {
+      const quem = alvos.map((a) => `u${a.id_user}:${a.plataforma ?? '?'}/v${a.card_versao ?? 1}/${a.card_token_inicio ? 'tok' : 'semtok'}/${a.card_android === 1 ? 'and' : '-'}→${comCard.has(a.fcm_token) ? 'card' : 'aviso'}`);
+      this.logger.log(`Card do portão ${o.id}: ${comCard.size} de ${alvos.length} aparelho(s) com card [${quem.join(' ')}]`);
+    }
     return comCard;
   }
 

@@ -8,6 +8,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
@@ -715,8 +716,12 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       if (atual?.assumido_por_id !== idUser) throw assumidoPorOutro();
     }
     const r2 = this.voz ? await this.voz.assumir(p.id_chamada, idUser) : 'recusado';
-    if (r2 === 'recusado') {
+    if (r2 === 'recusado' || r2 === 'erro') {
       await this.prisma.interfone_Pedidos.updateMany({ where: { id: p.id, assumido_por_id: idUser }, data: { assumido_por_id: null, assumido_em: null } });
+      if (r2 === 'erro') {
+        // Teste real 14/12: a voz respondeu erro — o morador segue mudo; o app não pode mostrar a conversa.
+        throw new ServiceUnavailableException({ statusCode: 503, motivo: 'voz_falhou', message: 'Não foi possível passar a conversa para você. Tente de novo.' });
+      }
       throw conflito('nao_observando', 'Abra a câmera do portão antes de falar com o visitante.');
     }
     // `falha` (sem resposta da voz): ela pode ter assumido — o dono fica (revisão final 14/12).
