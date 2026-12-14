@@ -916,8 +916,8 @@ export class InterfoneCadastroService {
     const nomeCompletoBate =
       !!pessoa && !porTolerancia && !docSoDaIa && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
-    // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
-    // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).
+    // guardado só como registro conta como sem foto) — só se ela não tiver visita aberta em OUTRA
+    // unidade: senão o rosto de quem está no portão passaria a valer nas visitas dela lá.
     // Nesse caso cadastra sem foto nova e sem rosto novo. Com o consentimento e o recorte aprovado, é
     // a foto do rosto; sem eles (decisão do dono, 30/11), a foto da chamada entra só como REGISTRO.
     let fotoRegistro = false;
@@ -928,7 +928,10 @@ export class InterfoneCadastroService {
       nomeCompletoBate &&
       !temFotoDeRosto(pessoa) &&
       (comRosto || (!pessoa.foto_pessoa && !!registro)) &&
-      faltaFoto({ pessoa, nomeCompletoBate, visitaAberta: await this.temVisitaAberta(pessoa.id, agora) });
+      // Bancada 14/12 (chamada 259): a visita aberta DESTA unidade (a de hoje, reaproveitada agora com a
+      // autorização do morador) não bloqueia mais a foto; só a de OUTRA unidade (a mesma régua da troca de
+      // rosto, auditoria M1) — lá o rosto de quem está no portão passaria a valer sem aquele morador ver.
+      faltaFoto({ pessoa, nomeCompletoBate, visitaAberta: await this.temVisitaAberta(pessoa.id, agora, p.id_apartamento) });
     // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
     // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
     // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria e o
@@ -1326,7 +1329,7 @@ export class InterfoneCadastroService {
       const docSoDaIa = pessoa.doc_origem === 'ia';
       const nomeCompletoBate = !docSoDaIa && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
       // A visita aberta só pesa na foto: só lê quando a foto ainda poderia faltar.
-      const visitaAberta = nomeCompletoBate && !temFotoDeRosto(pessoa) ? await this.temVisitaAberta(pessoa.id, this.agora()) : false;
+      const visitaAberta = nomeCompletoBate && !temFotoDeRosto(pessoa) ? await this.temVisitaAberta(pessoa.id, this.agora(), idApartamento) : false;
       return { achado: true, falta: faltaNoCadastro({ pessoa, nomeCompletoBate, visitaAberta, documentoDito: !!documento }) };
     } catch (e: any) {
       this.logger.warn(`Interfone: cadastro do visitante não conferido para a IA: ${e?.message ?? e}`);

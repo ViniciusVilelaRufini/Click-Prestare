@@ -7,7 +7,7 @@ export function pessoaSemDocumento(p) {
 }
 /**
  * Foto: o nome completo bate (nomeCompletoBate do cadastro: nunca pela tolerância, nunca a do documento
- * só dito à IA), a Pessoa não tem foto que sirva de rosto e não tem visita aberta (o rosto de quem está no
+ * só dito à IA), a Pessoa não tem foto que sirva de rosto e não tem visita aberta em outra unidade (o rosto de quem está no
  * portão passaria a valer nas visitas dela).
  */
 export function faltaFoto(e) {

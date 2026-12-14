@@ -1065,6 +1065,22 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
   });
 
+  it('bancada 14/12 (chamada 259): Pessoa sem foto com visita aberta e vigente NESTA unidade: reaproveita a visita e ganha a foto e o rosto', async () => {
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }],
+      visitas: [
+        { id: 64, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, liberado: 1, codigo_acesso: '777888', data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 3_600_000) },
+      ],
+    });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(pedidoRow(m, idPedido).id_visita).toBe(64);
+  });
+
   it('Pessoa sem foto cuja visita antiga já acabou (ou já saiu): ganha a foto da câmera', async () => {
     const m = montar({
       pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }],
@@ -3065,9 +3081,14 @@ describe('IA completa o cadastro (14/12)', () => {
       await expect(situacao(m, 'Erika Vilela', 'MG1234567')).resolves.toEqual({ achado: true, falta: ['foto'] });
     });
 
-    it('com visita aberta (em qualquer unidade): não oferece a foto', async () => {
+    it('com visita aberta em OUTRA unidade: não oferece a foto', async () => {
       const m = montar({ pessoas: [erika], visitas: [expirada(), aberta()] });
       await expect(situacao(m, 'Erika Vilela')).resolves.toEqual({ achado: true, falta: ['cpf'] });
+    });
+
+    it('bancada 14/12 (chamada 259): visita aberta só NESTA unidade (a de hoje) não impede oferecer a foto', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada(), aberta({ id_apartamento: 100 })] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toEqual({ achado: true, falta: ['foto', 'cpf'] });
     });
 
     it('documento só dito à IA (doc_origem ia): achado, mas não oferece foto nem cpf', async () => {
