@@ -13,6 +13,22 @@ const DIGITOS = /^[0-9*#]{1,10}$/;
 const MAX_AVISO_IA = 300;
 const LIMITE_CORPO = 4096;
 
+/** Métodos do serviço que o controle chama (conferido contra este arquivo em controle-servico-adiado.test.js). */
+export const METODOS_DO_SERVICO = Object.freeze(['forcarPortaria', 'dtmf', 'encerrar', 'forcarIa', 'avisoIa', 'pararEscuta', 'assumir']);
+
+/**
+ * O controle sobe antes da ARI: este repasse chama o serviço quando ele existir (antes disso, false). Gerado da
+ * lista acima — a versão à mão no index.js esqueceu o `assumir` (teste real 14/12: 500 e o morador mudo).
+ */
+export function servicoAdiado(obter) {
+  return Object.fromEntries(
+    METODOS_DO_SERVICO.map((m) => [m, (...args) => {
+      const s = obter();
+      return s ? s[m](...args) : false;
+    }]),
+  );
+}
+
 const resumo = (s) => createHash('sha256').update(String(s)).digest();
 
 function tokenConfere(recebido, esperado) {

@@ -8,7 +8,7 @@ import { criarSincronizador } from './contas.js';
 import { criarVigiaContatos, criarInformeRegistros } from './contatos.js';
 import { conectarAri, adaptarAri, APP_STASIS } from './ari.js';
 import { criarServico } from './servico.js';
-import { criarControle, iniciarControleHttps } from './controle.js';
+import { criarControle, iniciarControleHttps, servicoAdiado } from './controle.js';
 import { criarGuardaWs, iniciarGuardaWs } from './guarda-ws.js';
 import { lerProva, criarProva } from './ia/prova.js';
 import { abrirMidiaExterna } from './ia/midia-externa.js';
@@ -33,14 +33,7 @@ instalarRedeDeSeguranca({ obterServico: () => servico, log });
 // O controle sobe antes da ARI: /controle/saude mostra ari:false enquanto isso.
 const controle = criarControle({
   vozToken: cfg.vozToken,
-  servico: {
-    forcarPortaria: (id) => (servico ? servico.forcarPortaria(id) : false),
-    dtmf: (id, d) => (servico ? servico.dtmf(id, d) : false),
-    encerrar: (id) => (servico ? servico.encerrar(id) : false),
-    forcarIa: (id) => (servico ? servico.forcarIa(id) : false),
-    avisoIa: (id, texto) => (servico ? servico.avisoIa(id, texto) : false),
-    pararEscuta: (id) => (servico ? servico.pararEscuta(id) : false),
-  },
+  servico: servicoAdiado(() => servico),
   saude: montarSaude({ ari: () => ariConectada, servico: () => servico, ia: cfg.ia, escuta: cfg.escuta }),
   log,
 });
