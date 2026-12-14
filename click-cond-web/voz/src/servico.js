@@ -24,6 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import { criarChamada, AVISO_TOQUE_RESPONSAVEL_IA } from './chamada.js';
 import { verificarTokenVoz } from './token.js';
+import { vigiarAudioRecebido } from './vigia-webrtc.js';
 
 const CONTA_FACIAL = /^fac-?\d{1,10}$/;
 const CONTA_MONITOR = /^mon-?\d{1,10}$/;
@@ -168,6 +169,7 @@ export function criarServico({
       escuta: null, // escuta do porteiro desta chamada (só facial atendido pelo porteiro)
       timers: new Map(),
       atendidos: new Set(),
+      webrtc: new Set(), // canais que entraram pelo WebRTC (console/app): vigiados na conversa (vigia-webrtc.js)
       fila: Promise.resolve(),
       eventos: Promise.resolve(), // eventos à API em ordem, com novas tentativas
       seq: ++seqChamadas, // ordem de criação (conferirCanais ignora as mais novas que a consulta)
@@ -395,6 +397,33 @@ export function criarServico({
     desligar(canal);
   }
 
+  /**
+   * Conversa começou: vigia o áudio que chega de quem entrou pelo WebRTC (a origem do console/app e quem
+   * atendeu pelo console/app). 20 s sem áudio = o aparelho sumiu sem desligar; o canal é derrubado e o
+   * fim normal dele encerra a chamada e solta o facial (14/12). Faciais e monitores (SIP) não entram.
+   */
+  function vigiarWebrtc(c) {
+    for (const canal of new Set([c.origem, c.maquina.canalAtendido])) {
+      if (!canal || !c.webrtc.has(canal)) continue;
+      const nome = `vigia-webrtc:${canal}`;
+      rastrear(vigiarAudioRecebido({
+        ari,
+        canal,
+        log,
+        tag: `[chamada ${c.id}]`,
+        ativo: () => chamadas.get(c.id) === c && c.maquina.estado === 'atendida',
+        agendar: (fn, ms) => {
+          cancelarTimer(c, nome);
+          c.timers.set(nome, temporizador.agendar(() => {
+            c.timers.delete(nome);
+            rastrear(fn());
+          }, ms));
+        },
+        aoCair: () => rastrear(desligar(canal)),
+      }));
+    }
+  }
+
   async function fixarVideo(c) {
     // Vídeo só vem do facial (a origem; na portaria_facial, o facial que atendeu); se o Asterisk cair
     // no softmix, fixa a fonte.
@@ -470,6 +499,7 @@ export function criarServico({
         return;
       case 'evento':
         enviarEvento(c, a);
+        if (a.evento === 'atendida') vigiarWebrtc(c);
         return;
       case 'ligar_monitor': {
         if (!CONTA_MONITOR.test(a.conta)) return;
@@ -694,6 +724,7 @@ export function criarServico({
   }
 
   function juntar(c, canal, claims) {
+    c.webrtc.add(canal);
     const acoes = entradaNaIa(c, canal, () => c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal }));
     if (c.maquina.canalAtendido === canal) porCanal.set(canal, { id: c.id, papel: 'participante' });
     processar(c, acoes);
@@ -812,6 +843,7 @@ export function criarServico({
         uidOrigem: claims.uid,
         relogio,
       }));
+      c.webrtc.add(canal);
       processar(c, c.maquina.iniciar());
       if (morreu) {
         porCanal.delete(canal);
