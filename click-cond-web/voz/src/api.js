@@ -78,7 +78,8 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     // consentimento_rosto / maior_idade: a resposta do próprio visitante (só em visita/serviço).
     // prova_consentimento (C06, 12/12): as falas mascaradas + versão das perguntas que o executor anexou;
     // a lista fixa daqui a cortava em silêncio e a declaração ficava sem prova (teste de contrato em ia-api).
-    iaPedido: (id, { nome, motivo, tipo, documento, documento_tipo, empresa, consentimento_rosto, maior_idade, prova_consentimento }) =>
+    // 14/12 (revisão, crítico 1): o PIN do convite (spec 2026-12-14-ia-convite-pin) — a lista fixa o cortava.
+    iaPedido: (id, { nome, motivo, tipo, documento, documento_tipo, empresa, consentimento_rosto, maior_idade, prova_consentimento, pin_convite }) =>
       ia(id, 'POST', 'pedido', {
         nome,
         motivo,
@@ -89,6 +90,7 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
         ...(typeof consentimento_rosto === 'boolean' ? { consentimento_rosto } : {}),
         ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),
         ...(prova_consentimento && typeof prova_consentimento === 'object' ? { prova_consentimento } : {}),
+        ...(typeof pin_convite === 'string' && pin_convite ? { pin_convite } : {}),
       }, PRAZO_AVISO_MS),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     // C01 (revisão 12/12): o nome confirmado (e o documento, se disse) para a API conferir o bloqueio.

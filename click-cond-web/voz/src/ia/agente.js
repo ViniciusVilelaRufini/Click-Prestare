@@ -895,7 +895,8 @@ export function criarAgente({
     } else if (nome === 'tirar_foto') a.nomeDito = true;
     // 12/12 (desencontros d, documento 0): o documento recusado não cria pedido — as redes do aviso (R1/R2)
     // continuam valendo, como antes do avisar_morador.
-    else if (nome === 'avisar_morador' && r?.ok === false && r?.motivo === 'documento_invalido') a.tentado = false;
+    // Revisão final 14/12 (minor 8): PIN do convite errado ou bloqueado também não cria pedido.
+    else if (nome === 'avisar_morador' && r?.ok === false && ['documento_invalido', 'pin_incorreto', 'pin_bloqueado'].includes(r?.motivo)) a.tentado = false;
     else if (nome === 'chamar_morador') {
       if (r?.ok === true) {
         a.chamouMorador = true;
@@ -1423,7 +1424,12 @@ export function criarAgente({
       // A cópia velha da mesma rodada continua barrada pelas marcas chamouMorador/chamouResponsavel.
       if (r?.ok === true && RODADA_NOVA.has(nome)) s.ultimoAviso = null;
       marcarAtividade();
-      if (nome === 'avisar_morador' && r?.ok === true) {
+      // Revisão final 14/12 (I5): o PIN certo do convite já é a resposta — nada a aguardar do morador.
+      if (nome === 'avisar_morador' && r?.ok === true && r?.pelo_convite === true) {
+        s.pedidoAvisado = true;
+        s.aguardandoMorador = false;
+        s.pedidoPendente = false;
+      } else if (nome === 'avisar_morador' && r?.ok === true) {
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
         s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)

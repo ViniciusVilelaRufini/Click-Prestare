@@ -3582,3 +3582,31 @@ test('avisar_morador: nao_permitido da API (pessoa bloqueada com PIN) passa adia
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   assert.deepEqual(await ex('avisar_morador', { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '451233' }), { ok: false, motivo: 'nao_permitido' });
 });
+
+// Revisão final 14/12 (I5): PIN certo do convite — nenhum "aguardando o morador" depois do portão liberado.
+test('avisar_morador pelo PIN do convite: o silêncio não vira "continua aguardando a resposta do morador"', async () => {
+  const api = apiFalsa({ async iaPedido() { return { ok: true, estado: 'autorizado', pelo_convite: true }; } });
+  const t = await conversando({ api });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '451233' });
+  await t.tempo.avancar(46_000);
+  assert.ok(!t.motor.textos.some((x) => /continua aguardando a resposta do morador/.test(x)), JSON.stringify(t.motor.textos));
+});
+
+// Revisão final 14/12 (I4): PIN certo e o portão não abriu — a IA orienta o leitor, nunca "liberado".
+test('avisar_morador pelo PIN do convite com o portão sem abrir: orientação do leitor', async () => {
+  const api = apiFalsa({ async iaPedido() { return { ok: true, estado: 'autorizado', pelo_convite: true, portao_aberto: false }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const r = await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '451233' });
+  assert.equal(r.portao_aberto, false);
+  assert.match(r.orientacao, /leitor/);
+  assert.match(r.orientacao, /não diga que o portão foi liberado/);
+});
+
+// Revisão final 14/12 (minor 9): o executor manda o PIN no máximo 2 vezes; depois, o aviso sai sem ele.
+test('avisar_morador: depois de 2 PINs, o executor tira o pin_convite', async () => {
+  const enviados = [];
+  const api = apiFalsa({ async iaPedido(_id, p) { enviados.push(p); return { ok: false, motivo: 'pin_incorreto' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  for (let i = 0; i < 3; i++) await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: `11111${i}` });
+  assert.deepEqual(enviados.map((p) => 'pin_convite' in p), [true, true, false]);
+});

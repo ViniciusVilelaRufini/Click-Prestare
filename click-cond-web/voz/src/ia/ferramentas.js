@@ -37,6 +37,9 @@ const PIN_INCORRETO = 'pin_incorreto';
 const PIN_BLOQUEADO = 'pin_bloqueado';
 const ORIENTACAO_PIN_CERTO = 'O PIN conferiu e o portão foi liberado. Diga à pessoa que pode entrar, sem repetir o PIN, e despeça-se.';
 const ORIENTACAO_PIN_INCORRETO = 'O PIN não conferiu. Peça para a pessoa dizer o PIN de novo, um número de cada vez, só esta vez, e chame avisar_morador de novo com ele. Nunca repita o PIN.';
+const ORIENTACAO_PIN_SEM_PORTAO = 'O PIN conferiu, mas o portão não abriu daqui. Peça para a pessoa digitar o PIN do convite no leitor do portão; não diga que o portão foi liberado.';
+// Revisão final 14/12 (minor 9): o executor manda o PIN no máximo esta quantidade de vezes por chamada.
+const PIN_TENTATIVAS_MAX = 2;
 const ORIENTACAO_PIN_BLOQUEADO = 'Não dá para conferir o PIN agora. Diga que vai avisar o morador e chame avisar_morador de novo sem pin_convite, com o mesmo cadastro.';
 // Ciclos 14/12 (item 4): o morador já autorizou um pedido nesta chamada (a API recusa o aviso repetido);
 // sem a orientação a IA caía no "não deu certo" e avisava de novo.
@@ -319,6 +322,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   const tag = `[ia ${idChamada}]`;
   const usos = {};
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
+  let pinsEnviados = 0; // 14/12: PINs do convite mandados à API nesta chamada (PIN_TENTATIVAS_MAX)
   const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
   const invalidos = {}; // argumentos_invalidos por ferramenta nesta chamada
   // Ciclos 14/12 (item 6): o 1º cadastro válido do esperados_hoje nesta chamada. A 2ª consulta voltava
@@ -407,7 +411,10 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const pedido = { nome, motivo, tipo: a.tipo };
       // PIN do convite (14/12): só os dígitos; a API confere (e conta os errados).
       const pin = typeof a.pin_convite === 'string' || typeof a.pin_convite === 'number' ? String(a.pin_convite).replace(/\D/g, '') : '';
-      if (pin) pedido.pin_convite = pin;
+      if (pin && pinsEnviados < PIN_TENTATIVAS_MAX) {
+        pedido.pin_convite = pin;
+        pinsEnviados += 1;
+      }
       if (documento) pedido.documento = documento;
       if (documento && documentoTipo) pedido.documento_tipo = documentoTipo;
       if (empresa) pedido.empresa = empresa;
@@ -436,7 +443,11 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
           r = await pedirAviso(pedido);
         }
       }
-      if (r?.ok === true && r?.pelo_convite === true) return { ok: true, estado: 'autorizado', pelo_convite: true, orientacao: ORIENTACAO_PIN_CERTO };
+      if (r?.ok === true && r?.pelo_convite === true) {
+        // Revisão final 14/12 (I4): o portão não abriu — orienta o leitor, nunca "liberado".
+        if (r?.portao_aberto === false) return { ok: true, estado: 'autorizado', pelo_convite: true, portao_aberto: false, orientacao: ORIENTACAO_PIN_SEM_PORTAO };
+        return { ok: true, estado: 'autorizado', pelo_convite: true, orientacao: ORIENTACAO_PIN_CERTO };
+      }
       // PIN errado ou bloqueado: nenhum pedido saiu — não gasta o uso do aviso.
       if (r?.motivo === PIN_INCORRETO || r?.motivo === PIN_BLOQUEADO) {
         usos.avisar_morador -= 1;

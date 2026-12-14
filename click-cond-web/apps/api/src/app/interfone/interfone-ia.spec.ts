@@ -2957,6 +2957,15 @@ describe('portaria virtual — fim', () => {
     expect(t.join(' ')).not.toMatch(/451|233/);
   });
 
+  // Revisão final 14/12 (I6 e minor 14, espelho do voz).
+  it('14/12: PIN ditado um número por fala some; "meu código é" também; a dica do QR Code não apaga o apartamento', async () => {
+    const a = await gravarFalas([['ia', 'Você tem o PIN do convite? Se tiver, diga os seis números.'], ...['4', '5', '1', '2', '3', '3'].map((t) => ['visitante', t] as [string, string])]);
+    expect(a.slice(1).join(' ')).not.toMatch(/\d/);
+    expect((await gravarFalas([['visitante', 'meu código é 451233']]))[0]).not.toMatch(/451233/);
+    const c = await gravarFalas([['ia', 'Enquanto isso, se tiver o QR Code ou o PIN do convite, pode usar no leitor.'], ['visitante', 'É no apartamento 101.']]);
+    expect(c[1]).toMatch(/101/);
+  });
+
   it('11/12 (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', async () => {
     expect(
       await gravarFalas([
@@ -3730,6 +3739,47 @@ describe('avisar_morador com o PIN do convite', () => {
     m.relogio.t += 3_600_001;
     const depois = await chamada(m, { ia_iniciada_em: new Date(m.relogio.t - 30_000), created_at: new Date(m.relogio.t - 60_000) });
     await expect(m.ctrl.pedido(TOKEN, depois, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toMatchObject({ ok: true, pelo_convite: true });
+  });
+
+  // Revisão final 14/12 (I3): o PIN não passa por cima do "Negar" do morador na mesma chamada.
+  it('morador já negou nesta chamada: o PIN certo não abre (nao_permitido)', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    m.tabelas['interfone_Pedidos'].push({ id: 900, id_chamada: id, id_condominio: 1, id_apartamento: 100, nome_falado: 'Carlos', tipo: 'visita', origem: 'ia', estado: 'negado', created_at: new Date(AGORA - 10_000) });
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  // Revisão final 14/12 (I4): o portão não abriu — a IA não diz "liberado" e ninguém recebe "entrou".
+  it('PIN certo e o portão não abriu: portao_aberto falso e sem o aviso de entrada', async () => {
+    const m = montar();
+    comPins(m);
+    m.facial.abrirDispositivoInterno.mockResolvedValue({ ok: false, incerto: false } as any);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: true, estado: 'autorizado', pelo_convite: true, portao_aberto: false });
+    await m.esperar();
+    expect((m.push as any).entrouPeloConvite).not.toHaveBeenCalled();
+  });
+
+  // Revisão final 14/12 (I7): falha no meio da autorização não deixa pedido pendente que ninguém recebeu.
+  it('a autorização pelo convite falhou: o pedido expira e a IA avisa o morador sem o PIN (pin_bloqueado)', async () => {
+    const m = montar();
+    comPins(m);
+    jest.spyOn(m.pedidos, 'autorizarPeloConvite').mockRejectedValueOnce(new Error('bloqueio_indisponivel'));
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_bloqueado' });
+    expect(pedidosDa(m, id).every((p: any) => p.estado !== 'pendente')).toBe(true);
+    await expect(m.ctrl.pedido(TOKEN, id, CARLOS as any)).resolves.toEqual({ ok: true, estado: 'pendente' });
+  });
+
+  // Revisão final 14/12 (minor 13): o PIN dito no motivo não fica no pedido.
+  it('o PIN no motivo sai mascarado do pedido', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { ...CARLOS, motivo: 'convite, PIN 451233', pin_convite: '451233' } as any);
+    expect(pedidosDa(m, id)[0].motivo).not.toContain('451233');
   });
 
   it('PIN com tamanho errado é pin_incorreto (conta como erro); sem pin_convite segue o aviso de sempre', async () => {

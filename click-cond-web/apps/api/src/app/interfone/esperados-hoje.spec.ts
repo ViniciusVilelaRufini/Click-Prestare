@@ -18,7 +18,8 @@ function banco() {
     visitas: [{ id: 1, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(18, 30), data_hora_termino: HOJE_UTC(22), codigo_acesso: '451233' }],
     visitantes: [
       { id: 1, nome: 'Paula Legado', doc_identificacao: 'mg-12.345.678', id_apartamento: 100, id_condominio: 1, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(13), data_hora_termino: HOJE_UTC(23), codigo_acesso: ' 771-100 ' },
-      { id: 2, nome: 'Sem Documento', doc_identificacao: null, id_apartamento: 100, id_condominio: 1, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(14), data_hora_termino: HOJE_UTC(23) },
+      // Revisão 14/12: código com letras (cadastro antigo) nunca vira PIN de 6 dígitos tirando as letras.
+      { id: 2, nome: 'Sem Documento', doc_identificacao: null, id_apartamento: 100, id_condominio: 1, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(14), data_hora_termino: HOJE_UTC(23), codigo_acesso: 'AB1234CD56' },
     ],
     deliveryAtendimentos: [{ id: 1, id_condominio: 1, id_apartamento: 100, estabelecimento: 'iFood', status: 'AGENDADA', previsao_em: HOJE_UTC(17, 30), created_at: HOJE_UTC(16) }],
   });
@@ -47,11 +48,12 @@ describe('esperados de hoje', () => {
     const lista = await esperadosHojeParaConferir(banco().prisma, 100, AGORA);
     expect(lista).toEqual([
       // 14/12 (PIN do convite): o PIN só em dígitos, só aqui dentro.
-      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678', no_horario: true, antes_do_inicio: false, pin: '771100' },
-      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null, no_horario: true, antes_do_inicio: false, pin: null },
-      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null, no_horario: true, antes_do_inicio: false, pin: null },
+      // Revisão 14/12: id_visita só da Visita (o cadastro antigo de Visitantes não tem; a foto não vai por ele).
+      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678', no_horario: true, antes_do_inicio: false, pin: '771100', id_visita: null },
+      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null, no_horario: true, antes_do_inicio: false, pin: null, id_visita: null },
+      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null, no_horario: true, antes_do_inicio: false, pin: null, id_visita: null },
       // Começa 15:30 e agora são 14:05: convite de hoje, ainda fora do horário.
-      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725', no_horario: false, antes_do_inicio: true, pin: '451233' },
+      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725', no_horario: false, antes_do_inicio: true, pin: '451233', id_visita: 1 },
     ]);
   });
 

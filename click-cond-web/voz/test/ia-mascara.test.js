@@ -258,3 +258,25 @@ test('a pergunta do PIN abre a janela: os números ditos saem da transcrição',
   ]);
   assert.ok(!/451|233/.test(falas.map((f) => f.texto).join(' ')), JSON.stringify(falas));
 });
+
+// Revisão final 14/12 (I6 e minor 14): o PIN ditado aos pedaços some; a dica do QR Code não apaga números.
+test('PIN ditado um número por fala: nenhum dígito do visitante fica', () => {
+  const falas = mascararTranscricao([
+    { papel: 'ia', texto: 'Você tem o PIN do convite? Se tiver, diga os seis números.' },
+    ...['4', '5', '1', '2', '3', '3'].map((t) => ({ papel: 'visitante', texto: t })),
+  ]);
+  assert.ok(!/\d/.test(falas.slice(1).map((f) => f.texto).join(' ')), JSON.stringify(falas));
+});
+
+test('PIN dito sem a pergunta ("meu código é ...") também some', () => {
+  const falas = mascararTranscricao([{ papel: 'visitante', texto: 'meu código é 451233' }]);
+  assert.doesNotMatch(falas[0].texto, /451233/);
+});
+
+test('a dica do QR Code ou PIN no leitor não abre a janela: o número do apartamento fica', () => {
+  const falas = mascararTranscricao([
+    { papel: 'ia', texto: 'Enquanto isso, se tiver o QR Code ou o PIN do convite, pode usar no leitor.' },
+    { papel: 'visitante', texto: 'É no apartamento 101.' },
+  ]);
+  assert.match(falas[1].texto, /101/);
+});

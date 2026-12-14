@@ -3259,3 +3259,59 @@ describe('IA completa o cadastro (14/12)', () => {
     });
   });
 });
+
+// Revisão 14/12 (spec 2026-12-14-ia-convite-pin, crítico 2): o PIN certo do convite. Só a Visita DO CONVITE (nunca
+// uma nova); a foto da chamada vai para a Pessoa dela com consentimento, nome completo batendo e sem foto de rosto.
+describe('cadastro pelo PIN do convite', () => {
+  const CARLOS = { id: 1, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', foto_pessoa: null };
+  const CONVITE = { id: 50, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_entrada: null, data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 5 * 3_600_000), codigo_acesso: '451233' };
+
+  async function peloConvite(m: M, o: { nome?: string; consentimentoRosto?: boolean; idVisita?: number | null } = {}) {
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: { id_condominio: 1, tipo: 'facial_unidade', estado: 'ia', id_facial: 12, id_apartamento: 100, motivo_portaria: 'nao_atendeu', destino: 'central', ia_iniciada_em: new Date(AGORA - 30_000), foto: FOTO_INTERFONE, created_at: new Date(AGORA - 60_000) },
+    });
+    (m.push as any).entrouPeloConvite = jest.fn(async () => undefined);
+    const p = await m.pedidos.criar({
+      idChamada: c.id, idApartamento: 100, nome: o.nome ?? 'Carlos Eduardo Souza', motivo: 'Visita', tipo: 'visita', origem: 'ia',
+      documento: 'MG12345678', cadastrar: true, consentimentoRosto: o.consentimentoRosto ?? true, esperadoHoje: true, semAviso: true,
+    });
+    await m.pedidos.autorizarPeloConvite(p.id, o.idVisita === undefined ? 50 : o.idVisita);
+    await m.esperar();
+    return p.id;
+  }
+
+  it('Pessoa sem foto, nome completo e consentimento: a foto vai para ela, o rosto ao facial, e só a Visita do convite', async () => {
+    const m = montar({ pessoas: [{ ...CARLOS }], visitas: [{ ...CONVITE }] });
+    const id = await peloConvite(m);
+    expect(m.tabelas['pessoas'].find((x: any) => x.id === 1).foto_pessoa).toBeTruthy();
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(1);
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(pedidoRow(m, id).id_visita).toBe(50);
+    expect(m.tabelas['visitas'][0].data_entrada).toBeTruthy();
+  });
+
+  it('nome dito diferente do convite: vincula e marca a entrada, mas a foto não vai para a Pessoa', async () => {
+    const m = montar({ pessoas: [{ ...CARLOS }], visitas: [{ ...CONVITE }] });
+    await peloConvite(m, { nome: 'Carlos Pereira' });
+    expect(m.tabelas['pessoas'][0].foto_pessoa ?? null).toBeNull();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+  });
+
+  it('sem consentimento ou Pessoa que já tem foto de rosto: nada de foto', async () => {
+    const m = montar({ pessoas: [{ ...CARLOS }], visitas: [{ ...CONVITE }] });
+    await peloConvite(m, { consentimentoRosto: false });
+    expect(m.tabelas['pessoas'][0].foto_pessoa ?? null).toBeNull();
+    const m2 = montar({ pessoas: [{ ...CARLOS, foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }], visitas: [{ ...CONVITE }] });
+    await peloConvite(m2);
+    expect(m2.tabelas['pessoas'][0].foto_pessoa).toBe('https://arquivos.exemplo/visitantes/antiga.jpg');
+  });
+
+  it('convite do cadastro antigo (sem Visita): o portão abre, nenhuma Visita é criada', async () => {
+    const m = montar({ pessoas: [{ ...CARLOS }], visitas: [] });
+    const id = await peloConvite(m, { idVisita: null });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(pedidoRow(m, id).estado).toBe('autorizado');
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+});

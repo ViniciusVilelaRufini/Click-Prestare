@@ -455,7 +455,8 @@ export class InterfonePushService {
    */
   async entrouPeloConvite(idsUsuarios: number[], nome: string, idPedido: number): Promise<void> {
     try {
-      const alvos = await this.aparelhos(idsUsuarios, true);
+      // Revisão final 14/12 (minor 12): aviso, não toque — vai também a quem desligou o interfone.
+      const alvos = await this.aparelhos(idsUsuarios, false);
       const quem = (nome || '').trim() || 'O convidado';
       await Promise.all(
         alvos.map((a) => this.notifications.enviarParaAparelho(a.fcm_token, 'Entrada pelo convite', `${quem} entrou pelo PIN do convite.`).catch(() => undefined)),

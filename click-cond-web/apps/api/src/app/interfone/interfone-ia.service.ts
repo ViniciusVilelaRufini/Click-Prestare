@@ -115,7 +115,7 @@ const CADASTRO_TETO_MS = 1500;
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
   // 14/12 (spec 2026-12-14-ia-convite-pin): o PIN certo do convite — autorizado pelo convite, sem o morador.
-  | { ok: true; estado: 'autorizado'; pelo_convite: true }
+  | { ok: true; estado: 'autorizado'; pelo_convite: true; portao_aberto?: false }
   | {
       ok: false;
       motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' | 'ja_autorizado' | 'pin_incorreto' | 'pin_bloqueado' | 'nao_permitido';
@@ -499,8 +499,13 @@ const DIGITOS_NA_JANELA = 3;
  * A fala (da IA ou do visitante) pede, repete ou anuncia o documento — ou o telefone (lente segurança-LGPD,
  * 12/12, espelho do voz: o telefone ditado em pausas com uma fala curta da IA no meio ficava inteiro).
  */
-// 14/12 (spec 2026-12-14-ia-convite-pin, espelho do voz): a pergunta do PIN do convite também abre a janela.
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap|pin)\b/i;
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
+/**
+ * 14/12 (spec 2026-12-14-ia-convite-pin; revisão final I6/minor 14; espelho do PEDE_PIN do voz): a PERGUNTA do PIN do
+ * convite (ou "código"/"senha" dito) abre a janela no modo PIN — toda cifra do visitante sai. A dica "use o QR Code ou
+ * o PIN no leitor" (sem pergunta) não abre.
+ */
+const PEDE_PIN = /\bpin\b[^.!]*\?|seis n[uú]meros|\bc[oó]digo\b|\bsenha\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
@@ -603,12 +608,18 @@ function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: num
   }
   const cortados = cortarEmendas(validas);
   let janela = false;
+  let modoPin = false;
   let repetiu = false;
   let semNumero = 0;
   return validas.map(({ papel, texto: bruto, t_s }, i) => {
     if (papel === 'ia' || papel === 'visitante') {
-      if (PEDE_DOCUMENTO.test(bruto)) {
-        if (!janela) repetiu = false;
+      const pedePin = PEDE_PIN.test(bruto);
+      if (pedePin || PEDE_DOCUMENTO.test(bruto)) {
+        if (!janela) {
+          repetiu = false;
+          modoPin = false;
+        }
+        if (pedePin) modoPin = true;
         janela = true;
         semNumero = 0;
         if (papel === 'ia' && temDigitos(bruto, DIGITOS_NA_JANELA)) repetiu = true;
@@ -627,7 +638,8 @@ function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: num
       }
     }
     const limpo = limparFala(cortados[i]);
-    const texto = janela && papel !== 'sistema' ? semDigitos(limpo, DIGITOS_NA_JANELA) : limpo;
+    // Modo PIN: do visitante, qualquer cifra (o PIN ditado aos pedaços).
+    const texto = janela && papel !== 'sistema' ? semDigitos(limpo, modoPin && papel === 'visitante' ? 1 : DIGITOS_NA_JANELA) : limpo;
     return { papel, texto: texto.slice(0, FALA_MAX), t_s };
   });
 }
@@ -1244,9 +1256,11 @@ export class InterfoneIaService {
     // cria pedido. Certo: o pedido sai sem aviso aos moradores e é autorizado pelo convite.
     const comPin = b?.pin_convite !== undefined && b?.pin_convite !== null && b?.pin_convite !== '';
     if (comPin) {
+      // Revisão final 14/12 (I3): o PIN não passa por cima do "Negar" do morador nesta chamada.
+      if (await this.moradorNegou(c.id)) return { ok: false, motivo: 'nao_permitido' };
       const conferido = await this.conferirPinDoConvite(c, nomeOuvido, documento, documentoTipo, b?.pin_convite);
-      if (conferido !== 'certo') return { ok: false, motivo: conferido };
-      return this.pedidoPeloConvite(c, b, nomeOuvido, documento, documentoTipo, tipo as TipoPedido);
+      if (conferido.r !== 'certo') return { ok: false, motivo: conferido.r };
+      return this.pedidoPeloConvite(c, b, nomeOuvido, documento, documentoTipo, tipo as TipoPedido, conferido.pin ?? '', conferido.idVisita ?? null);
     }
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) {
@@ -1309,7 +1323,7 @@ export class InterfoneIaService {
     documento: string | null,
     documentoTipo: unknown,
     dito: unknown,
-  ): Promise<'certo' | 'pin_incorreto' | 'pin_bloqueado'> {
+  ): Promise<{ r: 'certo' | 'pin_incorreto' | 'pin_bloqueado'; pin?: string; idVisita?: number | null }> {
     const agora = this.agora();
     const chaveChamada = `interfone:ia:pin_errado:${c.id}`;
     const hora = Math.floor(agora / PIN_JANELA_CONDOMINIO_MS);
@@ -1317,30 +1331,33 @@ export class InterfoneIaService {
     const chaveTrava = `interfone:ia:pin_travado:${c.id_condominio}`;
     try {
       const trava = await this.estadoComp.obter<{ ate: number }>(chaveTrava);
-      if (trava && Number(trava.valor?.ate) > agora) return 'pin_bloqueado';
+      if (trava && Number(trava.valor?.ate) > agora) return { r: 'pin_bloqueado' };
       const naChamada = await this.estadoComp.obter<number>(chaveChamada);
-      if (Number(naChamada?.valor ?? 0) >= PIN_ERRADOS_POR_CHAMADA) return 'pin_bloqueado';
+      if (Number(naChamada?.valor ?? 0) >= PIN_ERRADOS_POR_CHAMADA) return { r: 'pin_bloqueado' };
+      // Revisão final 14/12 (minor 10): o contador do condomínio também barra, mesmo se a trava não foi gravada.
+      const noCondAgora = await this.estadoComp.obter<number>(chaveCond);
+      if (Number(noCondAgora?.valor ?? 0) >= PIN_ERRADOS_CONDOMINIO) return { r: 'pin_bloqueado' };
     } catch (e) {
       // Sem o estado não há como contar: falha fechado (a IA avisa o morador, como antes).
       this.logger.warn(`[ia] chamada ${c.id}: conferência do PIN sem estado (${(e as Error)?.message ?? e}).`);
-      return 'pin_bloqueado';
+      return { r: 'pin_bloqueado' };
     }
     const pin = typeof dito === 'string' || typeof dito === 'number' ? String(dito).replace(/\D/g, '') : '';
-    let certo = false;
+    let achado: EsperadoParaConferir | undefined;
     if (pin.length === 6 && c.id_apartamento) {
       const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, agora);
-      certo = convitesQueBatem(lista, nome, documento, documentoTipo).some((e) => e.no_horario && e.pin === pin);
+      achado = convitesQueBatem(lista, nome, documento, documentoTipo).find((e) => e.no_horario && e.pin === pin);
     }
-    if (certo) return 'certo';
+    if (achado) return { r: 'certo', pin, idVisita: achado.id_visita ?? null };
     const naChamada = await this.estadoComp.somar(chaveChamada, 1, USOS_VALIDADE_MS);
     const noCond = await this.estadoComp.somar(chaveCond, 1, PIN_JANELA_CONDOMINIO_MS * 2);
     this.logger.warn(`[ia] chamada ${c.id}: PIN do convite errado (${naChamada} na chamada, ${noCond} no condomínio nesta hora).`);
     if (noCond >= PIN_ERRADOS_CONDOMINIO) {
       await this.estadoComp.definir(chaveTrava, { ate: agora + PIN_JANELA_CONDOMINIO_MS }, PIN_JANELA_CONDOMINIO_MS * 2);
       this.alertarPinsErrados(c.id, c.id_condominio, agora);
-      return 'pin_bloqueado';
+      return { r: 'pin_bloqueado' };
     }
-    return naChamada >= PIN_ERRADOS_POR_CHAMADA ? 'pin_bloqueado' : 'pin_incorreto';
+    return { r: naChamada >= PIN_ERRADOS_POR_CHAMADA ? 'pin_bloqueado' : 'pin_incorreto' };
   }
 
   /** Alerta de suspeita ao síndico, uma vez por hora no condomínio (em segundo plano; nunca lança). */
@@ -1366,8 +1383,12 @@ export class InterfoneIaService {
     documento: string | null,
     documentoTipo: unknown,
     tipo: TipoPedido,
+    pin: string,
+    idVisita: number | null,
   ): Promise<RespostaPedidoIa> {
     const nomeDoPedido = await this.grafiaDoCadastro(c.id, c.id_condominio, nome, documento, documentoTipo);
+    // Revisão final 14/12 (minor 13): o PIN dito no motivo nunca fica no pedido (console e app o leriam).
+    const semPin = (t: string | null) => (t && pin ? t.split(pin).join('******') : t);
     let r: { id: number };
     try {
       r = await this.pedidos.criar({
@@ -1375,7 +1396,7 @@ export class InterfoneIaService {
         idApartamento: c.id_apartamento as number,
         nome: nomeDoPedido,
         nomeOuvido: nomeDoPedido !== nome ? nome : null,
-        motivo: mascararDocumentosNoTexto(motivoSemSelo(textoOpcional(b?.motivo))),
+        motivo: semPin(mascararDocumentosNoTexto(motivoSemSelo(textoOpcional(b?.motivo)))),
         tipo,
         origem: 'ia',
         documento,
@@ -1392,9 +1413,19 @@ export class InterfoneIaService {
       if (m === 'pedido_pendente' || m === 'limite_pedidos') return { ok: false, motivo: m };
       throw e;
     }
-    if (!(await this.pedidos.autorizarPeloConvite(r.id))) return { ok: false, motivo: 'nao_permitido' };
-    this.logger.log(`[ia] chamada ${c.id}: pedido ${r.id} autorizado pelo PIN do convite.`);
-    return { ok: true, estado: 'autorizado', pelo_convite: true };
+    let resultado: 'aberto' | 'nao_abriu' | 'negado';
+    try {
+      resultado = await this.pedidos.autorizarPeloConvite(r.id, idVisita);
+    } catch (e: any) {
+      // Revisão final 14/12 (I7): o pedido criado sem aviso não fica pendente sem ninguém saber dele — expira, e a
+      // IA avisa o morador do jeito de sempre (sem o PIN).
+      this.logger.warn(`[ia] chamada ${c.id}: autorização pelo convite falhou (${e?.message ?? e}); pedido ${r.id} expirado.`);
+      await this.prisma.interfone_Pedidos.updateMany({ where: { id: r.id, estado: 'pendente' }, data: { estado: 'expirado' } }).catch(() => undefined);
+      return { ok: false, motivo: 'pin_bloqueado' };
+    }
+    if (resultado === 'negado') return { ok: false, motivo: 'nao_permitido' };
+    this.logger.log(`[ia] chamada ${c.id}: pedido ${r.id} autorizado pelo PIN do convite (${resultado}).`);
+    return resultado === 'aberto' ? { ok: true, estado: 'autorizado', pelo_convite: true } : { ok: true, estado: 'autorizado', pelo_convite: true, portao_aberto: false };
   }
 
   /**

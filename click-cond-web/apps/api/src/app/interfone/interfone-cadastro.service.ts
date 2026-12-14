@@ -858,6 +858,60 @@ export class InterfoneCadastroService {
     };
   }
 
+  /**
+   * Revisão 14/12 (spec 2026-12-14-ia-convite-pin, crítico 2): o convidado disse o PIN certo do convite — ninguém
+   * autorizou além do próprio convite. Só a Visita DO CONVITE que bateu (`idVisita`; nunca uma Visita nova, nem a de
+   * outra Pessoa): marca a entrada e vincula ao pedido. A foto da chamada vai para a Pessoa do convite só com o
+   * consentimento, a foto aprovada, o nome completo dito batendo (estrito; nunca a tolerância), a Pessoa sem foto de
+   * rosto, documento que não veio só da IA e sem visita aberta em outra unidade — e então o rosto vai ao facial.
+   * Sem `idVisita` (convite do cadastro antigo): nada. Nunca lança.
+   */
+  async completarPeloConvite(idPedido: number, idVisita: number | null): Promise<number | null> {
+    if (!idVisita) return null;
+    try {
+      const p = await this.prisma.interfone_Pedidos.findUnique({
+        where: { id: idPedido },
+        include: { chamada: { select: { foto: true, porta_aberta_em: true } } },
+      });
+      if (!p || p.estado !== 'autorizado') return null;
+      const visita: any = await this.prisma.visitas.findFirst({
+        where: { id: idVisita, id_condominio: p.id_condominio, id_apartamento: p.id_apartamento },
+        select: { id: true, id_pessoa: true },
+      });
+      if (!visita?.id_pessoa) return null;
+      let pessoa: any = await this.prisma.pessoas.findFirst({ where: { id: visita.id_pessoa, id_condominio: p.id_condominio } });
+      if (!pessoa) return null;
+      const agora = this.agora();
+      const nome = nomeProprio(nomeDito(p));
+      const fotoAprovada = ehFotoDeRosto(p.foto, this.storage) ? (p.foto ?? null) : null;
+      const comRosto = p.consentimento_rosto === 1 && !!fotoAprovada;
+      const nomeCompletoBate = pessoa.doc_origem !== 'ia' && nomesBatem(pessoa.nome, nome, AGNOME_ESTRITO);
+      if (comRosto && nomeCompletoBate && !temFotoDeRosto(pessoa) && !(await this.temVisitaAberta(pessoa.id, agora, p.id_apartamento))) {
+        const foto = await this.subirFoto(fotoAprovada);
+        if (foto) {
+          const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: pessoa.foto_pessoa ?? null }, data: { foto_pessoa: foto } });
+          if (w.count === 1) {
+            pessoa = { ...pessoa, foto_pessoa: foto };
+            await this.consentirESincronizar(p, pessoa, undefined, undefined, vinculoDoPedido(p));
+          }
+        }
+      }
+      const aberta = p.chamada?.porta_aberta_em;
+      if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
+        await this.prisma.visitas.updateMany({
+          where: { id: visita.id, data_saida: null, OR: [{ data_entrada: null }, { data_entrada: { lt: aberta } }] },
+          data: { data_entrada: aberta },
+        });
+      }
+      const id = await this.vincular(p.id, visita.id);
+      await this.completarEvento(p, pessoa, visita.id);
+      return id;
+    } catch (e: any) {
+      this.logger.warn(`Interfone: cadastro pelo PIN do convite (pedido ${idPedido}) falhou: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
   private async cadastrar(idPedido: number): Promise<number | null> {
     const p = await this.prisma.interfone_Pedidos.findUnique({
       where: { id: idPedido },

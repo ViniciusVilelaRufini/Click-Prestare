@@ -1444,13 +1444,16 @@ describe('pedido do portão — autorizado pelo PIN do convite', () => {
   it('autorizarPeloConvite: autorizado pelo "Convite (PIN)", abre, cadastra e avisa os moradores', async () => {
     const m = montar();
     const { id } = await pedidoDoConvite(m);
-    const r = await m.pedidos.autorizarPeloConvite(id);
+    (m as any).cadastro.completarPeloConvite = jest.fn(async () => 77);
+    const r = await m.pedidos.autorizarPeloConvite(id, 77);
     await m.esperar();
-    expect(r).toBe(true);
+    expect(r).toBe('aberto');
     expect(pedidoRow(m, id)).toMatchObject({ estado: 'autorizado', respondido_por_nome: 'Convite (PIN)' });
     expect(pedidoRow(m, id).respondido_por_id ?? null).toBeNull();
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
-    expect((m as any).cadastro.cadastrarDoPedido).toHaveBeenCalledWith(id);
+    // Revisão 14/12 (crítico 2): só a Visita do convite; nunca o cadastro que cria Visita nova.
+    expect((m as any).cadastro.completarPeloConvite).toHaveBeenCalledWith(id, 77);
+    expect((m as any).cadastro.cadastrarDoPedido).not.toHaveBeenCalled();
     expect((m.push as any).entrouPeloConvite).toHaveBeenCalledWith(expect.arrayContaining([7]), 'Carlos Eduardo Souza', id);
   });
 
@@ -1460,7 +1463,7 @@ describe('pedido do portão — autorizado pelo PIN do convite', () => {
     (m as any).cadastro.bloqueioDoPedido.mockResolvedValueOnce({ id_pessoa: 9 });
     const r = await m.pedidos.autorizarPeloConvite(id);
     await m.esperar();
-    expect(r).toBe(false);
+    expect(r).toBe('negado');
     expect(pedidoRow(m, id).estado).toBe('negado');
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
     expect((m as any).cadastro.registrarBloqueio).toHaveBeenCalled();

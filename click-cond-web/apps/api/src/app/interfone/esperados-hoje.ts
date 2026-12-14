@@ -50,6 +50,8 @@ export interface EsperadoParaConferir extends EsperadoHoje {
    * confere o PIN que o convidado disse. Nunca sai da API. Entrega ou sem PIN: null.
    */
   pin: string | null;
+  /** Revisão 14/12: a Visita do convite (a foto do PIN certo vai só para ela); cadastro antigo e entrega: null. */
+  id_visita: number | null;
 }
 
 /**
@@ -85,7 +87,7 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
   const [visitas, antigos, entregas] = await Promise.all([
     prisma.visitas.findMany({
       where: { id_apartamento: idApartamento, ...janelaVisitas },
-      select: { data_hora_inicio: true, data_hora_termino: true, dias_semana: true, ...(comDocumento ? { codigo_acesso: true } : {}), pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
+      select: { data_hora_inicio: true, data_hora_termino: true, dias_semana: true, ...(comDocumento ? { id: true, codigo_acesso: true } : {}), pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
       take: ESPERADOS_MAX,
     }),
     prisma.visitantes.findMany({
@@ -112,14 +114,15 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
     (!v.data_hora_termino || agoraMs <= new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS);
   const antesDoInicio = (v: { data_hora_inicio?: Date | null }) => !!v.data_hora_inicio && agoraMs < new Date(v.data_hora_inicio).getTime();
   const doc = (d: unknown) => (comDocumento && typeof d === 'string' ? normalizarDocumento(d) : null);
+  // Revisão 14/12: só código de números (com espaço, ponto ou traço); com letras nunca vira PIN tirando as letras.
   const pin = (p: unknown) => {
-    const d = comDocumento && typeof p === 'string' ? p.replace(/\D/g, '') : '';
-    return d || null;
+    if (!comDocumento || typeof p !== 'string' || !/^[\d\s.-]+$/.test(p.trim())) return null;
+    return p.replace(/\D/g, '') || null;
   };
   const lista: EsperadoParaConferir[] = [
-    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v), pin: pin(v.codigo_acesso) })),
-    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v), pin: pin(v.codigo_acesso) })),
-    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null, no_horario: true, antes_do_inicio: false, pin: null })),
+    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v), pin: pin(v.codigo_acesso), id_visita: comDocumento && Number.isInteger(v.id) ? v.id : null })),
+    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v), pin: pin(v.codigo_acesso), id_visita: null })),
+    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null, no_horario: true, antes_do_inicio: false, pin: null, id_visita: null })),
   ].filter((x) => x.nome);
   lista.sort((a, b) => {
     if (a.horario !== b.horario) {

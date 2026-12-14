@@ -40,8 +40,13 @@ export const DIGITOS_NA_JANELA = 3;
  * integração): telefone/celular/whatsapp/zap também abrem a janela — o número ditado em pausas com uma
  * fala curta da IA no meio escapava da soma entre falas. Espelhado no limparTranscricao da API.
  */
-// 14/12 (spec 2026-12-14-ia-convite-pin): a pergunta do PIN do convite também abre a janela.
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap|pin)\b/i;
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
+/**
+ * 14/12 (spec 2026-12-14-ia-convite-pin; revisão final I6/minor 14): a PERGUNTA do PIN do convite (ou "código"/"senha"
+ * dito) abre a janela no modo PIN — toda cifra do visitante some, mesmo ditada um número por fala. A dica "use o QR
+ * Code ou o PIN no leitor" (sem pergunta) não abre: o número do apartamento dito depois fica.
+ */
+export const PEDE_PIN = /\bpin\b[^.!]*\?|seis n[uú]meros|\bc[oó]digo\b|\bsenha\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
@@ -138,14 +143,20 @@ export function mascararTranscricao(falas) {
   if (!Array.isArray(falas)) return [];
   const cortados = cortarEmendas(falas);
   let janela = false;
+  let modoPin = false;
   let repetiu = false;
   let semNumero = 0;
   return falas.map((f, i) => {
     const texto = String(f?.texto ?? '');
     const papel = f?.papel;
     if (papel === 'ia' || papel === 'visitante') {
-      if (PEDE_DOCUMENTO.test(texto)) {
-        if (!janela) repetiu = false;
+      const pedePin = PEDE_PIN.test(texto);
+      if (pedePin || PEDE_DOCUMENTO.test(texto)) {
+        if (!janela) {
+          repetiu = false;
+          modoPin = false;
+        }
+        if (pedePin) modoPin = true;
         janela = true;
         semNumero = 0;
         if (papel === 'ia' && temDigitos(texto, DIGITOS_NA_JANELA)) repetiu = true;
@@ -165,7 +176,9 @@ export function mascararTranscricao(falas) {
     }
     const naJanela = janela && (papel === 'ia' || papel === 'visitante');
     const limpo = mascararTexto(cortados[i]);
-    return { ...f, texto: naJanela ? mascararDigitos(limpo, DIGITOS_NA_JANELA) : limpo };
+    // Modo PIN: do visitante, qualquer cifra (o PIN ditado aos pedaços).
+    const min = modoPin && papel === 'visitante' ? 1 : DIGITOS_NA_JANELA;
+    return { ...f, texto: naJanela ? mascararDigitos(limpo, min) : limpo };
   });
 }
 

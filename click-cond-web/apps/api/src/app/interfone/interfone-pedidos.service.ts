@@ -679,11 +679,12 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * — o pedido é autorizado pelo "Convite (PIN)", sem morador, pelo mesmo caminho do Autorizar: bloqueio de pessoa
    * (nunca abre), abrir o portão, cadastro (a foto da chamada com as regras de sempre) e o fim do pedido. Os
    * moradores recebem só o aviso de que a pessoa entrou. A IA já sabe pela resposta do avisar_morador (sem aviso
-   * [sistema]). true = autorizado (o portão pode ainda falhar ao abrir); false = pessoa bloqueada ou já respondido.
+   * [sistema]). `aberto`: autorizado e o portão abriu; `nao_abriu`: autorizado, mas o portão não abriu (a IA orienta o
+   * leitor; ninguém recebe "entrou" — revisão final I4); `negado`: pessoa bloqueada ou já respondido.
    */
-  async autorizarPeloConvite(idPedido: number): Promise<boolean> {
+  async autorizarPeloConvite(idPedido: number, idVisita: number | null = null): Promise<'aberto' | 'nao_abriu' | 'negado'> {
     const p = await this.carregar(idPedido);
-    if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return false;
+    if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return 'negado';
     const central = p.condominio?.central_contratada === 1;
     const bloqueio = this.cadastro ? await this.cadastro.bloqueioDoPedido(p.id) : null;
     const troca = await this.prisma.interfone_Pedidos.updateMany({
@@ -695,35 +696,37 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         respondido_em: segundoCheio(this.agora()),
       },
     });
-    if (troca.count !== 1) return false;
+    if (troca.count !== 1) return 'negado';
     if (bloqueio && this.cadastro) {
       await this.cadastro.registrarBloqueio(p.id, bloqueio);
       this.alertarBloqueio(p.id_chamada);
       await this.depoisDaResposta(p.id, 0, central, { bloqueio: true, semAvisoIa: true });
-      return false;
+      return 'negado';
     }
     await this.acoes.unidadeNaChamadaDaPortaria(p.id_chamada, p.id_apartamento);
+    let aberto = false;
     try {
       const r = await this.acoes.abrirPorPedido(p.id_chamada, { uid: 0, nome: ROTULO_CONVITE_PIN }, {
         idPedido: p.id,
         unidade: p.apartamento ? rotuloAptoBloco(p.apartamento.apto, p.apartamento.bloco) : undefined,
         porConvite: true,
       });
+      aberto = r.ok;
       if (!r.ok) this.logger.warn(`Interfone: pedido ${p.id} autorizado pelo PIN do convite, portão não abriu (${r.motivo ?? 'sem motivo'}).`);
     } catch (e: any) {
       this.logger.warn(`Interfone: pedido ${p.id} autorizado pelo PIN do convite, abrir falhou: ${e?.message ?? e}`);
     }
+    // Revisão 14/12 (crítico 2): só a Visita do convite que bateu, nunca uma nova (cadastrarDoPedido criaria uma até
+    // 23:59 sem morador nenhum ter agido).
     const cadastro = this.cadastro;
-    if (p.cadastrar === 1 && cadastro) {
-      const recusa = await cadastro.recusaDoPedido(p.id);
-      if (!recusa) this.nucleo.emSegundoPlano(`cadastro da visita do pedido ${p.id}`, () => cadastro.cadastrarDoPedido(p.id));
-    }
+    if (cadastro) this.nucleo.emSegundoPlano(`cadastro pelo convite do pedido ${p.id}`, () => cadastro.completarPeloConvite(p.id, idVisita));
     await this.depoisDaResposta(p.id, 0, central, { semAvisoIa: true });
+    if (!aberto) return 'nao_abriu';
     this.nucleo.emSegundoPlano(`aviso da entrada pelo convite ${p.id}`, async () => {
       const moradores = await this.nucleo.moradoresDaUnidade(p.id_apartamento);
       if (moradores.length) await this.push.entrouPeloConvite(moradores, p.nome_falado, p.id);
     });
-    return true;
+    return 'aberto';
   }
 
   /**

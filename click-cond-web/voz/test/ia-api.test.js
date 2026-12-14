@@ -183,6 +183,8 @@ test('contrato executor → api real: nenhum campo que o executor manda some do 
       nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf',
       empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova,
     });
+    // Revisão 14/12 (crítico 1): o PIN do convite também chega à API.
+    await executar('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: '451 233' });
     await executar('chamar_morador', { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
     await executar('chamar_responsavel', { motivo: 'sem_resposta', resumo: 'morador não atendeu', nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
     await executar('perguntar_condominio', { pergunta: 'Pode piscina à noite?' });
@@ -197,6 +199,8 @@ test('contrato executor → api real: nenhum campo que o executor manda some do 
     empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova,
   });
   assert.equal(corpo('pedido').prova_consentimento.idade_anos, 35);
+  const comPin = fetch.pedidos.filter((p) => p.url === `${base}/pedido`)[1]?.corpo;
+  assert.equal(comPin?.pin_convite, '451233');
   assert.deepEqual(corpo('esperado'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg', tipo: 'visita' });
   assert.deepEqual(corpo('chamar'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
   assert.deepEqual(corpo('responsavel'), { motivo: 'sem_resposta', resumo: 'morador não atendeu', nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
