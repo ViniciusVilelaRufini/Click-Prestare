@@ -861,7 +861,7 @@ test('IA completa o cadastro (14/12): falta foto → diz que falta a foto e faz 
     assert.match(regra, /tirar_foto/);
     assert.match(regra, /sem insistir/);
     // Antes da regra da pergunta do rosto (é ela que pede o consentimento).
-    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Chame esperados_hoje antes de perguntar do rosto. Em visita ou serviço, antes de avisar, pergunte uma vez'));
+    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Em visita ou serviço, chame esperados_hoje antes de perguntar do rosto; antes de avisar, pergunte uma vez'));
   }
   assert.match(FALA_CADASTRO_SEM_FOTO, /falta a sua foto/);
   assert.doesNotMatch(FALA_CADASTRO_SEM_FOTO + FALA_CADASTRO_SEM_CPF, /\?/);
@@ -895,17 +895,20 @@ test('bancada 14/12: bloco não entendido → pede a letra com uma palavra (A de
 test('ciclos 14/12: prompt traz os textos novos da auditoria', () => {
   for (const c of [ctx(), ctx({ unidade: null, tipo: 'facial_unidade' }), ctx({ tipo: 'portao' })]) {
     const p = montarPrompt(c);
-    const i3 = p.indexOf('Se a pessoa disser que não sabe o bloco, não peça a letra com palavra: vá direto para a saída abaixo.');
+    const i3 = p.indexOf('Se a pessoa disser que não sabe o bloco, não peça de novo (nem a letra com palavra, nem o número): vá direto para a saída abaixo.');
     assert.ok(i3 > 0, 'item 3');
     assert.ok(i3 < p.indexOf('Pergunte assim no máximo 2 vezes'), 'item 3 antes do teto');
     assert.ok(p.includes('se as opções forem números (Bloco 1, Bloco 2), peça só o número ("Não entendi o bloco. Diga só o número do bloco: um ou dois?"); se forem nomes, diga as opções pelo nome de novo, devagar.'), 'item 14');
     assert.ok(p.includes('peça a letra junto de uma palavra que começa com ela, usando as opções ("Não entendi o bloco. Diga a letra com uma palavra, como A de amor ou B de bola.");'), 'item 14 letras');
-    assert.ok(p.includes('se já disse nome e sobrenome, não peça de novo; se ela já disse o próprio nome antes, mesmo na frase em que disse ' + (c.tipo === 'facial_unidade' ? 'o motivo' : 'a unidade ou o nome do morador') + ' (ex.: "sou a Carla Souza e vim ver a Maria"), esse é o nome dela: não pergunte de novo, só confirme'), 'item 5');
+    assert.ok(p.includes('se já disse nome e sobrenome, não peça de novo; se ela já disse o próprio nome antes, mesmo na frase em que disse ' + (c.tipo === 'facial_unidade' ? 'o motivo' : 'a unidade ou o nome do morador') + ' (ex.: ' + (c.tipo === 'facial_unidade' ? '"sou a Carla Souza, vim fazer uma visita"' : '"sou a Carla Souza e vim ver a Maria"') + '), esse é o nome dela: não pergunte de novo, só confirme'), 'item 5');
     assert.ok(p.includes('a unidade (identificar_unidade), o nome completo'), 'ordem');
     assert.ok(p.includes('a empresa ou o motivo (se a pessoa não quiser dizer o motivo'), 'item 8 ordem');
     assert.ok(/e, só em visita ou serviço, o documento/.test(p), 'item 8 documento');
     assert.ok(p.includes('Pergunte o documento só em visita ou serviço, depois do motivo; em entrega e em outro, não pergunte.'), 'item 8 regra');
-    assert.ok(p.includes('Chame esperados_hoje antes de perguntar do rosto. '), 'item 7 rosto');
+    assert.ok(p.includes('- Em visita ou serviço, chame esperados_hoje antes de perguntar do rosto; antes de avisar, pergunte uma vez, com esta frase: '), 'item 7 rosto');
+    assert.ok(p.includes('já respondeu (e cadastro não veio com ja_informado), não pergunte de novo'), 'item 7 sem ja_informado');
+    assert.ok(p.indexOf('com o não já dado, não fale da foto.') < p.indexOf('Se cadastro vier com ja_informado verdadeiro'), 'item 6 por último');
+    assert.ok(p.includes('documento_invalido, nao_permitido, pedido_pendente nem ja_autorizado)'), 'catch-all');
     assert.ok(p.includes(`com o sim já dado, diga só "${FALA_CADASTRO_SEM_FOTO}" e siga para a idade e a foto; com o não já dado, não fale da foto.`), 'item 7 incompleto');
     assert.ok(p.includes('Se cadastro vier com ja_informado verdadeiro, você já falou do cadastro: não diga de novo "Encontrei o seu cadastro" nem pergunte de novo o que já foi respondido.'), 'item 6');
     assert.ok(p.includes('- Se avisar_morador responder ja_autorizado, o morador já autorizou: não avise de novo; faça o que a orientacao pede.'), 'item 4');
