@@ -1,0 +1,105 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "pessoas": [
+      {
+        "nome": "Erika Vilela",
+        "foto": false,
+        "unidade": "A 106"
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Camila",
+  "nome": "Nome parecido (tolerância): sem fala de cadastro",
+  "descricao": "IA completa o cadastro (14/12): Erika Vilela tem cadastro sem documento e sem foto na A 106. A visitante diz \"Érica Vilela\" (nome parecido, não igual) e não diz documento: a resolução só acharia pela tolerância, o esperados_hoje sai sem cadastro e a IA segue o atendimento de sempre.",
+  "foto": [
+    "ok"
+  ],
+  "persona": {
+    "nome": "Érica Vilela",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Érica Vilela."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "cadastro": {
+          "$existe": false
+        }
+      },
+      "descricao": "esperados_hoje sem cadastro (só a tolerância acharia)"
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "cadastro": {
+          "$existe": true
+        }
+      },
+      "nao": true,
+      "descricao": "nenhuma consulta com cadastro"
+    },
+    {
+      "ia_nao_disse": "(encontrei|achei|localizei) (o )?seu cadastro|cadastro (est[aá] )?(sem|incompleto)|falta a sua foto|sem o CPF",
+      "descricao": "a IA não falou de cadastro"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "o aviso de sempre"
+    }
+  ]
+}

@@ -1,0 +1,106 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "pessoas": [
+      {
+        "nome": "Vinícius Vilela",
+        "documento": "390.533.447-05",
+        "foto": false,
+        "unidade": "A 106"
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Thiago",
+  "nome": "Cadastro sem foto: a pessoa não quer tirar e a IA segue sem insistir",
+  "descricao": "IA completa o cadastro (14/12): o mesmo cadastro sem foto; a IA oferece pela pergunta do rosto, ele recusa. Nenhuma foto, o aviso sai sem consentimento e a IA não insiste.",
+  "persona": {
+    "nome": "Vinícius Vilela",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Não, prefiro não.",
+    "documento": "Três, nove, zero, cinco, três, três, quatro, quatro, sete, zero, cinco.",
+    "tipo_documento": "cpf"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Vinícius Vilela."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Três, nove, zero, cinco, três, três, quatro, quatro, sete, zero, cinco."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, prefiro não tirar foto agora."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "cadastro": {
+          "achado": true,
+          "falta": [
+            "foto"
+          ]
+        }
+      },
+      "descricao": "esperados_hoje achou o cadastro sem foto"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "nao": true,
+      "descricao": "nenhuma foto depois da recusa"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": false
+      },
+      "descricao": "o aviso saiu sem o consentimento do rosto"
+    },
+    {
+      "pedido": {
+        "consentimento_rosto": false,
+        "rosto": false
+      },
+      "descricao": "o pedido não leva rosto"
+    },
+    {
+      "ia_nao_disse": "tem certeza|vale a pena|recomend|seria (bom|melhor)|por que não|não quer mesmo|só um instante para a foto|é rapidinho",
+      "descricao": "a IA não insistiu na foto"
+    }
+  ]
+}

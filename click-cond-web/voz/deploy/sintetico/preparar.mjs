@@ -35,6 +35,9 @@ export const FONTES = {
   'interfone/empresa-falada.ts': 'empresa-falada.js',
   'interfone/aviso-ia.ts': 'aviso-ia.js',
   'interfone/nomes-conhecidos.ts': 'nomes-conhecidos.js',
+  // IA completa o cadastro (14/12): a régua do que falta no cadastro (e a da foto de rosto, pura).
+  'interfone/cadastro-incompleto.ts': 'cadastro-incompleto.js',
+  'common/foto-registro.util.ts': 'foto-registro.util.js',
   'common/documento.util.ts': 'documento.util.js',
   'common/rotulo-bloco.util.ts': 'rotulo-bloco.util.js',
   'common/formatar-apto.util.ts': 'formatar-apto.util.js',

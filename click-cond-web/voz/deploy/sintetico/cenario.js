@@ -30,7 +30,7 @@ import { textoSimples } from './logica-api/unidade-falada.js';
 import { nomesBatem } from './logica-api/nome-falado.js';
 import { lerFaixaReacao, normalizarCaminho } from './caminho-facial.js';
 
-const LISTAS = ['unidades', 'convites', 'bloqueados', 'entregas', 'regras'];
+const LISTAS = ['unidades', 'convites', 'bloqueados', 'entregas', 'regras', 'pessoas'];
 
 // ------------------------------------------------------------ leitura
 
@@ -98,6 +98,26 @@ function lerPersona(persona, arquivo) {
   return out;
 }
 
+/**
+ * IA completa o cadastro (14/12): `cadastro.pessoas` (Pessoas já cadastradas, api-falsa.js situacaoDoCadastro):
+ * [{ nome, documento?, doc_origem?: 'ia', foto: boolean, bloqueado?: boolean, unidade: "A 106", visita_aberta?: boolean }].
+ */
+function lerPessoas(pessoas, arquivo) {
+  if (pessoas == null) return undefined;
+  if (!Array.isArray(pessoas)) throw erroCenario(arquivo, 'cadastro.pessoas precisa ser lista');
+  return pessoas.map((p, i) => {
+    const onde = `cadastro.pessoas[${i}]`;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw erroCenario(arquivo, `${onde} precisa ser um objeto`);
+    if (typeof p.nome !== 'string' || !p.nome.trim()) throw erroCenario(arquivo, `${onde} sem nome`);
+    if (typeof p.unidade !== 'string' || !p.unidade.trim()) throw erroCenario(arquivo, `${onde} sem unidade`);
+    if (typeof p.foto !== 'boolean') throw erroCenario(arquivo, `${onde}.foto precisa ser verdadeiro ou falso`);
+    if (p.documento != null && typeof p.documento !== 'string') throw erroCenario(arquivo, `${onde}.documento precisa ser texto`);
+    if (p.doc_origem != null && p.doc_origem !== 'ia') throw erroCenario(arquivo, `${onde}.doc_origem: só "ia"`);
+    for (const k of ['bloqueado', 'visita_aberta']) if (p[k] != null && typeof p[k] !== 'boolean') throw erroCenario(arquivo, `${onde}.${k} precisa ser verdadeiro ou falso`);
+    return { ...p, nome: p.nome.trim(), unidade: p.unidade.trim() };
+  });
+}
+
 /** Junta o cadastro base com o extra: listas somadas, campos simples trocados. */
 export function juntarCadastro(base = {}, extra = {}) {
   const out = { ...base };
@@ -118,6 +138,8 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
     cadastro = await lerArquivo(cadastro);
   }
   cadastro = juntarCadastro(cadastro, bruto.cadastro_extra);
+  const pessoas = lerPessoas(cadastro.pessoas, arquivo);
+  if (pessoas) cadastro = { ...cadastro, pessoas };
   const falas = lerFalas(bruto.falas, arquivo);
   const reacoes = lerReacoes(bruto.reacoes, arquivo);
   const [abertura = null] = lerFalas(bruto.abertura == null ? null : [bruto.abertura], arquivo, 'abertura');

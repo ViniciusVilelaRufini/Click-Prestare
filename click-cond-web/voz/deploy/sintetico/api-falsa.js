@@ -19,7 +19,18 @@ import {
   numeroDaUnidade,
   textoSimples,
 } from './logica-api/unidade-falada.js';
-import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem, semTratamento } from './logica-api/nome-falado.js';
+import {
+  nomeParecidoComBloqueado,
+  nomeProprio,
+  nomesBatem,
+  nomesBatemComDocumento,
+  primeirosNomesBatem,
+  primeirosNomesBatemComDocumento,
+  semTratamento,
+  sobrenomesBatem,
+} from './logica-api/nome-falado.js';
+import { cpfValido } from './logica-api/documento.util.js';
+import { faltaNoCadastro } from './logica-api/cadastro-incompleto.js';
 import {
   cpfDitoInvalido,
   documentoFalado,
@@ -138,6 +149,8 @@ export function lerSequenciaFoto(foto) {
  *   bloqueados: [{ nome, documento }],
  *   entregas: [{ unidade, estabelecimento }],
  *   regras: [{ palavras: ['piscina'], resposta }],
+ *   pessoas: [{ nome, documento, doc_origem, foto, bloqueado, unidade, visita_aberta }], // IA completa o cadastro (14/12):
+ *            Pessoas já cadastradas (foto: tem foto de rosto; unidade: onde tem visita; visita_aberta: tem visita aberta)
  *   alerta: { ok, motivo }, toque_s,
  *   responsaveis: { existe, atende, atende_apos_ms, sem_resposta, chamando } // plantão: padrão existe e não atende (aviso após toque_s);
  *                 sem_resposta: o condomínio tem responsável opt-in para "morador não atende" (padrão não, como o
@@ -265,6 +278,43 @@ export function criarApiFalsa({
   function conviteBatePeloDocumento(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && [e.nome, semTratamento(e.nome)].some((n) => primeirosNomesBatem(n, nome)));
+  }
+
+  /**
+   * IA completa o cadastro (14/12): InterfoneCadastroService.situacaoDoCadastro sobre `cadastro.pessoas`, com a
+   * régua gerada da API (cadastro-incompleto.js). Bloqueado (exato ou parecido) → null; documento que identifica +
+   * primeiro nome (ou CPF de uma só + sobrenomes); senão a sem documento da unidade com o nome igual (uma só).
+   * Várias ou só pela tolerância do nome → null (a homônima tolerante da API também dá null aqui).
+   */
+  function situacaoDoCadastro(u, nomeDito, documentoDito) {
+    const pessoas = cadastro.pessoas ?? [];
+    const nome = nomeProprio(String(nomeDito ?? ''));
+    if (!nome) return null;
+    const doc = typeof documentoDito === 'string' && documentoDito.trim() ? documentoDito.trim() : null;
+    const bloqueados = [...(cadastro.bloqueados ?? []), ...pessoas.filter((p) => p.bloqueado === true).map((p) => ({ nome: p.nome, documento: p.documento ?? null }))];
+    if (semelhancaComBloqueado(bloqueados, nome, doc)) return null;
+    const identifica = documentoQueIdentifica(doc);
+    const comDocumento = identifica ? pessoas.filter((p) => normalizarDocumento(p.documento ?? null) === identifica).slice(0, 2) : [];
+    let pessoa = comDocumento[0] ?? null;
+    if (pessoa && !primeirosNomesBatemComDocumento(pessoa.nome, nome)) {
+      const porSobrenomes = comDocumento.length === 1 && /^\d{11}$/.test(identifica) && cpfValido(identifica) && sobrenomesBatem(nome, pessoa.nome);
+      if (!porSobrenomes) pessoa = null;
+    }
+    const porDocumento = !!pessoa;
+    if (!pessoa) {
+      const iguais = pessoas.filter((p) => !String(p.documento ?? '').trim() && mesmaUnidade(u, p.unidade) && textoSimples(p.nome ?? '') === textoSimples(nome));
+      if (iguais.length !== 1) return null;
+      pessoa = iguais[0];
+    }
+    if (pessoa.bloqueado === true) return null;
+    const nomeCompletoBate = pessoa.doc_origem !== 'ia' && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, { agnome: 'estrito' });
+    const falta = faltaNoCadastro({
+      pessoa: { foto_pessoa: pessoa.foto === true ? 'visitantes/sintetico.jpg' : null, doc_identificacao: pessoa.documento ?? null },
+      nomeCompletoBate,
+      visitaAberta: pessoa.visita_aberta === true,
+      documentoDito: !!doc,
+    });
+    return { achado: true, falta };
   }
 
   function responderMorador(p) {
@@ -407,7 +457,14 @@ export function criarApiFalsa({
         docTipo = undefined;
         semDocumento = true;
       }
-      const resposta = (esperado) => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
+      // IA completa o cadastro (14/12): visita ou serviço (tipo que não é entrega nem outro), como a API.
+      const resposta = (esperado) => {
+        const r = semDocumento ? { esperado, seguir_sem_documento: true } : { esperado };
+        if (t === 'entrega' || t === 'outro' || esperado === 'entrega') return r;
+        const situacao = situacaoDoCadastro(u, n, doc);
+        if (!situacao) return r;
+        return { ...r, cadastro: { achado: true, falta: situacao.falta.filter((f) => f !== 'cpf' || !semDocumento) } };
+      };
       const lista = esperadosDaUnidade(u);
       if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
       // Bancada 29/11 (chamada 52): um convite no horário vence; só fora do horário → convite_fora_do_horario.

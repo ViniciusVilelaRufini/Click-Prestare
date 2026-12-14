@@ -569,3 +569,37 @@ test('escolha do bloco sem o número, "106 do B" e "digitei errado" na discada, 
   assert.deepEqual(await c.iaUnidade(1, 'digitei errado, é o bloco D 302'), { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
   assert.equal(c.estado.id_apartamento, 1);
 });
+
+test('IA completa o cadastro (14/12): esperados_hoje leva o cadastro de cadastro.pessoas com a régua da API', async () => {
+  const pessoas = [
+    { nome: 'Vinícius Vilela', foto: false, unidade: 'A 106' },
+    { nome: 'Carla Mendes', documento: '111.444.777-35', foto: true, unidade: 'A 106' },
+    { nome: 'Paulo Reis', documento: '529.982.247-25', foto: false, unidade: 'A 106' },
+    { nome: 'Rui Tavares', documento: '390.533.447-05', doc_origem: 'ia', foto: false, unidade: 'A 106' },
+    { nome: 'Erika Vilela', foto: false, unidade: 'A 106', visita_aberta: true },
+    { nome: 'Lucas Prado', foto: false, unidade: 'A 106' },
+    { nome: 'Lucas Prado', foto: false, unidade: 'A 106' },
+    { nome: 'Bruno Sales', foto: false, unidade: 'A 106', bloqueado: true },
+    { nome: 'Sara Lima', foto: false, unidade: 'B 106' },
+  ];
+  const { api } = montar({ cadastro: { ...CADASTRO, bloqueados: [], pessoas } });
+  await api.iaUnidade(1, 'bloco A 106');
+  const esperado = (nome, extra) => api.iaEsperado(1, nome, { tipo: 'visita', ...extra });
+  api.estado.usos.esperado = -100; // muitas consultas neste teste
+  assert.deepEqual(await esperado('Vinicius Vilela'), { esperado: 'nao', cadastro: { achado: true, falta: ['foto', 'cpf'] } });
+  assert.deepEqual(await esperado('Vinicius Vilela', { documento: '529.982.247-25', documento_tipo: 'cpf' }), { esperado: 'nao', cadastro: { achado: true, falta: ['foto'] } }, 'documento dito: sem cpf');
+  assert.deepEqual(await esperado('Carla Mendes', { documento: '11144477735', documento_tipo: 'cpf' }), { esperado: 'nao', cadastro: { achado: true, falta: [] } }, 'completo');
+  assert.deepEqual(await esperado('Paulo Reis', { documento: '52998224725', documento_tipo: 'cpf' }), { esperado: 'nao', cadastro: { achado: true, falta: ['foto'] } });
+  assert.deepEqual(await esperado('Rui Tavares', { documento: '39053344705', documento_tipo: 'cpf' }), { esperado: 'nao', cadastro: { achado: true, falta: [] } }, 'documento só dito à IA');
+  assert.deepEqual(await esperado('Erika Vilela'), { esperado: 'nao', cadastro: { achado: true, falta: ['cpf'] } }, 'visita aberta: sem foto');
+  assert.deepEqual(await esperado('Érica Vilela'), { esperado: 'nao' }, 'só pela tolerância');
+  assert.deepEqual(await esperado('Lucas Prado'), { esperado: 'nao' }, 'várias');
+  assert.deepEqual(await esperado('Bruno Sales'), { esperado: 'nao' }, 'bloqueado');
+  assert.deepEqual(await esperado('Sara Lima'), { esperado: 'nao' }, 'outra unidade');
+  assert.deepEqual(await esperado('Carla Mendes'), { esperado: 'nao' }, 'com documento, o nome sozinho não acha');
+  assert.deepEqual(await esperado('Vinicius Vilela', { tipo: 'outro' }), { esperado: 'nao' }, 'outro: sem cadastro');
+  assert.deepEqual(await esperado('Vinicius Vilela', { tipo: 'entrega' }), { esperado: 'entrega' }, 'entrega: sem cadastro');
+  // Pelo executor de produção: chega à IA como veio.
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'servico' }), { esperado: 'nao', cadastro: { achado: true, falta: ['foto', 'cpf'] } });
+});

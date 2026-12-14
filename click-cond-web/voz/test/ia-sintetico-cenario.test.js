@@ -367,3 +367,22 @@ test('dbg-ia D5 (cenário 36): "Para quem eu falo?" / "Quem está falando?" pede
   r.proxima('');
   assert.equal(r.proxima('Para quem é a visita? Qual unidade?').texto, 'Bloco A, cento e seis.');
 });
+
+test('IA completa o cadastro (14/12): cadastro.pessoas validado e somado pelo cadastro_extra; cenários e01–e05 carregam', async () => {
+  const base = { unidades: [{ bloco: 'A', apto: '106', moradores: [] }], pessoas: [{ nome: 'Ana Souza', foto: true, unidade: 'A 106' }] };
+  const c = await prepararCenario({ nome: 'p', abertura: 'Oi.', cadastro: base, cadastro_extra: { pessoas: [{ nome: ' Vinícius Vilela ', foto: false, unidade: 'A 106', visita_aberta: false }] } });
+  assert.deepEqual(c.cadastro.pessoas.map((p) => p.nome), ['Ana Souza', 'Vinícius Vilela']);
+  for (const [ruim, erro] of [
+    [{ pessoas: 'x' }, /pessoas precisa ser lista/],
+    [{ pessoas: [{ foto: true, unidade: 'A 106' }] }, /sem nome/],
+    [{ pessoas: [{ nome: 'A B', foto: true }] }, /sem unidade/],
+    [{ pessoas: [{ nome: 'A B', unidade: 'A 106' }] }, /foto precisa/],
+    [{ pessoas: [{ nome: 'A B', unidade: 'A 106', foto: false, doc_origem: 'porteiro' }] }, /doc_origem/],
+    [{ pessoas: [{ nome: 'A B', unidade: 'A 106', foto: false, bloqueado: 'sim' }] }, /bloqueado precisa/],
+  ]) {
+    await assert.rejects(prepararCenario({ nome: 'p', abertura: 'Oi.', cadastro: ruim }), erro);
+  }
+  const novos = await lerCenarios(PASTA, { filtro: '^e0[1-5]-' });
+  assert.equal(novos.length, 5);
+  for (const n of novos) assert.ok(n.cadastro.pessoas?.length, `${n.arquivo} sem pessoas`);
+});
