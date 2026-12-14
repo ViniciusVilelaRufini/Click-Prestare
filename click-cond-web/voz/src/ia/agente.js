@@ -67,8 +67,9 @@ const silencioPerguntaDeNovo = (dado) => {
 };
 // Revisão 12/12: "chame avisar_morador com o que já tem" pulava o esperados_hoje (o convite) e a pergunta
 // do rosto, que o prompt exige antes do aviso em visita ou serviço. Sem o documento, o cadastro segue.
+// Ciclos 14/12 (revisão final, menor 2): o motivo agora vem antes do documento; citá-lo aqui fazia a IA perguntá-lo de novo.
 const silencioSigaSemDado = (dado) => (dado === 'documento'
-  ? 'A pessoa não respondeu. Siga sem o documento: continue o cadastro (o motivo e, em visita ou serviço, esperados_hoje e a pergunta do rosto) e depois chame avisar_morador.'
+  ? 'A pessoa não respondeu. Siga sem o documento: continue o cadastro com o que ainda faltar (em visita ou serviço, esperados_hoje e a pergunta do rosto) e depois chame avisar_morador.'
   : 'A pessoa não respondeu. Siga sem o rosto: chame avisar_morador com consentimento_rosto falso e diga que está aguardando a resposta do morador.');
 /**
  * Revisão 12/12: seguir sem o dado + "com o pedido pendente, nunca despede" transformavam o abandono em
@@ -195,7 +196,8 @@ const ATENDEU_RESPONSAVEL = 'O responsável do condomínio atendeu. Apresente a 
 // não, o "pode" não escolhia) e o nome no sem_resposta (sem ele o executor devolvia argumentos_invalidos).
 const orientacaoNaoAtendeu = (comResponsavel) =>
   `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ("Quer que eu avise o morador pelo aplicativo?"); se ela não quiser, pergunte "Posso chamar o responsável do condomínio?"' : ''}. `
-  + 'Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. '
+  // Ciclos 14/12 (sintético e01): a ordem do cadastro (documento antes do esperados_hoje) também aqui.
+  + 'Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (em visita ou serviço: documento, esperados_hoje, rosto e idade) e depois chame avisar_morador. '
   + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo que ela já disse (pergunte, se ainda não disse), sem o resto do cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
   + 'Se ela não quiser, despeça-se.';
 // Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).

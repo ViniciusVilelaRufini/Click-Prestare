@@ -459,6 +459,15 @@ describe('portaria virtual — identificar_unidade', () => {
     expect(chamadaRow(m, id).id_apartamento).toBeNull();
   });
 
+  // Ciclos 14/12 (revisão final, menor 6): o executor da voz corta a orientacao em 240 caracteres
+  // (cortarNaPalavra); uma orientação mais longa chegaria à IA pela metade.
+  it('as orientações novas da unidade cabem no corte de 240 caracteres do executor', () => {
+    for (const o of [ORIENTACAO_UNIDADE_NAO_ACHADA, ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA, ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME, ORIENTACAO_PEDIDO_JA_ENVIADO]) {
+      expect(o.trim().length).toBeGreaterThan(0);
+      expect(o.length).toBeLessThanOrEqual(240);
+    }
+  });
+
   it('facial_portaria: troca de unidade enquanto não há pedido; com pedido, não troca', async () => {
     const m = montar();
     m.ia.limites = { ...m.ia.limites, unidade: 10 };

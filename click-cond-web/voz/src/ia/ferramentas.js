@@ -329,6 +329,12 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       } catch {
         throw e;
       }
+      // Ciclos 14/12 (revisão final, menor 1): o prazo estourou e o morador já autorizou (o pedido saiu e foi
+      // respondido): é o ja_autorizado, não indisponivel (que levaria a IA a dizer que não falou com o morador).
+      if (situacao?.estado === 'autorizado') {
+        log.info(`${tag} avisar_morador: prazo estourado, mas o pedido já está autorizado na API`);
+        return { ok: false, motivo: JA_AUTORIZADO, orientacao: ORIENTACAO_JA_AUTORIZADO_AVISO };
+      }
       if (situacao?.estado !== 'pendente') throw e;
       log.info(`${tag} avisar_morador: prazo estourado, mas o pedido está pendente na API`);
       return { ok: true, estado: 'pendente' };

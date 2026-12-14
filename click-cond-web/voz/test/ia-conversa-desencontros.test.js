@@ -147,6 +147,8 @@ test('(a) silêncio depois de pedir o documento, o rosto ou a idade: pergunta de
     // Revisão 12/12: sem o documento, o cadastro segue (motivo, esperados_hoje, rosto), não o aviso direto.
     assert.match(ultimoSistema(t), dado === 'documento' ? /sem o documento: continue o cadastro[^"]*esperados_hoje[^"]*rosto/ : /consentimento_rosto falso/, dado);
     assert.doesNotMatch(ultimoSistema(t), /com o que já tem/, dado);
+    // Ciclos 14/12 (revisão final, menor 2): o motivo já foi perguntado antes do documento; não é citado de novo.
+    if (dado === 'documento') assert.doesNotMatch(ultimoSistema(t), /motivo/, dado);
     // A IA avisa e a espera do pedido não despede (ver abaixo).
     assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
     t.motor.falarIa('Avisei o morador, aguarde a resposta.', 2000);

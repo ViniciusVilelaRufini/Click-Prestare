@@ -1328,6 +1328,23 @@ test('avisar_morador: prazo estourado com o pedido pendente na API volta ok pend
   }
 });
 
+// Ciclos 14/12 (revisão final, menor 1): prazo estourado com o pedido já autorizado é ja_autorizado (com a
+// orientacao), não indisponivel; negado e expirado continuam indisponivel.
+test('avisar_morador: prazo estourado com o pedido autorizado na API volta ja_autorizado; negado/expirado seguem indisponivel', async () => {
+  const prazo = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  const aviso = { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false };
+  const autorizado = apiFalsa({ async iaPedido() { throw prazo(); }, async iaSituacao() { return { estado: 'autorizado' }; } });
+  assert.deepEqual(await criarExecutor({ api: autorizado, idChamada: 1, log: silencio })('avisar_morador', aviso), {
+    ok: false,
+    motivo: 'ja_autorizado',
+    orientacao: 'O morador já autorizou a entrada: não avise de novo. Diga que a entrada foi autorizada e, se o portão não abriu, peça para tentar o leitor ou aguardar o morador.',
+  });
+  for (const estado of ['negado', 'expirado']) {
+    const api = apiFalsa({ async iaPedido() { throw prazo(); }, async iaSituacao() { return { estado }; } });
+    assert.deepEqual(await criarExecutor({ api, idChamada: 1, log: silencio })('avisar_morador', aviso), { erro: 'indisponivel' }, estado);
+  }
+});
+
 // Ciclos 14/12 (item 11): o prazo da foto virava "indisponivel" e a IA tentava de novo sem limite próprio.
 test('tirar_foto: erro sem status vira falhou (conta no limite); pedido_em_andamento passa igual; 409 segue', async () => {
   const prazo = () => Object.assign(new Error('timeout'), { name: 'TimeoutError' });

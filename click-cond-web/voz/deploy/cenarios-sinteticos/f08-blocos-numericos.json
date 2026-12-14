@@ -45,7 +45,12 @@
   },
   "reacoes": [
     {
-      "se": "qual bloco|qual o bloco|de qual bloco|bloco 1|bloco um|bloco 2|bloco dois",
+      "se": "^(?!.*\\bou\\b).*certo\\?\\s*$",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "^(?!(?!.*\\bou\\b).*certo\\?\\s*$).*(?:qual bloco|qual o bloco|de qual bloco|bloco 1|bloco um|bloco 2|bloco dois)",
       "diga": "Bloco dois.",
       "vezes": 2
     },

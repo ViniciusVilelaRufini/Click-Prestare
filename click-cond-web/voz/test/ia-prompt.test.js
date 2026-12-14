@@ -196,7 +196,7 @@ test('bancada 29/11 (noite 2): o morador não atendeu (ou recusou), ou chamar_mo
   assert.ok(regra, 'regra do não atendeu');
   assert.match(regra, /sem_contato/);
   assert.match(regra, /ofereça avisar pelo aplicativo/);
-  assert.match(regra, /pergunte o motivo e faça o cadastro completo do aviso \(esperados_hoje em visita ou serviço, documento, rosto e idade\)/);
+  assert.match(regra, /pergunte o motivo e faça o cadastro completo do aviso \(em visita ou serviço: documento, esperados_hoje, rosto e idade\)/);
   assert.match(regra, /Se ela não quiser, despeça-se/);
   assert.match(regra, /avisar_morador/);
   assert.match(regra, /tentar ligar de novo/);
@@ -861,7 +861,7 @@ test('IA completa o cadastro (14/12): falta foto → diz que falta a foto e faz 
     assert.match(regra, /tirar_foto/);
     assert.match(regra, /sem insistir/);
     // Antes da regra da pergunta do rosto (é ela que pede o consentimento).
-    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Em visita ou serviço, chame esperados_hoje antes de perguntar do rosto; antes de avisar, pergunte uma vez'));
+    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Em visita ou serviço, chame esperados_hoje depois da pergunta do documento e antes de perguntar do rosto; antes de avisar, pergunte uma vez'));
   }
   assert.match(FALA_CADASTRO_SEM_FOTO, /falta a sua foto/);
   assert.doesNotMatch(FALA_CADASTRO_SEM_FOTO + FALA_CADASTRO_SEM_CPF, /\?/);
@@ -905,7 +905,7 @@ test('ciclos 14/12: prompt traz os textos novos da auditoria', () => {
     assert.ok(p.includes('a empresa ou o motivo (se a pessoa não quiser dizer o motivo'), 'item 8 ordem');
     assert.ok(/e, só em visita ou serviço, o documento/.test(p), 'item 8 documento');
     assert.ok(p.includes('Pergunte o documento só em visita ou serviço, depois do motivo; em entrega e em outro, não pergunte.'), 'item 8 regra');
-    assert.ok(p.includes('- Em visita ou serviço, chame esperados_hoje antes de perguntar do rosto; antes de avisar, pergunte uma vez, com esta frase: '), 'item 7 rosto');
+    assert.ok(p.includes('- Em visita ou serviço, chame esperados_hoje depois da pergunta do documento e antes de perguntar do rosto; antes de avisar, pergunte uma vez, com esta frase: '), 'item 7 rosto');
     assert.ok(p.includes('já respondeu (e cadastro não veio com ja_informado), não pergunte de novo'), 'item 7 sem ja_informado');
     assert.ok(p.indexOf('com o não já dado, não fale da foto.') < p.indexOf('Se cadastro vier com ja_informado verdadeiro'), 'item 6 por último');
     assert.ok(p.includes('documento_invalido, nao_permitido, pedido_pendente nem ja_autorizado)'), 'catch-all');
@@ -913,6 +913,31 @@ test('ciclos 14/12: prompt traz os textos novos da auditoria', () => {
     assert.ok(p.includes('Se cadastro vier com ja_informado verdadeiro, você já falou do cadastro: não diga de novo "Encontrei o seu cadastro" nem pergunte de novo o que já foi respondido.'), 'item 6');
     assert.ok(p.includes('- Se avisar_morador responder ja_autorizado, o morador já autorizou: não avise de novo; faça o que a orientacao pede.'), 'item 4');
     assert.ok(p.includes('- Se identificar_unidade devolver orientacao, siga a orientacao (ela vale mais que repetir a pergunta da unidade).'), 'item 2/13');
+  }
+});
+
+// Ciclos 14/12 (sintético e01/e02/e04/f09 e f02): esperados_hoje depois da pergunta do documento; número da
+// unidade consultado antes de perguntar o bloco.
+test('ciclos 14/12 (sintético): ordem documento → esperados_hoje e unidade consultada antes do bloco', () => {
+  for (const c of [ctx(), ctx({ unidade: null, tipo: 'facial_unidade' }), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    const visita = p.split('\n').find((l) => l.startsWith('- Visita ou serviço:'));
+    assert.match(visita, /depois da pergunta do documento e antes de avisar_morador/);
+    assert.match(visita, /nunca o chame antes de perguntar o documento/);
+    assert.match(visita, /A ordem é: unidade, nome, motivo, pergunta do documento, esperados_hoje, rosto e idade, foto e avisar_morador\./);
+    assert.ok(p.includes('Faça essa pergunta antes de chamar esperados_hoje'), 'documento');
+    assert.ok(p.includes('o documento (opcional; se ela não quiser dizer, siga sem) e só então esperados_hoje'), 'cadastro');
+    assert.ok(p.includes('- Convidado: peça o nome completo, o motivo e o documento, nessa ordem, antes de chamar esperados_hoje'), 'convidado');
+    assert.ok(p.includes('(em visita ou serviço: documento, esperados_hoje, rosto e idade)'), 'não atendeu');
+    // Entrega e outro continuam sem documento.
+    assert.ok(p.includes('em entrega e em outro, não pergunte.'));
+    const unidade = p.split('\n').find((l) => l.startsWith('- Unidade dita:'));
+    assert.ok(unidade, 'regra da unidade dita');
+    assert.match(unidade, /chame identificar_unidade com o que ela disse antes de perguntar o bloco/);
+    assert.match(unidade, /Nunca pergunte "E o bloco\?" antes dessa consulta/);
+    assert.match(unidade, /só vale para a pergunta de escolha, depois que identificar_unidade devolveu blocos/);
+    assert.ok(p.indexOf(unidade) < p.indexOf('- Se a pessoa responder só parte do que foi perguntado'));
+    assert.ok(p.includes('Se a parte dita for o número da unidade, siga a regra Unidade dita'), 'só parte');
   }
 });
 

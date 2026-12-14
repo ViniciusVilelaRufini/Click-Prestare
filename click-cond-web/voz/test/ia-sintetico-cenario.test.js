@@ -386,3 +386,19 @@ test('IA completa o cadastro (14/12): cadastro.pessoas validado e somado pelo ca
   assert.equal(novos.length, 5);
   for (const n of novos) assert.ok(n.cadastro.pessoas?.length, `${n.arquivo} sem pessoas`);
 });
+
+// Ciclos 14/12 (sintético f08): a reação do bloco respondia "bloco dois" à confirmação conjunta "Gustavo Neri,
+// para o bloco dois cento e um, certo?" e o roteiro descarrilava. A confirmação ganha (Isso mesmo.); a
+// pergunta de escolha (com "ou") continua indo para a reação do bloco.
+test('ciclos 14/12 (f01, f08, e06): confirmação que cita o bloco recebe "Isso mesmo.", não a resposta do bloco', async () => {
+  for (const [arquivo, confirma, escolha, bloco] of [
+    ['f08-blocos-numericos.json', 'Gustavo Neri, para o bloco dois cento e um, certo?', 'É no bloco um ou no bloco dois?', 'Bloco dois.'],
+    ['f01-bloco-letra-com-cortesia.json', 'Carlos Mendes, para o bloco A cento e seis, certo?', 'É no bloco A ou no bloco B?', 'Bloco A, moço.'],
+    ['e06-bloco-nao-entendido-letra-com-palavra.json', 'Carla Mendes, para o bloco A cento e seis, certo?', 'É no bloco A ou no bloco B?', 'Bloco quatro.'],
+  ]) {
+    const [c] = await lerCenarios(path.join(PASTA, arquivo));
+    const r = criarRoteiro(c);
+    assert.equal(r.proxima(confirma)?.texto, 'Isso mesmo.', arquivo);
+    assert.equal(r.proxima(escolha)?.texto, bloco, arquivo);
+  }
+});

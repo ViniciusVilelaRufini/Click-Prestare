@@ -21,7 +21,12 @@
   },
   "reacoes": [
     {
-      "se": "bloco a|bloco b|qual bloco|qual o bloco|de qual bloco",
+      "se": "^(?!.*\\bou\\b).*certo\\?\\s*$",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "^(?!(?!.*\\bou\\b).*certo\\?\\s*$).*(?:bloco a|bloco b|qual bloco|qual o bloco|de qual bloco)",
       "diga": "Bloco A, moço.",
       "vezes": 1
     },

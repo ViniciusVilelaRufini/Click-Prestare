@@ -21,12 +21,17 @@
   },
   "reacoes": [
     {
+      "se": "^(?!.*\\bou\\b).*certo\\?\\s*$",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
       "se": "de amor|de bola|com uma palavra|letra",
       "diga": "A de amor.",
       "vezes": 2
     },
     {
-      "se": "bloco a|bloco b|qual bloco|qual o bloco",
+      "se": "^(?!(?!.*\\bou\\b).*certo\\?\\s*$).*(?:bloco a|bloco b|qual bloco|qual o bloco)",
       "diga": "Bloco quatro.",
       "vezes": 1
     },
