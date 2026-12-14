@@ -123,7 +123,7 @@ export const FALA_CADASTRO_SEM_FOTO = 'Encontrei o seu cadastro, mas ainda falta
 export const FALA_CADASTRO_SEM_CPF = 'Encontrei o seu cadastro, mas ele está sem o CPF. Se quiser, diga o número do seu CPF.';
 const REGRA_CADASTRO_INCOMPLETO =
   '- Cadastro incompleto: se esperados_hoje devolver cadastro com achado verdadeiro, a pessoa já tem cadastro e falta diz o que falta nele. ' +
-  `Com cpf em falta, diga uma vez: "${FALA_CADASTRO_SEM_CPF}" Se ela disser o CPF, confirme em grupos como sempre e mande no avisar_morador (documento, com documento_tipo cpf); se não quiser, ou se já disse nesta chamada que não quer dizer o documento, siga sem pedir de novo. ` +
+  `Com cpf em falta, diga uma vez: "${FALA_CADASTRO_SEM_CPF}" Se ela disser o CPF, confirme em grupos como sempre e mande no avisar_morador (documento, com documento_tipo cpf); vale mesmo que antes ela não tenha querido dizer o documento (agora é para completar o cadastro dela), mas é um convite só: se não quiser, siga sem pedir de novo. ` +
   `Com foto em falta, logo antes da pergunta do rosto diga numa frase: "${FALA_CADASTRO_SEM_FOTO}" e faça a pergunta do rosto de sempre ("${PERGUNTA_ROSTO}"): é ela que pergunta se a pessoa quer tirar a foto. Com sim, a pergunta da idade e tirar_foto, como sempre; com não, diga "${FALA_SEM_ROSTO}" e siga, sem insistir nem voltar ao assunto. ` +
   'Com os dois, primeiro o CPF e depois a foto, uma pergunta por vez (na segunda, sem repetir "Encontrei o seu cadastro": diga só "Também falta a sua foto."). ' +
   'Nunca leia, repita nem confirme dado do cadastro (nome, documento, foto, unidade): diga só o que falta. Sem cadastro, ou com falta vazia, siga o atendimento de sempre, sem falar do cadastro.';
