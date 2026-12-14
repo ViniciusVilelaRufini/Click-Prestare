@@ -49,6 +49,12 @@ export class VozControleClient {
   }
 
   /** O porteiro desliga a escuta da IA na chamada (o serviço manda o fim com motivo `porteiro`). */
+  /** 14/12: o morador `uid` que assiste à portaria virtual toma a conversa (false = a voz não deixou). */
+  assumir(id: number, uid: number): Promise<boolean> {
+    if (!Number.isInteger(uid) || uid <= 0) return Promise.resolve(false);
+    return this.post(id, 'assumir', { uid });
+  }
+
   pararEscuta(id: number): Promise<boolean> {
     return this.post(id, 'escuta-parar', {});
   }

@@ -89,6 +89,7 @@ const MOTIVO_BLOQUEIO_NO_TOQUE =
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
 
 import { textoAvisoIa } from './aviso-ia';
+import type { DadosEntrada } from './token-voz';
 import { CardAoVivoService } from '../card-ao-vivo/card-ao-vivo.service';
 export { mensagemComoDado, textoAvisoIa } from './aviso-ia';
 
@@ -218,6 +219,11 @@ type LinhaPedido = {
 
 function conflito(motivo: string, message: string): ConflictException {
   return new ConflictException({ statusCode: 409, motivo, message });
+}
+
+/** 14/12: outro morador assumiu a conversa da portaria virtual e é o dono do pedido. */
+function assumidoPorOutro(): ConflictException {
+  return conflito('pedido_assumido', 'Outro morador assumiu esta conversa.');
 }
 
 function invalido(motivo: string, message: string): BadRequestException {
@@ -564,6 +570,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     await this.acoes.assertVinculo(idUser, p.id_apartamento);
     await this.acoes.assertModulo(p.id_condominio);
     if (p.estado !== 'pendente') throw this.jaRespondido(p.estado);
+    // 14/12: quem assumiu a conversa da portaria virtual é o dono do pedido.
+    if (p.assumido_por_id && p.assumido_por_id !== idUser) throw assumidoPorOutro();
     const central = p.condominio?.central_contratada === 1;
 
     if (!p.chamada || !chamadaNaJanelaDoPedido(p.chamada, this.agora())) {
@@ -669,6 +677,64 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       const c = await this.nucleo.carregar(idChamada);
       if (c) await alertas.alertar(c, { motivo, tipo: 'ia_suspeita' });
     });
+  }
+
+  /**
+   * 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): o morador abre a tela ao vivo do pedido. Com a IA na
+   * linha, devolve a entrada de observador (mudo; a voz só o põe na ponte depois do aviso ao visitante);
+   * sem ela, só o pedido (a tela abre sem vídeo). Mesmas conferências do `paraApp`.
+   */
+  async observar(
+    idPedido: number,
+    idUser: number,
+  ): Promise<{ ao_vivo: true; entrada: DadosEntrada; pedido: PedidoResumo } | { ao_vivo: false; pedido: PedidoResumo }> {
+    const p = await this.conferirParaAoVivo(idPedido, idUser);
+    const pedido = this.resumoApp(p, p.chamada);
+    if (p.chamada?.estado !== 'ia') return { ao_vivo: false, pedido };
+    const nome = (await this.nomeDoMorador(idUser)) ?? '';
+    const entrada = await this.acoes.entradaObservador({ id: p.id_chamada, id_condominio: p.id_condominio }, idUser, nome, p.id);
+    return { ao_vivo: true, entrada, pedido };
+  }
+
+  /**
+   * 14/12: o morador que assiste toma a conversa. O pedido passa a ser dele (o Responder de outro dá 409
+   * `pedido_assumido`) e o card dos outros fecha. A voz decide se ele estava mesmo na ponte (409
+   * `nao_observando`, o dono volta a vazio).
+   */
+  async assumir(idPedido: number, idUser: number): Promise<PedidoResumo> {
+    const p = await this.conferirParaAoVivo(idPedido, idUser);
+    if (p.chamada?.estado !== 'ia') throw conflito('ia_saiu', 'A portaria virtual já não está na linha.');
+    const r = await this.prisma.interfone_Pedidos.updateMany({
+      where: { id: p.id, estado: 'pendente', assumido_por_id: null },
+      data: { assumido_por_id: idUser, assumido_em: segundoCheio(this.agora()) },
+    });
+    if (r.count !== 1) {
+      const atual = await this.prisma.interfone_Pedidos.findUnique({ where: { id: p.id }, select: { assumido_por_id: true } });
+      if (atual?.assumido_por_id !== idUser) throw assumidoPorOutro();
+    }
+    const ok = this.voz ? await this.voz.assumir(p.id_chamada, idUser) : false;
+    if (!ok) {
+      await this.prisma.interfone_Pedidos.updateMany({ where: { id: p.id, assumido_por_id: idUser }, data: { assumido_por_id: null, assumido_em: null } });
+      throw conflito('nao_observando', 'Abra a câmera do portão antes de falar com o visitante.');
+    }
+    const nome = (await this.nomeDoMorador(idUser)) ?? '';
+    await this.acoes.auditarAssumir({ id: p.id_chamada, id_condominio: p.id_condominio }, idUser, nome, p.id);
+    const card = this.cardAoVivo;
+    if (card) this.nucleo.emSegundoPlano(`card dos outros no pedido ${p.id}`, () => card.encerrarDeOutros('portao', p.id, idUser));
+    const atual = await this.carregar(p.id);
+    return this.resumoApp(atual ?? p, (atual ?? p).chamada);
+  }
+
+  /** Conferências da tela ao vivo: vínculo (desde antes do pedido), módulo, pendente e sem outro dono. */
+  private async conferirParaAoVivo(idPedido: number, idUser: number) {
+    const p = await this.carregar(idPedido);
+    if (!p) throw new NotFoundException('Pedido não encontrado.');
+    const vinculo = await this.acoes.assertVinculo(idUser, p.id_apartamento);
+    this.acoes.assertDesdeDoVinculo(vinculo, p.created_at, 'Pedido não encontrado.');
+    await this.acoes.assertModulo(p.id_condominio);
+    if (p.estado !== 'pendente') throw this.jaRespondido(p.estado);
+    if (p.assumido_por_id && p.assumido_por_id !== idUser) throw assumidoPorOutro();
+    return p;
   }
 
   /** App: o pedido para a tela do morador (só morador vinculado à unidade do pedido, e nunca de antes do vínculo: 404). */

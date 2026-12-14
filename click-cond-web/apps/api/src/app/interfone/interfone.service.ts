@@ -168,7 +168,20 @@ export type ResultadoChamada = (typeof RESULTADOS)[number];
 /** Quem pode "entrar" numa chamada pelo serviço de voz (o monitor IP e o operador da central também atendem). */
 const PAPEIS_ATENDE = ['morador', 'portaria', 'monitor', 'central'] as const;
 /** Eventos que o serviço de voz manda (`portaria_esgotada` e `ia_toque_esgotado` só com a IA ligada lá). */
-const EVENTOS: readonly string[] = ['atendida', 'toque_esgotado', 'portaria_esgotada', 'ia_toque_esgotado', 'ia_lotada', 'encerrada'];
+const EVENTOS: readonly string[] = [
+  'atendida',
+  'toque_esgotado',
+  'portaria_esgotada',
+  'ia_toque_esgotado',
+  'ia_lotada',
+  'encerrada',
+  // 14/12: morador assistindo à portaria virtual pelo app (spec 2026-12-14-assumir-pedido-ia-ao-vivo).
+  'observando',
+  'observador_saiu',
+];
+/** Observadores da chamada no estado compartilhado: `interfone:observador:<id>:<uid>` (TTL: a vida da IA). */
+const OBSERVADOR_TTL_MS = 20 * 60_000;
+const chaveObservadores = (id: number) => `interfone:observador:${id}:`;
 
 /** Por que a chamada do facial está na portaria (`portaria`: o visitante discou o número da portaria). */
 export type MotivoPortaria = 'nao_atendeu' | 'recusou' | 'sem_app' | 'portaria';
@@ -224,7 +237,10 @@ export type EventoServico =
   | { evento: 'ia_toque_esgotado' }
   /** R-emerg: a portaria virtual está lotada (ou só sobrou a vaga reservada): portaria ou encerrar. */
   | { evento: 'ia_lotada' }
-  | { evento: 'encerrada'; resultado: string; duracao_s: number };
+  | { evento: 'encerrada'; resultado: string; duracao_s: number }
+  /** 14/12: um morador passou a assistir à portaria virtual (mudo) / saiu. */
+  | { evento: 'observando'; uid: number }
+  | { evento: 'observador_saiu'; uid: number };
 
 export type ProximoPasso = 'portaria' | 'ia' | 'encerrar';
 
@@ -960,12 +976,34 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (!EVENTOS.includes(tipo)) throw new BadRequestException('Evento inválido.');
     const c = await this.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
+    if (tipo === 'observando' || tipo === 'observador_saiu') {
+      const uid = Number((ev as any)?.uid);
+      if (!Number.isInteger(uid) || uid <= 0) throw new BadRequestException('Observador inválido.');
+      const chave = `${chaveObservadores(c.id)}${uid}`;
+      if (tipo === 'observando') await this.estadoComp.definir(chave, true, OBSERVADOR_TTL_MS);
+      else await this.estadoComp.remover(chave);
+      return { ok: true };
+    }
     if (tipo === 'atendida') return this.atendida(c, ev as Extract<EventoServico, { evento: 'atendida' }>);
     if (tipo === 'toque_esgotado') return this.toqueEsgotado(c);
     if (tipo === 'portaria_esgotada') return this.portariaEsgotada(c);
     if (tipo === 'ia_toque_esgotado') return this.iaToqueEsgotado(c);
     if (tipo === 'ia_lotada') return this.iaLotada(c);
+    await this.estadoComp.removerPorPrefixo(chaveObservadores(c.id)).catch(() => undefined);
     return this.encerrada(c, ev as Extract<EventoServico, { evento: 'encerrada' }>);
+  }
+
+  /** Usuários assistindo à portaria virtual desta chamada (pelos eventos da voz), em ordem. Nunca lança. */
+  async observadoresDaChamada(id: number): Promise<number[]> {
+    try {
+      const itens = await this.estadoComp.listarPorPrefixo<boolean>(chaveObservadores(id));
+      return itens
+        .map((i) => Number(i.chave.slice(chaveObservadores(id).length)))
+        .filter((n) => Number.isInteger(n) && n > 0)
+        .sort((a, b) => a - b);
+    } catch {
+      return [];
+    }
   }
 
   private async atendida(c: ChamadaCarregada, ev: { papel: string; uid: number; nome?: unknown }): Promise<{ ok: true }> {

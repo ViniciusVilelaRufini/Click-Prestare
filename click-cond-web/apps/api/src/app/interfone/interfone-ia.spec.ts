@@ -1912,6 +1912,24 @@ describe('portaria virtual — situacao_do_pedido', () => {
 });
 
 describe('portaria virtual — chamar_morador', () => {
+  // 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): o morador já assiste pela câmera — não toca de novo.
+  it('morador da unidade assistindo à portaria virtual → morador_acompanhando, sem tocar ninguém', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.nucleo.evento(id, { evento: 'observando', uid: 8 } as any);
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'morador_acompanhando' });
+    await m.esperar();
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    expect(chamadaRow(m, id).ia_chamando_em ?? null).toBeNull();
+  });
+
+  it('quem assiste é de outra unidade (não deveria, mas não vale): o toque segue', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.nucleo.evento(id, { evento: 'observando', uid: 9 } as any);
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: true, toque_s: 30 });
+  });
+
   it('grava ia_chamando_em, zera recusas e tocou_ids, toca com tipo facial_unidade e devolve o toque do condomínio', async () => {
     const m = montar();
     const id = await portaria(m, { recusas: '[7]', tocou_ids: '[7]' });

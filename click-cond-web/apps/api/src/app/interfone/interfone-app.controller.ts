@@ -178,6 +178,25 @@ export class InterfoneAppController {
     return this.pedidos.responder(id, uid, decisao, body?.mensagem ?? undefined);
   }
 
+  /**
+   * 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): tela ao vivo do pedido da portaria virtual. Com a
+   * IA na linha devolve a entrada de observador (mudo); sem ela, só o pedido. Vínculo conferido no serviço.
+   */
+  @SkipAudit()
+  @Post('pedidos/:id/observar')
+  @HttpCode(200)
+  observarPedido(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.pedidos.observar(id, this.quem(user).uid);
+  }
+
+  /** 14/12: o morador que assiste toma a conversa (a IA sai). 409 pedido_assumido / ia_saiu / nao_observando. */
+  @SkipAudit()
+  @Post('pedidos/:id/assumir')
+  @HttpCode(200)
+  assumirPedido(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.pedidos.assumir(id, this.quem(user).uid);
+  }
+
   @Get('historico')
   historico(@Query('id_apartamento', ParseIntPipe) idApartamento: number, @ReqUser() user: JwtPayload) {
     return this.acoes.historico(this.quem(user).uid, idApartamento);

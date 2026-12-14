@@ -2232,6 +2232,42 @@ export class InterfoneAcoesService {
     }
   }
 
+  /**
+   * 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): entrada do morador que assiste à portaria virtual
+   * (mudo; a voz só o põe na ponte depois do aviso gravado ao visitante). Quem chama já conferiu o vínculo
+   * com a unidade do pedido. Fica na auditoria.
+   */
+  async entradaObservador(c: { id: number; id_condominio: number }, uid: number, nome: string, idPedido: number): Promise<DadosEntrada> {
+    const dados = this.dadosEntrada(c.id, 'morador', uid, nome, this.segredos(), this.agora(), 'observar');
+    await this.auditoria?.registrar({
+      id_condominio: c.id_condominio,
+      usuario_nome: nome || ROTULO_AUTOR.morador,
+      autor_id: uid,
+      autor_tipo: AUTOR_TIPO.morador,
+      acao: 'INTERFONE_OBSERVAR',
+      modulo: 'interfone',
+      entidade_id: c.id,
+      descricao: 'Morador passou a acompanhar a portaria virtual pela câmera',
+      detalhes: { id_pedido: idPedido },
+    });
+    return dados;
+  }
+
+  /** 14/12: o morador assumiu a conversa da portaria virtual (fica na auditoria). */
+  async auditarAssumir(c: { id: number; id_condominio: number }, uid: number, nome: string, idPedido: number): Promise<void> {
+    await this.auditoria?.registrar({
+      id_condominio: c.id_condominio,
+      usuario_nome: nome || ROTULO_AUTOR.morador,
+      autor_id: uid,
+      autor_tipo: AUTOR_TIPO.morador,
+      acao: 'INTERFONE_ASSUMIR',
+      modulo: 'interfone',
+      entidade_id: c.id,
+      descricao: 'Morador assumiu a conversa da portaria virtual',
+      detalhes: { id_pedido: idPedido },
+    });
+  }
+
   private segredos(): { token: string; turn: string } {
     const token = process.env['VOZ_TOKEN_SECRET'];
     const turn = process.env['VOZ_TURN_SECRET'];
@@ -2249,9 +2285,10 @@ export class InterfoneAcoesService {
     nome: string,
     segredos: { token: string; turn: string },
     agora: number,
+    modo?: 'observar',
   ): DadosEntrada {
     const seg = Math.floor(agora / 1000);
-    const token = assinarTokenVoz({ cid: id, papel, uid, nome: (nome || '').slice(0, 120) }, segredos.token, seg);
+    const token = assinarTokenVoz({ cid: id, papel, uid, nome: (nome || '').slice(0, 120), ...(modo ? { modo } : {}) }, segredos.token, seg);
     return montarDadosEntrada(id, token, credencialTurn(uid, segredos.turn, seg));
   }
 

@@ -38,6 +38,8 @@ export const ROTULOS_ACAO_AUDITORIA: Readonly<Record<string, string>> = {
   REACTIVATE: 'Condomínio reativado',
   INTERFONE_ABRIR: 'Portão aberto pelo interfone',
   INTERFONE_LIGAR_FACIAL: 'Portaria ligou para o facial',
+  INTERFONE_OBSERVAR: 'Morador acompanhou a portaria virtual',
+  INTERFONE_ASSUMIR: 'Morador assumiu a portaria virtual',
   INTERFONE_CONFIG: 'Configuração do interfone',
   INTERFONE_RESPONSAVEIS_ALTERADOS: 'Responsáveis de plantão alterados',
   INTERFONE_TRANSCRICAO_VER: 'Transcrição da portaria virtual vista',

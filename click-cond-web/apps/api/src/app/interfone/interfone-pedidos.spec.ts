@@ -3,6 +3,7 @@ import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService, MENSAGENS_RAPIDAS } from './interfone-pedidos.service';
 import { criarBancoFalso } from './banco-falso.spec';
+import { verificarTokenVoz } from './token-voz';
 
 /**
  * Pedido do portão (portaria autônoma): a central (ou a IA) pede, o morador da unidade autoriza ou
@@ -73,6 +74,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
     dtmf: jest.fn(async () => true),
     encerrar: jest.fn(async () => true),
     avisoIa: jest.fn(async () => true),
+    assumir: jest.fn(async () => true),
   };
   const realtime = {
     porteirosOnline: jest.fn(async () => false),
@@ -1279,5 +1281,112 @@ describe('pedido do portão — entrega liberada vai para o Delivery (bancada 01
     const p = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
     await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
     await m.esperar();
+  });
+});
+
+
+// 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): o morador assiste à portaria virtual pelo app e pode
+// assumir a conversa. Quem assumiu vira o dono do pedido.
+describe('pedido do portão — observar e assumir', () => {
+  const SEGREDO = 'segredo-de-voz-com-32-caracteres!!';
+  const antes = { t: process.env['VOZ_TOKEN_SECRET'], u: process.env['VOZ_TURN_SECRET'] };
+  beforeAll(() => {
+    process.env['VOZ_TOKEN_SECRET'] = SEGREDO;
+    process.env['VOZ_TURN_SECRET'] = 'turn-de-teste';
+  });
+  afterAll(() => {
+    process.env['VOZ_TOKEN_SECRET'] = antes.t;
+    process.env['VOZ_TURN_SECRET'] = antes.u;
+  });
+
+  async function pedidoNaIa(m: M, estado = 'ia') {
+    const idChamada = await chamada(m, { estado });
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'ia' }));
+    await m.esperar();
+    const card = { encerrarDeOutros: jest.fn(async () => undefined), respondido: jest.fn(async () => undefined), expirou: jest.fn(async () => undefined), encerrar: jest.fn(async () => undefined) };
+    (m.pedidos as any).cardAoVivo = card;
+    return { idChamada, id: r.id, card };
+  }
+
+  it('observar com a IA na linha: token de observador (morador, modo observar) e o pedido; fica na auditoria', async () => {
+    const m = montar();
+    const { idChamada, id } = await pedidoNaIa(m);
+    const r: any = await m.pedidos.observar(id, 7);
+    expect(r.ao_vivo).toBe(true);
+    expect(r.pedido).toMatchObject({ id, estado: 'pendente', nome_falado: 'Rodrigo' });
+    const claims = verificarTokenVoz(r.entrada.token, SEGREDO, Math.floor(m.relogio.t / 1000));
+    expect(claims).toMatchObject({ cid: idChamada, papel: 'morador', uid: 7, modo: 'observar' });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'INTERFONE_OBSERVAR', entidade_id: idChamada, autor_id: 7 }));
+  });
+
+  it('observar sem a IA na linha (chamada atendida/encerrada): só o pedido, sem token', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m, 'atendida');
+    const r: any = await m.pedidos.observar(id, 7);
+    expect(r).toEqual({ ao_vivo: false, pedido: expect.objectContaining({ id }) });
+  });
+
+  it('observar: sem vínculo com a unidade → 403; pedido já respondido → 409', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    await expect(m.pedidos.observar(id, 9)).rejects.toMatchObject({ status: 403 });
+    await m.pedidos.responder(id, 8, 'negar');
+    await expect(m.pedidos.observar(id, 7)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('assumir: manda à voz, grava o dono, fecha o card dos outros e audita', async () => {
+    const m = montar();
+    const { idChamada, id, card } = await pedidoNaIa(m);
+    const r: any = await m.pedidos.assumir(id, 7);
+    expect(m.voz.assumir).toHaveBeenCalledWith(idChamada, 7);
+    expect(pedidoRow(m, id)).toMatchObject({ assumido_por_id: 7, assumido_em: expect.any(Date), estado: 'pendente' });
+    expect(r).toMatchObject({ id, estado: 'pendente' });
+    expect(card.encerrarDeOutros).toHaveBeenCalledWith('portao', id, 7);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'INTERFONE_ASSUMIR', entidade_id: idChamada, autor_id: 7 }));
+  });
+
+  it('assumir de novo pelo mesmo morador vale; outro morador depois → 409 pedido_assumido', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    await m.pedidos.assumir(id, 7);
+    await m.pedidos.assumir(id, 7);
+    await expect(m.pedidos.assumir(id, 8)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'pedido_assumido' }) });
+  });
+
+  it('a voz não deixou assumir (não estava assistindo): 409 nao_observando e o pedido volta a não ter dono', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    m.voz.assumir.mockResolvedValueOnce(false);
+    await expect(m.pedidos.assumir(id, 7)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'nao_observando' }) });
+    expect(pedidoRow(m, id).assumido_por_id).toBeNull();
+  });
+
+  it('assumir com a IA fora da linha → 409 ia_saiu, sem chamar a voz', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m, 'atendida');
+    await expect(m.pedidos.assumir(id, 7)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'ia_saiu' }) });
+    expect(m.voz.assumir).not.toHaveBeenCalled();
+  });
+
+  it('depois de assumir, só o dono responde: outro morador → 409 pedido_assumido', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    await m.pedidos.assumir(id, 7);
+    await expect(m.pedidos.responder(id, 8, 'autorizar')).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'pedido_assumido' }) });
+    await m.pedidos.responder(id, 7, 'negar');
+    expect(pedidoRow(m, id).estado).toBe('negado');
+  });
+
+  it('observadores da chamada pelos eventos da voz: observando entra, observador_saiu sai, encerrada limpa', async () => {
+    const m = montar();
+    const idChamada = await chamada(m, { estado: 'ia' });
+    await m.nucleo.evento(idChamada, { evento: 'observando', uid: 7 } as any);
+    await m.nucleo.evento(idChamada, { evento: 'observando', uid: 8 } as any);
+    expect(await m.nucleo.observadoresDaChamada(idChamada)).toEqual([7, 8]);
+    await m.nucleo.evento(idChamada, { evento: 'observador_saiu', uid: 7 } as any);
+    expect(await m.nucleo.observadoresDaChamada(idChamada)).toEqual([8]);
+    await expect(m.nucleo.evento(idChamada, { evento: 'observando', uid: 0 } as any)).rejects.toMatchObject({ status: 400 });
+    await m.nucleo.evento(idChamada, { evento: 'encerrada', resultado: 'atendida_ia', duracao_s: 30 } as any);
+    expect(await m.nucleo.observadoresDaChamada(idChamada)).toEqual([]);
   });
 });

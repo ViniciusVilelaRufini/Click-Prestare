@@ -110,7 +110,10 @@ export type RespostaPedidoIa =
  * avisar_morador não tinha teto (o morador nunca era avisado); o convidado com o nome certo perdia o convite.
  */
 export const DOCUMENTO_INVALIDO_TETO = 2;
-export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' };
+/** `morador_acompanhando` (14/12): o morador da unidade já assiste pela câmera do app e pode assumir. */
+export type RespostaChamar =
+  | { ok: true; toque_s: number }
+  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' | 'morador_acompanhando' };
 
 /** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
 export type MotivoChamadaResponsavel = 'emergencia' | 'condominio' | 'sem_resposta' | 'pedido_do_visitante';
@@ -1334,6 +1337,10 @@ export class InterfoneIaService {
     // bloqueado (fica no log); o plantão, que pode abrir, segue com a falha fechada.
     if (await this.pedidos.bloqueioNaChamada(c.id, this.ditoNaChamada(c, b), { falhaAberta: true })) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
+    // 14/12: morador da unidade assistindo pela câmera (tela ao vivo do pedido) — não toca o celular dele de
+    // novo; ele tem o "Falar com o visitante" na tela.
+    const assistindo = await this.nucleo.observadoresDaChamada(c.id);
+    if (assistindo.some((u) => moradores.includes(u))) return { ok: false, motivo: 'morador_acompanhando' };
     if (!(await this.push.podemTocar(moradores)).length) {
       await this.marcarMorador(c.id, 'sem_contato');
       return { ok: false, motivo: 'sem_contato' };
