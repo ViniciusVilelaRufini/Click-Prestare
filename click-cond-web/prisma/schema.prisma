@@ -2703,6 +2703,9 @@ model Interfone_Pedidos {
   respondido_por_id   Int?
   respondido_por_nome String?            @db.VarChar(120)
   respondido_em       DateTime?          @db.DateTime(0)
+  /// 14/12: morador que assumiu a conversa da portaria virtual pelo app (o Responder de outro dá 409).
+  assumido_por_id     Int?
+  assumido_em         DateTime?          @db.DateTime(0)
   /// Aparelhos alcançados pelo push do pedido: com a tela do pedido (interfone_versao >= 2) e
   /// antigos (receberam só o alerta "Atualize o app"). Null até o push sair.
   alcance_apps        Int?
