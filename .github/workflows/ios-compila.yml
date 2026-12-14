@@ -22,7 +22,9 @@ concurrency:
 jobs:
   compila:
     name: Compilar iOS (sem assinatura)
-    runs-on: macos-15
+    # macos-26 desde 14/12: a fila do macos-15 parou de entregar máquina (15 min sem runner, 3 vezes);
+    # o macos-26 pegou na hora e traz Xcode 26.x.
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:
