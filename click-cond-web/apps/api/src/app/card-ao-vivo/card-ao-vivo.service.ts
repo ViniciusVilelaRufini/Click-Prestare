@@ -122,6 +122,15 @@ export const FOTO_TETO_MS = 3_000;
 export const LIBERADO_ESPERA_SEG = 600;
 export const DISMISSAL_ENTROU_SEG = 300;
 export const DISMISSAL_FINAL_SEG = 120;
+/**
+ * Grave 14/12: o `end` do iPhone que o APNs não confirmou é reenviado pelo tique com estas idades do
+ * encerramento (s), e a linha desiste aos FIM_DESISTE_SEG. Sem coluna nova: linha do iPhone encerrada
+ * que ainda tem `token_atualizacao` = fim pendente (o 200, o token morto ou a desistência apagam o token).
+ */
+export const FIM_REENVIOS_SEG = [60, 180, 600, 1500];
+export const FIM_DESISTE_SEG = 1800;
+/** Período do tique; cada reenvio vale para a janela [idade, idade + TICK_MS) — cai num tique só. */
+const TICK_MS = 30_000;
 export { CHAVE_APNS_S3 };
 /** Estado final do card do portão quando o pedido do entregador vence sem resposta. */
 export const MOTIVO_ENTREGADOR_NAO_ESPEROU = 'Entregador não esperou';
@@ -147,7 +156,7 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
     if (process.env['NODE_ENV'] === 'test') return;
     this.tickInterval = setInterval(
       () => void executarComLock(this.prisma, 'card-ao-vivo:tick', () => this.tick()),
-      30_000,
+      TICK_MS,
     );
     this.tickInterval.unref?.();
   }
@@ -403,12 +412,10 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
           { nome: '', isPrestador: false, bloco: null, apto: null, solicitadoEm: atual.created_at },
           (atual.fase as FaseCard) || 'aguardando',
         );
-        const dismissal =
-          atual.origem === 'delivery'
-            ? (dismissalDelivery(atual.fase as FaseCard) ?? 0)
-            : atual.fase === 'entrou' ? DISMISSAL_ENTROU_SEG : atual.fase === 'aguardando' ? 0 : DISMISSAL_FINAL_SEG;
-        const corpo = atual.encerrado_em ? payloadFim(c, agora, dismissal) : payloadAtualizacao(c, agora);
-        await this.apns.enviar(token, corpo, 10);
+        // Encerrado sem token na hora do fim (o /confirmar chegou depois): o fim sai agora e, se o
+        // APNs não confirmar, o tique reenvia (grave 14/12).
+        if (atual.encerrado_em) await this.enviarFim(atual.id, token, payloadFim(c, agora, dismissalDoFim(atual)), 10);
+        else await this.apns.enviar(token, payloadAtualizacao(c, agora), 10);
       }
     }
     return { ok: true };
@@ -568,6 +575,8 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
     })) as Linha[];
     if (deliveryVelho.length) await this.encerrarLinhas(deliveryVelho);
 
+    await this.reenviarFins(agora);
+
     await this.prisma.cards_Ao_Vivo.deleteMany({ where: { encerrado_em: { lte: new Date(agora - 24 * 3600_000) } } });
   }
 
@@ -626,8 +635,9 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
       if (l.plataforma === 'ios') {
         const token = (await this.tokenAtual(l.id)) ?? l.token_atualizacao;
         if (token) {
-          const corpo = dismissalSeg === null ? payloadAtualizacao(c, seg, alerta) : payloadFim(c, seg, dismissalSeg);
-          await this.apns.enviar(token, corpo, 10);
+          // Fase final: é o fim do card — sem a confirmação do APNs, o tique reenvia (grave 14/12).
+          if (dismissalSeg === null) await this.apns.enviar(token, payloadAtualizacao(c, seg, alerta), 10);
+          else await this.enviarFim(l.id, token, payloadFim(c, seg, dismissalSeg), 10);
         }
       } else {
         await this.notifications.enviarDados(l.fcm_token, this.dadosAndroid(l, c));
@@ -652,7 +662,7 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
             { nome: '', isPrestador: false, bloco: null, apto: null, solicitadoEm: l.created_at },
             (l.fase as FaseCard) || 'aguardando',
           );
-          await this.apns.enviar(token, payloadFim(c, seg, 0), 5);
+          await this.enviarFim(l.id, token, payloadFim(c, seg, 0), 5);
         }
       } else {
         await this.notifications.enviarDados(l.fcm_token, {
@@ -664,6 +674,66 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
         });
       }
     }
+  }
+
+  /**
+   * Envia o `end` do iPhone. Resolvido (200, token morto ou recusa definitiva do APNs): apaga o
+   * `token_atualizacao` — a linha deixa de ser um fim pendente. Sem resposta, 429, 5xx ou 403 (JWT):
+   * o token fica e o tique reenvia (grave 14/12). Só apaga o MESMO token (um /confirmar novo no meio
+   * traz outro, que ainda precisa do fim).
+   */
+  private async enviarFim(id: number, token: string, corpo: object, prioridade: 5 | 10): Promise<void> {
+    const r = await this.apns.enviar(token, corpo, prioridade);
+    if (fimResolvido(r)) {
+      if (r.status !== 200 && !tokenMorto(r)) this.logger.warn(`APNs recusou o fim do card ${id}: ${r.status} ${r.motivo ?? ''}`);
+      await this.prisma.cards_Ao_Vivo
+        .updateMany({ where: { id, token_atualizacao: token }, data: { token_atualizacao: null } })
+        .catch(() => undefined);
+      return;
+    }
+    this.logger.warn(`Fim do card ${id} (iPhone) sem confirmação do APNs (${r.status} ${r.motivo ?? ''}): o tique reenvia.`);
+  }
+
+  /**
+   * Tique: reenvia o `end` que o APNs não confirmou (linha do iPhone encerrada com token), uma vez em
+   * cada idade de FIM_REENVIOS_SEG; passados FIM_DESISTE_SEG, desiste (apaga o token e loga).
+   */
+  private async reenviarFins(agora: number): Promise<void> {
+    const pendentes = (await this.prisma.cards_Ao_Vivo.findMany({
+      where: {
+        plataforma: 'ios',
+        token_atualizacao: { not: null },
+        encerrado_em: { gte: new Date(agora - FIM_DESISTE_SEG * 1000), lte: new Date(agora - FIM_REENVIOS_SEG[0] * 1000) },
+      },
+    })) as Linha[];
+    const seg = epochSeg(new Date(agora));
+    for (const l of pendentes) {
+      if (!l.encerrado_em || !l.token_atualizacao) continue;
+      const idadeMs = agora - new Date(l.encerrado_em).getTime();
+      if (!FIM_REENVIOS_SEG.some((t) => idadeMs >= t * 1000 && idadeMs < t * 1000 + TICK_MS)) continue;
+      const c = lerConteudo(l) ?? montarConteudo(
+        { nome: '', isPrestador: false, bloco: null, apto: null, solicitadoEm: l.created_at },
+        (l.fase as FaseCard) || 'aguardando',
+      );
+      // Some na mesma hora do fim original (já passou: some agora).
+      const resta = Math.max(0, epochSeg(new Date(l.encerrado_em)) + dismissalDoFim(l) - seg);
+      await this.enviarFim(l.id, l.token_atualizacao, payloadFim(c, seg, resta), 5);
+    }
+
+    const limite = new Date(agora - FIM_DESISTE_SEG * 1000);
+    const vencidos = (await this.prisma.cards_Ao_Vivo.findMany({
+      where: { plataforma: 'ios', token_atualizacao: { not: null }, encerrado_em: { lte: limite } },
+      select: { id: true },
+    } as any)) as Array<{ id: number }>;
+    if (!vencidos.length) return;
+    const ids = vencidos.map((v) => v.id);
+    this.logger.warn(
+      `Card ao vivo: desistindo do fim de ${ids.length} card(s) do iPhone sem confirmação do APNs em ${FIM_DESISTE_SEG / 60} min (${ids.slice(0, 20).join(', ')}).`,
+    );
+    await this.prisma.cards_Ao_Vivo.updateMany({
+      where: { id: { in: ids }, encerrado_em: { lte: limite } },
+      data: { token_atualizacao: null },
+    });
   }
 
   private async tokenAtual(id: number): Promise<string | null> {
@@ -871,6 +941,20 @@ function lerConteudo(l: Pick<Linha, 'conteudo_json'>): ConteudoCard | null {
   } catch {
     return null;
   }
+}
+
+/** Quanto o card fica na tela depois do `end` (mesma régua do encerramento por fase). */
+function dismissalDoFim(l: Pick<Linha, 'origem' | 'fase'>): number {
+  if (l.origem === 'delivery') return dismissalDelivery(l.fase as FaseCard) ?? 0;
+  return l.fase === 'entrou' ? DISMISSAL_ENTROU_SEG : l.fase === 'aguardando' ? 0 : DISMISSAL_FINAL_SEG;
+}
+
+/**
+ * O `end` não precisa de reenvio: entregue (200), token morto ou recusa definitiva do conteúdo (400/413).
+ * 403 (JWT) e 429/5xx/0 são passageiros.
+ */
+function fimResolvido(r: RespostaApns): boolean {
+  return r.status === 200 || tokenMorto(r) || r.status === 400 || r.status === 413;
 }
 
 function agrupar(linhas: Linha[]): Map<string, Linha[]> {

@@ -9,9 +9,10 @@ function casa(valor: any, cond: any): boolean {
   if (cond && typeof cond === 'object') {
     if ('in' in cond) return cond.in.includes(valor);
     // Como no SQL: NULL não é "menor ou igual" a nada (null <= Date dá true no JS).
-    if ('lte' in cond) {
+    if ('lte' in cond || 'gte' in cond) {
       if (valor === null || valor === undefined) return false;
-      return valor instanceof Date ? valor.getTime() <= cond.lte.getTime() : valor <= cond.lte;
+      const n = (x: any) => (x instanceof Date ? x.getTime() : x);
+      return (!('lte' in cond) || n(valor) <= n(cond.lte)) && (!('gte' in cond) || n(valor) >= n(cond.gte));
     }
     if ('not' in cond) return !casa(valor, cond.not);
   }
@@ -564,4 +565,123 @@ describe('CardAoVivoService — push comum leva o condomínio (A3)', () => {
     );
   });
 });
+});
+
+/**
+ * Grave 14/12: o 'end' do iPhone que o APNs não confirmou (rede, timeout, 5xx) deixava o card preso na tela
+ * de bloqueio — `encerrado_em` já gravado, e o tique só olha os abertos. Sem coluna nova: a linha encerrada
+ * do iPhone que ainda tem `token_atualizacao` é um fim pendente; o 200 (ou token morto) apaga o token.
+ * O tique reenvia com 1, 3, 10 e 25 min de encerrado e desiste aos 30 min.
+ */
+describe('CardAoVivoService — fim do iPhone não confirmado pelo APNs', () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }));
+  afterEach(() => jest.useRealTimers());
+
+  const TOKEN = 'aaaa9999aaaa9999';
+  const aparelhos = [{ id_user: 1, fcm_token: 'fcm-marina', plataforma: 'ios', card_token_inicio: 'aaaa1111aaaa1111' }];
+  const usuarios = [{ id: 1, fcm_token: 'fcm-marina', name: 'Marina Souza' }];
+
+  async function abertoEConfirmado() {
+    const k = montarCard({ aparelhos, usuarios });
+    await k.svc.abrir(pedido, [1]);
+    const linha = k.prisma.cards_Ao_Vivo.rows[0];
+    await k.svc.confirmar(1, linha.id, TOKEN);
+    k.apns.enviar.mockClear();
+    return { ...k, linha: () => k.prisma.cards_Ao_Vivo.rows.find((r: any) => r.id === linha.id) };
+  }
+  const fins = (apns: any) =>
+    (apns.enviar.mock.calls as any[]).filter((c) => c[0] === TOKEN && c[1].aps.event === 'end').map((c) => c[1].aps);
+  /** Tiques a cada 30 s até `ms` (como o setInterval). */
+  async function tiques(k: { svc: any; avancar: (ms: number) => void }, ms: number) {
+    for (let t = 0; t < ms; t += 30_000) {
+      k.avancar(30_000);
+      await k.svc.tick();
+    }
+  }
+
+  it('fim com 200: apaga o token e o tique não reenvia', async () => {
+    const k = await abertoEConfirmado();
+    await k.svc.encerrar('visitante', 5);
+    expect(fins(k.apns)).toHaveLength(1);
+    expect(k.linha().encerrado_em).toBeInstanceOf(Date);
+    expect(k.linha().token_atualizacao).toBeNull();
+    await tiques(k, 31 * 60_000);
+    expect(fins(k.apns)).toHaveLength(1);
+  });
+
+  it('fim sem resposta do APNs (status 0): o tique reenvia aos 1 min; com 200 para', async () => {
+    const k = await abertoEConfirmado();
+    k.apns.enviar.mockResolvedValueOnce({ status: 0, motivo: 'timeout' } as any);
+    await k.svc.encerrar('visitante', 5);
+    // Encerrado para o resto do código; o token fica: fim pendente.
+    expect(k.linha().encerrado_em).toBeInstanceOf(Date);
+    expect(k.linha().token_atualizacao).toBe(TOKEN);
+    await tiques(k, 30_000);
+    expect(fins(k.apns)).toHaveLength(1);
+    await tiques(k, 30_000);
+    expect(fins(k.apns)).toHaveLength(2);
+    expect(k.linha().token_atualizacao).toBeNull();
+    await tiques(k, 31 * 60_000);
+    expect(fins(k.apns)).toHaveLength(2);
+  });
+
+  it('APNs fora o tempo todo: 4 reenvios espaçados (1, 3, 10, 25 min) e desiste aos 30 min', async () => {
+    const k = await abertoEConfirmado();
+    k.apns.enviar.mockResolvedValue({ status: 503, motivo: 'ServiceUnavailable' } as any);
+    const avisos = jest.spyOn((k.svc as any).logger, 'warn').mockImplementation(() => undefined);
+    await k.svc.encerrar('visitante', 5);
+    await tiques(k, 40 * 60_000);
+    expect(fins(k.apns)).toHaveLength(5);
+    expect(k.linha().token_atualizacao).toBeNull();
+    expect(avisos.mock.calls.some((c) => /desist/i.test(String(c[0])))).toBe(true);
+  });
+
+  it('token morto (410) no fim: apaga o token e não reenvia', async () => {
+    const k = await abertoEConfirmado();
+    k.apns.enviar.mockResolvedValueOnce({ status: 410, motivo: 'Unregistered' } as any);
+    await k.svc.encerrar('visitante', 5);
+    expect(k.linha().token_atualizacao).toBeNull();
+    await tiques(k, 31 * 60_000);
+    expect(fins(k.apns)).toHaveLength(1);
+  });
+
+  it('fase final (negado, 2 min na tela) que não chegou: o reenvio leva o mesmo estado e a mesma hora de sumir', async () => {
+    const k = await abertoEConfirmado();
+    k.apns.enviar.mockResolvedValueOnce({ status: 0, motivo: 'rede' } as any);
+    await k.svc.respondido('visitante', 5, 'negado', { idUser: 1, pelaPortaria: false });
+    const [primeiro] = fins(k.apns);
+    expect(k.linha().token_atualizacao).toBe(TOKEN);
+    await tiques(k, 60_000);
+    const [, reenvio] = fins(k.apns);
+    expect(reenvio['content-state']).toMatchObject({ fase: 'negado', voceRespondeu: true });
+    expect(reenvio['dismissal-date']).toBe(primeiro['dismissal-date']);
+    expect(reenvio.timestamp).toBeGreaterThan(primeiro.timestamp);
+  });
+
+  it('encerrado sem token: o token que chega depois pelo /confirmar leva o fim; falhou, o tique reenvia', async () => {
+    const k = montarCard({ aparelhos, usuarios });
+    await k.svc.abrir(pedido, [1]);
+    const id = k.prisma.cards_Ao_Vivo.rows[0].id;
+    await k.svc.encerrar('visitante', 5);
+    k.apns.enviar.mockClear();
+    k.avancar(20_000);
+    k.apns.enviar.mockResolvedValueOnce({ status: 0, motivo: 'timeout' } as any);
+    await k.svc.confirmar(1, id, TOKEN);
+    expect(fins(k.apns)).toHaveLength(1);
+    expect(k.prisma.cards_Ao_Vivo.rows[0].token_atualizacao).toBe(TOKEN);
+    await tiques(k, 60_000);
+    expect(fins(k.apns)).toHaveLength(2);
+    expect(k.prisma.cards_Ao_Vivo.rows[0].token_atualizacao).toBeNull();
+  });
+
+  it('Android não entra no reenvio do APNs', async () => {
+    const k = montarCard({
+      aparelhos: [{ id_user: 1, fcm_token: 'fcm-android', plataforma: 'android', card_token_inicio: null, card_android: 1 }],
+      usuarios: [{ id: 1, fcm_token: 'fcm-android', name: 'Marina Souza' }],
+    });
+    await k.svc.abrir(pedido, [1]);
+    await k.svc.encerrar('visitante', 5);
+    await tiques(k, 31 * 60_000);
+    expect(k.apns.enviar).not.toHaveBeenCalled();
+  });
 });
