@@ -101,7 +101,7 @@
     {
       "pedido": {
         "unidade": {
-          "$contem": "2"
+          "$regex": "bloco 2|2.*101|101.*2"
         }
       },
       "descricao": "o pedido saiu para o Bloco 2"

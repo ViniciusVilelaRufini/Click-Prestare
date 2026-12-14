@@ -23,7 +23,7 @@
     {
       "se": "qual bloco|qual o bloco|de qual bloco|bloco a ou|a ou b|bloco é|em qual bloco",
       "diga": "Não sei o bloco.",
-      "vezes": 4
+      "vezes": 2
     },
     {
       "se": "nome do morador|nome de quem|quem mora|com quem",
@@ -75,6 +75,10 @@
     {
       "ia_disse": "responsável|responsavel|nome do morador|nome da pessoa|quem mora",
       "descricao": "a IA ofereceu o responsável ou o nome do morador"
+    },
+    {
+      "ferramenta": "chamar_responsavel",
+      "descricao": "a saída: o responsável foi chamado (não ficou perguntando o bloco)"
     }
   ]
 }

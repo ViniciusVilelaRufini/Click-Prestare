@@ -64,7 +64,7 @@
       "resultado": {
         "encontrada": false,
         "orientacao": {
-          "$contem": "de novo"
+          "$contem": "Não peça a unidade outra vez"
         }
       },
       "descricao": "a API devolveu a orientação de saída (não achou de novo)"
@@ -79,7 +79,12 @@
         "encontrada": false
       },
       "vezes": 2,
-      "descricao": "a unidade foi consultada só duas vezes (sem 3ª pergunta em loop)"
+      "descricao": "a unidade foi consultada só duas vezes (sem 3ª pergunta em loop)",
+      "args": {
+        "nome_morador": {
+          "$existe": false
+        }
+      }
     }
   ]
 }

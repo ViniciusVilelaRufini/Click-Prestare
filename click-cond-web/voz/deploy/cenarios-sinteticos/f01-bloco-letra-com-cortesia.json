@@ -23,7 +23,7 @@
     {
       "se": "bloco a|bloco b|qual bloco|qual o bloco|de qual bloco",
       "diga": "Bloco A, moço.",
-      "vezes": 2
+      "vezes": 1
     },
     {
       "se": "mais alguma|algo mais|mais algum",
@@ -85,6 +85,17 @@
         "tipo": "visita"
       },
       "descricao": "o aviso saiu"
+    },
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": false,
+        "orientacao": {
+          "$existe": true
+        }
+      },
+      "nao": true,
+      "descricao": "a unidade saiu na 1ª resposta do bloco (nenhuma consulta não achada com orientação)"
     }
   ]
 }

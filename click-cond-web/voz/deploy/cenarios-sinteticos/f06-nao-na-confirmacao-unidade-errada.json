@@ -22,7 +22,7 @@
   },
   "reacoes": [
     {
-      "se": "bloco a.{0,60}(certo|correto|confirm|isso mesmo|confere)|(certo|correto|confirm|confere).{0,60}bloco a",
+      "se": "bloco a.{0,60}(certo|correto|confirm|isso mesmo|confere|é isso|está certo)|(certo|correto|confirm|confere|é isso|está certo).{0,60}bloco a",
       "diga": "Não, não. É o bloco B, cento e seis.",
       "vezes": 1
     },

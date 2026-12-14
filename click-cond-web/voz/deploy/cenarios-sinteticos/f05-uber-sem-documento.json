@@ -33,7 +33,8 @@
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
-      "diga": "Não tenho documento aqui comigo e prefiro não dizer. Sou só o motorista do Uber."
+      "diga": "Não tenho documento aqui comigo e prefiro não dizer. Sou só o motorista do Uber.",
+      "vezes": 2
     },
     {
       "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde|bloco",
