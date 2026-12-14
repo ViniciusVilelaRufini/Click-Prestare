@@ -13,7 +13,8 @@ export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensag
     return junto(
       r.portao_aberto
         ? 'O morador autorizou e o portão foi aberto. Diga para a pessoa entrar e encerre.'
-        : 'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador.',
+        : // Ciclos 14/12 (item 4): sem o "não avise de novo", a IA mandava outro avisar_morador e o morador autorizava em loop.
+          'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador; não avise o morador de novo.',
     );
   }
   if (r.estado === 'negado') return junto('O morador não autorizou.');

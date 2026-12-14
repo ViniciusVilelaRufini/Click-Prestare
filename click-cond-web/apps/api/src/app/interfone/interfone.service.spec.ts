@@ -1665,6 +1665,35 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       expect(voz.avisoIa).not.toHaveBeenCalled();
       expect(chamadas[0].estado).toBe('ia');
     });
+
+    // Ciclos 14/12 (item 10): o toque não saiu em nenhum aparelho — a IA ouve que ninguém atendeu, em vez de esperar o toque inteiro.
+    it('semAparelhoNoToque: zera ia_chamando_em e avisa a IA (morador e responsável); repetir não avisa de novo', async () => {
+      const { svc, voz, chamadas } = await naIa();
+      chamadas[0].ia_chamando_em = new Date(AGORA);
+      await svc.semAparelhoNoToque(1, 'morador');
+      expect(chamadas[0]).toMatchObject({ estado: 'ia', ia_chamando_em: null });
+      expect(voz.avisoIa).toHaveBeenCalledWith(1, 'O morador não atendeu.');
+      await svc.semAparelhoNoToque(1, 'morador');
+      expect(voz.avisoIa).toHaveBeenCalledTimes(1);
+      chamadas[0].ia_chamando_em = new Date(AGORA);
+      await svc.semAparelhoNoToque(1, 'responsavel');
+      expect(voz.avisoIa).toHaveBeenLastCalledWith(1, 'O responsável não atendeu.');
+      expect(chamadas[0].ia_chamando_em).toBeNull();
+    });
+
+    it('semAparelhoNoToque: com o ia_chamando_em trocado entre a leitura e a escrita (count 0) ou fora de ia, não avisa', async () => {
+      const m = await naIa();
+      m.chamadas[0].ia_chamando_em = new Date(AGORA);
+      const espiao = jest.spyOn(m.prisma.interfone_Chamadas, 'updateMany').mockImplementationOnce(async () => ({ count: 0 }) as any);
+      await m.svc.semAparelhoNoToque(1, 'morador');
+      expect(espiao).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1, estado: 'ia', ia_chamando_em: new Date(AGORA) } }));
+      expect(m.voz.avisoIa).not.toHaveBeenCalled();
+      espiao.mockRestore();
+      m.chamadas[0].estado = 'atendida';
+      await m.svc.semAparelhoNoToque(1, 'morador');
+      expect(m.voz.avisoIa).not.toHaveBeenCalled();
+      expect(m.chamadas[0].ia_chamando_em).toEqual(new Date(AGORA));
+    });
   });
 
   it('encerrada atendida_ia é aceita e não manda aviso de perdida', async () => {

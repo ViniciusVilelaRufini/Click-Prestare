@@ -1629,6 +1629,24 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Ciclos 14/12 (item 10): o toque da IA (morador ou responsável) não saiu em nenhum aparelho — zera
+   * `ia_chamando_em` (condicional ao lido, como em avaliarRecusasIa) e a IA ouve que ninguém atendeu, em vez de
+   * esperar o toque inteiro. Fora de `ia`, sem toque em curso ou com outro toque entre a leitura e a escrita: nada.
+   */
+  async semAparelhoNoToque(id: number, quem: 'morador' | 'responsavel'): Promise<void> {
+    const c = await this.carregar(id);
+    if (!c || c.estado !== 'ia' || !c.ia_chamando_em) return;
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia', ia_chamando_em: c.ia_chamando_em },
+      data: { ia_chamando_em: null },
+    });
+    if (r.count !== 1) return;
+    if (!(await this.voz.avisoIa(c.id, quem === 'responsavel' ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
+      this.logger.warn(`Interfone: aviso de toque sem aparelho não chegou à IA da chamada ${c.id}.`);
+    }
+  }
+
   /** Aviso `[sistema]` à IA da chamada (o serviço de voz entrega ao agente). false = não chegou. */
   avisarIa(id: number, texto: string): Promise<boolean> {
     return this.voz.avisoIa(id, texto);

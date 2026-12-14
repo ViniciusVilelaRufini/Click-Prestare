@@ -79,6 +79,17 @@ export type RespostaUnidade =
   | { encontrada: false; orientacao: string; diga?: string };
 
 export { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
+// Ciclos 14/12 (item 2): a unidade que não existe voltava `{ encontrada: false }` calado e a IA pedia a mesma
+// unidade em loop. 1ª vez na chamada: pedir de novo, devagar; da 2ª em diante: sair pelo nome ou pelo responsável.
+export const ORIENTACAO_UNIDADE_NAO_ACHADA = 'Não encontrei essa unidade. Diga só que não encontrou e peça o bloco e o número do apartamento de novo, devagar.';
+export const ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA =
+  'Não encontrei essa unidade de novo. Não peça a unidade outra vez: pergunte o nome do morador (identificar_unidade com nome_morador) ou ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante).';
+export const ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME =
+  'Não encontrei essa unidade de novo. Não peça a unidade outra vez: ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante).';
+// Ciclos 14/12 (item 13): facial_portaria com pedido feito não troca a unidade — sem orientação a IA dizia "não achei"
+// de uma unidade que existe e o visitante repetia.
+export const ORIENTACAO_PEDIDO_JA_ENVIADO =
+  'O aviso já foi enviado para a unidade identificada antes e ela não pode ser trocada nesta chamada. Diga que o aviso já foi enviado; se a unidade estava errada, peça para a pessoa chamar de novo pelo interfone e dizer a unidade certa.';
 const HORA_MS = 60 * 60_000;
 const CHAMADA_TTL_MS = 15 * 60_000;
 const MORADORES_LIDOS_MAX = 20000;
@@ -103,7 +114,7 @@ export type RespostaEsperado = {
 const CADASTRO_TETO_MS = 1500;
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
-  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
+  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' | 'ja_autorizado' };
 /**
  * Desencontros 12/12 (caçador documento#0 e #6): no 2º documento_invalido da chamada (esperados_hoje e
  * avisar_morador somados), a API segue sem o documento — o mesmo corte do meio-duplex se repete e o
@@ -848,12 +859,16 @@ export class InterfoneIaService {
         }
         // Desencontros 12/12 (unidade#12): "digitei errado, é o 107" na chamada discada — a outra unidade existe,
         // mas a chamada é da discada: a IA orienta chamar de novo (antes dizia que não achou).
-        return c.tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
+        if (c.tipo === 'facial_unidade') return { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE };
+        // Ciclos 14/12 (item 13): facial_portaria só recusa a troca quando já há pedido — a IA diz que o aviso já saiu.
+        return c.tipo === 'facial_portaria' ? { encontrada: false, orientacao: ORIENTACAO_PEDIDO_JA_ENVIADO } : { encontrada: false };
       }
       if (achadaPeloNome) return peloNome; // a unidade dita não achou: fica a do nome
       if (!nome) {
         if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
-        return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+        if (r.tipo === 'outro_portao') return { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO };
+        // Ciclos 14/12 (item 2): só sem nome_morador — com ele, a resposta neutra abaixo segue igual (R-enum).
+        return { encontrada: false, orientacao: await this.orientacaoUnidadeNaoAchada(c) };
       }
     }
     // R-enum: com o nome, a mesma fala (`diga`) em toda resposta, achando ou não.
@@ -880,6 +895,22 @@ export class InterfoneIaService {
     // Só a regra no log (nunca o nome nem a unidade): quanto a busca tolerante acha em produção.
     if (achado.tolerante) this.logger.log(`[ia] chamada ${c.id}: unidade pelo nome tolerante (${achado.tolerante}).`);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  }
+
+  /**
+   * Ciclos 14/12 (item 2): conta a unidade não achada na chamada. 1ª → pedir de novo; da 2ª em diante → sair pelo
+   * nome do morador (só facial_portaria sem unidade, onde a consulta pelo nome vale) ou pelo responsável.
+   * Estado com erro → trata como a 1ª (a IA pede de novo, como antes).
+   */
+  private async orientacaoUnidadeNaoAchada(c: ChamadaCarregada): Promise<string> {
+    let vezes = 1;
+    try {
+      vezes = await this.estadoComp.somar(`interfone:ia:unidade_nao_achada:${c.id}`, 1, USOS_VALIDADE_MS);
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${c.id}: conta da unidade não achada indisponível (${(e as Error)?.message ?? e}).`);
+    }
+    if (vezes < 2) return ORIENTACAO_UNIDADE_NAO_ACHADA;
+    return c.tipo === 'facial_portaria' && c.id_apartamento == null ? ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA : ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME;
   }
 
   /** Desencontros 12/12: o número da última consulta da unidade que existe no condomínio (null sem ele ou com o estado fora). */
@@ -1180,6 +1211,8 @@ export class InterfoneIaService {
     let documento = falado.texto;
     let documentoTipo = tipoDito;
     const c = await this.naIa(id);
+    // Ciclos 14/12 (item 4): o morador já autorizou nesta chamada — outro aviso faria o morador autorizar de novo em loop.
+    if (await this.moradorAutorizou(c.id)) return { ok: false, motivo: 'ja_autorizado' };
     // Letra que sobrou, ou disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
     // Desencontros 12/12: no 2º da chamada (DOCUMENTO_INVALIDO_TETO), o aviso sai sem o documento.
     let semDocumento = false;
@@ -1368,7 +1401,11 @@ export class InterfoneIaService {
       await this.marcarMorador(c.id, r.tocou > 0 ? 'tocado' : 'sem_contato');
       await this.nucleo.gravarTocou(c.id, r.ids);
       await this.nucleo.avaliarRecusas(c.id);
-      if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
+      if (r.tocou === 0) {
+        this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
+        // Ciclos 14/12 (item 10): sem aparelho, a IA esperava o toque inteiro calada — avisa já que o morador não atendeu.
+        await this.nucleo.semAparelhoNoToque(c.id, 'morador');
+      }
     });
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
   }
@@ -1510,7 +1547,11 @@ export class InterfoneIaService {
       const r = await this.push.tocar(chamada.id, tocar, dadosToqueResponsavel(chamada, { bloqueado, moradorRecusou }), opcoes);
       await this.nucleo.gravarTocou(chamada.id, r.ids);
       await this.nucleo.avaliarRecusas(chamada.id);
-      if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
+      if (r.tocou === 0) {
+        this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
+        // Ciclos 14/12 (item 10): o mesmo no toque do responsável — a IA não espera o toque de quem não tem aparelho.
+        await this.nucleo.semAparelhoNoToque(chamada.id, 'responsavel');
+      }
     });
     return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c), ids: acumulados };
   }

@@ -2,10 +2,18 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, motivoSemSelo, nomeSemSelo, provaDoConsentimento } from './interfone-ia.service';
+import {
+  FALA_PELO_NOME,
+  InterfoneIaService,
+  ORIENTACAO_PEDIDO_JA_ENVIADO,
+  ORIENTACAO_UNIDADE_NAO_ACHADA,
+  ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA,
+  ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME,
+  ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, motivoSemSelo, nomeSemSelo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
+import { textoAvisoIa } from './aviso-ia';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
 import { InterfoneCadastroService } from './interfone-cadastro.service';
 
@@ -447,7 +455,7 @@ describe('portaria virtual — identificar_unidade', () => {
   it('inexistente → encontrada false, sem dizer se há morador', async () => {
     const m = montar();
     const id = await portaria(m);
-    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'apartamento 999' })).resolves.toEqual({ encontrada: false });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'apartamento 999' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
     expect(chamadaRow(m, id).id_apartamento).toBeNull();
   });
 
@@ -460,7 +468,7 @@ describe('portaria virtual — identificar_unidade', () => {
     expect(chamadaRow(m, id).id_apartamento).toBe(200);
     await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
     await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
-    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIDO_JA_ENVIADO });
     expect(chamadaRow(m, id).id_apartamento).toBe(100);
     // A mesma unidade continua sendo confirmada.
     await expect(m.ctrl.unidade(TOKEN, id, { texto: 'A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
@@ -519,7 +527,7 @@ describe('portaria virtual — identificar_unidade', () => {
     await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco B 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco B · Apto 106' });
     const m2 = montar({ blocosFacial: '["B"]' });
     const id2 = await portaria(m2);
-    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: '201' })).resolves.toEqual({ encontrada: false });
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: '201' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
   });
 
   it('texto vazio, que não é texto ou longo demais → 400', async () => {
@@ -3332,7 +3340,7 @@ describe('portaria virtual — aviso proativo quando o morador responde', () => 
     await m.esperar();
     expect(m.voz.avisoIa).toHaveBeenCalledWith(
       id,
-      'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador.',
+      'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador; não avise o morador de novo.',
     );
   });
 
@@ -3477,5 +3485,122 @@ describe('portaria virtual — grafia do cadastro pelo CPF (10/12)', () => {
       await m.ctrl.pedido(TOKEN, id, { nome, ...extra } as any);
       expect(pedidosDa(m, id)[0].nome_falado).toBe(nome);
     }
+  });
+});
+
+// Ciclos 14/12: a API orienta a IA nos becos sem saída (itens 2, 4, 10 e 13).
+describe('portaria virtual — ciclos 14/12 (itens 2, 4, 10, 13)', () => {
+  it('item 2: unidade não achada — 1ª pede de novo; 2ª em facial_portaria sem unidade oferece o nome ou o responsável', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1007' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA });
+    expect(chamadaRow(m, id).id_apartamento).toBeNull();
+    for (const t of [ORIENTACAO_UNIDADE_NAO_ACHADA, ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA, ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME]) {
+      expect(t).not.toMatch(/1006|Joaquim/);
+    }
+  });
+
+  it('item 2: a 2ª sem achar na chamada com unidade (facial_unidade, ou facial_portaria já com unidade) só oferece o responsável', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const discada = await chamada(m);
+    await expect(m.ctrl.unidade(TOKEN, discada, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+    await expect(m.ctrl.unidade(TOKEN, discada, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME });
+    const comUnidade = await portaria(m);
+    await m.ctrl.unidade(TOKEN, comUnidade, { texto: 'bloco A 106' });
+    await expect(m.ctrl.unidade(TOKEN, comUnidade, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+    await expect(m.ctrl.unidade(TOKEN, comUnidade, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA_SEM_NOME });
+  });
+
+  it('item 2: estado com erro trata como a 1ª (pede a unidade de novo)', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    const estado = (m.ia as any).estadoComp;
+    const somar = estado.somar.bind(estado);
+    jest.spyOn(estado, 'somar').mockImplementation(async (chave: any, ...r: any[]) => {
+      if (String(chave).startsWith('interfone:ia:unidade_nao_achada:')) throw new Error('banco fora');
+      return somar(chave, ...r);
+    });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+  });
+
+  it('item 2 (R-enum): com nome_morador a resposta é a de sempre e não conta como unidade não achada', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006', nome_morador: 'Zacarias' })).resolves.toEqual({
+      encontrada: false,
+      orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO,
+      diga: FALA_PELO_NOME,
+    });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
+  });
+
+  it('item 13: facial_portaria com pedido feito — outra unidade que existe → aviso já enviado (a discada segue com ORIENTACAO_OUTRA_UNIDADE)', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco B 106' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIDO_JA_ENVIADO });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    const discada = await chamada(m);
+    await expect(m.ctrl.unidade(TOKEN, discada, { texto: 'bloco B 106' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
+  });
+
+  it('item 4: com um pedido autorizado na chamada, avisar_morador devolve ja_autorizado e não cria outro', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    pedidosDa(m, id)[0].estado = 'autorizado';
+    const criar = jest.spyOn(m.pedidos, 'criar');
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'ja_autorizado' });
+    expect(criar).not.toHaveBeenCalled();
+    expect(pedidosDa(m, id)).toHaveLength(1);
+  });
+
+  it('item 4: aviso de autorizado sem portão aberto manda não avisar o morador de novo', () => {
+    expect(textoAvisoIa({ estado: 'autorizado', portao_aberto: false, mensagem: null })).toBe(
+      'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador; não avise o morador de novo.',
+    );
+  });
+
+  it('item 10: chamar_morador cujo toque não sai em nenhum aparelho avisa a IA na hora (não espera o toque)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const sem = jest.spyOn(m.nucleo, 'semAparelhoNoToque');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 2, ids: [] });
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(sem).toHaveBeenCalledWith(id, 'morador');
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não atendeu.');
+    expect(chamadaRow(m, id)).toMatchObject({ estado: 'ia', ia_chamando_em: null });
+  });
+
+  it('item 10: toque que saiu não chama semAparelhoNoToque', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const sem = jest.spyOn(m.nucleo, 'semAparelhoNoToque');
+    await m.ctrl.chamar(TOKEN, id);
+    await m.esperar();
+    expect(sem).not.toHaveBeenCalled();
+  });
+
+  it('item 10: chamar_responsavel cujo toque não sai em nenhum aparelho avisa a IA (responsável)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m, { recusas: '[7]', tocou_ids: '[7]' });
+    const sem = jest.spyOn(m.nucleo, 'semAparelhoNoToque');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 1, ids: [] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', resumo: 'Técnico do elevador.' })).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(sem).toHaveBeenCalledWith(id, 'responsavel');
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O responsável não atendeu.');
+    expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
   });
 });
