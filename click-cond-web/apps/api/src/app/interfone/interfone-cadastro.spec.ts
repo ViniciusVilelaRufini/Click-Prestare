@@ -3018,3 +3018,177 @@ describe('pessoa escolhida na lista do cadastro da chamada (pedido do dono, 02/1
     expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
   });
 });
+
+describe('IA completa o cadastro (14/12)', () => {
+  const CPF_NOVO = '52998224725';
+  const CPF_V = '11144477735';
+  const FOTO_ROSTO = 'https://arquivos.exemplo/visitantes/erika-antiga.jpg';
+  const FOTO_REGISTRO = 'https://arquivos.exemplo/visitantes/registro/erika-snapshot.jpg';
+  const erika = { id: 22, id_condominio: 1, nome: 'Erika Vilela', doc_identificacao: null, doc_origem: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+  const vinicius = { id: 29, id_condominio: 1, nome: 'Vinícius Vilela', doc_identificacao: CPF_V, doc_origem: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+  /** Visita que expirou sem entrada (a homônima sem documento precisa de visita na unidade). */
+  const expirada = (o: Record<string, any> = {}) => ({
+    id: 89, id_pessoa: 22, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0,
+    data_hora_inicio: new Date(AGORA - 3 * 86_400_000), data_hora_termino: new Date(AGORA - 2 * 86_400_000),
+    data_entrada: null, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: null,
+    ...o,
+  });
+  /** Aberta e vigente (em qualquer unidade): a foto não é oferecida. */
+  const aberta = (o: Record<string, any> = {}) => expirada({ id: 95, id_apartamento: 200, data_hora_termino: FIM_DO_DIA, ...o });
+  const situacao = (m: M, nome: string, documento: string | null = null) => m.cadastro.situacaoDoCadastro(1, 100, nome, documento);
+  const pessoa = (m: M, id: number): any => m.tabelas['pessoas']!.find((p: any) => p.id === id);
+  const visita = (m: M, id: number): any => m.tabelas['visitas']!.find((v: any) => v.id === id);
+
+  describe('situacaoDoCadastro (a régua do esperados_hoje)', () => {
+    it('sem documento e sem foto, nome completo batendo: falta foto e cpf', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      await expect(situacao(m, 'érika  VILELA')).resolves.toEqual({ achado: true, falta: ['foto', 'cpf'] });
+    });
+
+    it('com foto de rosto: falta só o cpf; a foto só de registro conta como sem foto', async () => {
+      const m = montar({ pessoas: [{ ...erika, foto_pessoa: FOTO_ROSTO }], visitas: [expirada()] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toEqual({ achado: true, falta: ['cpf'] });
+      const m2 = montar({ pessoas: [{ ...erika, foto_pessoa: FOTO_REGISTRO }], visitas: [expirada()] });
+      await expect(situacao(m2, 'Erika Vilela')).resolves.toEqual({ achado: true, falta: ['foto', 'cpf'] });
+    });
+
+    it('achada pelo documento dito (com o nome) e sem foto: falta só a foto; com foto: completo (falta vazia)', async () => {
+      const m = montar({ pessoas: [vinicius] });
+      await expect(situacao(m, 'Vinicius Vilela', CPF_V)).resolves.toEqual({ achado: true, falta: ['foto'] });
+      const m2 = montar({ pessoas: [{ ...vinicius, foto_pessoa: 'https://arquivos.exemplo/visitantes/v.jpg' }] });
+      await expect(situacao(m2, 'Vinicius Vilela', CPF_V)).resolves.toEqual({ achado: true, falta: [] });
+    });
+
+    it('documento dito nesta consulta: não oferece o cpf (o dito vai no pedido)', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      await expect(situacao(m, 'Erika Vilela', CPF_NOVO)).resolves.toEqual({ achado: true, falta: ['foto'] });
+      await expect(situacao(m, 'Erika Vilela', 'MG1234567')).resolves.toEqual({ achado: true, falta: ['foto'] });
+    });
+
+    it('com visita aberta (em qualquer unidade): não oferece a foto', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada(), aberta()] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toEqual({ achado: true, falta: ['cpf'] });
+    });
+
+    it('documento só dito à IA (doc_origem ia): achado, mas não oferece foto nem cpf', async () => {
+      const m = montar({ pessoas: [{ ...vinicius, doc_origem: 'ia' }] });
+      await expect(situacao(m, 'Vinicius Vilela', CPF_V)).resolves.toEqual({ achado: true, falta: [] });
+    });
+
+    it('achada só pelo CPF + sobrenomes (outro primeiro nome): achado, nada a completar', async () => {
+      const m = montar({ pessoas: [{ ...vinicius, nome: 'Vinicius Vilela Rufini' }] });
+      await expect(situacao(m, 'nisio villela ruffini', CPF_V)).resolves.toEqual({ achado: true, falta: [] });
+    });
+
+    it('não achou: null (nome de ninguém, homônima só em outra unidade, sem documento nem visita)', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada({ id_apartamento: 200 })] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toBeNull();
+      await expect(situacao(m, 'Fulano de Tal')).resolves.toBeNull();
+      // Vinícius tem documento: o nome sozinho não o acha.
+      const m2 = montar({ pessoas: [vinicius] });
+      await expect(situacao(m2, 'Vinicius Vilela')).resolves.toBeNull();
+    });
+
+    it('várias homônimas sem documento na unidade: null', async () => {
+      const m = montar({ pessoas: [erika, { ...erika, id: 32 }], visitas: [expirada(), expirada({ id: 93, id_pessoa: 32 })] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toBeNull();
+    });
+
+    it('achada só pela tolerância do nome falado ("Érica" × Erika): null', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      await expect(situacao(m, 'érica vilela')).resolves.toBeNull();
+    });
+
+    it('bloqueada (ou parecida com bloqueada): null', async () => {
+      const m = montar({ pessoas: [{ ...erika, bloqueado: 1 }], visitas: [expirada()] });
+      await expect(situacao(m, 'Erika Vilela')).resolves.toBeNull();
+      const m2 = montar({
+        pessoas: [erika, { id: 40, id_condominio: 1, nome: 'Erika Vilela Santos', doc_identificacao: CPF_NOVO, bloqueado: 1 }],
+        visitas: [expirada()],
+      });
+      await expect(situacao(m2, 'Erika Vilela', CPF_NOVO)).resolves.toBeNull();
+    });
+
+    it('migração desligada ou banco com erro: null, sem lançar; nada é gravado', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'false';
+      await expect(situacao(m, 'Erika Vilela')).resolves.toBeNull();
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      (m.prisma.pessoas.findMany as jest.Mock).mockRejectedValueOnce(new Error('banco fora'));
+      await expect(situacao(m, 'Erika Vilela')).resolves.toBeNull();
+      expect(m.prisma.pessoas.updateMany).not.toHaveBeenCalled();
+      expect(m.auditoria.registrar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cadastrar: a reaproveitada sem documento ganha o CPF dito (desenho item 3)', () => {
+    async function autorizar(m: M, nome: string, documento: string | null) {
+      const { idPedido } = await pedidoDaIa(m, { nome, documento });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      return idPedido;
+    }
+
+    it('nome completo batendo + CPF válido de ninguém: grava o CPF com o selo ia; auditoria sem o CPF', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      const idPedido = await autorizar(m, 'Erika Vilela', '529.982.247-25');
+      expect(m.tabelas['pessoas']!).toHaveLength(1);
+      expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: CPF_NOVO, doc_origem: 'ia', nome: 'Erika Vilela' });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'UPDATE', entidade_id: 22, detalhes: expect.objectContaining({ id_pedido: idPedido, documento_completado: true, doc_origem: 'ia' }) }),
+      );
+      const auditorias = JSON.stringify((m.auditoria.registrar as jest.Mock).mock.calls);
+      expect(auditorias).not.toContain(CPF_NOVO);
+      expect(auditorias).not.toContain('529.982.247-25');
+      expect(visita(m, pedidoRow(m, idPedido)!.id_visita).id_pessoa).toBe(22);
+    });
+
+    it('a Pessoa já tem documento: nada muda', async () => {
+      const comRg = { ...erika, doc_identificacao: 'MG1234567' };
+      const m = montar({ pessoas: [comRg], visitas: [expirada()] });
+      await autorizar(m, 'Erika Vilela', 'MG1234567');
+      expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: 'MG1234567', doc_origem: null });
+    });
+
+    it('achada só pela tolerância: não grava o CPF', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      await autorizar(m, 'érica vilela', CPF_NOVO);
+      expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: null, doc_origem: null });
+    });
+
+    it('CPF inválido ou outro documento (RG): não grava', async () => {
+      for (const documento of ['52998224724', 'MG-12.345.678']) {
+        const m = montar({ pessoas: [erika], visitas: [expirada()] });
+        await autorizar(m, 'Erika Vilela', documento);
+        expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: null, doc_origem: null });
+      }
+    });
+
+    it('CPF já de outra Pessoa do condomínio: não grava (nem tira dela)', async () => {
+      const marcos = { id: 40, id_condominio: 1, nome: 'Marcos Lima', doc_identificacao: CPF_NOVO, doc_origem: null, foto_pessoa: null, bloqueado: 0 };
+      const m = montar({ pessoas: [erika, marcos], visitas: [expirada()] });
+      await autorizar(m, 'Erika Vilela', CPF_NOVO);
+      expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: null });
+      expect(pessoa(m, 40)).toMatchObject({ doc_identificacao: CPF_NOVO });
+    });
+
+    it('corrida (a unique estoura na escrita): o cadastro segue sem o CPF, sem lançar', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      const original = (m.prisma.pessoas.updateMany as jest.Mock).getMockImplementation()!;
+      (m.prisma.pessoas.updateMany as jest.Mock).mockImplementation(async (a: any) => {
+        if (a?.data?.doc_identificacao) throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+        return original(a);
+      });
+      const idPedido = await autorizar(m, 'Erika Vilela', CPF_NOVO);
+      expect(pessoa(m, 22)).toMatchObject({ doc_identificacao: null });
+      expect(pedidoRow(m, idPedido)!.id_visita).toBeTruthy();
+    });
+
+    it('Pessoa nova (ninguém achado) segue como antes: nasce com o CPF e o selo ia', async () => {
+      const m = montar();
+      await autorizar(m, 'Erika Vilela', CPF_NOVO);
+      expect(m.tabelas['pessoas']!).toHaveLength(1);
+      expect(m.tabelas['pessoas']![0]).toMatchObject({ doc_identificacao: CPF_NOVO, doc_origem: 'ia' });
+    });
+  });
+});

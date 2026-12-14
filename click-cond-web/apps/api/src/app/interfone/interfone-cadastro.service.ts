@@ -22,6 +22,7 @@ import { cpfValido } from '../common/documento.util';
 import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.util';
 import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { faltaFoto, faltaNoCadastro, podeGanharCpf, type SituacaoDoCadastro } from './cadastro-incompleto';
 
 /** N4 (análise de 10/12): onde há custo de identidade (CPF, foto e rosto), o agnome de um lado só também separa. */
 const AGNOME_ESTRITO = { agnome: 'estrito' } as const;
@@ -920,12 +921,14 @@ export class InterfoneCadastroService {
     // Nesse caso cadastra sem foto nova e sem rosto novo. Com o consentimento e o recorte aprovado, é
     // a foto do rosto; sem eles (decisão do dono, 30/11), a foto da chamada entra só como REGISTRO.
     let fotoRegistro = false;
+    // 14/12: a régua da foto é a de cadastro-incompleto.ts (a mesma que o esperados_hoje usa para a IA
+    // dizer "está sem foto"); a visita aberta só é lida quando o resto já passou (como antes).
     const podeGanharFoto =
       !!pessoa &&
       nomeCompletoBate &&
       !temFotoDeRosto(pessoa) &&
       (comRosto || (!pessoa.foto_pessoa && !!registro)) &&
-      !(await this.temVisitaAberta(pessoa.id, agora));
+      faltaFoto({ pessoa, nomeCompletoBate, visitaAberta: await this.temVisitaAberta(pessoa.id, agora) });
     // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
     // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
     // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria e o
@@ -988,6 +991,10 @@ export class InterfoneCadastroService {
         }
       }
     }
+    // IA completa o cadastro (14/12, desenho item 3): a reaproveitada SEM documento, com o nome completo
+    // batendo (nunca a da tolerância nem a dos sobrenomes), ganha o CPF dito com a régua da Pessoa nova.
+    // Antes do rosto: o consentimento registrado já leva o documento dela.
+    if (pessoa && podeGanharCpf({ pessoa, nomeCompletoBate, porSobrenomes })) pessoa = await this.completarCpf(p, pessoa);
     // O rosto da reaproveitada: consentimento + recorte aprovado + nome completo + uma foto que serve
     // de rosto (nunca a guardada agora só como registro, nem o snapshot de registro de antes).
     const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro && !rostoRecusado;
@@ -1246,6 +1253,85 @@ export class InterfoneCadastroService {
     if (!cpf) return null;
     const jaTem = await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, doc_identificacao: cpf }, select: { id: true } });
     return jaTem ? null : cpf;
+  }
+
+  /**
+   * IA completa o cadastro (14/12, desenho item 3): grava na Pessoa reaproveitada sem documento o CPF dito
+   * no pedido, com a régua da Pessoa nova (cpfParaPessoaNova: 11 dígitos válidos e de ninguém do
+   * condomínio) e o selo `doc_origem = 'ia'`. Escrita condicional (só se continua sem documento: sem
+   * correr com outra gravação); o CPF já de alguém (corrida com a unique) não lança — fica sem. RG e outros
+   * documentos não entram (igual à Pessoa nova). Auditoria sem o CPF. Devolve a Pessoa (com o CPF, se gravou).
+   */
+  private async completarCpf(
+    p: { id: number; id_chamada: number; id_condominio: number; documento: string | null; respondido_por_id: number | null; respondido_por_nome: string | null },
+    pessoa: any,
+  ): Promise<any> {
+    try {
+      const cpf = await this.cpfParaPessoaNova(p.id_condominio, p.documento);
+      if (!cpf) return pessoa;
+      const w = await this.prisma.pessoas.updateMany({
+        where: { id: pessoa.id, id_condominio: p.id_condominio, OR: [{ doc_identificacao: null }, { doc_identificacao: '' }] },
+        data: { doc_identificacao: cpf, doc_origem: 'ia' },
+      });
+      if (w.count !== 1) return pessoa;
+      const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
+      await this.auditoria?.registrar({
+        id_condominio: p.id_condominio,
+        usuario_nome: morador,
+        autor_id: p.respondido_por_id,
+        autor_tipo: 'user',
+        acao: 'UPDATE',
+        modulo: 'visitantes',
+        entidade_id: pessoa.id,
+        descricao: `CPF de "${pessoa.nome}" completado pela portaria virtual (dito pelo visitante), autorizado pelo morador ${morador}`,
+        detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, documento_completado: true, doc_origem: 'ia' },
+      });
+      // Sem nome nem documento no log.
+      this.logger.log(`Interfone: pedido ${p.id} completou o CPF da Pessoa ${pessoa.id} (selo ia).`);
+      return { ...pessoa, doc_identificacao: cpf, doc_origem: 'ia' };
+    } catch (e: any) {
+      // Unique (o CPF ficou de outra Pessoa no meio) ou banco: segue sem o CPF, nunca derruba o cadastro.
+      this.logger.warn(`Interfone: pedido ${p.id} — CPF da Pessoa ${pessoa?.id} não completado: ${e?.message ?? e}`);
+      return pessoa;
+    }
+  }
+
+  /**
+   * IA completa o cadastro (14/12): o que falta no cadastro do visitante que a IA está atendendo, para o
+   * esperados_hoje (desenho itens 1 e 2). A MESMA resolução do `cadastrar` (bloqueio, documento + primeiro
+   * nome ou CPF + sobrenomes, homônima sem documento da unidade com a busca do nome falado) e a régua de
+   * cadastro-incompleto.ts — a IA só diz que falta o que o servidor vai completar quando o morador
+   * autorizar. null: bloqueado (exato ou parecido), não achou, achou mais de uma, achou só pela tolerância
+   * do nome, migração desligada ou erro. Nada é gravado; nunca lança.
+   */
+  async situacaoDoCadastro(
+    idCondominio: number,
+    idApartamento: number,
+    nomeDito: string,
+    documentoDito: string | null | undefined,
+  ): Promise<SituacaoDoCadastro | null> {
+    try {
+      if (!pessoasMigrationEnabled(this.prisma)) return null;
+      const nome = nomeProprio(String(nomeDito ?? ''));
+      if (!nome || !idApartamento) return null;
+      const documento = typeof documentoDito === 'string' && documentoDito.trim() ? documentoDito.trim() : null;
+      const rotulo = 'consulta do cadastro pela IA';
+      if (await this.semelhancaComBloqueado(idCondominio, nome, documento)) return null;
+      const identidade = await this.pessoaPeloDocumento(idCondominio, documento, nome, rotulo);
+      const homonima = identidade.pessoa ? null : await this.homonimaDaUnidade(idCondominio, idApartamento, nome, rotulo, 'fala');
+      // Várias (sem fundir) ou só pela tolerância (nome parecido, não igual): a IA não fala do cadastro.
+      if (homonima?.vinculo) return null;
+      const pessoa: any = identidade.pessoa ?? homonima?.pessoa ?? null;
+      if (!pessoa || Number(pessoa.bloqueado ?? 0) === 1) return null;
+      const docSoDaIa = pessoa.doc_origem === 'ia';
+      const nomeCompletoBate = !docSoDaIa && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
+      // A visita aberta só pesa na foto: só lê quando a foto ainda poderia faltar.
+      const visitaAberta = nomeCompletoBate && !temFotoDeRosto(pessoa) ? await this.temVisitaAberta(pessoa.id, this.agora()) : false;
+      return { achado: true, falta: faltaNoCadastro({ pessoa, nomeCompletoBate, visitaAberta, documentoDito: !!documento }) };
+    } catch (e: any) {
+      this.logger.warn(`Interfone: cadastro do visitante não conferido para a IA: ${e?.message ?? e}`);
+      return null;
+    }
   }
 
   /**
