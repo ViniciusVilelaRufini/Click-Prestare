@@ -184,12 +184,12 @@ async function acertarRelogioPeloSuporte(device) {
 }
 
 async function reiniciarAparelho(device) {
-  return suporte.comFalha('reiniciar', async () => {
-    const session = await controlIdLogin(device);
-    const res = await lanRequest(device, 'POST', `/reboot.fcgi?session=${session}`, { json: {} });
-    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
-    return suporte.resultadoReiniciar();
-  });
+  // Login fora da tolerância: se nem logou, o pedido não foi enviado.
+  const sessao = await suporte.comFalha('reiniciar', () => controlIdLogin(device));
+  if (typeof sessao !== 'string') return sessao;
+  return suporte.reiniciarTolerante(() =>
+    lanRequest(device, 'POST', `/reboot.fcgi?session=${sessao}`, { json: {} }),
+  );
 }
 
 /**

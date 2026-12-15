@@ -58,7 +58,7 @@ function lerChaves(texto) {
 
 /** Texto de uma tag XML simples (`<model>X</model>`), ou null. */
 function tagXml(xml, nome) {
-  const m = new RegExp(`<${nome}>\s*([^<]*?)\s*</${nome}>`, 'i').exec(String(xml || ''));
+  const m = new RegExp(String.raw`<${nome}>\s*([^<]*?)\s*</${nome}>`, 'i').exec(String(xml || ''));
   return m && m[1] ? m[1] : null;
 }
 
@@ -94,6 +94,33 @@ function montarInfo({ modelo, firmware, numero_serie, horaAparelho } = {}) {
   };
 }
 
+/**
+ * Reinício: o aparelho pode derrubar o socket antes/enquanto responde (já está
+ * reiniciando). `pedir()` faz SÓ o pedido de reboot (login fica fora). Erro
+ * depois do envio (reset, hang up, EPIPE, timeout/sem resposta) → sucesso
+ * provável; recusa de conexão (nada escutando), 401/403 e HTTP 4xx/5xx reais
+ * continuam falha.
+ */
+async function reiniciarTolerante(pedir, recusou = 'o aparelho recusou reiniciar') {
+  let res;
+  try {
+    res = await pedir();
+  } catch (err) {
+    const motivo = classificarFalha(err);
+    const causa = Array.isArray(err.errors) && err.errors.length > 0 ? err.errors[0] : err;
+    const code = String((causa && causa.code) || err.code || '');
+    const msg = String(err.message || '');
+    const cortada = /ECONNRESET|EPIPE|socket hang up|aborted/i.test(`${code} ${msg}`);
+    const semStatus = typeof err.statusCode !== 'number';
+    if (semStatus && motivo !== 'recusado' && (cortada || motivo === 'sem_resposta')) {
+      return { ok: true, dados: { reiniciando: true, provavel: true } };
+    }
+    return falhaDe(err, recusou);
+  }
+  if (!ok2xx(res)) return falhaDe(res, recusou);
+  return resultadoReiniciar();
+}
+
 const resultadoReiniciar = () => ({ ok: true, dados: { reiniciando: true } });
 const resultadoRelogio = (agora, desvioAntes) => ({
   ok: true,
@@ -112,5 +139,6 @@ module.exports = {
   desvioContraNuvem,
   montarInfo,
   resultadoReiniciar,
+  reiniciarTolerante,
   resultadoRelogio,
 };

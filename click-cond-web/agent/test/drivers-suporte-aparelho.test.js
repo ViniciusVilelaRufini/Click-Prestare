@@ -160,3 +160,47 @@ test('control_id: login recusado (401) → ok:false motivo credencial', async ()
   assert.equal(r.motivo, 'credencial');
   assert.equal(estado.cid.reboots, 0);
 });
+
+// ---------- Correções da revisão ----------
+
+test('tagXml: não come o "s" do valor e tira os espaços ao redor', () => {
+  const { tagXml } = require('../src/drivers/comum/suporte-aparelho');
+  assert.equal(tagXml('<serialNumber>SN123ss</serialNumber>', 'serialNumber'), 'SN123ss');
+  assert.equal(tagXml('<serialNumber>  SN123S  </serialNumber>', 'serialNumber'), 'SN123S');
+  assert.equal(tagXml('<a></a>', 'a'), null);
+});
+
+test('dahua info: firmware separado do build por espaço ("V4.0 build:...")', async () => {
+  const antes = estado.dahua.versaoTexto;
+  estado.dahua.versaoTexto = 'V4.0.1 build:2023-03-01';
+  try {
+    const r = await dahua.executar(dDahua, { type: 'info' });
+    assert.equal(r.dados.firmware, 'V4.0.1');
+  } finally {
+    estado.dahua.versaoTexto = antes;
+  }
+});
+
+test('dahua reiniciar: aparelho derruba o socket ao receber o reboot → sucesso provável', async () => {
+  estado.dahua.derrubarNoReboot = true;
+  try {
+    const r = await dahua.executar(dDahua, { type: 'reiniciar' });
+    assert.deepEqual(r, { ok: true, dados: { reiniciando: true, provavel: true } });
+    assert.equal(estado.dahua.reboots, 1);
+  } finally {
+    estado.dahua.derrubarNoReboot = false;
+  }
+});
+
+test('reiniciarTolerante: recusado, 401 e HTTP 5xx continuam falha; reset/timeout viram provável', async () => {
+  const { reiniciarTolerante } = require('../src/drivers/comum/suporte-aparelho');
+  const erro = (code, msg, statusCode) => Object.assign(new Error(msg || code), { code, statusCode });
+  const falha = async (e) => reiniciarTolerante(async () => { throw e; });
+  assert.equal((await falha(erro('ECONNREFUSED'))).ok, false);
+  assert.equal((await falha(erro(undefined, 'login', 401))).motivo, 'credencial');
+  assert.equal((await reiniciarTolerante(async () => ({ status: 401 }))).motivo, 'credencial');
+  assert.equal((await reiniciarTolerante(async () => ({ status: 500 }))).ok, false);
+  for (const e of [erro('ECONNRESET'), erro('EPIPE'), erro(undefined, 'socket hang up'), erro('ETIMEDOUT')]) {
+    assert.deepEqual(await falha(e), { ok: true, dados: { reiniciando: true, provavel: true } });
+  }
+});

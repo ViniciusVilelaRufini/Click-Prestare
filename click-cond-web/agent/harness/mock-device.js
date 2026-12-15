@@ -475,6 +475,7 @@ estado.dahua = {
   cartoes: new Map(), // CardNo -> { CardNo, UserID } (QR/cartão no facial)
   accessMethod: 1, // AccessControl[0].Method (modo de verificação do terminal)
   reboots: 0, // magicBox reboot (suporte remoto)
+  derrubarNoReboot: false, // destrói o socket ao receber o reboot (aparelho que cai sem responder)
   horasGravadas: [], // setCurrentTime recebidos (texto `time`)
   semVersao: false, // getSoftwareVersion/getSerialNo em formato inesperado (sem as chaves)
   relogioDesvioS: 0, // quanto o relógio do aparelho está adiantado em relação a este PC
@@ -787,11 +788,12 @@ function servidorDahua(porta, onStream) {
 
         if (caminho === '/cgi-bin/magicBox.cgi') {
           if (acao === 'getSoftwareVersion') {
-            return texto(estado.dahua.semVersao ? 'Error\r\n' : 'version=4.000.0000000.1.R,build:2023-03-01\r\n');
+            return texto(estado.dahua.semVersao ? 'Error\r\n' : `version=${estado.dahua.versaoTexto || '4.000.0000000.1.R,build:2023-03-01'}\r\n`);
           }
           if (acao === 'getSerialNo') return texto(estado.dahua.semVersao ? '\r\n' : 'sn=9A0B1C2D3E4F5\r\n');
           if (acao === 'reboot') {
             estado.dahua.reboots++;
+            if (estado.dahua.derrubarNoReboot) return req.socket.destroy();
             return texto('OK\r\n');
           }
           return texto('type=SS3530\r\n');

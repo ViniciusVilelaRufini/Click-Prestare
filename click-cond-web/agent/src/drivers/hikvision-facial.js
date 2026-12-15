@@ -137,12 +137,8 @@ async function acertarRelogioPeloSuporte(device) {
 }
 
 async function reiniciarAparelho(device) {
-  return suporte.comFalha('reiniciar', async () => {
-    // validado só na documentação.
-    const res = await lanRequest(device, 'PUT', '/ISAPI/System/reboot');
-    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
-    return suporte.resultadoReiniciar();
-  });
+  // validado só na documentação.
+  return suporte.reiniciarTolerante(() => lanRequest(device, 'PUT', '/ISAPI/System/reboot'));
 }
 
 /**

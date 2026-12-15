@@ -896,6 +896,10 @@ async function executeOnDevice(device, cmd) {
   }
 }
 
+// Comandos cuja falha leva o `motivo` (ping e os de suporte remoto: o CRM
+// mostra "credencial", "sem resposta"...).
+const TIPOS_COM_MOTIVO = new Set(['ping', 'info', 'relogio_acertar', 'reiniciar']);
+
 /**
  * Resultado `ok:false` de um comando que LANÇOU. No `ping` vai junto o
  * `motivo` (ver `classificarFalha` em lib/http.js) — classificado a partir
@@ -903,10 +907,6 @@ async function executeOnDevice(device, cmd) {
  * de rede (ECONNREFUSED, ETIMEDOUT...) já se perdeu. Campo a mais no
  * resultado: a nuvem guarda o resultado inteiro e lê `motivo` se existir.
  */
-// Comandos cuja falha leva o `motivo` (ping e os de suporte remoto: o CRM
-// mostra "credencial", "sem resposta"...).
-const TIPOS_COM_MOTIVO = new Set(['ping', 'info', 'relogio_acertar', 'reiniciar']);
-
 function falhaDeComando(cmd, err) {
   const falha = {
     ok: false,

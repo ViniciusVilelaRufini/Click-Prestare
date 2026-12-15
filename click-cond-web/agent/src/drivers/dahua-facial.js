@@ -1855,7 +1855,7 @@ async function infoDoAparelho(device) {
     const bruto = versao && versao.get('version');
     return suporte.montarInfo({
       modelo: tipos.get('type'),
-      firmware: bruto ? bruto.split(',')[0] : null,
+      firmware: bruto ? bruto.split(/,|\s+build/i)[0] : null,
       numero_serie: serie && (serie.get('sn') || serie.get('serialno')),
       horaAparelho: hora ? lerHoraSP(hora.get('result') || '') : null,
     });
@@ -1881,10 +1881,10 @@ async function acertarRelogioPeloSuporte(device) {
 }
 
 async function reiniciarAparelho(device) {
-  return suporte.comFalha('reiniciar', async () => {
+  return suporte.reiniciarTolerante(async () => {
     const res = await lanRequest(device, 'GET', '/cgi-bin/magicBox.cgi?action=reboot');
-    if (!ok2xxCgi(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
-    return suporte.resultadoReiniciar();
+    // CGI responde 200 com "Error" no corpo quando recusa.
+    return ok2xxCgi(res) ? res : { status: res.status >= 400 ? res.status : 500, raw: res.raw };
   });
 }
 
