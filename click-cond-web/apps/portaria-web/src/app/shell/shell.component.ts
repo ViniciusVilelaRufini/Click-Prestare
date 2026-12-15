@@ -3,11 +3,12 @@ import { RouterOutlet } from '@angular/router';
 import { SidebarComponent } from './sidebar.component';
 import { CommonModule } from '@angular/common';
 import { PainelChamadaComponent } from '../interfone/painel-chamada.component';
+import { AjudaBotaoComponent } from '../ajuda/ajuda-botao.component';
 
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent],
+  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent, AjudaBotaoComponent],
   template: `
     <div class="app-bg flex flex-col min-[900px]:flex-row overflow-x-hidden min-h-screen min-[900px]:h-screen min-[900px]:overflow-hidden">
       <!-- Topbar mobile -->
@@ -61,6 +62,9 @@ import { PainelChamadaComponent } from '../interfone/painel-chamada.component';
       <!-- Interfone pelo app (só login de porteiro com o módulo ligado). Último filho do flex: a partir de 1100 px
            vira coluna de 380 px que empurra o main (flex-1 min-w-0); abaixo, faixa presa embaixo. -->
       <app-painel-chamada />
+
+      <!-- Ajuda do suporte: botão flutuante que respeita a coluna e a faixa do interfone (CSS vars). -->
+      <app-ajuda-botao />
     </div>
   `,
 })
