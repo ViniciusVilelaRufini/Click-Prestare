@@ -32,7 +32,7 @@ describe('DashboardService — summary() eventos de delivery', () => {
     expect(item.quando).toBe(created_at.toISOString());
     expect(item.detalhes).toEqual({ id: 4, nome: 'iFood', blocoApto: apto, status: 'CHEGOU', autorizadoPor: 'Maria' });
     const arg = prisma.deliveryEventos.findMany.mock.calls[0][0];
-    expect(arg.take).toBe(15);
+    expect(arg.take).toBe(60);
     // Só os últimos 7 dias: o painel mostra o recente e a consulta não varre o histórico inteiro.
     expect(arg.where).toEqual({ atendimento: { id_condominio: 1 }, created_at: { gte: expect.any(Date) } });
     const seteDias = 7 * 24 * 3600_000;
@@ -49,5 +49,27 @@ describe('DashboardService — summary() eventos de delivery', () => {
     ]);
     expect((r.ultimosEventos.find((e: any) => e.tipo === 'Delivery') as any).descricao).toMatch(/^Entrega — Liberada — /);
     expect((await resumo([])).r.ultimosEventos.some((e: any) => e.tipo === 'Delivery')).toBe(false);
+  });
+
+  it('uma linha por atendimento: mantém o evento mais recente e corta em 15 atendimentos', async () => {
+    const ap = { bloco: 'A', apto: '1' };
+    const ev = (id: number, at: number, st: string, min: number) => ({
+      id, id_atendimento: at, status_novo: st, autor_nome: null,
+      created_at: new Date(Date.UTC(2026, 11, 15, 12, min)),
+      atendimento: { id: at, estabelecimento: 'iFood', apartamento: ap },
+    });
+    const { r } = await resumo([
+      ev(4, 7, 'CONCLUIDA', 30), ev(3, 7, 'AUTORIZADA', 20), ev(2, 7, 'CHEGOU', 10), ev(1, 8, 'CHEGOU', 5),
+    ]);
+    const itens: any[] = r.ultimosEventos.filter((e: any) => e.tipo === 'Delivery');
+    expect(itens).toHaveLength(2);
+    expect(itens[0].detalhes.id).toBe(7);
+    expect(itens[0].descricao).toMatch(/Concluída/);
+    expect(itens[0].quando).toBe(new Date(Date.UTC(2026, 11, 15, 12, 30)).toISOString());
+    expect(itens[1].detalhes.id).toBe(8);
+
+    const muitos = Array.from({ length: 20 }, (_, i) => ev(100 + i, 200 + i, 'CHEGOU', i));
+    const { r: r2 } = await resumo(muitos);
+    expect(r2.ultimosEventos.filter((e: any) => e.tipo === 'Delivery')).toHaveLength(15);
   });
 });
