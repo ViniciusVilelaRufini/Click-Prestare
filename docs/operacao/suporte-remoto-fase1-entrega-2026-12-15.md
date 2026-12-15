@@ -55,3 +55,19 @@ e `...-fase1b-pedir-ajuda.md`.
 10. Reiniciar o agente recusa se não houver o laço de serviço (`run-agent-service.cmd`).
 11. Chat: tabelas próprias (não ocorrência), `@SkipAudit` no controller (texto nunca vai à auditoria), aviso por socket só com o id, estado do chat zerado na troca de porteiro, botão Ajuda fechado em z-45 (abaixo de gavetas/modais/toast).
 12. Encerramento chega ao console: CRM avisa no resolver e o console relê `/atual`; `/atual` devolve a conversa resolvida há < 24 h com resposta não lida, para o porteiro ver a última resposta.
+
+## Fases 2 e 3 — publicadas em 15/12 (eab6f76b; agente agent-v2026.12.15.1)
+
+- Fase 2 (aba Suporte): Informações do aparelho, Acertar relógio (hora da nuvem) e Reiniciar (digitar o nome; "provável reinício" só se o pedido chegou ao aparelho). Só Intelbras/Dahua liberados; Hikvision/Control iD implementados, aguardando bancada.
+- Fase 3: Conferir cadastros (lê) e Corrigir (regrava até 100 que faltam só naquele facial, remove sobras como a varredura horária, separa "revogados"). Só Intelbras/Dahua. Mesmo lock da varredura horária.
+- Polimentos da Fase 1 corrigidos (aviso do chat, ping, "null", lista da busca, selo do menu).
+
+### ACHADO GRAVE (anterior a este trabalho) — varredura de rostos fantasma não funciona no Boa Vista
+
+- Teste em produção de "Conferir cadastros" no Boa Vista: `falha ao listar o aparelho: socket hang up` (a conferência não mudou nada, como desenhado).
+- Os registros do agente mostram `list_users → FALHA (socket hang up)` repetidamente **desde a versão 2026.12.13.5** (antes de qualquer mudança desta entrega).
+- `list_users` (driver Dahua, `listarUsuarios`) faz `POST /RPC2` (`UserInfo.getCount`/`getMulti`) **sem a sessão RPC2_Login**; o SS 3530 derruba a conexão. A varredura horária (`tickFantasmas`) usa a mesma listagem ⇒ no Boa Vista ela provavelmente **nunca removeu rosto de pessoa excluída** (rede de segurança de [[facial-exclusao-rosto-orfao]] inoperante).
+- Próximo passo proposto: listar por CGI validado em campo (`recordFinder.cgi?action=find&name=AccessControlCard` já é usado com sucesso no SS 3530, ou `AccessUser.cgi?action=list`) ou abrir/fechar sessão RPC2 corretamente; testar primeiro com uma ação de diagnóstico só leitura no painel de suporte.
+
+### Outros detalhes vistos no teste
+- Modal "Registros do agente": o texto do log cobre o botão Fechar (não fecha).
