@@ -84,6 +84,10 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     clearInterval(this.timer);
   }
 
+  private avisarMenu(): void {
+    this.store.atendimentoMudou.update((n) => n + 1);
+  }
+
   private atualizar(): void {
     if (!this.listaEmVoo) {
       this.listaEmVoo = true;
@@ -104,7 +108,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
         if (this.selecionada() !== id) return;
         this.detalhe.set(d);
         if (d.mensagens.some((m) => (m.autor_tipo === 'porteiro' || m.autor_tipo === 'sindico') && !m.lida_em)) {
-          this.api.atendimentoLidas(id).subscribe({ error: () => undefined });
+          this.api.atendimentoLidas(id).subscribe({ next: () => this.avisarMenu(), error: () => undefined });
         }
       },
       error: () => undefined,
@@ -139,7 +143,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     const id = this.selecionada();
     if (id === null) return;
     this.api.atendimentoAssumir(id).subscribe({
-      next: () => this.atualizar(),
+      next: () => { this.atualizar(); this.avisarMenu(); },
       error: (e) => this.toast.trigger(erroDe(e, 'Não foi possível assumir.'), 'error'),
     });
   }
@@ -154,6 +158,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
         this.enviando.set(false);
         this.texto.set('');
         this.atualizar();
+        this.avisarMenu();
       },
       error: (e) => {
         this.enviando.set(false);
@@ -172,6 +177,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
         this.como.set('');
         this.toast.trigger('Atendimento encerrado.', 'success');
         this.atualizar();
+        this.avisarMenu();
       },
       error: (e) => this.toast.trigger(erroDe(e, 'Não foi possível encerrar.'), 'error'),
     });

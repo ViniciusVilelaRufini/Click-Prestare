@@ -40,7 +40,7 @@ import { AjudaService } from './ajuda.service';
             </span>
           </div>
         }
-        @if (ajuda.conversa() && ajuda.mensagens().length) {
+        @if (ajuda.conversa() && aguardandoResposta()) {
           <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-enviada">
             Mensagem enviada — o suporte da Prestare vai responder aqui
           </p>
@@ -82,6 +82,12 @@ export class AjudaPainelComponent {
       const el = this.lista()?.nativeElement;
       if (el) queueMicrotask(() => (el.scrollTop = el.scrollHeight));
     });
+  }
+
+  /** O aviso só vale enquanto a última mensagem é nossa (ninguém do suporte respondeu depois). */
+  protected aguardandoResposta(): boolean {
+    const ms = this.ajuda.mensagens();
+    return ms.length > 0 && this.deMim(ms[ms.length - 1].autor_tipo);
   }
 
   protected deMim(autor: string): boolean {

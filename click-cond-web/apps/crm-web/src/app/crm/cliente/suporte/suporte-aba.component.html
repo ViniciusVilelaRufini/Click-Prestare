@@ -114,10 +114,7 @@
             }
           }
           @case ('aparelho.ping') {
-            <p class="text-sm">
-              {{ r.pedido.resultado?.online ? 'Aparelho respondeu.' : 'Aparelho não respondeu.' }}
-              {{ r.pedido.resultado?.mensagem || r.pedido.resultado?.motivo }}
-            </p>
+            <p class="text-sm" data-testid="resultado-ping">{{ textoPing(r.pedido) }}</p>
           }
           @case ('aparelho.abrir_porta_teste') {
             <p class="text-sm">
@@ -133,8 +130,30 @@
               @if (r.pedido.resultado?.ultimo_erro) { · último erro: {{ r.pedido.resultado.ultimo_erro }} }
             </p>
           }
+          @case ('agente.atualizar') {
+            <p class="text-sm" data-testid="resultado-atualizar">Pedido de atualização enviado ao agente.</p>
+          }
+          @case ('rede.procurar') {
+            <div class="space-y-2 text-sm" data-testid="resultado-rede">
+              @for (a of achadosRede(r.pedido); track a.mac || a.ip) {
+                <div class="flex flex-wrap items-center gap-x-3" data-testid="achado-rede">
+                  <span class="font-medium text-ink">{{ a.ip }}</span>
+                  <span class="text-ink-muted">{{ a.fabricante }} {{ a.modelo }}</span>
+                  @if (a.numero_serie) { <span class="text-ink-muted">nº de série {{ a.numero_serie }}</span> }
+                  @if (a.id_dispositivo) { <span class="text-emerald-600">já cadastrado</span> }
+                </div>
+              } @empty {
+                <p class="text-ink-muted">Nenhum aparelho encontrado na rede.</p>
+              }
+              @for (av of avisosRede(r.pedido); track $index) {
+                <p class="text-amber-700" data-testid="aviso-rede">{{ textoAviso(av) }}</p>
+              }
+            </div>
+          }
           @default {
-            <pre class="max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">{{ resultadoJson(r.pedido) }}</pre>
+            @if (r.pedido.resultado != null) {
+              <pre class="max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">{{ resultadoJson(r.pedido) }}</pre>
+            }
           }
         }
       }
