@@ -153,7 +153,15 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
    * não viu). Várias mensagens seguidas do porteiro recebem UMA resposta.
    */
   async responder(idConversa: number): Promise<ResultadoResposta> {
-    if (!iaDeSuporteLigada() || !this.ia.isConfigured) return 'desligada';
+    if (!iaDeSuporteLigada() || !this.ia.isConfigured) {
+      // Sem IA: a conversa passa a ser só humana (console sem "digitando…", CRM sem "IA atendendo").
+      try {
+        await this.conversas.desligarIa(idConversa);
+      } catch (e: any) {
+        this.logger.warn(`IA de suporte desligada: conversa ${idConversa} não marcada sem IA: ${e?.message ?? e}`);
+      }
+      return 'desligada';
+    }
     const atual = this.emCurso.get(idConversa);
     if (atual) {
       atual.deNovo = true;

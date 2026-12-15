@@ -341,6 +341,19 @@ export class SuporteConversasService implements OnModuleInit {
     return paraMensagem(msg);
   }
 
+  /**
+   * IA de suporte desligada (`SUPORTE_IA=0`) ou sem configuração: a conversa deixa de ter IA, senão o console
+   * mostra "Assistente está digitando…" e o CRM "IA atendendo" sem ninguém responder. Condicional (só a
+   * primeira vez muda algo; depois disso o envio nem dispara a IA). Avisa o console para ele reler a conversa.
+   */
+  async desligarIa(idConversa: number): Promise<boolean> {
+    const r = await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa, ia_ativa: 1 }, data: { ia_ativa: 0 } });
+    if (r.count !== 1) return false;
+    const conversa = await this.porId(idConversa);
+    if (conversa) this.avisarConsole(conversa);
+    return true;
+  }
+
   /** Quantas respostas a IA já deu nesta conversa (teto por conversa). */
   contarDaIa(idConversa: number): Promise<number> {
     return this.prisma.suporte_Mensagens.count({ where: { id_conversa: idConversa, autor_tipo: 'ia' } });

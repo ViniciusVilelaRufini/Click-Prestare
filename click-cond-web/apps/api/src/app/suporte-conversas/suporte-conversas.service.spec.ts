@@ -406,4 +406,30 @@ describe('SuporteConversasService', () => {
       });
     });
   });
+
+  describe('desligarIa (IA de suporte desligada ou sem configuração)', () => {
+    it('marca ia_ativa=0 só se ainda estava ligada e avisa o console', async () => {
+      const { conversas, prisma } = montar();
+      const realtime: any = { emitirPorteiro: jest.fn(), emitToCondominio: jest.fn() };
+      const servico = new SuporteConversasService(prisma, realtime);
+      conversas.findFirst.mockResolvedValue({ id: 42, id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 5, status: 'aberta', ia_ativa: 0 });
+
+      await expect(servico.desligarIa(42)).resolves.toBe(true);
+
+      expect(conversas.updateMany).toHaveBeenCalledWith({ where: { id: 42, ia_ativa: 1 }, data: { ia_ativa: 0 } });
+      expect(realtime.emitirPorteiro).toHaveBeenCalledWith(5, 'suporte:mensagem', { id_conversa: 42 });
+    });
+
+    it('já desligada: não muda nada nem avisa (uma vez só)', async () => {
+      const { conversas, prisma } = montar();
+      const realtime: any = { emitirPorteiro: jest.fn(), emitToCondominio: jest.fn() };
+      const servico = new SuporteConversasService(prisma, realtime);
+      conversas.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(servico.desligarIa(42)).resolves.toBe(false);
+
+      expect(conversas.findFirst).not.toHaveBeenCalled();
+      expect(realtime.emitirPorteiro).not.toHaveBeenCalled();
+    });
+  });
 });

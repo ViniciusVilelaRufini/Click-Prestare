@@ -35,6 +35,7 @@ function montar() {
     gravarDaIa: jest.fn(async (_id: number, m: any) => ({ id: 99, ...m })),
     pedirAtendente: jest.fn(async () => ({ conversa: conversa({ ia_ativa: false }), mensagem: { id: 100 } })),
     avisarConsole: jest.fn(),
+    desligarIa: jest.fn(async () => true),
   };
   const ia: any = { isConfigured: true, gerarComFerramentas: jest.fn(async () => resposta('Claro! Vá em Visitantes.')) };
   const suporte: any = { estado: jest.fn(async () => ESTADO_COMPLETO) };
@@ -129,6 +130,25 @@ describe('SuporteIaService', () => {
     await expect(m.servico.responder(42)).resolves.toBe('desligada');
     expect(m.ia.gerarComFerramentas).not.toHaveBeenCalled();
     expect(m.conversas.porId).not.toHaveBeenCalled();
+  });
+
+  it('IA desligada/sem configuração: a conversa é marcada sem IA (ia_ativa=0), sem quebrar se falhar', async () => {
+    process.env['SUPORTE_IA'] = '0';
+    let m = montar();
+    await expect(m.servico.responder(42)).resolves.toBe('desligada');
+    expect(m.conversas.desligarIa).toHaveBeenCalledWith(42);
+    delete process.env['SUPORTE_IA'];
+
+    m = montar();
+    m.ia.isConfigured = false;
+    m.conversas.desligarIa.mockRejectedValue(new Error('banco caiu'));
+    await expect(m.servico.responder(42)).resolves.toBe('desligada');
+    expect(m.conversas.desligarIa).toHaveBeenCalledWith(42);
+
+    // Com a IA ligada nada é desligado.
+    m = montar();
+    await m.servico.responder(42);
+    expect(m.conversas.desligarIa).not.toHaveBeenCalled();
   });
 
   it(`depois de ${MAX_RESPOSTAS_IA} respostas não responde mais e transfere para humano`, async () => {
