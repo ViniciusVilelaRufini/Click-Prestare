@@ -872,6 +872,30 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
   }
+
+  // ---- Suporte remoto: agente que sabe executar pedidos de suporte ----
+  private readonly capacidadeSuporteGravadaEm = new Map<string, number>();
+
+  /** Mesmo padrão da credencial: uma escrita por condomínio e valor a cada minuto, por instância. */
+  async marcarCapacidadeSuporte(idCondominio: number, declara: boolean): Promise<void> {
+    const memo = `${idCondominio}:${declara ? 1 : 0}`;
+    const agora = Date.now();
+    if (agora - (this.capacidadeSuporteGravadaEm.get(memo) ?? 0) < 60_000) return;
+    this.capacidadeSuporteGravadaEm.set(memo, agora);
+    this.capacidadeSuporteGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
+    if (this.capacidadeSuporteGravadaEm.size > 5000) this.capacidadeSuporteGravadaEm.clear();
+    await this.estado.definir(`agente:cap-suporte:${idCondominio}`, declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  }
+
+  /** O último agente do condomínio declarou `suporte`? `null` = não se sabe (sem poll recente ou leitura falhou). */
+  async agenteFalaSuporte(idCondominio: number): Promise<boolean | null> {
+    try {
+      const e = await this.estado.obter<boolean>(`agente:cap-suporte:${idCondominio}`);
+      return e === null ? null : e.valor === true;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export type AgentCommandType =

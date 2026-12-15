@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Logger, NotFoundException, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { ERRO_CONDOMINIO_INATIVO, separarComandosCondominioInativo } from './agente-condominio-inativo.util';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
@@ -11,6 +11,7 @@ import {
 import { AgentBridgeService, AgentResult } from './agent-bridge.service';
 import { AgentVersionService } from './agent-version.service';
 import { DescobertaService } from './descoberta.service';
+import { SuportePedidosService } from '../suporte/suporte-pedidos.service';
 import { TokenAgente } from '../common/token-agente.decorator';
 
 /**
@@ -37,6 +38,7 @@ export class AgentController {
     private readonly bridge: AgentBridgeService,
     private readonly agentVersion: AgentVersionService,
     private readonly descoberta: DescobertaService,
+    private readonly pedidos: SuportePedidosService,
   ) {}
 
   @Public()
@@ -138,6 +140,16 @@ export class AgentController {
     await Promise.resolve()
       .then(() => this.bridge.marcarCapacidadeCredencial(idCondominio, listaCapacidades.includes('credencial_facial')))
       .catch(() => undefined);
+    // Suporte remoto: o agente que declara `suporte` e usa o token do condomínio recebe os pedidos
+    // pendentes (token de dispositivo nunca). Falha aqui não derruba o poll.
+    const declaraSuporte = listaCapacidades.includes('suporte');
+    await Promise.resolve()
+      .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte))
+      .catch(() => undefined);
+    const pedidosSuporte =
+      declaraSuporte && soDispositivo == null
+        ? await Promise.resolve(this.pedidos.pegarParaAgente(idCondominio)).catch(() => [])
+        : null;
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');
@@ -199,7 +211,32 @@ export class AgentController {
         soDispositivo == null || semAgentToken ? await this.bridge.consumirPedidoDeAtualizacao(idCondominio) : false,
       // Rotação do agent_token (só agente com `rotacao_token`): repetido a cada poll até o agente usar o novo.
       ...(novoToken ? { novo_token: novoToken } : {}),
+      // Suporte remoto: pedidos para este agente executar (só quem declara `suporte`).
+      ...(pedidosSuporte ? { suporte: pedidosSuporte } : {}),
     };
+  }
+
+  /**
+   * Suporte remoto: o agente devolve o resultado de um pedido. O condomínio vem SEMPRE do token
+   * (nunca do corpo); só o token do condomínio inteiro vale. Pedido desconhecido, de outro
+   * condomínio, expirado ou já resolvido: 404.
+   */
+  @Public()
+  @Post('condo/:token/suporte/:id/resultado')
+  async condoSuporteResultado(
+    @TokenAgente() token: string,
+    @Param('id') id: string,
+    @Body() body: { ok: boolean; erro?: string; dados?: unknown },
+  ) {
+    const { idCondominio, soDispositivo, condominioInativo } = await this.escopo(token);
+    if (soDispositivo != null || condominioInativo) throw new NotFoundException('Pedido não encontrado.');
+    const gravou = await this.pedidos.registrarResultado(idCondominio, id, {
+      ok: body?.ok === true,
+      erro: typeof body?.erro === 'string' ? body.erro : undefined,
+      dados: body?.dados,
+    });
+    if (!gravou) throw new NotFoundException('Pedido não encontrado.');
+    return { ok: true };
   }
 
   @Public()

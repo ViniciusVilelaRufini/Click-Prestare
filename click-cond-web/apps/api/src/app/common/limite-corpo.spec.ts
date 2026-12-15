@@ -87,6 +87,8 @@ describe('faixaDoCorpo (P-06)', () => {
     expect(faixa('POST', '/api/facial/agent/condo/tok/result')).toBe(LIMITE_HARDWARE);
     expect(faixa('POST', '/api/facial/agent/condo/tok/event')).toBe(LIMITE_HARDWARE);
     expect(faixa('POST', '/api/facial/agent/condo/tok/telemetria')).toBe(LIMITE_PADRAO);
+    expect(faixa('POST', '/api/facial/agent/condo/tok/suporte/' + 'a'.repeat(32) + '/resultado')).toBe(LIMITE_HARDWARE);
+    expect(faixa('POST', '/api/facial/agent/condo/tok/suporte/xyz/resultado')).toBe(LIMITE_PADRAO);
   });
 
   it('o teto de upload cobre o maior arquivo que o StorageService aceita (25 MB decodificados)', () => {
