@@ -208,11 +208,12 @@ test('dahua diag_listagem: aparelho vazio → ok com total 0 e amostra vazia', a
   }
 });
 
-test('dahua listarUsuarios (sem sessão) segue como era: o mock exigindo sessão derruba o socket → ok:false (motivo do diagnóstico)', async () => {
+test('dahua listarUsuarios: recordFinder não depende da sessão RPC2 (que derruba o socket neste firmware)', async () => {
   cadastrar(1);
   estado.dahua.rpc2ExigeSessao = true;
-  const r = await dahua.executar(dDahua, { type: 'list_users' }).catch((e) => ({ ok: false, lancou: e.message }));
-  assert.equal(r.ok, false);
+  const r = await dahua.executar(dDahua, { type: 'list_users' });
+  assert.equal(r.ok, true);
+  assert.equal(r.userIds.length, 1);
 });
 
 // ---------- Hikvision ----------

@@ -724,7 +724,7 @@ async function main() {
 
     const rDhList = await esperarResultado(enfileirar(30, { type: 'list_users' }));
     checar(
-      'dahua: list_users via RPC2',
+      'dahua: list_users via recordFinder',
       rDhList?.ok === true && rDhList.userIds.includes('morador_5') && rDhList.userIds.includes('visitante_8'),
       JSON.stringify(rDhList),
     );

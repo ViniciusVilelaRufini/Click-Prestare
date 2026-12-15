@@ -1003,86 +1003,64 @@ async function capturarSnapshot(device) {
   return { ok: true, imageBase64: res.buffer.toString('base64') };
 }
 
+// Teto de registros pedidos numa listagem. Resposta com este número de
+// registros (ou mais) pode ter sido cortada pelo aparelho: não é lista completa.
+const LIMITE_LISTAGEM_USUARIOS = 5000;
+
 /**
  * A varredura de fantasmas na nuvem usa esta lista para decidir REMOÇÕES.
  * Por isso a regra aqui é: só `ok:true` quando a resposta do aparelho foi
- * lida de verdade. O RPC2 responde JSON SEM Content-Type (ver `parseJson` em
- * lib/http.js) — `resp.data` chega como string; ler `resp.data.result` /
- * `resp.data.params` direto dava sempre `undefined` e a função devolvia
- * "ok, lista vazia" sem nunca ter lido nada. Resposta que não dá para
- * interpretar (HTML de login, corpo vazio, JSON sem os campos) vira
- * `ok:false` com erro claro — nunca lista vazia.
+ * lida de verdade e está COMPLETA.
+ *
+ * Evidência de campo (SS 3530 MF FACE W, firmware 2.000.00IB009.0.R, Boa
+ * Vista, comando diag_listagem em 15/12): o RPC2 `UserInfo.getCount` responde
+ * HTTP 200 "Method not found!" — esse firmware não tem método UserInfo no
+ * RPC2 (por isso a listagem antiga sempre falhava). O que funciona é
+ * `recordFinder.cgi?action=find&name=AccessUserInfo`, que devolve os
+ * registros no formato INI (`found=N`, `records[i].UserID=...`).
+ *
+ * Garantias: lista possivelmente incompleta (registros >= teto, ou `found`
+ * maior que o parseado) → `ok:false`; resposta que não dá para interpretar
+ * (HTML de login, corpo vazio, erro) → `ok:false`, nunca lista vazia. Só um
+ * `found=0` explícito vira `ok:true` com lista vazia.
  */
 async function listarUsuarios(device) {
-  const countResp = await lanRequest(
+  const res = await lanRequest(
     device,
-    'POST',
-    '/RPC2',
-    { json: { method: 'UserInfo.getCount', params: { Conditions: {} } } }
+    'GET',
+    `/cgi-bin/recordFinder.cgi?action=find&name=AccessUserInfo&count=${LIMITE_LISTAGEM_USUARIOS}`
   );
-  const countData = parseJson(countResp);
-  if (countResp.status !== 200 || countData.result === false) {
+  if (!ok2xxCgi(res)) {
     return {
       ok: false,
-      statusCode: countResp.status,
-      error: `Falha ao obter quantidade de usuários: status ${countResp.status}${erroRpc2(countData)}`,
+      statusCode: res.status,
+      error: `Falha ao listar usuários (recordFinder AccessUserInfo): status ${res.status} ${trecho(res)}`,
     };
   }
-  const total = countData.params && countData.params.Count;
-  if (!Number.isInteger(total) || total < 0) {
+  const raw = String(res.raw || '');
+  const regs = parseDahuaINI(raw);
+  const achou = raw.match(/^\s*(?:found|totalCount)=(\d+)\s*$/im);
+  const declarado = achou ? Number(achou[1]) : null;
+  if (declarado === null && regs.length === 0) {
     return {
       ok: false,
-      statusCode: countResp.status,
-      error: `Resposta não interpretável do aparelho ao contar usuários (UserInfo.getCount): ${trecho(countResp)}`,
+      statusCode: res.status,
+      error: `Resposta não interpretável do aparelho ao listar usuários (recordFinder AccessUserInfo): ${trecho(res)}`,
     };
   }
-  if (total === 0) {
-    return { ok: true, userIds: [] };
+  if (regs.length >= LIMITE_LISTAGEM_USUARIOS || (declarado !== null && declarado > regs.length)) {
+    return {
+      ok: false,
+      statusCode: res.status,
+      error: `lista possivelmente incompleta (${regs.length} registros lidos, aparelho declara ${declarado === null ? 'n/d' : declarado}, teto ${LIMITE_LISTAGEM_USUARIOS})`,
+    };
   }
-
-  const ids = [];
-  const PAGE = 100;
-  let startNo = 0;
-
-  while (startNo < total) {
-    const resp = await lanRequest(
-      device,
-      'POST',
-      '/RPC2',
-      {
-        json: {
-          method: 'UserInfo.getMulti',
-          params: { Conditions: {}, StartNo: startNo, Count: PAGE }
-        }
-      }
-    );
-    const data = parseJson(resp);
-    if (resp.status !== 200 || data.result === false) {
-      return {
-        ok: false,
-        statusCode: resp.status,
-        error: `Falha ao obter lista de usuários (startNo: ${startNo}): status ${resp.status}${erroRpc2(data)}`,
-      };
-    }
-    const list = data.params && data.params.UserList;
-    if (!Array.isArray(list)) {
-      // Lista parcial com ok:true faria a varredura tratar como "fantasma"
-      // (ou como inexistente) quem só não foi lido.
-      return {
-        ok: false,
-        statusCode: resp.status,
-        error: `Resposta não interpretável do aparelho ao listar usuários (UserInfo.getMulti, startNo: ${startNo}): ${trecho(resp)}`,
-      };
-    }
-    for (const u of list) {
-      if (u && u.UserID && u.UserID !== 'FFFFFF') {
-        ids.push(u.UserID);
-      }
-    }
-    startNo += PAGE;
-    if (list.length < PAGE) break;
+  const ids = new Set();
+  for (const r of regs) {
+    const id = r && r.UserID ? String(r.UserID).trim() : '';
+    if (id && id !== 'FFFFFF') ids.add(id);
   }
-  return { ok: true, userIds: ids };
+  return { ok: true, userIds: [...ids] };
 }
 
 async function removerUsuarios(device, cmd) {

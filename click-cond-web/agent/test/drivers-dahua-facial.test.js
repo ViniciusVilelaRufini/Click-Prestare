@@ -71,86 +71,59 @@ async function aparelhoRpc2(responder) {
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- list_users ----------
+// SS 3530 MF FACE W (fw 2.000.00IB009.0.R): sem UserInfo no RPC2; a listagem é
+// recordFinder.cgi name=AccessUserInfo (INI: found=N, records[i].UserID=...).
 
-test('list_users: RPC2 responde JSON SEM Content-Type (string) — a lista vem preenchida, não vazia', async () => {
-  const ap = await aparelhoRpc2((corpo) => {
-    if (corpo.method === 'UserInfo.getCount') return { texto: '{"result":true,"params":{"Count":3},"id":1}' };
-    if (corpo.method === 'UserInfo.getMulti') {
-      return {
-        texto: JSON.stringify({
-          result: true,
-          params: { UserList: [{ UserID: 'morador_1' }, { UserID: 'FFFFFF' }, { UserID: 'visitante_7' }] },
-        }),
-      };
-    }
-    return { status: 404 };
-  });
+function ini(ids, found = ids.length) {
+  return [`found=${found}`, ...ids.map((id, i) => `records[${i}].UserID=${id}`)].join('\r\n') + '\r\n';
+}
+
+async function listarCom(texto, status = 200) {
+  const ap = await aparelhoRpc2(() => ({ texto, status }));
   try {
-    const r = await dahua.executar(ap.device, { type: 'list_users' });
-    assert.deepEqual(r, { ok: true, userIds: ['morador_1', 'visitante_7'] });
+    return { r: await dahua.executar(ap.device, { type: 'list_users' }), ap };
   } finally {
     await ap.fechar();
   }
+}
+
+test('list_users: recordFinder AccessUserInfo — lista completa, sem placeholders', async () => {
+  const { r, ap } = await listarCom(ini(['morador_772', 'FFFFFF', 'pessoa_2000018']));
+  assert.deepEqual(r, { ok: true, userIds: ['morador_772', 'pessoa_2000018'] });
+  assert.match(ap.chamadas[0].url, /recordFinder\.cgi\?action=find&name=AccessUserInfo&count=5000/);
+  assert.equal(ap.chamadas.length, 1, 'não usa RPC2');
 });
 
-test('list_users: contagem não interpretável (HTML de login com HTTP 200) → ok:false, NUNCA lista vazia com ok:true', async () => {
-  const ap = await aparelhoRpc2(() => ({ texto: '<html><body>login</body></html>' }));
-  try {
-    const r = await dahua.executar(ap.device, { type: 'list_users' });
-    assert.equal(r.ok, false);
-    assert.equal(r.userIds, undefined);
-    assert.match(r.error, /não interpretável/);
-    assert.equal(ap.chamadas.length, 1, 'não segue para getMulti sem saber a contagem');
-  } finally {
-    await ap.fechar();
-  }
+test('list_users: duplicados são removidos', async () => {
+  const { r } = await listarCom(ini(['morador_1', 'morador_2', 'morador_1']));
+  assert.deepEqual(r, { ok: true, userIds: ['morador_1', 'morador_2'] });
 });
 
-test('list_users: corpo vazio ou JSON sem params.Count → ok:false', async () => {
-  for (const texto of ['', '{}', '{"result":true}', '{"result":true,"params":{"Count":"muitos"}}', '[]', 'null']) {
-    const ap = await aparelhoRpc2(() => ({ texto }));
-    try {
-      const r = await dahua.executar(ap.device, { type: 'list_users' });
-      assert.equal(r.ok, false, `texto=${texto}`);
-      assert.equal(r.userIds, undefined, `texto=${texto}`);
-    } finally {
-      await ap.fechar();
-    }
-  }
+test('list_users: aparelho vazio legítimo (found=0) → ok:true com lista vazia', async () => {
+  const { r } = await listarCom('found=0\r\n');
+  assert.deepEqual(r, { ok: true, userIds: [] });
 });
 
-test('list_users: página não interpretável no meio → ok:false (lista parcial viraria remoção indevida de "fantasmas")', async () => {
-  const ap = await aparelhoRpc2((corpo) => {
-    if (corpo.method === 'UserInfo.getCount') return { texto: '{"result":true,"params":{"Count":2}}' };
-    return { texto: 'Error: Bad Request' };
-  });
-  try {
-    const r = await dahua.executar(ap.device, { type: 'list_users' });
-    assert.equal(r.ok, false);
-    assert.equal(r.userIds, undefined);
-    assert.match(r.error, /não interpretável/);
-  } finally {
-    await ap.fechar();
-  }
+test('list_users: registros == teto (5000) → ok:false (possivelmente cortada)', async () => {
+  const ids = Array.from({ length: 5000 }, (_, i) => `morador_${i}`);
+  const { r } = await listarCom(ini(ids));
+  assert.equal(r.ok, false);
+  assert.equal(r.userIds, undefined);
+  assert.match(r.error, /possivelmente incompleta/);
 });
 
-test('list_users: result:false do aparelho (em string) → ok:false', async () => {
-  const ap = await aparelhoRpc2(() => ({ texto: '{"result":false,"error":{"code":268632079,"message":"Invalid session"}}' }));
-  try {
-    const r = await dahua.executar(ap.device, { type: 'list_users' });
-    assert.equal(r.ok, false);
-  } finally {
-    await ap.fechar();
-  }
+test('list_users: found maior que os registros lidos → ok:false', async () => {
+  const { r } = await listarCom(ini(['morador_1', 'morador_2'], 7));
+  assert.equal(r.ok, false);
+  assert.equal(r.userIds, undefined);
+  assert.match(r.error, /possivelmente incompleta/);
 });
 
-test('list_users: contagem ZERO legítima (interpretável) continua ok:true com lista vazia', async () => {
-  const ap = await aparelhoRpc2(() => ({ texto: '{"result":true,"params":{"Count":0}}' }));
-  try {
-    const r = await dahua.executar(ap.device, { type: 'list_users' });
-    assert.deepEqual(r, { ok: true, userIds: [] });
-  } finally {
-    await ap.fechar();
+test('list_users: HTML de login, corpo vazio ou erro → ok:false, NUNCA lista vazia com ok:true', async () => {
+  for (const [texto, status] of [['<html><body>login</body></html>', 200], ['', 200], ['Error\r\nBad Request!\r\n', 400], ['Method not found!', 200]]) {
+    const { r } = await listarCom(texto, status);
+    assert.equal(r.ok, false, `texto=${texto}`);
+    assert.equal(r.userIds, undefined, `texto=${texto}`);
   }
 });
 
