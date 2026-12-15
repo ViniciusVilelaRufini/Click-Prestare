@@ -104,6 +104,22 @@ describe('NaPortariaExpandidaComponent — modo "Dar baixa"', () => {
     expect((document.activeElement as HTMLElement)?.textContent?.trim()).toBe('Confirmar');
   });
 
+  it('o foco não se perde: "Dar baixa" leva ao Confirmar; "Cancelar" volta para a busca; o lote leva ao Confirmar do lote', async () => {
+    const f = build([pessoa(1, { data_hora_termino: h(-1) }), pessoa(2)]);
+    await f.whenStable();
+    const botao = (rotulo: string) =>
+      [...f.nativeElement.querySelectorAll('button')].find((b: HTMLButtonElement) => b.textContent.trim().startsWith(rotulo)) as HTMLButtonElement;
+    (f.nativeElement.querySelector('button[aria-label="Dar baixa de P1"]') as HTMLButtonElement).click();
+    await f.whenStable();
+    expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('Confirmar');
+    botao('Cancelar').click();
+    await f.whenStable();
+    expect(document.activeElement).toBe(busca(f));
+    botao('Dar baixa nos atrasados').click();
+    await f.whenStable();
+    expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('Confirmar baixa (1)');
+  });
+
   it('Esc com a confirmação aberta cancela só a confirmação (o dashboard não fecha a gaveta)', () => {
     const f = build([pessoa(1)]);
     const c = f.componentInstance;

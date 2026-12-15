@@ -85,8 +85,8 @@ const RECARGA_MS = 30_000;
                 Registrar a saída de <b>{{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa' : 'pessoas' }}</b> que
                 {{ atrasados().length === 1 ? 'passou' : 'passaram' }} do horário liberado?
               </p>
-              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="confirmandoLote.set(false)" [disabled]="processando() !== null">Cancelar</button>
-              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="confirmarBaixaLote()" [disabled]="processando() !== null">
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
+              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-lote (click)="confirmarBaixaLote()" [disabled]="processando() !== null">
                 {{ processando() === 'lote' ? 'Registrando…' : 'Confirmar baixa (' + atrasados().length + ')' }}
               </button>
             } @else {
@@ -141,19 +141,21 @@ const RECARGA_MS = 30_000;
                           Passou {{ duracao(l.atrasoMs) }}
                         </span>
                       }
+                      @if (baixa() && l.pessoa.doc_identificacao) {
+                        <span class="ps-cap font-mono shrink-0">{{ l.pessoa.doc_identificacao | maskDoc }}</span>
+                      }
                     </p>
                     <p class="ps-cap truncate max-[640px]:whitespace-normal mt-0.5">
                       {{ l.unidade || 'Unidade não informada' }}
                       · entrou {{ l.entrouEm ? horaOuData(l.entrouEm) : '—' }}
                       · há {{ duracao(l.dentroMs) }}
                       · {{ l.validadeAte ? 'liberado até ' + horaOuData(l.validadeAte) : 'sem horário de saída' }}
-                      @if (baixa() && l.pessoa.doc_identificacao) { · <span class="font-mono">{{ l.pessoa.doc_identificacao | maskDoc }}</span> }
                     </p>
                   </div>
                   <div class="flex items-center gap-1.5 flex-wrap justify-end ml-auto">
                     @if (confirmandoBaixa() === l.pessoa.id) {
                       <span class="ps-cap">Registrar a saída?</span>
-                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="confirmandoBaixa.set(null)" [disabled]="processando() !== null">Cancelar</button>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
                       <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa (click)="confirmarBaixa(l)" [disabled]="processando() !== null">
                         {{ processando() === l.pessoa.id ? 'Registrando…' : 'Confirmar' }}
                       </button>
@@ -282,20 +284,28 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (achados.length !== 1 || this.processando() !== null || achados[0].pessoa.id == null) return;
     ev.preventDefault();
     this.pedirBaixa(achados[0]);
-    this.focar(() => this.host.nativeElement.querySelector<HTMLElement>('[data-confirmar-baixa]'));
+  }
+
+  /** Cancelar da confirmação (linha ou lote); no modo baixa o foco volta para a busca. */
+  cancelarConfirmacao(): void {
+    this.confirmandoBaixa.set(null);
+    this.confirmandoLote.set(false);
+    if (this.baixa()) this.focarBusca();
   }
 
   /** Modo baixa: Esc com uma confirmação aberta cancela só ela; o dashboard ignora o Esc já tratado. */
   aoEsc(ev: Event): void {
     if (!this.baixa() || (this.confirmandoBaixa() === null && !this.confirmandoLote())) return;
     ev.preventDefault();
-    this.confirmandoBaixa.set(null);
-    this.confirmandoLote.set(false);
-    this.focarBusca();
+    this.cancelarConfirmacao();
   }
 
   private focarBusca(): void {
     this.focar(() => this.campoBusca()?.nativeElement ?? null);
+  }
+
+  private focarSeletor(seletor: string): void {
+    this.focar(() => this.host.nativeElement.querySelector<HTMLElement>(seletor));
   }
 
   private focar(alvo: () => HTMLElement | null): void {
@@ -351,6 +361,8 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (l.pessoa.id == null) return;
     this.confirmandoLote.set(false);
     this.confirmandoBaixa.set(l.pessoa.id);
+    // O botão clicado some (vira a confirmação): no modo baixa o foco vai para o Confirmar.
+    if (this.baixa()) this.focarSeletor('[data-confirmar-baixa]');
   }
 
   /** A mesma ação do botão "Baixa" de hoje: registra a saída da visita (check-out). */
@@ -383,6 +395,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (!this.atrasados().length) return;
     this.confirmandoBaixa.set(null);
     this.confirmandoLote.set(true);
+    if (this.baixa()) this.focarSeletor('[data-confirmar-lote]');
   }
 
   /** Baixa de todos os atrasados, um de cada vez (a API registra cada saída como no botão individual). */
@@ -402,6 +415,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     }
     this.processando.set(null);
     this.confirmandoLote.set(false);
+    if (this.baixa()) this.focarBusca();
     if (ok.length) {
       this.pessoas.update((lista) => lista.filter((p) => p.id == null || !ok.includes(p.id)));
       this.alterou.emit();
