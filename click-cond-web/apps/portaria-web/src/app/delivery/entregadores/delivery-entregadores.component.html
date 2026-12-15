@@ -2,7 +2,7 @@
   <section class="ps-panel overflow-hidden lg:col-span-3">
     <header class="space-y-3 border-b border-slate-200 p-4">
       <h2 class="ps-h2">Entregadores cadastrados <span class="ps-tag ml-1">{{ store.entregadoresVisiveis().length }}</span></h2>
-      <input #pesquisa [class]="campo" placeholder="Pesquisar por nome, telefone ou placa" (input)="store.buscarEntregadores(pesquisa.value)">
+      <input #pesquisa [class]="campo" placeholder="Pesquisar por nome, telefone, placa ou documento" (input)="store.buscarEntregadores(pesquisa.value)">
     </header>
     @for (e of store.entregadoresVisiveis(); track e.id) {
       <div [class]="'flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 last:border-b-0 ' + (store.entregadorEmEdicao()?.id === e.id ? 'bg-graphite-300' : '')">
@@ -15,7 +15,7 @@
                 <span class="ps-tag text-red-700 dark:text-red-300">Bloqueado</span>
               }
             </p>
-            <p class="truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}{{ e.plataforma ? ' · ' + e.plataforma : '' }}</p>
+            <p class="truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}{{ e.documento ? ' · ' + (e.documento | maskDoc) : '' }}{{ e.plataforma ? ' · ' + e.plataforma : '' }}</p>
           </div>
         </div>
         @if (store.podeEditarEntregador(e)) {
@@ -36,6 +36,7 @@
         </div>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="e.nome" name="editarNome"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Telefone</span><input [class]="campo" [(ngModel)]="e.telefone" name="editarTelefone"></label>
+        <label class="block"><span class="ps-label mb-1.5 block">CPF ou RG</span><input [class]="campo" [(ngModel)]="e.documento" name="editarDocumento" maxlength="50" autocomplete="off"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Plataforma</span><input [class]="campo" [(ngModel)]="e.plataforma" name="editarPlataforma" placeholder="iFood, Rappi..."></label>
         <!-- Bloquear/desbloquear é só do síndico. -->
         @if (store.podeGerenciarEntregadores()) {
@@ -64,6 +65,7 @@
         <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Novo entregador</h2>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="store.novoEntregador.nome" name="novoNome"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Telefone</span><input [class]="campo" [(ngModel)]="store.novoEntregador.telefone" name="novoTelefone"></label>
+        <label class="block"><span class="ps-label mb-1.5 block">CPF ou RG</span><input [class]="campo" [(ngModel)]="store.novoEntregador.documento" name="novoDocumento" maxlength="50" autocomplete="off"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Plataforma</span><input [class]="campo" [(ngModel)]="store.novoEntregador.plataforma" name="novaPlataforma" placeholder="iFood, Rappi..."></label>
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="block"><span class="ps-label mb-1.5 block">Veículo</span><input [class]="campo" [(ngModel)]="store.novoEntregador.veiculo!.tipo" name="novoTipo" placeholder="Moto, bicicleta..."></label>

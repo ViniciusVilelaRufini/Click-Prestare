@@ -4,6 +4,7 @@ import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
 import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
+import { documentoParaEnvio, maskDocument } from '../shared/mask-doc.pipe';
 import { chaveBloco, rotuloUnidade } from '../shared/bloco-label.util';
 import { normalizarBusca } from '../shared/busca-unidade';
 import { Morador, MoradoresApi } from '../moradores/moradores.service';
@@ -765,7 +766,8 @@ export class DeliveryStore {
   editarEntregador(e: DeliveryEntregador): void {
     if (!this.podeEditarEntregador(e)) return;
     const veiculos = e.veiculos.length ? e.veiculos.map((v) => ({ ...v })) : [{ tipo: '', placa: '', modelo: '', cor: '' }];
-    this.entregadorEmEdicao.set({ ...e, veiculos });
+    // O documento entra mascarado (a tela nunca mostra o inteiro); sem mexer, não volta para a API.
+    this.entregadorEmEdicao.set({ ...e, documento: e.documento ? maskDocument(e.documento) : e.documento, veiculos });
     this.motivoBloqueio = e.motivo_bloqueio ?? '';
   }
 
@@ -796,7 +798,7 @@ export class DeliveryStore {
     this.api.atualizarEntregador(e.id, {
       nome: e.nome,
       telefone: e.telefone ?? undefined,
-      documento: e.documento ?? undefined,
+      documento: documentoParaEnvio(e.documento),
       plataforma: e.plataforma ?? undefined,
       // Bloquear/desbloquear é do síndico: a portaria só manda os dados.
       ...(gestor ? { status: e.status, motivo_bloqueio: e.status === 'BLOQUEADO' ? this.motivoBloqueio.trim() : undefined } : {}),

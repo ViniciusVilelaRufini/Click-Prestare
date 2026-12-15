@@ -1,12 +1,13 @@
 import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DeliveryStore } from '../delivery.store';
+import { MaskDocPipe } from '../../shared/mask-doc.pipe';
 
 @Component({
   selector: 'app-delivery-entregadores',
   standalone: true,
   host: { class: 'block' },
-  imports: [FormsModule],
+  imports: [FormsModule, MaskDocPipe],
   templateUrl: './delivery-entregadores.component.html',
 })
 export class DeliveryEntregadoresComponent implements OnInit {
