@@ -1,7 +1,7 @@
 # Suporte remoto — Projeto 1: painel de suporte do agente e dos aparelhos
 
 - **Data:** 15/12/2026
-- **Status:** design para aprovação
+- **Status:** aprovado pelo dono em 15/12/2026 (chat "Pedir ajuda" incluído na Fase 1)
 - **Série:** este é o 1º de 4 projetos de suporte remoto próprio (ver "Contexto da série")
 
 ## Intenção e porquê
@@ -23,7 +23,21 @@ cada condomínio, pelo canal que o agente já usa.
 3. Abrir a página web do facial/controladora pela ponte do agente (conexão permanente agente↔nuvem).
 4. IA de suporte, em **qualquer canal** (porteiro, síndico ou canal de suporte da Prestare), que usa **o mesmo
    catálogo de ações deste projeto** e age só com as permissões de quem está conversando com ela. Começa lendo
-   e diagnosticando; ações com confirmação.
+   e diagnosticando; ações com confirmação. **Com RAG** (pedido do dono, 15/12) sobre uma base de conhecimento
+   de suporte **da Prestare**, separada do RAG por condomínio que já existe (`Rag_Embeddings`, atas e
+   documentos): guias do porteiro e do síndico, manuais dos aparelhos, procedimentos de suporte revisados e
+   chamados resolvidos que viraram artigo depois de revisão humana. Material interno de infraestrutura e
+   segredos não entram na base. **Guia de navegação** (pedido do dono, 15/12): quando o porteiro tem dúvida de
+   como fazer algo (ex.: cadastrar visitante), a IA o conduz passo a passo **destacando na tela** o próximo
+   botão/campo e avançando quando ele faz o passo. Proposta: âncoras estáveis nos elementos do console
+   (`data-guia="..."`), roteiros por processo versionados junto do código (com teste que falha se uma âncora
+   sumir), a IA escolhe e adapta o roteiro e sabe em que tela o porteiro está. A IA **não clica por ele** —
+   quem executa é o porteiro. **Modelo**: Amazon Bedrock, como a PRESTARE IA já faz (`IaClient` /
+   `bedrock.client.ts`, `IA_PROVEDOR=bedrock`), com embeddings Titan Text Embeddings V2 já usados no RAG atual.
+
+**Entrada pelo console (decisão do dono, 15/12: entra neste projeto, Fase 1):** botão **"Pedir ajuda"** com
+chat no console da portaria, atendido pela operadora no CRM (seção 9). É nesse mesmo chat que depois entram a
+IA com RAG e guia de navegação (projeto 4) e o "deixar o suporte controlar minha tela" (projeto 2).
 
 Consequência para este projeto: as ações de suporte são um **catálogo** declarado em um lugar só, cada item
 dizendo se **lê** ou **age**, quem pode pedir e se exige confirmação. Neste projeto só a operadora (CRM) usa o
@@ -34,7 +48,10 @@ catálogo, mas os campos existem desde já para o projeto 4 não precisar refaze
 - Na ficha do condomínio no CRM, uma aba **Suporte** com: estado do agente, estado de cada aparelho, botões
   de ação, visualizador de registros do agente e histórico das ações de suporte daquele condomínio.
 - Ver os **registros do agente** (o que ele escreveu nas últimas horas) sem ir ao local.
-- **Reiniciar o agente**, pedir **atualização**, **reenviar a fila de eventos** e **procurar aparelhos na rede**.
+- **Reiniciar o agente**, pedir **atualização**, **ver o que trava a fila de eventos** e **procurar aparelhos na
+  rede**.
+- No **console da portaria**, um botão **"Pedir ajuda"** que abre um chat com o suporte da Prestare, atendido
+  no CRM, já levando o contexto da tela do porteiro (seção 9).
 - Nos aparelhos: **ping**, **foto**, **abrir a porta para teste**, **ver informações** (modelo, firmware, nº
   de série), **ler e acertar o relógio**, **reiniciar o aparelho**.
 - **Conferir** quem está cadastrado no facial contra quem deveria estar (nuvem) e **corrigir** as diferenças
@@ -322,10 +339,80 @@ No drawer do condomínio (`cliente-drawer.component.*`), nova `SubAba = 'suporte
 `fila_aparelho` só aparecem com agente ≥ essa versão; as demais (`agente.estado`, `agente.atualizar`,
 `rede.procurar`, ping, foto, abrir porta, conferência) funcionam com qualquer agente atual.
 
+### 9. "Pedir ajuda": chat do console com o suporte (Fase 1)
+
+**Por que conversa própria e não ocorrência.** As ocorrências são o canal do condomínio (morador ↔ síndico,
+com Pública/Privada), e a aba Chamados do CRM separa as técnicas procurando palavras na descrição
+(`crm-chamados.component.ts`, `TECH_KEYWORDS`) — frágil. O chat de suporte é entre a portaria e a Prestare,
+e no projeto 4 terá mensagens da IA, passos de guia e pedido de controle de tela. Por isso ganha tabelas
+próprias, com campos para isso desde já.
+
+**Tabelas** (`prisma/sql/2026-12-15-suporte-conversas.sql`):
+
+```
+suporte_conversas
+  id               int PK auto
+  id_condominio    int (FK Condominios, CASCADE)
+  aberta_por_tipo  varchar(24)     -- 'funcionario_portaria' | 'sindico' (quem usa o console)
+  aberta_por_id    int NULL
+  aberta_por_nome  varchar(120)
+  status           varchar(16)     -- aberta | em_atendimento | resolvida
+  atendente_id     int NULL        -- crm_admins.id
+  atendente_nome   varchar(120) NULL
+  contexto         text NULL       -- JSON da abertura (abaixo)
+  criada_em, atualizada_em, resolvida_em datetime(3)
+  INDEX (status, atualizada_em), INDEX (id_condominio, criada_em)
+
+suporte_mensagens
+  id            int PK auto
+  id_conversa   int (FK suporte_conversas, CASCADE)
+  autor_tipo    varchar(16)        -- porteiro | sindico | operadora | sistema  (futuro: ia)
+  autor_id      int NULL
+  autor_nome    varchar(120)
+  tipo          varchar(16)        -- 'texto' | 'sistema'  (futuro: 'guia', 'pedido_controle')
+  texto         text
+  dados         text NULL          -- JSON reservado (passos de guia, ações) — não usado na Fase 1
+  criada_em     datetime(3)
+  lida_em       datetime(3) NULL   -- lida pelo outro lado
+  INDEX (id_conversa, id)
+```
+
+Uma conversa **aberta ou em atendimento** por (condomínio, quem abriu): clicar de novo em "Pedir ajuda" volta
+para ela. Resolvida, a próxima mensagem abre outra.
+
+**Console (`apps/portaria-web`).** Botão flutuante "Ajuda" no shell, visível em todas as telas do console
+(porteiro e síndico). Abre um painel lateral de chat sem sair da tela atual; contador de não lidas no botão.
+Ao abrir a conversa, o console envia o **contexto**: tela atual (rota), versão do console, navegador, as
+últimas 20 mensagens de erro capturadas no console (coletor pequeno de `window.onerror`/erros HTTP, sem corpo
+de requisição) e se o agente está online. Respostas chegam em tempo real pelo socket que o console já usa
+(evento novo `suporte:mensagem` na sala `porteiro:{id}` ou `condominio:{id}` para síndico); se o socket
+cair, consulta a cada 5 s com o painel aberto. Sem promessa de prazo: "Mensagem enviada — o suporte da
+Prestare vai responder aqui".
+
+Rotas (token do console, `assertTenantStrict`): `POST /suporte/conversas` (abre ou devolve a atual, com
+contexto e primeira mensagem), `GET /suporte/conversas/atual`, `GET /suporte/conversas/:id/mensagens?depois=`,
+`POST /suporte/conversas/:id/mensagens`, `POST /suporte/conversas/:id/lidas`. Limite: 2000 caracteres por
+mensagem, 20 mensagens/min por conversa. Só texto na Fase 1 (sem anexo).
+
+**CRM.** Nova aba do painel **"Atendimento"** (rota `painel/atendimento`): lista de conversas de todos os
+condomínios, abertas primeiro, com condomínio, quem abriu, tela em que estava, tempo esperando e não lidas;
+contador no menu. Ao abrir uma conversa: chat, o contexto da abertura, botões **"Assumir"** (vira
+`em_atendimento` com o nome da operadora), **"Resolver"** e **"Abrir Suporte do condomínio"** (abre o
+drawer do condomínio na aba Suporte da seção 7). Consulta a cada 3 s (o CRM não usa socket). Rotas em
+`/crm/suporte/conversas...` com `CrmAdminGuard`.
+
+**Privacidade.** O conteúdo da conversa é entre quem abriu e a Prestare: não aparece nas ocorrências nem para
+moradores. Abertura e resolução vão para a auditoria do condomínio (sem o texto). Retenção: 180 dias após
+resolvida, depois apaga.
+
+**Fora da Fase 1:** IA respondendo, guia de navegação, anexo/print, pedido de controle de tela, avaliação do
+atendimento, aviso por WhatsApp/e-mail à operadora.
+
 ## Fases de entrega
 
 1. **Fase 1 — base**: tabela, catálogo, canal de agente, `agente.*`, `rede.procurar`, ping/foto/abrir porta,
-   API do CRM, aba Suporte, auditoria. Release do agente.
+   API do CRM, aba Suporte, auditoria, **"Pedir ajuda" (chat do console + aba Atendimento do CRM)**. Release
+   do agente.
 2. **Fase 2 — aparelhos**: `info`, `relogio_acertar`, `reiniciar` (Dahua liberado; demais marcas atrás de
    bancada). Release do agente.
 3. **Fase 3 — conferência**: `conferencia.ver` e `conferencia.corrigir`.
@@ -341,6 +428,9 @@ Cada fase é publicável sozinha.
   `quemPode`, confirmação obrigatória, condomínio inativo, um pedido em curso por ação, auditoria gravada,
   rota de resultado recusa pedido de outro condomínio.
 - CRM: spec do componente (ações desabilitadas com motivo, consulta a cada 2 s até concluir).
+- Chat: API — uma conversa aberta por (condomínio, quem abriu), porteiro só vê a própria conversa e só do seu
+  condomínio, limite de tamanho e de ritmo, evento de socket emitido na resposta da operadora, auditoria sem
+  texto; console — botão em todas as telas, contexto enviado na abertura, não lidas; CRM — assumir/resolver.
 - Bancada (fora do CI): reiniciar e acertar relógio no SS 3530 real antes de liberar no catálogo.
 
 ## Decidido pelo builder (escolhas minhas, corrigíveis)
@@ -354,6 +444,8 @@ Cada fase é publicável sozinha.
 - "Reenviar fila" virou `agente.fila_ver` (só mostra o que trava), porque o agente já reenvia sozinho a cada poll.
 - Abrir porta de teste reusa o caminho de abertura do console e gera evento de acesso visível ao porteiro.
 - Marcas de aparelho: só Dahua/Intelbras liberada para `info`/`relogio_acertar`/`reiniciar` até bancada.
+- "Pedir ajuda" com tabelas próprias (não ocorrência); conteúdo do chat não visível ao síndico/moradores;
+  retenção 180 dias; aba nova "Atendimento" no CRM; só texto na Fase 1; contexto automático da tela e erros.
 
 ## Em aberto (para o builder resolver sem voltar ao dono)
 
