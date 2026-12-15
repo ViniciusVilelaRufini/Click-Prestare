@@ -369,6 +369,8 @@ model Condominios {
   portariaResponsaveis       Portaria_Responsaveis[]
   plantaoAlarmes             Plantao_Alarmes[]
   interfonePedidos           Interfone_Pedidos[]
+  /// Suporte remoto (15/12): pedidos do painel de suporte do CRM.
+  suportePedidos             Suporte_Pedidos[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -1722,6 +1724,8 @@ model Facial_Devices {
   interfoneChamadas  Interfone_Chamadas[]
   /// "Usar como interfone": cópia da configuração do aparelho antes do Prestare (Desfazer).
   interfoneCopia     Interfone_Facial_Copias?
+  /// Suporte remoto: pedidos que miraram este aparelho (SET NULL ao excluir).
+  suportePedidos     Suporte_Pedidos[]
 
   @@index([id_condominio], map: "idx_facdev_cond")
   @@index([id_area_social], map: "idx_facdev_area")
@@ -2778,4 +2782,40 @@ model Revogacoes_Pendentes {
   feito_em      DateTime? @db.DateTime(0)
 
   @@index([status], map: "idx_revogacao_status")
+}
+
+/// Suporte remoto (15/12): todo pedido do painel de suporte do CRM. Serve de fila do canal de agente, de
+/// histórico e de prova de auditoria. Retenção 90 dias; `resultado` de agente.registros é descartado em 7.
+/// prisma/sql/2026-12-15-suporte-pedidos.sql
+model Suporte_Pedidos {
+  /// hex aleatório
+  id               String          @id @db.VarChar(32)
+  id_condominio    Int
+  id_device        Int?
+  /// id do catálogo (suporte-catalogo.ts)
+  acao             String          @db.VarChar(64)
+  /// JSON
+  args             String?         @db.Text
+  /// 'pendente' | 'entregue' | 'concluido' | 'falhou' | 'expirado'
+  status           String          @default("pendente") @db.VarChar(16)
+  /// JSON (teto aplicado pelo serviço)
+  resultado        String?         @db.LongText
+  erro             String?         @db.VarChar(500)
+  /// 'operadora' (futuro: sindico, porteiro, ia)
+  solicitante_tipo String          @db.VarChar(16)
+  solicitante_id   Int?
+  solicitante_nome String          @db.VarChar(120)
+  /// 'crm' (futuro: 'ia_whatsapp', 'ia_console'...)
+  canal            String          @db.VarChar(16)
+  criado_em        DateTime        @default(now()) @db.DateTime(3)
+  entregue_em      DateTime?       @db.DateTime(3)
+  concluido_em     DateTime?       @db.DateTime(3)
+  expira_em        DateTime        @db.DateTime(3)
+  condominio       Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_suped_cond")
+  device           Facial_Devices? @relation(fields: [id_device], references: [id], onDelete: SetNull, map: "fk_suped_device")
+
+  @@index([id_condominio, criado_em], map: "idx_suped_cond_criado")
+  @@index([id_condominio, status], map: "idx_suped_cond_status")
+  @@index([id_device], map: "idx_suped_device")
+  @@map("suporte_pedidos")
 }
