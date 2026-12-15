@@ -2845,6 +2845,10 @@ model Suporte_Conversas {
   criada_em       DateTime           @default(now()) @db.DateTime(3)
   atualizada_em   DateTime           @default(now()) @db.DateTime(3)
   resolvida_em    DateTime?          @db.DateTime(3)
+  /// 1 = a IA de suporte (Assistente Prestare) responde; 0 = só humano (pediu atendente, operadora assumiu/respondeu, falha da IA)
+  ia_ativa        Int                @default(1) @db.TinyInt
+  /// Quando o porteiro (ou a IA) chamou um atendente humano
+  pediu_atendente_em DateTime?       @db.DateTime(3)
   condominio      Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_supconv_cond")
   mensagens       Suporte_Mensagens[]
 
@@ -2856,14 +2860,14 @@ model Suporte_Conversas {
 model Suporte_Mensagens {
   id          Int               @id @default(autoincrement())
   id_conversa Int
-  /// 'porteiro' | 'sindico' | 'operadora' | 'sistema'
+  /// 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia'
   autor_tipo  String            @db.VarChar(16)
   autor_id    Int?
   autor_nome  String            @db.VarChar(120)
-  /// 'texto' | 'sistema'
+  /// 'texto' | 'sistema' | 'guia' (IA iniciou um passo a passo; dados = { roteiro_id })
   tipo        String            @default("texto") @db.VarChar(16)
   texto       String            @db.Text
-  /// JSON reservado (não usado na Fase 1)
+  /// JSON: na mensagem 'guia', { "roteiro_id": "..." }
   dados       String?           @db.Text
   criada_em   DateTime          @default(now()) @db.DateTime(3)
   /// lida pelo outro lado

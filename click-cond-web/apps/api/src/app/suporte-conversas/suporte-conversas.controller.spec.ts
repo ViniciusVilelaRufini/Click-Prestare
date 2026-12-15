@@ -20,6 +20,8 @@ function montar() {
     mensagens: jest.fn(async () => []),
     enviar: jest.fn(async () => ({ id: 2 })),
     marcarLidas: jest.fn(async () => undefined),
+    pedirAtendente: jest.fn(async () => ({ conversa: conv({ ia_ativa: false, pediu_atendente_em: new Date() }), mensagem: { id: 3 } })),
+    avisarConsole: jest.fn(),
   };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
   return { servico, auditoria, ctrl: new SuporteConversasController(servico, auditoria) };
@@ -96,6 +98,40 @@ describe('SuporteConversasController', () => {
     ]);
     const r: any = await ctrl.atual(3, porteiro);
     expect(r.nao_lidas).toBe(1);
+  });
+
+  it('GET /atual conta também as respostas da IA não lidas', async () => {
+    const { ctrl, servico } = montar();
+    servico.atual.mockResolvedValue(conv());
+    servico.mensagens.mockResolvedValue([
+      { id: 1, autor_tipo: 'porteiro', lida_em: null },
+      { id: 2, autor_tipo: 'ia', lida_em: null },
+      { id: 3, autor_tipo: 'operadora', lida_em: null },
+    ]);
+    const r: any = await ctrl.atual(3, porteiro);
+    expect(r.nao_lidas).toBe(2);
+  });
+
+  describe('POST :id/atendente', () => {
+    it('chama o atendente na conversa do abridor e avisa o console', async () => {
+      const { ctrl, servico } = montar();
+      const r: any = await ctrl.atendente(3, 1, porteiro);
+      expect(servico.pedirAtendente).toHaveBeenCalledWith(1);
+      expect(servico.avisarConsole).toHaveBeenCalled();
+      expect(r.conversa).toMatchObject({ ia_ativa: false });
+    });
+
+    it('conversa de outro porteiro → 404 e não chama', async () => {
+      const { ctrl, servico } = montar();
+      servico.porId.mockResolvedValue(conv({ aberta_por_id: 6 }));
+      await expect(ctrl.atendente(3, 1, porteiro)).rejects.toBeInstanceOf(NotFoundException);
+      expect(servico.pedirAtendente).not.toHaveBeenCalled();
+    });
+
+    it('morador → 403', async () => {
+      const { ctrl } = montar();
+      await expect(ctrl.atendente(3, 1, morador)).rejects.toBeInstanceOf(ForbiddenException);
+    });
   });
 });
 

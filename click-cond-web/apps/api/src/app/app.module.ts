@@ -20,6 +20,7 @@ import { ApartamentosModule } from './apartamentos/apartamentos.module';
 import { PrestadoresModule } from './prestadores/prestadores.module';
 import { OcorrenciasModule } from './ocorrencias/ocorrencias.module';
 import { SuporteConversasModule } from './suporte-conversas/suporte-conversas.module';
+import { SuporteIaModule } from './suporte-ia/suporte-ia.module';
 import { ComunicadosModule } from './comunicados/comunicados.module';
 import { EncomendasModule } from './encomendas/encomendas.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -78,6 +79,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     PrestadoresModule,
     OcorrenciasModule,
     SuporteConversasModule,
+    SuporteIaModule,
     ComunicadosModule,
     EncomendasModule,
     NotificationsModule,

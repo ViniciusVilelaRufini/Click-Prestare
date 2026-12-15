@@ -283,7 +283,8 @@ describe('SuporteConversasService', () => {
       const m = montar();
       conversaAberta(m);
       await m.servico.enviar(1, { tipo: 'operadora', id: 7, nome: 'Ana' }, 'Já vejo');
-      expect(m.conversas.updateMany.mock.calls[0][0].data).toEqual({ atualizada_em: AGORA });
+      // Resposta humana desliga a IA de suporte (status segue 'aberta').
+      expect(m.conversas.updateMany.mock.calls[0][0].data).toEqual({ atualizada_em: AGORA, ia_ativa: 0 });
       expect(m.mensagens.create.mock.calls[0][0].data).toMatchObject({ autor_tipo: 'operadora', tipo: 'texto' });
     });
   });
@@ -294,7 +295,7 @@ describe('SuporteConversasService', () => {
       await m.servico.marcarLidas(1, 'console');
       await m.servico.marcarLidas(1, 'operadora');
       expect(m.mensagens.updateMany.mock.calls[0][0]).toMatchObject({
-        where: { id_conversa: 1, lida_em: null, autor_tipo: { in: ['operadora', 'sistema'] } }, data: { lida_em: AGORA },
+        where: { id_conversa: 1, lida_em: null, autor_tipo: { in: ['operadora', 'sistema', 'ia'] } }, data: { lida_em: AGORA },
       });
       expect(m.mensagens.updateMany.mock.calls[1][0]).toMatchObject({
         where: { id_conversa: 1, lida_em: null, autor_tipo: { in: ['porteiro', 'sindico'] } },
