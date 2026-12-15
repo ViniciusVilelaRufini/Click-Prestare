@@ -12,6 +12,7 @@ import {
   DadosEntrada,
   ESTADOS_ESCUTA,
   EstadoEscuta,
+  SugestaoOuvida,
   EventoChamada,
   InterfoneApi,
   RespostaCadastro,
@@ -38,7 +39,7 @@ export interface CadastroChamada {
   /** Escuta da IA (null: nenhum evento — escuta desligada ou fora do escopo; o formulário manual funciona igual). */
   escuta: EstadoEscuta | null;
   /** Última sugestão de cada campo ouvida pela IA. */
-  sugestao: { nome?: string; cpf?: string };
+  sugestao: SugestaoOuvida;
   /** Hora (ms) em que a chamada terminou neste console (null: ainda em andamento). */
   fim: number | null;
   /** Resultado do último "Cadastrar"/"Tirar foto", mostrado dentro do formulário (nunca com o CPF). */
@@ -77,7 +78,7 @@ const EVENTOS_TROCA_VIDEO = ['loadstart', 'emptied', 'loadedmetadata'] as const;
 
 interface EscutaPendente {
   escuta: EstadoEscuta | null;
-  sugestao: { nome?: string; cpf?: string };
+  sugestao: SugestaoOuvida;
   t: number;
 }
 
@@ -301,6 +302,10 @@ export class InterfoneStore {
   });
   /** Nome que a IA ouviu na ligação hospedada (o Delivery usa na busca do entregador). */
   readonly nomeOuvidoHospedado = computed<string | null>(() => this.cadastroHospedado()?.sugestao.nome ?? null);
+  /** Tudo o que a IA ouviu na ligação hospedada (nome, CPF, empresa, unidade); null sem cadastro hospedado. */
+  readonly sugestaoHospedada = computed<SugestaoOuvida | null>(() => this.cadastroHospedado()?.sugestao ?? null);
+  /** Estado da escuta da IA na ligação hospedada (null: sem evento ou sem cadastro). */
+  readonly escutaHospedada = computed<EstadoEscuta | null>(() => this.cadastroHospedado()?.escuta ?? null);
   /**
    * Ligação do Delivery cuja entrega já foi registrada (`concluirHospedagemDelivery`): não vincula de novo nem reabre o
    * cadastro escondido.
@@ -1303,23 +1308,34 @@ export class InterfoneStore {
 
   /** A API reenvia a mesma sugestão a cada janela: igual à que já está, nada muda (nem o objeto). */
   private aoSugestao(d: unknown): void {
-    const ev = d as { id?: unknown; nome?: unknown; cpf?: unknown } | null;
+    const ev = d as { id?: unknown; nome?: unknown; cpf?: unknown; empresa?: unknown; unidade?: unknown } | null;
     const id = Number(ev?.id);
     const nome = typeof ev?.nome === 'string' && ev.nome.trim() ? ev.nome.trim() : undefined;
     const cpf = typeof ev?.cpf === 'string' && /^\d{11}$/.test(ev.cpf) ? ev.cpf : undefined;
-    if (!nome && !cpf) return;
+    const empresa = typeof ev?.empresa === 'string' && ev.empresa.trim() ? ev.empresa.trim() : undefined;
+    const u = ev?.unidade as { id_apartamento?: unknown; rotulo?: unknown } | null | undefined;
+    const idApto = Number(u?.id_apartamento);
+    const unidade = u && Number.isInteger(idApto) && idApto > 0
+      ? { id_apartamento: idApto, rotulo: typeof u.rotulo === 'string' ? u.rotulo : '' }
+      : undefined;
+    if (!nome && !cpf && !empresa && !unidade) return;
+    const aplicar = (base: SugestaoOuvida): SugestaoOuvida => {
+      const r = { ...base };
+      if (nome) r.nome = nome;
+      if (cpf) r.cpf = cpf;
+      if (empresa) r.empresa = empresa;
+      if (unidade) r.unidade = unidade;
+      return r;
+    };
     const cad = this.cadastro();
     if (!cad || id !== cad.chamada.id) {
-      return this.guardarPendente(id, (p) => {
-        if (nome) p.sugestao.nome = nome;
-        if (cpf) p.sugestao.cpf = cpf;
-      });
+      return this.guardarPendente(id, (p) => (p.sugestao = aplicar(p.sugestao)));
     }
     if (cad.concluido) return;
-    const sugestao = { ...cad.sugestao };
-    if (nome) sugestao.nome = nome;
-    if (cpf) sugestao.cpf = cpf;
-    if (sugestao.nome === cad.sugestao.nome && sugestao.cpf === cad.sugestao.cpf) return;
+    const sugestao = aplicar(cad.sugestao);
+    const igual = sugestao.nome === cad.sugestao.nome && sugestao.cpf === cad.sugestao.cpf && sugestao.empresa === cad.sugestao.empresa
+      && sugestao.unidade?.id_apartamento === cad.sugestao.unidade?.id_apartamento && sugestao.unidade?.rotulo === cad.sugestao.unidade?.rotulo;
+    if (igual) return;
     this.cadastro.set({ ...cad, sugestao });
   }
 
