@@ -197,8 +197,9 @@ export class AjudaService {
       const inedit = novas.filter((m) => !conhecidas.has(m.id));
       if (inedit.length) this.mensagens.update((l) => [...l, ...inedit]);
       // Passo a passo que a IA acabou de propor, com o painel aberto: começa sozinho (o último, se vieram vários).
+      // O mesmo roteiro já em andamento não recomeça do passo 1 (o porteiro estava no meio dele).
       const guiaNovo = this.aberto() ? inedit.filter((m) => roteiroDaMensagem(m)).at(-1) : undefined;
-      if (guiaNovo) this.comecarGuia(guiaNovo);
+      if (guiaNovo && roteiroDaMensagem(guiaNovo) !== this.guia.roteiro()?.id) this.comecarGuia(guiaNovo);
       if (this.aberto()) await this.marcarLidas();
     } catch {
       /* próxima tentativa (evento ou consulta) resolve */

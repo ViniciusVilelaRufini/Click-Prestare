@@ -27,11 +27,23 @@ interface NavGroup {
  */
 export const ANCORAS_MENU: Readonly<Record<string, string>> = {
   '/dashboard': 'menu-dashboard',
+  '/interfone': 'menu-interfone',
   '/visitantes': 'menu-visitantes',
   '/prestadores': 'menu-prestadores',
   '/encomendas': 'menu-encomendas',
   '/delivery': 'menu-delivery',
   '/ocorrencias': 'menu-ocorrencias',
+  '/moradores': 'menu-moradores',
+  '/apartamentos': 'menu-apartamentos',
+  '/veiculos': 'menu-veiculos',
+  '/prestadores/cadastro': 'menu-funcionarios',
+  '/comunicados': 'menu-comunicados',
+  '/areas-sociais': 'menu-areas-sociais',
+  '/assembleias': 'menu-assembleias',
+  '/financeiro': 'menu-financeiro',
+  '/documentos': 'menu-documentos',
+  '/relatorios': 'menu-relatorios',
+  '/configuracoes': 'menu-configuracoes',
 };
 
 @Component({

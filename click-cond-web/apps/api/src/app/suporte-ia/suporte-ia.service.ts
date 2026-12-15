@@ -123,6 +123,32 @@ interface Saida {
   texto: string;
   roteiroId: string | null;
   chamarAtendente: boolean;
+  /** Roteiro que a IA iniciou em resposta à fala anterior do porteiro (já está na tela dele). */
+  roteiroNaTela: string | null;
+  /** A última fala do porteiro pede para recomeçar o passo a passo. */
+  pedeRecomecar: boolean;
+}
+
+/** Palavras de quem quer o passo a passo de novo ("de novo", "recomeçar", "outra vez"...). */
+const PEDE_RECOMECAR = /(de novo|novamente|outra vez|recome[cç]|reinici|repet|denovo)/i;
+
+/**
+ * Roteiro iniciado pela IA DEPOIS da penúltima fala do console (ou seja, em resposta à fala anterior): é o
+ * passo a passo que está na tela agora. Pedir de novo o mesmo roteiro na fala seguinte (ex.: "com o que mais
+ * você ajuda?") reiniciaria o tutorial do porteiro no meio — isso é recusado, salvo pedido de recomeçar.
+ */
+export function roteiroRecemIniciado(historico: Mensagem[]): string | null {
+  const doConsole = historico.filter((m) => AUTORES_CONSOLE.has(m.autor_tipo));
+  const penultima = doConsole.at(-2);
+  const ultima = doConsole.at(-1);
+  if (!ultima) return null;
+  for (let i = historico.length - 1; i >= 0; i--) {
+    const m = historico[i];
+    if (penultima && m.id <= penultima.id) break;
+    if (m.id >= ultima.id) continue;
+    if (m.autor_tipo === 'ia' && m.tipo === 'guia') return lerRoteiro(m.dados);
+  }
+  return null;
 }
 
 /**
@@ -322,7 +348,14 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       .join('\n');
     const trechos = await this.buscarComTeto(pergunta);
     const instrucao = this.instrucao(conversa, trechos);
-    const saida: Saida = { texto: '', roteiroId: null, chamarAtendente: false };
+    const ultimaFala = [...historico].reverse().find((m) => AUTORES_CONSOLE.has(m.autor_tipo));
+    const saida: Saida = {
+      texto: '',
+      roteiroId: null,
+      chamarAtendente: false,
+      roteiroNaTela: roteiroRecemIniciado(historico),
+      pedeRecomecar: PEDE_RECOMECAR.test(String(ultimaFala?.texto ?? '')),
+    };
 
     for (let volta = 0; volta < MAX_VOLTAS; volta++) {
       if (controle.cancelado) throw new Error('cancelado pelo teto');
@@ -365,6 +398,12 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
         case 'iniciar_guia': {
           const roteiro = roteiroPorId(String(chamada.args?.['roteiro_id'] ?? ''));
           if (!roteiro) return { erro: 'roteiro inexistente', roteiros_validos: ROTEIROS_SUPORTE.map((r) => r.id) };
+          if (roteiro.id === saida.roteiroNaTela && !saida.pedeRecomecar) {
+            return {
+              erro: 'este passo a passo já está na tela do porteiro (iniciado na resposta anterior)',
+              aviso: 'Não inicie de novo: responda só à pergunta atual. Se ele quiser recomeçar, a mensagem do guia tem o botão "Começar".',
+            };
+          }
           saida.roteiroId = roteiro.id;
           return { ok: true, titulo: roteiro.titulo, aviso: 'O console vai mostrar o passo a passo na tela. Responda com uma frase curta.' };
         }
@@ -417,7 +456,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       versao_console: typeof ctx.versao_console === 'string' ? ctx.versao_console.slice(0, 40) : null,
       erros_recentes_do_console: Array.isArray(ctx.erros) ? ctx.erros.slice(-5).map((e: unknown) => String(e).slice(0, 200)) : [],
     };
-    const roteiros = ROTEIROS_SUPORTE.map((r) => `- ${r.id}: ${r.titulo} — ${r.quandoUsar}`).join('\n');
+    const roteiros = ROTEIROS_SUPORTE.map((r) => `- ${r.id}: ${r.titulo}${r.soSindico ? ' (só síndico)' : ''} — ${r.quandoUsar}`).join('\n');
     const base = trechos.length
       ? trechos.map((t, i) => `<<<TRECHO ${i + 1}>>>\n${t}\n<<<FIM DO TRECHO ${i + 1}>>>`).join('\n\n')
       : '(nenhum trecho encontrado)';
@@ -425,11 +464,14 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
 Quem fala com você é a portaria (ou o síndico) de um condomínio cliente.
 
 Regras:
-- Responda em português do Brasil, curto e prático (no máximo 4 frases ou 5 passos numerados), sem prometer prazo.
+- Responda em português do Brasil, curto e prático (no máximo 4 frases ou 6 passos numerados), sem prometer prazo.
 - Escreva em texto simples: sem markdown (nada de **, #, _ ou crase) — a tela mostra o texto como está.
 - Na primeira resposta da conversa, diga em poucas palavras que você é uma IA e que dá para chamar um atendente a qualquer momento.
 - Use só o que está nos trechos da base de suporte e no estado técnico. Nunca invente botão, tela ou função; se não souber, diga e ofereça chamar um atendente.
-- Se o porteiro perguntar como fazer uma tarefa que está na lista de roteiros, prefira chamar iniciar_guia (o passo a passo aparece na tela) e responda com uma frase curta.
+- Se perguntarem como fazer uma tarefa que está na lista de roteiros, chame iniciar_guia (o passo a passo aparece na tela, destacando cada botão) e, na mesma resposta, resuma os passos principais em até 5 itens numerados curtos, com os nomes dos botões e campos como aparecem na tela.
+- Tarefa sem roteiro: explique pelo que está nos trechos da base (tela no menu, botões e campos com os nomes exatos), em passos numerados. Só diga que não sabe quando a base não falar do assunto.
+- Roteiros marcados "só síndico" são de telas que o porteiro não vê: ao porteiro, diga que essa tarefa é do síndico (ou da administração) em vez de iniciar o guia.
+- Não inicie de novo um passo a passo que você acabou de iniciar, a não ser que peçam para recomeçar.
 - Para problema de aparelho, facial, agente ou internet, consulte estado_portaria antes de responder.
 - Chame chamar_atendente quando o problema precisar de ação técnica ou no local, quando os passos não resolverem, quando envolver segurança ou pessoa bloqueada, ou quando o porteiro pedir uma pessoa ou estiver insatisfeito.
 - Você não executa ações no sistema (não cadastra, não libera, não abre portão): você orienta.

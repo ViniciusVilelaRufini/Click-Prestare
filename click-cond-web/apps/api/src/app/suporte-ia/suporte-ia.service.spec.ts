@@ -185,6 +185,52 @@ describe('SuporteIaService', () => {
     expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: 'Esse passo a passo não existe; faça assim...', tipo: 'texto', dados: null });
   });
 
+  it('o mesmo roteiro iniciado na resposta anterior não recomeça na fala seguinte (o guia já está na tela)', async () => {
+    const { servico, conversas, ia } = montar();
+    conversas.mensagens.mockResolvedValue([
+      msg(1, 'porteiro', 'Pode iniciar o guia de visitante.'),
+      msg(2, 'ia', 'Pronto, está na tela.', { tipo: 'guia', dados: { roteiro_id: 'cadastrar-visitante' } }),
+      msg(3, 'porteiro', 'Com o que mais você pode me ajudar?'),
+    ]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'iniciar_guia', args: { roteiro_id: 'cadastrar-visitante' } }]))
+      .mockResolvedValueOnce(resposta('Ajudo com encomendas, delivery e mais.'));
+    await servico.responder(42);
+    const contents2 = ia.gerarComFerramentas.mock.calls[1][0];
+    expect(contents2[contents2.length - 1].parts[0].functionResponse.response.result.erro).toMatch(/já está na tela/);
+    expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: 'Ajudo com encomendas, delivery e mais.', tipo: 'texto', dados: null });
+  });
+
+  it('pedir para recomeçar inicia o mesmo roteiro de novo', async () => {
+    const { servico, conversas, ia } = montar();
+    conversas.mensagens.mockResolvedValue([
+      msg(1, 'porteiro', 'Pode iniciar o guia de visitante.'),
+      msg(2, 'ia', 'Pronto.', { tipo: 'guia', dados: { roteiro_id: 'cadastrar-visitante' } }),
+      msg(3, 'porteiro', 'Me mostra de novo, me perdi.'),
+    ]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'iniciar_guia', args: { roteiro_id: 'cadastrar-visitante' } }]))
+      .mockResolvedValueOnce(resposta('Recomecei o passo a passo.'));
+    await servico.responder(42);
+    expect(conversas.gravarDaIa.mock.calls[0][1]).toMatchObject({ tipo: 'guia', dados: { roteiro_id: 'cadastrar-visitante' } });
+  });
+
+  it('roteiro iniciado há duas falas pode ser iniciado de novo (o porteiro voltou a pedir)', async () => {
+    const { servico, conversas, ia } = montar();
+    conversas.mensagens.mockResolvedValue([
+      msg(1, 'porteiro', 'Como cadastro visitante?'),
+      msg(2, 'ia', 'Pronto.', { tipo: 'guia', dados: { roteiro_id: 'cadastrar-visitante' } }),
+      msg(3, 'porteiro', 'E encomenda?'),
+      msg(4, 'ia', 'Na tela Encomendas...'),
+      msg(5, 'porteiro', 'Como cadastro visitante mesmo?'),
+    ]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'iniciar_guia', args: { roteiro_id: 'cadastrar-visitante' } }]))
+      .mockResolvedValueOnce(resposta('Está na tela.'));
+    await servico.responder(42);
+    expect(conversas.gravarDaIa.mock.calls[0][1]).toMatchObject({ tipo: 'guia' });
+  });
+
   it('guia sem texto final ganha uma frase padrão com o título do roteiro', async () => {
     const { servico, conversas, ia } = montar();
     ia.gerarComFerramentas
