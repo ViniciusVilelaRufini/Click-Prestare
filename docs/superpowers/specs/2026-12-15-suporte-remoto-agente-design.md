@@ -335,6 +335,10 @@ No drawer do condomínio (`cliente-drawer.component.*`), nova `SubAba = 'suporte
 
 ### 8. Versão do agente
 
+> Ajuste do plano (15/12): o canal de agente é liberado pela **capacidade `suporte`** declarada no poll
+> (mesmo padrão de `credencial_facial`), não pela versão da telemetria — vale no primeiro poll e não depende da
+> telemetria de 60 s. O texto abaixo continua valendo para o que o CRM mostra.
+
 `VERSAO_AGENTE_COM_SUPORTE` = a versão publicada com este projeto. Ações `agente` e os tipos novos de
 `fila_aparelho` só aparecem com agente ≥ essa versão; as demais (`agente.estado`, `agente.atualizar`,
 `rede.procurar`, ping, foto, abrir porta, conferência) funcionam com qualquer agente atual.
