@@ -323,6 +323,17 @@ export class SuporteConversasService implements OnModuleInit {
     return resumos.sort((a, b) => peso(a.status) - peso(b.status) || b.atualizada_em.getTime() - a.atualizada_em.getTime());
   }
 
+  /** Selo do menu do CRM: conversas abertas e mensagens do console ainda não lidas pela operadora. */
+  async contagem(): Promise<{ abertas: number; nao_lidas: number }> {
+    const [abertas, nao_lidas] = await Promise.all([
+      this.prisma.suporte_Conversas.count({ where: { status: { in: ABERTAS } } }),
+      this.prisma.suporte_Mensagens.count({
+        where: { lida_em: null, autor_tipo: { in: ['porteiro', 'sindico'] }, conversa: { status: { in: ABERTAS } } },
+      }),
+    ]);
+    return { abertas, nao_lidas };
+  }
+
   /** Mensagens saem em cascata (FK). */
   async limparAntigas(agora = new Date()): Promise<number> {
     const r = await this.prisma.suporte_Conversas.deleteMany({

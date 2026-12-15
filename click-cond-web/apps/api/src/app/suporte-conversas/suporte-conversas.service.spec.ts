@@ -346,6 +346,19 @@ describe('SuporteConversasService', () => {
     });
   });
 
+  describe('contagem', () => {
+    it('conta conversas abertas e mensagens não lidas (do porteiro/síndico) nelas', async () => {
+      const m = montar();
+      (m.conversas as any).count = jest.fn(async () => 4);
+      m.mensagens.count.mockResolvedValue(9);
+      await expect(m.servico.contagem()).resolves.toEqual({ abertas: 4, nao_lidas: 9 });
+      expect((m.conversas as any).count.mock.calls[0][0]).toEqual({ where: { status: { in: ['aberta', 'em_atendimento'] } } });
+      expect(m.mensagens.count.mock.calls[0][0]).toEqual({
+        where: { lida_em: null, autor_tipo: { in: ['porteiro', 'sindico'] }, conversa: { status: { in: ['aberta', 'em_atendimento'] } } },
+      });
+    });
+  });
+
   describe('limparAntigas', () => {
     it('apaga só resolvida_em < agora - 180 dias', async () => {
       const m = montar();

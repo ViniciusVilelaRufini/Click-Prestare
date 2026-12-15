@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
-import type { Apartamento, Morador } from './crm.models';
+import type { Apartamento, AtendimentoContagem, AtendimentoDetalhe, AtendimentoMensagem, AtendimentoResumo, Morador } from './crm.models';
 
 export type EstagioCrm = 'pendente' | 'lead' | 'trial' | 'ativo' | 'em_atraso' | 'churn';
 export type StatusPagamento = 'em_dia' | 'vencendo' | 'atrasado' | 'sem_cobranca';
@@ -285,6 +285,41 @@ export class CrmApi {
   /** Terminais faciais do condomínio com online/offline por terminal. */
   getTerminais(idCondominio: number): Observable<CrmTerminal[]> {
     return this.http.get<CrmTerminal[]>(`${this.base}/clientes/${idCondominio}/terminais`);
+  }
+
+  // ════════════════ Atendimento (chat de suporte) ════════════════
+
+  atendimentoLista(status?: 'abertas' | 'resolvidas'): Observable<AtendimentoResumo[]> {
+    const q = status ? `?status=${status}` : '';
+    return this.http.get<AtendimentoResumo[]>(`${this.base}/suporte/conversas${q}`);
+  }
+
+  atendimentoContagem(): Observable<AtendimentoContagem> {
+    return this.http.get<AtendimentoContagem>(`${this.base}/suporte/conversas/contagem`);
+  }
+
+  atendimentoCausas(): Observable<string[]> {
+    return this.http.get<string[]>(`${this.base}/suporte/causas`);
+  }
+
+  atendimentoDetalhe(id: number): Observable<AtendimentoDetalhe> {
+    return this.http.get<AtendimentoDetalhe>(`${this.base}/suporte/conversas/${id}`);
+  }
+
+  atendimentoResponder(id: number, texto: string): Observable<AtendimentoMensagem> {
+    return this.http.post<AtendimentoMensagem>(`${this.base}/suporte/conversas/${id}/mensagens`, { texto });
+  }
+
+  atendimentoLidas(id: number): Observable<{ ok: boolean }> {
+    return this.http.post<{ ok: boolean }>(`${this.base}/suporte/conversas/${id}/lidas`, {});
+  }
+
+  atendimentoAssumir(id: number): Observable<unknown> {
+    return this.http.post(`${this.base}/suporte/conversas/${id}/assumir`, {});
+  }
+
+  atendimentoResolver(id: number, dto: { causa: string; como_resolveu: string }): Observable<unknown> {
+    return this.http.post(`${this.base}/suporte/conversas/${id}/resolver`, dto);
   }
 
   getOcorrencias(): Observable<any[]> {

@@ -16,6 +16,7 @@ describe('ClienteDrawerComponent: vincular síndico', () => {
     const api = { vincularSindico: vincular };
     const toast = { trigger: jest.fn() };
     const store = {
+      abaPedidaDrawer: signal<string | null>(null),
       clienteSelecionado: signal<any>({
         id: 1, nome: 'Cond Teste', identificacao: null, ativo: true, estagio: 'ativo', plano: null, mrr: 0,
         vencimento: null, diasParaVencer: null, healthScore: 0, riscoChurn: { nivel: 'baixo', score: 0, motivos: [] }, totalApartamentos: 0, totalMoradores: 0,

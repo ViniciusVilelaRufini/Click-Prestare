@@ -46,6 +46,8 @@ export class CrmStore {
 
   // ── Seleção cross-aba ──
   readonly clienteSelecionado = signal<CrmCliente | null>(null);
+  /** Aba do drawer pedida por quem abre o cliente (ex.: Atendimento -> 'suporte'); o drawer consome e limpa. */
+  readonly abaPedidaDrawer = signal<string | null>(null);
 
   /**
    * Busca global do cabeçalho. A aba Clientes consome este termo ao abrir
