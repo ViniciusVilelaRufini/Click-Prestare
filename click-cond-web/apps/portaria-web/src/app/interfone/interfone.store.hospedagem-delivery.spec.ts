@@ -209,6 +209,53 @@ describe('InterfoneStore — ligação ao facial hospedada pelo Delivery', () =>
     expect(store.cadastro()).toBeNull();
   });
 
+  it('M10: registrou com a ligação viva e devolveu: o "Iniciar cadastro" do painel global tem o nome que a IA ouviu', async () => {
+    await emConversaNoDelivery();
+    rt.emitir('interfone:sugestao', { id: 82, nome: 'Carlos' });
+    store.concluirHospedagemDelivery();
+    store.devolverAoPainelGlobal(null);
+    expect(store.donoDaHospedagem()).toBeNull();
+    expect(store.cadastro()).toBeNull();
+    store.iniciarCadastro();
+    expect(store.cadastro()).toMatchObject({ chamada: { id: 82 }, sugestao: { nome: 'Carlos' } });
+  });
+
+  it('M10: o que a IA ouve depois do registro também chega ao painel global', async () => {
+    await emConversaNoDelivery();
+    store.concluirHospedagemDelivery();
+    rt.emitir('interfone:sugestao', { id: 82, nome: 'Marcos' });
+    store.devolverAoPainelGlobal(null);
+    store.iniciarCadastro();
+    expect(store.cadastro()?.sugestao.nome).toBe('Marcos');
+  });
+
+  it('I1: tirarFotoNoDelivery tira a foto da ligação hospedada pelo Delivery', async () => {
+    await emConversaNoDelivery();
+    const r = await store.tirarFotoNoDelivery();
+    expect(api.foto).toHaveBeenCalledWith(82);
+    expect(r).toMatchObject({ ok: true });
+  });
+
+  it('I1: tirarFotoNoDelivery não fotografa a chamada de outro cadastro aberto nem sem ligação do Delivery', async () => {
+    expect(await store.tirarFotoNoDelivery()).toBeNull();
+    rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+    await store.atender(41);
+    sip.ultima!.atender();
+    store.marcarCadastroMexido();
+    sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+    await emConversaNoDelivery();
+    expect(store.cadastro()?.chamada.id).toBe(41);
+    expect(await store.tirarFotoNoDelivery()).toBeNull();
+    expect(api.foto).not.toHaveBeenCalled();
+  });
+
+  it('I1: depois do registro (cadastro escondido fechado) não tira foto', async () => {
+    await emConversaNoDelivery();
+    store.concluirHospedagemDelivery();
+    expect(await store.tirarFotoNoDelivery()).toBeNull();
+    expect(api.foto).not.toHaveBeenCalled();
+  });
+
   it('concluirHospedagemDelivery depois do fim: a hospedagem sai', async () => {
     await emConversaNoDelivery();
     sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });

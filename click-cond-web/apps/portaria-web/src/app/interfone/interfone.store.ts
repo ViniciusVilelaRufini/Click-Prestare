@@ -540,8 +540,13 @@ export class InterfoneStore {
     const id = this.idChamadaHospedadaInterno();
     if (this.donoDaHospedagem() !== 'delivery' || id === null) return;
     this.idDeliveryConcluido.set(id);
-    if (this.cadastro()?.chamada.id === id) this.zerarCadastro();
-    else this.soltarHospedagemSeAcabou();
+    const cad = this.cadastro();
+    if (cad?.chamada.id === id) {
+      // Onda final (M10): com a ligação viva, o que a IA já ouviu fica guardado (como no devolver) para o
+      // "Iniciar cadastro" do painel global quando o Delivery devolver a ligação.
+      if (this.chamadaHospedada()) this.escutaPendente.set(id, { escuta: cad.escuta, sugestao: { ...cad.sugestao }, t: Date.now() });
+      this.zerarCadastro();
+    } else this.soltarHospedagemSeAcabou();
   }
 
   private soltarHospedagem(): void {
@@ -865,6 +870,18 @@ export class InterfoneStore {
     } finally {
       if (this.fotografandoId() === id) this.fotografandoId.set(null);
     }
+  }
+
+  /**
+   * Onda final (I1): "Tirar foto" da ligação hospedada pelo Delivery. Só com o cadastro escondido dela aberto e a
+   * ligação em andamento — nunca fotografa a chamada de outro cadastro aberto no painel global. O erro (se houver)
+   * fica na `mensagem` do `cadastroHospedado`. null: não saiu.
+   */
+  async tirarFotoNoDelivery(): Promise<RespostaFoto | null> {
+    const cad = this.cadastroHospedado();
+    if (this.donoDaHospedagem() !== 'delivery' || !cad || cad.concluido || this.emChamada()?.id !== cad.chamada.id) return null;
+    if (this.idDeliveryConcluido() === cad.chamada.id) return null;
+    return this.tirarFoto();
   }
 
   /** O porteiro digitou nome ou CPF no formulário aberto (chamado pelo componente do cadastro). */
