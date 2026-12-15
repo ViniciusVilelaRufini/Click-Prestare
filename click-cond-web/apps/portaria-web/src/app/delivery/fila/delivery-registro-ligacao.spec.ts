@@ -297,12 +297,18 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
   });
 
   describe('M5: nome ouvido no cadastro rápido', () => {
-    it('a busca da IA não acha ninguém: o nome vai para o "Nome" do cadastro rápido, sem abrir', () => {
+    /** A escrita no cadastro rápido sai numa microtarefa (D1: fora do efeito, com nova checagem). */
+    const assentar = async () => {
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+    };
+    it('a busca da IA não acha ninguém: o nome vai para o "Nome" do cadastro rápido, sem abrir', async () => {
       montar();
       itf.donoDaHospedagem.set('delivery');
       store.entregadores.set([{ id: 5, nome: 'Zé', status: 'ATIVO', veiculos: [] } as never]);
       itf.nomeOuvidoHospedado.set('Carlos');
-      fixture.detectChanges();
+      await assentar();
       expect(store.cadastroRapido.nome).toBe('Carlos');
       expect(store.cadastrandoNoRegistro()).toBe(false);
       botao('Cadastrar novo entregador')!.click();
@@ -312,36 +318,147 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
       });
     });
 
-    it('a busca acha o entregador: o cadastro rápido fica vazio', () => {
+    it('a busca acha o entregador: o cadastro rápido fica vazio', async () => {
       montar();
       itf.donoDaHospedagem.set('delivery');
       store.entregadores.set([{ id: 5, nome: 'Carlos Souza', status: 'ATIVO', veiculos: [] } as never]);
       itf.nomeOuvidoHospedado.set('Carlos');
-      fixture.detectChanges();
+      await assentar();
       expect(store.cadastroRapido.nome).toBe('');
     });
 
-    it('o que o porteiro digitou no cadastro rápido não é sobrescrito; o nome refinado pela IA, sim', () => {
+    it('o que o porteiro digitou no cadastro rápido não é sobrescrito; o nome refinado pela IA, sim', async () => {
       montar();
       itf.donoDaHospedagem.set('delivery');
       itf.nomeOuvidoHospedado.set('Carlos');
-      fixture.detectChanges();
+      await assentar();
       itf.nomeOuvidoHospedado.set('Carlos Silva');
-      fixture.detectChanges();
+      await assentar();
       expect(store.cadastroRapido.nome).toBe('Carlos Silva');
       store.cadastroRapido.nome = 'Carlos S.';
       itf.nomeOuvidoHospedado.set('Carlos Silveira');
-      fixture.detectChanges();
+      await assentar();
       expect(store.cadastroRapido.nome).toBe('Carlos S.');
     });
 
-    it('a busca não é a da IA (o porteiro digitou): o cadastro rápido não recebe o nome', () => {
+    it('a busca não é a da IA (o porteiro digitou): o cadastro rápido não recebe o nome', async () => {
       montar();
       itf.donoDaHospedagem.set('delivery');
       store.buscaEntregadorRegistro.set('Jo');
       itf.nomeOuvidoHospedado.set('Carlos');
-      fixture.detectChanges();
+      await assentar();
       expect(store.cadastroRapido.nome).toBe('');
+    });
+  });
+
+  describe('bancada 15/12: IA no cadastro rápido aberto (D1/D2) e CPF ouvido', () => {
+    const campo = (n: string) => el.querySelector(`input[name="${n}"]`) as HTMLInputElement | null;
+    /** Só o agendador do Angular (sem fixture.detectChanges): o que o porteiro veria na tela. */
+    async function naTela() {
+      for (let i = 0; i < 4; i++) {
+        await fixture.whenStable();
+        await Promise.resolve();
+      }
+    }
+    /** O porteiro digita no campo (como na tela). */
+    async function digitar(n: string, v: string) {
+      const i = campo(n)!;
+      i.value = v;
+      i.dispatchEvent(new Event('input'));
+      await naTela();
+    }
+    async function abrirCadastro() {
+      botao('Cadastrar novo entregador')!.click();
+      await naTela();
+    }
+
+    it('cadastro já aberto: o nome da IA aparece no "Nome" sem outra ação (mesmo com a busca achando alguém)', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      store.entregadores.set([{ id: 5, nome: 'Vinícius Souza', status: 'ATIVO', veiculos: [] } as never]);
+      await naTela();
+      await abrirCadastro();
+      itf.nomeOuvidoHospedado.set('Vinícius Vilela');
+      await naTela();
+      expect(store.cadastroRapido.nome).toBe('Vinícius Vilela');
+      expect(campo('rapidoNome')!.value).toBe('Vinícius Vilela');
+    });
+
+    it('cadastro aberto: a IA refina o que ela escreveu, nunca o que o porteiro digitou', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      await naTela();
+      await abrirCadastro();
+      itf.nomeOuvidoHospedado.set('Carlos');
+      await naTela();
+      itf.nomeOuvidoHospedado.set('Carlos Silva');
+      await naTela();
+      expect(campo('rapidoNome')!.value).toBe('Carlos Silva');
+      await digitar('rapidoNome', 'Carlos S.');
+      itf.nomeOuvidoHospedado.set('Carlos Silveira');
+      await naTela();
+      expect(store.cadastroRapido.nome).toBe('Carlos S.');
+    });
+
+    it('cadastro aberto com o nome digitado pelo porteiro: a IA não escreve', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      await naTela();
+      await abrirCadastro();
+      await digitar('rapidoNome', 'Pedro');
+      itf.nomeOuvidoHospedado.set('Carlos');
+      await naTela();
+      expect(store.cadastroRapido.nome).toBe('Pedro');
+    });
+
+    it('CPF ouvido vai formatado para "CPF ou RG" do cadastro aberto', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      await naTela();
+      await abrirCadastro();
+      itf.sugestaoHospedada.set({ cpf: '52998224725' });
+      await naTela();
+      expect(store.cadastroRapido.documento).toBe('529.982.247-25');
+      expect(campo('rapidoDocumento')!.value).toBe('529.982.247-25');
+    });
+
+    it('CPF ouvido antes de abrir: entra quando o cadastro abre; com ele fechado, fica fora', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      itf.sugestaoHospedada.set({ cpf: '52998224725' });
+      await naTela();
+      expect(store.cadastroRapido.documento).toBe('');
+      await abrirCadastro();
+      await naTela();
+      expect(campo('rapidoDocumento')!.value).toBe('529.982.247-25');
+    });
+
+    it('documento digitado pelo porteiro não é trocado; o que a IA escreveu, sim', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      await naTela();
+      await abrirCadastro();
+      itf.sugestaoHospedada.set({ cpf: '52998224725' });
+      await naTela();
+      itf.sugestaoHospedada.set({ cpf: '11144477735' });
+      await naTela();
+      expect(store.cadastroRapido.documento).toBe('111.444.777-35');
+      await digitar('rapidoDocumento', 'MG-12.345.678');
+      itf.sugestaoHospedada.set({ cpf: '52998224725' });
+      await naTela();
+      expect(store.cadastroRapido.documento).toBe('MG-12.345.678');
+    });
+
+    it('ligação de outro dono (liberar): nada entra no cadastro aberto', async () => {
+      montar();
+      itf.donoDaHospedagem.set('liberar');
+      await naTela();
+      await abrirCadastro();
+      itf.nomeOuvidoHospedado.set('Carlos');
+      itf.sugestaoHospedada.set({ cpf: '52998224725' });
+      await naTela();
+      expect(store.cadastroRapido.nome).toBe('');
+      expect(store.cadastroRapido.documento).toBe('');
     });
   });
 

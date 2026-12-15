@@ -4,6 +4,7 @@ import { InterfoneApi, FacialParaLigar } from '../../interfone/interfone.api';
 import { InterfoneStore } from '../../interfone/interfone.store';
 import { DeliveryStore } from '../delivery.store';
 import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
+import { MaskDocPipe } from '../../shared/mask-doc.pipe';
 import { unidadeExata } from '../shared/unidade-busca';
 import { textoEstadoLigacao } from '../../interfone/estado-ligacao';
 
@@ -15,12 +16,17 @@ function chaveEmpresa(t: string): string {
   return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+/** "52998224725" → "529.982.247-25". */
+function formatarCpf(d: string): string {
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
 /** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 @Component({
   selector: 'app-delivery-registro',
   standalone: true,
   host: { class: 'block' },
-  imports: [FormsModule, UnidadeLabelPipe],
+  imports: [FormsModule, UnidadeLabelPipe, MaskDocPipe],
   templateUrl: './delivery-registro.component.html',
 })
 export class DeliveryRegistroComponent implements OnDestroy {
@@ -33,6 +39,8 @@ export class DeliveryRegistroComponent implements OnDestroy {
   private ultimoNomeIA: string | null = null;
   /** Último nome que esta tela escreveu no "Nome" do cadastro rápido (M5). */
   private ultimoNomeRapidoIA: string | null = null;
+  /** Último CPF (formatado) que esta tela escreveu no "CPF ou RG" do cadastro rápido. */
+  private ultimoDocumentoIA: string | null = null;
   /** Chamada e abertura do formulário já vistas pelo efeito de reinício (o fim da chamada não reinicia). */
   private chamadaVista: number | null = null;
   private aberturasVistas: number | undefined;
@@ -93,22 +101,44 @@ export class DeliveryRegistroComponent implements OnDestroy {
         }
       });
     });
-    // M5: a busca com o nome da IA não achou ninguém → o nome já fica no "Nome" do cadastro rápido (sem abrir).
+    // M5 + bancada 15/12 (D2): cadastro rápido aberto → o nome da IA vai direto para o "Nome" dele (também quando
+    // ele abre depois). Fechado → só pré-preenche quando a busca com o nome da IA não achou ninguém (sem abrir).
+    // D1: o cadastro rápido é objeto simples; a escrita sai fora do efeito e pede nova checagem (aplicarFora).
     effect(() => {
       const nome = this.interfone.nomeOuvidoHospedado();
-      const nenhum = this.store.entregadoresParaRegistro().length === 0;
       const dono = this.iaNaTela();
-      untracked(() => {
+      this.store.cadastrandoNoRegistro();
+      this.store.entregadoresParaRegistro();
+      untracked(() => this.aplicarFora(() => {
         const s = this.store;
-        if (!dono || !nome || !nenhum || s.entregadorDoRegistro() || s.cadastrandoNoRegistro()) return;
-        if (s.buscaEntregadorRegistro() !== nome) return; // a busca não é a da IA
+        if (!dono || !nome || s.entregadorDoRegistro()) return;
+        if (!s.cadastrandoNoRegistro()) {
+          if (s.entregadoresParaRegistro().length > 0) return;
+          if (s.buscaEntregadorRegistro() !== nome) return; // a busca não é a da IA
+        }
         const atual = s.cadastroRapido.nome;
         // Mesma regra da busca: nunca sobre o que o porteiro digitou.
-        if (atual === '' || atual === this.ultimoNomeRapidoIA) {
+        if (atual !== nome && (atual === '' || atual === this.ultimoNomeRapidoIA)) {
           s.cadastroRapido.nome = nome;
           this.ultimoNomeRapidoIA = nome;
         }
-      });
+      }));
+    });
+    // CPF ouvido pela IA → "CPF ou RG" do cadastro rápido aberto (ou quando ele abrir), formatado, com a mesma regra.
+    effect(() => {
+      const cpf = this.interfone.sugestaoHospedada()?.cpf ?? null;
+      const dono = this.iaNaTela();
+      this.store.cadastrandoNoRegistro();
+      untracked(() => this.aplicarFora(() => {
+        const s = this.store;
+        if (!dono || !cpf || !/^\d{11}$/.test(cpf) || !s.cadastrandoNoRegistro() || s.entregadorDoRegistro()) return;
+        const doc = formatarCpf(cpf);
+        const atual = s.cadastroRapido.documento;
+        if (atual !== doc && (atual === '' || atual === this.ultimoDocumentoIA)) {
+          s.cadastroRapido.documento = doc;
+          this.ultimoDocumentoIA = doc;
+        }
+      }));
     });
     // Nova ligação ou formulário reaberto: o porteiro ainda não mexeu em nada.
     // Só quando o id da chamada muda para outro não nulo, ou o formulário reabre: o fim da chamada (null) não reinicia,
@@ -122,6 +152,11 @@ export class DeliveryRegistroComponent implements OnDestroy {
         const reaberto = aberturas !== this.aberturasVistas;
         if (idChamada !== null) this.chamadaVista = idChamada;
         this.aberturasVistas = aberturas;
+        // O cadastro rápido volta vazio a cada abertura; numa nova ligação, o que a IA escreveu antes ela ainda refina.
+        if (reaberto) {
+          this.ultimoNomeRapidoIA = null;
+          this.ultimoDocumentoIA = null;
+        }
         if (!outraChamada && !reaberto) return;
         this.unidadeMexida = false;
         this.plataformaMexida = false;

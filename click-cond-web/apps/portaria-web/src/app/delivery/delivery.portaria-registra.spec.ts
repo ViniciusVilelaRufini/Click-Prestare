@@ -162,12 +162,36 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
       configurar('porteiro');
       store.abrirRegistro();
       store.registro.plataforma = 'iFood';
-      store.cadastroRapido = { nome: 'Pedro', telefone: '11955554444', placa: 'QWE1R23' };
+      store.cadastroRapido = { nome: 'Pedro', telefone: '11955554444', placa: 'QWE1R23', documento: '' };
       api.criarEntregador.mockReturnValue(of({ id: 60, nome: 'Pedro', status: 'ATIVO', veiculos: [{ id: 9, placa: 'QWE1R23' }] }));
       store.cadastrarEntregadorNoRegistro();
       expect(api.criarEntregador).toHaveBeenCalledWith(expect.objectContaining({ nome: 'Pedro', telefone: '11955554444', plataforma: 'iFood', veiculo: { placa: 'QWE1R23' } }));
       expect(store.registro.id_entregador).toBe(60);
       expect(store.entregadores().some((e) => e.id === 60)).toBe(true);
+    });
+
+    it('cadastro rápido manda o CPF ou RG sem espaços; vazio não vai', () => {
+      configurar('porteiro');
+      store.abrirRegistro();
+      expect(store.cadastroRapido.documento).toBe('');
+      store.cadastroRapido = { nome: 'Pedro', telefone: '', placa: '', documento: ' 529.982.247-25 ' };
+      api.criarEntregador.mockReturnValue(of({ id: 61, nome: 'Pedro', status: 'ATIVO', veiculos: [] }));
+      store.cadastrarEntregadorNoRegistro();
+      expect(api.criarEntregador.mock.calls[0][0]).toMatchObject({ nome: 'Pedro', documento: '529.982.247-25' });
+      expect(store.cadastroRapido.documento).toBe('');
+      store.cadastroRapido = { nome: 'Ana', telefone: '', placa: '', documento: '  ' };
+      store.cadastrarEntregadorNoRegistro();
+      expect(api.criarEntregador.mock.calls[1][0].documento).toBeUndefined();
+    });
+
+    it('busca do "Entregador chegou" acha pelo documento, com ou sem pontuação', () => {
+      configurar('porteiro');
+      store.entregadores.set([BLOQUEADO, { ...ATIVO, documento: '52998224725' }]);
+      store.abrirRegistro();
+      store.buscaEntregadorRegistro.set('529.982.247');
+      expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
+      store.buscaEntregadorRegistro.set('98224725');
+      expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
     });
 
     it('erro da API (ex.: bloqueado) aparece no painel', () => {
