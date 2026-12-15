@@ -1,5 +1,6 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { comLock, executarComLock } from '../common/lock-distribuido';
 
 export const CAUSAS_SUPORTE = [
@@ -114,7 +115,32 @@ function textoValido(texto: unknown): string {
 
 @Injectable()
 export class SuporteConversasService implements OnModuleInit {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: RealtimeGateway,
+  ) {}
+
+  async porId(idConversa: number): Promise<Conversa | null> {
+    const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    return linha ? paraConversa(linha) : null;
+  }
+
+  /**
+   * Avisa o console de quem abriu a conversa que há mensagem nova. Só o id da conversa vai no socket
+   * (o texto o cliente busca por REST). Nunca lança: o aviso é conforto, o REST é a fonte.
+   */
+  avisarConsole(conversa: Conversa): void {
+    try {
+      const dados = { id_conversa: conversa.id };
+      if (conversa.aberta_por_tipo === 'funcionario_portaria') {
+        if (conversa.aberta_por_id) this.realtime?.emitirPorteiro(conversa.aberta_por_id, 'suporte:mensagem', dados);
+      } else if (conversa.aberta_por_tipo === 'sindico') {
+        this.realtime?.emitToCondominio(conversa.id_condominio, 'suporte:mensagem', dados);
+      }
+    } catch {
+      /* aviso é best-effort */
+    }
+  }
 
   /** O timer só nasce aqui (os testes não chamam onModuleInit). */
   onModuleInit(): void {

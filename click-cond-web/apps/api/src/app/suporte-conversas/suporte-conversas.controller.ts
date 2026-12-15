@@ -1,0 +1,126 @@
+import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { ReqUser } from '../auth/req-user.decorator';
+import type { JwtPayload } from '../auth/jwt-payload.interface';
+import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
+import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { Abridor, AutorMensagem, SuporteConversasService } from './suporte-conversas.service';
+
+/**
+ * "Pedir ajuda" do console: conversa entre quem abriu (porteiro ou síndico) e a Prestare.
+ * Só o abridor enxerga a conversa; qualquer outro token (morador, outro porteiro) não passa.
+ */
+@Controller('condominios/:idCondominio/suporte/conversas')
+export class SuporteConversasController {
+  constructor(
+    private readonly servico: SuporteConversasService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  private nomeDe(user: JwtPayload, padrao: string): string {
+    const u: any = user;
+    return String(u?.nome || u?.user?.nome || u?.user?.name || padrao).slice(0, 120);
+  }
+
+  /** Abridor da sessão: porteiro do console ou síndico; qualquer outro token → 403. */
+  private abridor(idCondominio: number, user: JwtPayload): Abridor {
+    assertTenantStrict(idCondominio, user, 'suporte');
+    const idPorteiro = idFuncionarioPortariaDoToken(user);
+    if (idPorteiro) return { tipo: 'funcionario_portaria', id: idPorteiro, nome: this.nomeDe(user, 'Portaria') };
+    if (isSindicoEstrito(user)) {
+      const id = idUsuarioDoToken(user);
+      if (id) return { tipo: 'sindico', id, nome: this.nomeDe(user, 'Síndico') };
+    }
+    throw new ForbiddenException('Acesso negado: o suporte é só para a portaria e o síndico.');
+  }
+
+  private autor(quem: Abridor): AutorMensagem {
+    return { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
+  }
+
+  /** Conversa do condomínio e do abridor; qualquer outra → 404 (não revela que existe). */
+  private async minha(idCondominio: number, id: number, quem: Abridor) {
+    const c = await this.servico.porId(id);
+    if (!c || c.id_condominio !== idCondominio || c.aberta_por_tipo !== quem.tipo || c.aberta_por_id !== quem.id) {
+      throw new NotFoundException('conversa não encontrada');
+    }
+    return c;
+  }
+
+  @Post()
+  async abrir(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Body() body: { texto?: string; contexto?: object },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    const { conversa, nova } = await this.servico.abrirOuAtual(idCondominio, quem, {
+      texto: body?.texto as string,
+      contexto: body?.contexto && typeof body.contexto === 'object' ? body.contexto : {},
+    });
+    if (nova) {
+      const rota = typeof conversa.contexto?.rota === 'string' ? conversa.contexto.rota : null;
+      await this.auditoria
+        .registrar({
+          id_condominio: idCondominio,
+          usuario_nome: quem.nome,
+          usuario_email: (user as any)?.email ?? undefined,
+          acao: 'SUPORTE_REMOTO',
+          modulo: 'suporte-conversa',
+          entidade_id: conversa.id,
+          descricao: quem.tipo === 'sindico' ? 'Síndico pediu ajuda ao suporte da Prestare' : 'Portaria pediu ajuda ao suporte da Prestare',
+          detalhes: { conversa: conversa.id, rota },
+        })
+        .catch(() => undefined);
+    }
+    return { conversa, mensagens: await this.servico.mensagens(conversa.id) };
+  }
+
+  @Get('atual')
+  async atual(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+    const quem = this.abridor(idCondominio, user);
+    const conversa = await this.servico.atual(idCondominio, quem);
+    if (!conversa) return null;
+    const mensagens = await this.servico.mensagens(conversa.id);
+    const nao_lidas = mensagens.filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length;
+    return { conversa, mensagens, nao_lidas };
+  }
+
+  @Get(':id/mensagens')
+  async listar(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('depois') depois: string | undefined,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    const n = depois !== undefined && depois !== '' ? Number(depois) : undefined;
+    return this.servico.mensagens(id, n !== undefined && Number.isInteger(n) && n >= 0 ? n : undefined);
+  }
+
+  @Post(':id/mensagens')
+  async enviar(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { texto?: string },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    return this.servico.enviar(id, this.autor(quem), body?.texto as string);
+  }
+
+  @Post(':id/lidas')
+  @HttpCode(200)
+  async lidas(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    await this.servico.marcarLidas(id, 'console');
+    return { ok: true };
+  }
+}
