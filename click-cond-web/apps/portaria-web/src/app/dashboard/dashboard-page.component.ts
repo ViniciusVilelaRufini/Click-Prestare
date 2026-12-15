@@ -22,7 +22,6 @@ import { NetworkStatusService } from '../core/network-status.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
 import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
-import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
 import { MovimentoExpandidoComponent } from './movimento-expandido.component';
 import { NaPortariaExpandidaComponent } from './na-portaria-expandida.component';
@@ -162,45 +161,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly validating = signal(false);
   readonly checkingIn = signal(false);
 
-  // Estados do Modal de Dar Baixa Rápida
+  // Gaveta "Dar baixa" (15/12): o painel "Na portaria agora" em modo baixa (lista, filtros e baixa no componente).
   readonly showBaixaModal = signal(false);
+  /** Busca com que a gaveta abre (o "Baixa" do cartão abre já com o nome). */
   readonly buscaPessoaBaixa = signal('');
-  readonly pessoasNoLocal = signal<Pessoa[]>([]);
-  readonly carregandoBaixa = signal(false);
-  readonly registrandoSaida = signal(false);
-  readonly erroBaixa = signal<string | null>(null);
-  readonly sucessoBaixa = signal<string | null>(null);
-
-  /** O documento vem mascarado: com 3+ dígitos a busca da baixa também vai ao servidor. */
-  private readonly buscaBaixaServidor = new BuscaDocumentoNoServidor<Pessoa>(
-    () => this.buscaPessoaBaixa(),
-    (t) => this.visitantesService.listarPessoas(t),
-  );
-
-  onBuscaBaixa(termo: string) {
-    this.buscaPessoaBaixa.set(termo);
-    this.buscaBaixaServidor.agendar(termo);
-  }
-
-  readonly filtradasBaixa = computed(() => {
-    const busca = this.buscaPessoaBaixa().toLowerCase().trim();
-    const lista = this.pessoasNoLocal();
-    if (!busca) return lista;
-    const doServidor = new Set(this.buscaBaixaServidor.doTermoAtual().map((p) => p.id));
-    return lista.filter(p =>
-      doServidor.has(p.id) ||
-      p.nome.toLowerCase().includes(busca) ||
-      (p.doc_identificacao && p.doc_identificacao.toLowerCase().includes(busca))
-    );
-  });
-
-  /** Estado vazio da baixa: distingue "ninguém dentro" de "a busca não achou". */
-  readonly mensagemVaziaBaixa = computed(() => {
-    const busca = this.buscaPessoaBaixa().trim();
-    return this.pessoasNoLocal().length === 0 || !busca
-      ? 'Ninguém está no condomínio agora.'
-      : `Nenhum resultado para "${busca}".`;
-  });
 
   readonly copiaSucessoTexto = signal<string | null>(null);
   private copiaSucessoTimeout?: any;
@@ -830,8 +794,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       this.cameraNovoAberta.set(false);
       return;
     }
-    // A ficha aberta de dentro de um painel expandido fecha primeiro; o painel, no próximo Esc.
-    if (this.eventoSelecionado() && (this.movimentoAberto() || this.portariaAberta())) {
+    // A ficha aberta de dentro de um painel expandido (ou da gaveta Dar baixa) fecha primeiro; o painel, no próximo Esc.
+    if (this.eventoSelecionado() && (this.movimentoAberto() || this.portariaAberta() || this.showBaixaModal())) {
       this.fecharDetalhes();
       return;
     }
@@ -861,60 +825,14 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  abrirModalBaixa() {
+  abrirModalBaixa(busca = '') {
+    this.buscaPessoaBaixa.set(busca);
     this.showBaixaModal.set(true);
-    this.buscaPessoaBaixa.set('');
-    this.pessoasNoLocal.set([]);
-    this.erroBaixa.set(null);
-    this.sucessoBaixa.set(null);
-    this.carregandoBaixa.set(true);
-
-    this.visitantesService.listarPessoas().subscribe({
-      next: (data) => {
-        const noLocalList = data.filter(p => p.noLocal);
-        this.pessoasNoLocal.set(noLocalList);
-        this.carregandoBaixa.set(false);
-      },
-      error: (e) => {
-        this.erroBaixa.set(this.network.getFriendlyErrorMessage(e, 'Falha ao carregar pessoas no condomínio'));
-        this.carregandoBaixa.set(false);
-      }
-    });
   }
 
   fecharModalBaixa() {
-    this.buscaBaixaServidor.cancelar();
     this.showBaixaModal.set(false);
     this.buscaPessoaBaixa.set('');
-    this.pessoasNoLocal.set([]);
-    this.erroBaixa.set(null);
-    this.sucessoBaixa.set(null);
-  }
-
-  confirmarBaixa(p: Pessoa) {
-    if (p.id == null) return; // sem visita não há saída a registrar
-    this.registrandoSaida.set(true);
-    this.erroBaixa.set(null);
-    this.sucessoBaixa.set(null);
-
-    this.visitantesService.checkOut(p.id).subscribe({
-      next: () => {
-        this.registrandoSaida.set(false);
-        this.sucessoBaixa.set(`Saída de ${p.nome} registrada com sucesso!`);
-        this.load(true);
-        
-        // Remove da lista local para atualização instantânea
-        this.pessoasNoLocal.update(lista => lista.filter(x => x.id !== p.id));
-        
-        setTimeout(() => {
-          this.sucessoBaixa.set(null);
-        }, 3000);
-      },
-      error: (e) => {
-        this.registrandoSaida.set(false);
-        this.erroBaixa.set(this.network.getFriendlyErrorMessage(e, 'Falha ao registrar saída'));
-      }
-    });
   }
 
   /** Gráfico "Movimento de hoje"; null enquanto a API não envia o dado. */
@@ -1073,7 +991,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   /** Saída registrada pelo painel expandido: atualiza os números e o cartão. */
   aoAlterarPortaria() {
-    this.load();
+    // Depois de uma ação: com um GET do timer no ar, o painel roda de novo ao fim (não perde a saída).
+    this.load(true);
     this.carregarNaPortaria();
   }
 
@@ -1093,8 +1012,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   abrirBaixaDe(p: Pessoa) {
-    this.abrirModalBaixa();
-    this.buscaPessoaBaixa.set(p.nome);
+    this.abrirModalBaixa(p.nome);
   }
 
   private clockInterval?: ReturnType<typeof setInterval>;
