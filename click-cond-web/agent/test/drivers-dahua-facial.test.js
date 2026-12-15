@@ -129,32 +129,67 @@ test('list_users: HTML de login, corpo vazio ou erro → ok:false, NUNCA lista v
 
 // ---------- remove_users ----------
 
-test('remove_users: result:false em string (sem Content-Type) → ok:false, não ok:true cego', async () => {
-  const ap = await aparelhoRpc2(() => ({ texto: '{"result":false,"error":{"message":"busy"}}' }));
+async function aparelhoRemocao(responder) {
+  return aparelhoRpc2((corpo, req) => responder(req.url) || { texto: 'OK\r\n' });
+}
+const idsDe = (url) => [...new URL(url, 'http://x').searchParams.entries()].filter(([k]) => k.startsWith('UserIDList[')).map(([, v]) => v);
+const removeUsuario = (c) => /AccessUser\.cgi\?action=removeMulti/.test(c.url);
+
+test('remove_users: vários lotes de 10 pelo CGI (sem RPC2), ids codificados', async () => {
+  const ap = await aparelhoRemocao(() => null);
   try {
-    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['morador_1'] });
-    assert.equal(r.ok, false);
+    const ids = Array.from({ length: 25 }, (_, i) => `pessoa_${i}`);
+    ids[3] = 'a b&c';
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
+    assert.deepEqual(r, { ok: true, removidos: 25 });
+    const lotes = ap.chamadas.filter(removeUsuario);
+    assert.deepEqual(lotes.map((c) => idsDe(c.url).length), [10, 10, 5]);
+    assert.ok(!ap.chamadas.some((c) => c.url === '/RPC2'));
+    assert.match(lotes[0].url, /UserIDList\[3\]=a%20b%26c/);
   } finally {
     await ap.fechar();
   }
 });
 
-test('remove_users: resposta não interpretável → ok:false; result:true em string → ok:true', async () => {
-  const ruim = await aparelhoRpc2(() => ({ texto: '<html>login</html>' }));
+test('remove_users: falha no meio para no primeiro lote ruim e informa removidos', async () => {
+  let n = 0;
+  const ap = await aparelhoRemocao((url) => (removeUsuario({ url }) && ++n === 2 ? { texto: 'Error\r\nBad Request!\r\n', status: 400 } : null));
   try {
-    const r = await dahua.executar(ruim.device, { type: 'remove_users', faceIds: ['morador_1'] });
+    const ids = Array.from({ length: 25 }, (_, i) => `pessoa_${i}`);
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
     assert.equal(r.ok, false);
-    assert.match(r.error, /não interpretável/);
+    assert.equal(r.removidos, 10);
+    assert.equal(ap.chamadas.filter(removeUsuario).length, 2);
   } finally {
-    await ruim.fechar();
+    await ap.fechar();
   }
-  const bom = await aparelhoRpc2(() => ({ texto: '{"result":true}' }));
+});
+
+test('remove_users: corpo não interpretável (HTML, vazio) → ok:false, nunca ok cego', async () => {
+  for (const texto of ['<html>login</html>', '']) {
+    const ap = await aparelhoRemocao(() => ({ texto }));
+    try {
+      const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['morador_1'] });
+      assert.equal(r.ok, false, texto);
+      assert.equal(r.removidos, 0);
+      assert.match(r.error, /não interpretável/);
+    } finally {
+      await ap.fechar();
+    }
+  }
+});
+
+test('remove_users: mais de 100 ids → remove os 100 primeiros e devolve ok:false', async () => {
+  const ap = await aparelhoRemocao(() => null);
   try {
-    const r = await dahua.executar(bom.device, { type: 'remove_users', faceIds: ['morador_1'] });
-    assert.deepEqual(r, { ok: true });
-    assert.deepEqual(bom.chamadas[0].corpo.params.UserList, [{ UserID: 'morador_1' }]);
+    const ids = Array.from({ length: 130 }, (_, i) => `pessoa_${i}`);
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
+    assert.equal(r.ok, false);
+    assert.equal(r.removidos, 100);
+    assert.match(r.error, /lote limitado a 100; o restante fica para a próxima rodada/);
+    assert.equal(ap.chamadas.filter(removeUsuario).length, 10);
   } finally {
-    await bom.fechar();
+    await ap.fechar();
   }
 });
 

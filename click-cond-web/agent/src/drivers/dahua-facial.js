@@ -1063,46 +1063,45 @@ async function listarUsuarios(device) {
   return { ok: true, userIds: [...ids] };
 }
 
+// Remoção em lote: o SS 3530 (fw 2.000.00IB009.0.R) não tem UserInfo no RPC2
+// ("Method not found!"); usa o mesmo CGI da remoção unitária, em lotes pequenos.
+const LOTE_REMOCAO = 10;
+const MAX_REMOCAO_POR_COMANDO = 100; // cabe no prazo de 20 s do despacho
+
 async function removerUsuarios(device, cmd) {
-  const userIds = cmd.faceIds || [];
-  if (userIds.length === 0) {
+  const todos = [...new Set((cmd.faceIds || []).map(String))];
+  if (todos.length === 0) {
     return { ok: true };
   }
-  for (const id of userIds) memoriaCadastros.esquecer(device.id, String(id));
-  const res = await lanRequest(
-    device,
-    'POST',
-    '/RPC2',
-    {
-      json: {
-        method: 'UserInfo.removeMulti',
-        params: {
-          UserList: userIds.map((id) => ({ UserID: id }))
-        }
-      }
+  const limitado = todos.length > MAX_REMOCAO_POR_COMANDO;
+  const userIds = limitado ? todos.slice(0, MAX_REMOCAO_POR_COMANDO) : todos;
+  for (const id of userIds) memoriaCadastros.esquecer(device.id, id);
+  let removidos = 0;
+  for (let i = 0; i < userIds.length; i += LOTE_REMOCAO) {
+    const lote = userIds.slice(i, i + LOTE_REMOCAO);
+    const query = lote.map((id, k) => `UserIDList[${k}]=${encodeURIComponent(id)}`).join('&');
+    const res = await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=removeMulti&${query}`);
+    // Sucesso do CGI Dahua = corpo "OK"; 200 com "Error"/HTML não confirma nada.
+    let r = okFromCgi(res);
+    if (r.ok && !/^\s*OK\b/i.test(String(res.raw || ''))) {
+      r = { ok: false, error: `resposta não interpretável do aparelho: ${trecho(res)}` };
     }
-  );
-  // Mesmo cuidado de `listarUsuarios`: o RPC2 responde sem Content-Type, então
-  // o corpo é lido com `parseJson`. `result:false` é recusa; resposta sem
-  // `result:true` não confirma nada — não dá para afirmar que removeu.
-  const data = parseJson(res);
-  if (res.status !== 200 || data.result === false) {
-    return {
-      ok: false,
-      statusCode: res.status,
-      error: `Falha ao remover lista de usuários: status ${res.status}${erroRpc2(data)}`,
-    };
+    if (!r.ok) {
+      return {
+        ok: false,
+        removidos,
+        statusCode: res.status,
+        error: `Falha ao remover lote de usuários (${removidos} removidos antes): ${r.error || `status ${res.status} ${trecho(res)}`}`,
+      };
+    }
+    removidos += lote.length;
+    // PIN/QR (varredura de fantasmas): credencial órfã sai com o cartão (QR).
+    for (const id of lote) await removerCartoesNaRemocao(device, id);
   }
-  if (data.result !== true) {
-    return {
-      ok: false,
-      statusCode: res.status,
-      error: `Resposta não interpretável do aparelho ao remover usuários (UserInfo.removeMulti): ${trecho(res)}`,
-    };
+  if (limitado) {
+    return { ok: false, removidos, error: `lote limitado a ${MAX_REMOCAO_POR_COMANDO}; o restante fica para a próxima rodada` };
   }
-  // PIN/QR (varredura de fantasmas): credencial órfã sai com o cartão (QR).
-  for (const id of userIds) await removerCartoesNaRemocao(device, id);
-  return { ok: true };
+  return { ok: true, removidos };
 }
 
 /** " — <mensagem de erro do RPC2>" quando o aparelho mandou uma, senão ''. */
