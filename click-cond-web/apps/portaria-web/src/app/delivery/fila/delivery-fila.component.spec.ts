@@ -46,9 +46,10 @@ describe('DeliveryFilaComponent', () => {
     expect(el.textContent).toContain('Selecione um atendimento');
   });
 
-  it('card filtra e marca como ativo', () => {
+  it('etapa da faixa filtra e marca como ativa', () => {
     const fixture = montar();
-    const card = botaoCom(fixture.nativeElement, 'Chegou');
+    const nav = fixture.nativeElement.querySelector('nav[aria-label="Etapas do delivery"]') as HTMLElement;
+    const card = botaoCom(nav, 'Chegou');
     card.click();
     fixture.detectChanges();
     expect(store.filtroStatus()).toBe('CHEGOU');
@@ -343,6 +344,8 @@ describe('DeliveryFilaComponent', () => {
 
   it('faixa de etapas: nav com 5 botões, legenda e sem select de status', () => {
     const el: HTMLElement = montar().nativeElement;
+    // os 5 cartões grandes antigos saíram: só a faixa mostra as etapas
+    expect(el.querySelector('.ps-kpis')).toBeNull();
     const nav = el.querySelector('nav[aria-label="Etapas do delivery"]')!;
     expect(nav).not.toBeNull();
     expect(nav.querySelectorAll('button').length).toBe(5);

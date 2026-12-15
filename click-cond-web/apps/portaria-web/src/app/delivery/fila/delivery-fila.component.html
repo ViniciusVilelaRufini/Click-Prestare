@@ -1,16 +1,4 @@
 <div class="space-y-5">
-  <div class="ps-kpis min-[1181px]:grid-cols-5">
-    @for (status of cards; track status) {
-      <button type="button" (click)="store.alternarFiltro(status)" [attr.aria-pressed]="filtroAtivo(status)"
-        [class]="'ps-kpi text-left ' + (filtroAtivo(status) ? 'outline outline-1 -outline-offset-1 [outline-color:var(--ink)]' : '')">
-        <span class="ps-kpi-row1">
-          <span class="ps-label flex items-center gap-2"><span [class]="'ps-dot ' + cls(status).ponto"></span>{{ rotulo(status) }}</span>
-        </span>
-        <span class="ps-kpi-row2"><span class="ps-num">{{ store.contador(status) }}</span></span>
-      </button>
-    }
-  </div>
-
   <!-- Faixa de etapas: o caminho da entrega, de ponta a ponta; clicar filtra a lista. -->
   <nav aria-label="Etapas do delivery" class="grid grid-cols-2 gap-2 sm:grid-cols-3 min-[1181px]:grid-cols-5 min-[1181px]:gap-0">
     @for (status of cards; track status; let i = $index) {
