@@ -59,12 +59,19 @@ describe('DashboardPageComponent — Delivery', () => {
     expect(fixture.nativeElement.textContent).toContain('iFood — Aguardando autorização — A·12');
   });
 
-  it('clicar num evento Delivery navega para /delivery, sem abrir o modal', () => {
+  it('clicar num evento Delivery abre aquela entrega em /delivery, sem abrir o modal', () => {
     const { tela } = build();
     const nav = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     tela.abrirDetalhes(evDelivery);
-    expect(nav).toHaveBeenCalledWith(['/delivery']);
+    expect(nav).toHaveBeenCalledWith(['/delivery'], { queryParams: { atendimento: 7 } });
     expect(tela.eventoSelecionado()).toBeNull();
+  });
+
+  it('evento Delivery sem id vai para /delivery sem parâmetro', () => {
+    const { tela } = build();
+    const nav = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    tela.abrirDetalhes({ ...evDelivery, detalhes: {} });
+    expect(nav).toHaveBeenCalledWith(['/delivery']);
   });
 
   it('o selo e a cor do evento Delivery são neutros', () => {

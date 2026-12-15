@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { DeliveryAtendimento } from '../delivery.model';
 import { DeliveryStore } from '../delivery.store';
@@ -15,7 +15,8 @@ import { DeliveryTimelineComponent } from '../shared/delivery-timeline.component
 })
 export class DeliveryHojeComponent {
   readonly store = inject(DeliveryStore);
-  readonly aberto = signal<DeliveryAtendimento | null>(null);
+  /** Fica no store para a página abrir uma encerrada vinda do painel (?atendimento=). */
+  readonly aberto = this.store.abertoHoje;
   readonly cls = classesStatus;
 
   /** Hora em que a entrega foi encerrada (o campo do desfecho, ou a última atualização). */

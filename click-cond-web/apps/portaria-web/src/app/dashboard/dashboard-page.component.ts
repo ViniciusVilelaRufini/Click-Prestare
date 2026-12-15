@@ -1233,8 +1233,12 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   abrirDetalhes(evento: any) {
-    // Delivery não tem ficha aqui: a tela de Delivery é onde se atende.
-    if (evento?.tipo === 'Delivery') { void this.router.navigate(['/delivery']); return; }
+    // Delivery não tem ficha aqui: abre aquela entrega na tela de Delivery, onde se atende.
+    if (evento?.tipo === 'Delivery') {
+      const id = evento?.detalhes?.id;
+      void (id ? this.router.navigate(['/delivery'], { queryParams: { atendimento: id } }) : this.router.navigate(['/delivery']));
+      return;
+    }
     this.eventoSelecionado.set(evento);
   }
 

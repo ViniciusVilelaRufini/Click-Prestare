@@ -37,6 +37,8 @@ export class DeliveryStore {
   readonly ativos = signal<DeliveryAtendimento[]>([]);
   /** Encerradas de hoje (aba Hoje). */
   readonly hoje = signal<DeliveryAtendimento[]>([]);
+  /** Encerrada aberta no painel da aba Hoje. */
+  readonly abertoHoje = signal<DeliveryAtendimento | null>(null);
   readonly entregadores = signal<DeliveryEntregador[]>([]);
   /** Resultado da pesquisa na aba Entregadores; separado para não encolher a lista usada na Fila. */
   readonly entregadoresBusca = signal<DeliveryEntregador[] | null>(null);
@@ -76,6 +78,10 @@ export class DeliveryStore {
   cadastroRapido = { nome: '', telefone: '', placa: '' };
   /** Atendimento recém-registrado: abre no painel quando a fila recarregar. */
   private selecionarAoCarregar: number | null = null;
+  /** Atendimento pedido pela URL: decidido na próxima carga da fila. */
+  private atendimentoDoLink: number | null = null;
+  /** Atendimento a abrir quando a aba Hoje carregar. */
+  private abrirNoHoje: number | null = null;
 
   /** Entregadores do painel de registro, filtrados por nome, placa ou telefone. */
   readonly entregadoresParaRegistro = computed(() => {
@@ -129,6 +135,7 @@ export class DeliveryStore {
     this.aviso.set(null);
     this.aba.set(aba);
     if (aba === 'fila') this.cadastroDoAtendimento = false;
+    if (aba === 'hoje') this.abertoHoje.set(null);
     this.limparBuscaEntregadores();
     if (aba === 'fila') this.carregarFila({ silencioso: true });
     if (aba === 'hoje') this.carregarHoje();
@@ -136,7 +143,14 @@ export class DeliveryStore {
 
   carregarHoje(): void {
     this.api.listHoje().subscribe({
-      next: (lista) => this.hoje.set(lista),
+      next: (lista) => {
+        this.hoje.set(lista);
+        if (this.abrirNoHoje !== null) {
+          const achado = lista.find((a) => a.id === this.abrirNoHoje);
+          this.abrirNoHoje = null;
+          if (achado) this.abertoHoje.set(achado);
+        }
+      },
       error: (error) => this.definirErro(error, 'Não foi possível carregar as entregas de hoje.'),
     });
   }
@@ -164,6 +178,17 @@ export class DeliveryStore {
       next: (lista) => {
         this.ativos.set(lista);
         this.agora.set(this.relogio.agora());
+        if (this.atendimentoDoLink !== null) {
+          // Veio do painel (?atendimento=): abre na fila; se já saiu dela, procura na aba Hoje.
+          const id = this.atendimentoDoLink;
+          this.atendimentoDoLink = null;
+          const achado = lista.find((a) => a.id === id);
+          if (achado) this.selecionar(achado);
+          else {
+            this.abrirNoHoje = id;
+            this.trocarAba('hoje');
+          }
+        }
         if (this.selecionarAoCarregar !== null) {
           const novo = lista.find((a) => a.id === this.selecionarAoCarregar);
           this.selecionarAoCarregar = null;
@@ -362,6 +387,11 @@ export class DeliveryStore {
       });
     }
     if (!this.entregadores().length) this.carregarEntregadores();
+  }
+
+  /** A página pede para abrir um atendimento (`?atendimento=`) antes de carregar a fila. */
+  abrirAtendimentoPorLink(id: number): void {
+    this.atendimentoDoLink = id;
   }
 
   /** A página abre o painel quando a URL traz `registrar=1`. */

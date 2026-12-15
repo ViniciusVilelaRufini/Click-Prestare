@@ -41,12 +41,19 @@ export class DeliveryPageComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    const params = this.rota.snapshot.queryParamMap;
+    // Evento do painel: abre aquela entrega (decidido quando a fila carregar).
+    const atendimento = Number(params.get('atendimento'));
+    if (Number.isInteger(atendimento) && atendimento > 0) this.store.abrirAtendimentoPorLink(atendimento);
     this.store.carregarFila();
     this.store.carregarEntregadores();
     // Link do atalho "registrar entrega": abre o registro e limpa o parâmetro da URL.
-    if (this.rota.snapshot.queryParamMap.get('registrar') === '1') {
+    if (params.get('registrar') === '1') {
       this.store.abrirRegistroPorLink();
       void this.router.navigate([], { queryParams: { registrar: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    }
+    if (params.get('atendimento') !== null) {
+      void this.router.navigate([], { queryParams: { atendimento: null }, queryParamsHandling: 'merge', replaceUrl: true });
     }
     const timer = setInterval(() => {
       if (this.store.aba() !== 'fila') return;

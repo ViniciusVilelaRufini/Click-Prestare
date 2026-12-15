@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { of } from 'rxjs';
 import { provideHttpClient } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { appRoutes } from '../app.routes';
@@ -8,7 +9,7 @@ import { InterfoneStore } from '../interfone/interfone.store';
 import { AuthService } from '../auth/auth.service';
 import { ThemeService } from '../shared/theme.service';
 import { DeliveryApi } from './delivery.service';
-import { DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
 import { DeliveryPageComponent } from './delivery-page.component';
 import { DeliveryStore } from './delivery.store';
 
@@ -125,5 +126,41 @@ describe('DeliveryPageComponent', () => {
     fixture.detectChanges();
     expect(fixture.debugElement.injector.get(DeliveryStore).registrando()).toBe(true);
     expect(nav).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { registrar: null }, replaceUrl: true }));
+  });
+
+  describe('?atendimento= (vindo do painel)', () => {
+    async function abrirCom(id: string) {
+      const { ActivatedRoute, Router } = await import('@angular/router');
+      const rota = TestBed.inject(ActivatedRoute);
+      jest.spyOn(rota.snapshot, 'queryParamMap', 'get').mockReturnValue({ get: (k: string) => (k === 'atendimento' ? id : null) } as any);
+      const nav = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      fixture = TestBed.createComponent(DeliveryPageComponent);
+      fixture.detectChanges();
+      return nav;
+    }
+
+    it('na fila ativa: seleciona o atendimento e limpa o parâmetro', async () => {
+      const nav = await abrirCom('2');
+      expect(store().aba()).toBe('fila');
+      expect(store().selecionado()?.id).toBe(2);
+      expect(nav).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { atendimento: null }, replaceUrl: true }));
+    });
+
+    it('fora da fila: troca para a aba Hoje e abre lá', async () => {
+      const encerrada = { ...ATENDIMENTOS[0], id: 40, status: 'CONCLUIDA' as const, concluido_em: '2026-09-27T13:00:00.000Z' };
+      api.listHoje.mockReturnValue(of([encerrada]));
+      await abrirCom('40');
+      fixture.detectChanges();
+      expect(store().aba()).toBe('hoje');
+      expect(store().abertoHoje()?.id).toBe(40);
+      expect(store().selecionado()).toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('Desfecho');
+    });
+
+    it('nem na fila nem em Hoje: fica na aba Hoje sem nada aberto', async () => {
+      await abrirCom('999');
+      expect(store().aba()).toBe('hoje');
+      expect(store().abertoHoje()).toBeNull();
+    });
   });
 });
