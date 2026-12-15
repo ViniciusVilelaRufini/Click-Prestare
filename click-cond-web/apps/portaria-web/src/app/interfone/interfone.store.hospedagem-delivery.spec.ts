@@ -74,11 +74,11 @@ describe('InterfoneStore — ligação ao facial hospedada pelo Delivery', () =>
     expect(store.cadastroHospedado()).toBeNull(); // só abre quando conecta
   });
 
-  it('ao conectar, abre o cadastro escondido (tipo entrega, sem pré-cadastro) e o nome ouvido pela IA chega', async () => {
+  it('ao conectar, abre o cadastro escondido (sem pré-cadastro) e o nome ouvido pela IA chega', async () => {
     await store.ligarFacialNoDelivery(12, 'Facial principal');
     rt.emitir('interfone:sugestao', { id: 82, nome: 'Carlos' }); // antes de conectar: fica pendente
     sip.ultima!.atender();
-    expect(store.cadastroHospedado()).toMatchObject({ chamada: { id: 82 }, tipo: 'entrega', concluido: false });
+    expect(store.cadastroHospedado()).toMatchObject({ chamada: { id: 82 }, concluido: false });
     expect(store.preCadastro()).toBeNull();
     expect(store.podeIniciarCadastro()).toBe(false);
     expect(store.nomeOuvidoHospedado()).toBe('Carlos');
@@ -169,7 +169,7 @@ describe('InterfoneStore — ligação ao facial hospedada pelo Delivery', () =>
     expect(store.podeIniciarCadastro()).toBe(true);
     store.iniciarCadastro();
     expect(store.cadastro()).toMatchObject({ chamada: { id: 82 }, sugestao: { nome: 'Carlos' } });
-    expect(store.cadastro()?.tipo).toBeUndefined();
+    expect(store.donoDaHospedagem()).toBeNull();
   });
 
   it('devolver depois do fim: o cadastro escondido sai (não aparece no painel global)', async () => {
@@ -241,7 +241,7 @@ describe('InterfoneStore — ligação ao facial hospedada pelo Delivery', () =>
     expect(store.nomeOuvidoHospedado()).toBeNull();
 
     store.fecharCadastro(); // o porteiro fechou o cadastro da 41 no painel global
-    expect(store.cadastroHospedado()).toMatchObject({ chamada: { id: 82 }, tipo: 'entrega' });
+    expect(store.cadastroHospedado()).toMatchObject({ chamada: { id: 82 } });
     expect(store.nomeOuvidoHospedado()).toBe('Carlos');
   });
 

@@ -671,7 +671,8 @@ describe('PainelChamadaComponent', () => {
       await store.ligarFacialNoDelivery(12, 'Facial principal');
       sip.ultima!.atender();
       await fixture.whenStable();
-      expect(store.cadastroHospedado()?.tipo).toBe('entrega');
+      expect(store.cadastroHospedado()?.chamada.id).toBe(store.emChamada()?.id);
+      expect(store.donoDaHospedagem()).toBe('delivery');
       expect(painel().classList.contains('hidden')).toBe(true);
       expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
       expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();

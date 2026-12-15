@@ -45,11 +45,6 @@ export interface CadastroChamada {
   mensagem: MensagemCadastro | null;
   /** Cadastrou: o formulário só mostra o resultado (com o PIN) e fecha sozinho. */
   concluido: boolean;
-  /**
-   * Spec 15/12: 'entrega' no cadastro escondido da ligação hospedada pelo Delivery (aberto só para receber a escuta da
-   * IA; nunca renderizado). Ausente nos demais.
-   */
-  tipo?: 'entrega';
 }
 
 /** Quem hospeda a ligação ao facial: a gaveta "Liberar visitante" do Dashboard ou o "Entregador chegou" do Delivery. */
@@ -653,7 +648,7 @@ export class InterfoneStore {
 
   /**
    * Spec 15/12: "Ligar para o facial" do "Entregador chegou" do Delivery. A ligação fica no Delivery desde a discagem;
-   * quando conecta, o cadastro da chamada abre escondido (tipo 'entrega', sem pré-cadastro) só para receber o nome que
+   * quando conecta, o cadastro da chamada abre escondido (sem pré-cadastro) só para receber o nome que
    * a IA ouvir (`nomeOuvidoHospedado`). O formulário do Delivery faz o papel do cadastro.
    */
   async ligarFacialNoDelivery(idFacial: number, nome: string): Promise<void> {
@@ -696,7 +691,7 @@ export class InterfoneStore {
 
   /**
    * A ligação pedida pelo painel Liberar (com pré-cadastro) ou pelo Delivery conectou: abre o cadastro dela pelo mesmo
-   * caminho do "Iniciar cadastro" (no Delivery, escondido e com tipo 'entrega').
+   * caminho do "Iniciar cadastro" (no Delivery, escondido: `cadastroHospedado` com dono 'delivery').
    */
   private abrirCadastroPedido(chamada: ChamadaConsole): void {
     const doDelivery = this.ehLigacaoDoDeliveryAberta(chamada.id);
@@ -706,7 +701,7 @@ export class InterfoneStore {
     const outro = this.cadastro();
     if (outro && outro.chamada.id !== chamada.id && !outro.concluido && this.cadastroMexido) return;
     if (!doDelivery) return this.iniciarCadastro();
-    if (this.podeIniciarCadastro()) this.abrirCadastro(chamada, 'entrega');
+    if (this.podeIniciarCadastro()) this.abrirCadastro(chamada);
   }
 
   /** `id` é a ligação hospedada pelo Delivery, ainda sem entrega registrada. */
@@ -1166,7 +1161,7 @@ export class InterfoneStore {
    * Abre o cadastro já com a escuta e a sugestão que chegaram antes (evento mais rápido que o atender, até 10 s). Na
    * ligação em andamento deste console (o "Iniciar cadastro"), vale o que chegou desde o começo dela.
    */
-  private abrirCadastro(chamada: ChamadaConsole, tipo?: 'entrega'): void {
+  private abrirCadastro(chamada: ChamadaConsole): void {
     this.abrindoCadastro = true;
     try {
       this.zerarCadastro();
@@ -1183,7 +1178,6 @@ export class InterfoneStore {
       fim: null,
       mensagem: null,
       concluido: false,
-      ...(tipo ? { tipo } : {}),
     });
   }
 
