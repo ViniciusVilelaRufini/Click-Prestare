@@ -7,6 +7,7 @@ import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
 import { documentoParaEnvio, maskDocument } from '../shared/mask-doc.pipe';
 import { chaveBloco, rotuloUnidade } from '../shared/bloco-label.util';
 import { normalizarBusca } from '../shared/busca-unidade';
+import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 import { Morador, MoradoresApi } from '../moradores/moradores.service';
 import {
   CriarEntregadorDelivery,
@@ -87,12 +88,22 @@ export class DeliveryStore {
   /** Atendimento a abrir quando a aba Hoje carregar. */
   private abrirNoHoje: number | null = null;
 
-  /** Entregadores do painel de registro, filtrados por nome, placa, telefone ou documento (sem pontuação). */
+  /**
+   * O documento vem mascarado da API: com 3+ dígitos na busca do "Entregador chegou" o termo também vai ao
+   * servidor (que procura no documento inteiro) e os achados somam-se ao filtro local.
+   */
+  private readonly buscaDocumentoEntregador = new BuscaDocumentoNoServidor<DeliveryEntregador>(
+    () => this.buscaEntregadorRegistro(),
+    (t) => this.api.listEntregadores(t),
+  );
+
+  /** Entregadores do painel de registro, filtrados por nome, placa, telefone ou documento (servidor com 3+ dígitos). */
   readonly entregadoresParaRegistro = computed(() => {
     const busca = this.normalizar(this.buscaEntregadorRegistro());
     const lista = this.entregadores();
     if (!busca) return lista;
-    return lista.filter((e) =>
+    const doServidor = new Set(this.buscaDocumentoEntregador.doTermoAtual().map((e) => e.id));
+    return lista.filter((e) => doServidor.has(e.id) ||
       [e.nome, e.telefone, e.documento, ...(e.veiculos ?? []).map((v) => v.placa)].some((v) => this.normalizar(v ?? '').includes(busca)),
     );
   });
@@ -461,7 +472,14 @@ export class DeliveryStore {
     return s === 'AUTORIZADA' ? 'Registrar e liberar subida' : 'Registrar e pedir autorização';
   }
 
+  /** O porteiro digitou na busca de entregador do registro. */
+  buscarEntregadorRegistro(texto: string): void {
+    this.buscaEntregadorRegistro.set(texto);
+    this.buscaDocumentoEntregador.agendar(texto);
+  }
+
   fecharRegistro(): void {
+    this.buscaDocumentoEntregador.cancelar();
     this.registrando.set(false);
     this.erroRegistro.set(null);
   }

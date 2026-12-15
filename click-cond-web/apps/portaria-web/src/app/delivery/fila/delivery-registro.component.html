@@ -103,7 +103,7 @@
           </div>
         } @else {
           <span class="ps-field">
-            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa, telefone ou documento"
+            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscarEntregadorRegistro($event)" name="registroBuscaEntregador" placeholder="Nome, placa, telefone ou documento"
               aria-label="Buscar entregador" (keydown.enter)="enterEntregador($event)">
           </span>
           <div class="max-h-48 overflow-y-auto border border-slate-200">

@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { DeliveryApi } from './delivery.service';
+import { DeliveryEntregador } from './delivery.model';
 import { DeliveryStore } from './delivery.store';
 import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO, INTERFONE_INATIVO } from './delivery.testing';
 import { DeliveryEntregadoresComponent } from './entregadores/delivery-entregadores.component';
@@ -184,14 +185,47 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
       expect(api.criarEntregador.mock.calls[1][0].documento).toBeUndefined();
     });
 
-    it('busca do "Entregador chegou" acha pelo documento, com ou sem pontuação', () => {
-      configurar('porteiro');
-      store.entregadores.set([BLOQUEADO, { ...ATIVO, documento: '52998224725' }]);
-      store.abrirRegistro();
-      store.buscaEntregadorRegistro.set('529.982.247');
-      expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
-      store.buscaEntregadorRegistro.set('98224725');
-      expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
+    describe('busca por documento (a lista vem mascarada)', () => {
+      const MASCARADO = { ...ATIVO, documento: '***.***.*47-25' };
+      afterEach(() => jest.useRealTimers());
+
+      it('com 3+ dígitos pergunta à API (com espera) e soma os achados ao filtro local', () => {
+        jest.useFakeTimers();
+        configurar('porteiro');
+        store.entregadores.set([BLOQUEADO, MASCARADO]);
+        store.abrirRegistro();
+        api.listEntregadores.mockClear();
+        api.listEntregadores.mockReturnValue(of([MASCARADO]));
+        store.buscarEntregadorRegistro('529.982.247-25');
+        expect(store.entregadoresParaRegistro()).toEqual([]);
+        expect(api.listEntregadores).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(300);
+        expect(api.listEntregadores).toHaveBeenCalledWith('529.982.247-25');
+        expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
+      });
+
+      it('resposta de um termo antigo não vale; menos de 3 dígitos fica só no filtro local', () => {
+        jest.useFakeTimers();
+        configurar('porteiro');
+        store.entregadores.set([BLOQUEADO, MASCARADO]);
+        store.abrirRegistro();
+        const respostas: Subject<DeliveryEntregador[]>[] = [];
+        api.listEntregadores.mockClear();
+        api.listEntregadores.mockImplementation(() => {
+          const r = new Subject<DeliveryEntregador[]>();
+          respostas.push(r);
+          return r;
+        });
+        store.buscarEntregadorRegistro('52998');
+        jest.advanceTimersByTime(300);
+        store.buscarEntregadorRegistro('11144');
+        respostas[0].next([MASCARADO]);
+        expect(store.entregadoresParaRegistro()).toEqual([]);
+        store.buscarEntregadorRegistro('maria');
+        jest.advanceTimersByTime(300);
+        expect(api.listEntregadores).toHaveBeenCalledTimes(1);
+        expect(store.entregadoresParaRegistro().map((e) => e.id)).toEqual([31]);
+      });
     });
 
     it('erro da API (ex.: bloqueado) aparece no painel', () => {
