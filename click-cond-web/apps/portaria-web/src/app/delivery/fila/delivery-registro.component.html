@@ -7,8 +7,15 @@
 
   @if (interfone.ativo() && faciais().length) {
     <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial">
-      @if (modoLigacao()) {
-        <p class="ps-label">Ligação com o facial</p>
+      @if (ligacaoNoFormulario()) {
+        <div class="min-w-0">
+          <p class="ps-label flex items-center gap-2">
+            <span class="ps-dot" [class.ps-dot-ok]="interfone.estado() === 'em_chamada' && modoLigacao()" [class.ps-dot-warn]="interfone.estado() !== 'em_chamada' || !modoLigacao()"></span>
+            Ligação com o facial
+          </p>
+          <p class="mt-1 truncate text-sm font-medium text-white" data-teste="portao-ligacao">{{ portaoLigacao() }}</p>
+          <p class="ps-cap tabular-nums mt-0.5" role="status" data-teste="estado-ligacao">{{ estadoLigacao() }}</p>
+        </div>
       } @else {
         <div class="flex flex-wrap gap-2">
           @for (f of faciais(); track f.id) {

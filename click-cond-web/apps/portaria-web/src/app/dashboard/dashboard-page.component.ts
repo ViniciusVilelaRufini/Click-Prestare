@@ -30,6 +30,7 @@ import { DispositivosExpandidoComponent } from './dispositivos-expandido.compone
 import { seloDoResumo, tomDoResumo } from './dispositivos.util';
 import { HttpErrorResponse } from '@angular/common/http';
 import { InterfoneStore, PreCadastroChamada } from '../interfone/interfone.store';
+import { textoEstadoLigacao } from '../interfone/estado-ligacao';
 import { FacialParaLigar, InterfoneApi } from '../interfone/interfone.api';
 import { soDigitos } from '../shared/documento.util';
 import { rotuloUnidade } from '../shared/bloco-label.util';
@@ -452,14 +453,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   /** Cabeçalho do modo ligação: ligando, chamando, em conversa (com o tempo) ou encerrada. */
   estadoLigacao(): string {
     this.agora(); // o relógio da tela (1 s) atualiza o tempo
-    const i = this.interfone;
-    if (i.discando()) return 'Ligando…';
-    // Fix wave A1: só a ligação hospedada (e o cadastro dela) conta; o cadastro de outra chamada não.
-    if (!i.chamadaHospedada()) return i.cadastroHospedado() ? 'Ligação encerrada' : '';
-    if (i.estado() !== 'em_chamada') return 'Chamando o facial…';
-    const inicio = i.inicioConversa();
-    const d = inicio ? Math.max(0, Math.floor((Date.now() - inicio) / 1000)) : 0;
-    return `Em conversa · ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}`;
+    return textoEstadoLigacao(this.interfone);
   }
 
   /** Devolve a ligação ao painel global com o que já foi digitado no cadastro da gaveta. */

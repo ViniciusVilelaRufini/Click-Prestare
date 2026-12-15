@@ -5,6 +5,7 @@ import { InterfoneStore } from '../../interfone/interfone.store';
 import { DeliveryStore } from '../delivery.store';
 import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
 import { unidadeExata } from '../shared/unidade-busca';
+import { textoEstadoLigacao } from '../../interfone/estado-ligacao';
 
 /** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 @Component({
@@ -24,6 +25,10 @@ export class DeliveryRegistroComponent implements OnDestroy {
   /** Chamada cujo vínculo a API recusou: o próximo envio vai sem `id_chamada_interfone`. */
   private chamadaRejeitada: number | null = null;
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
+  /** Facial que o porteiro mandou ligar (o nome aparece já na discagem, antes de a API devolver a chamada). */
+  readonly facialEmLigacao = signal('');
+  /** Relógio da linha de estado (1 s, só com a ligação no formulário). */
+  readonly agora = signal(Date.now());
   readonly plataformas = ['iFood', 'Rappi', '99Food', 'Mercado Livre', 'Shopee', 'Amazon'];
   /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
   readonly destaque = signal(-1);
@@ -63,6 +68,11 @@ export class DeliveryRegistroComponent implements OnDestroy {
       const ativo = this.interfone.ativo();
       untracked(() => this.carregarFaciais(ativo));
     });
+    effect((onCleanup) => {
+      if (!this.ligacaoNoFormulario()) return;
+      const t = setInterval(() => this.agora.set(Date.now()), 1000);
+      onCleanup(() => clearInterval(t));
+    });
   }
 
   ngOnDestroy(): void {
@@ -86,12 +96,30 @@ export class DeliveryRegistroComponent implements OnDestroy {
     return this.interfone.donoDaHospedagem() === 'delivery' && !!this.interfone.chamadaHospedada();
   }
 
+  /** A ligação do Delivery está discando ou de pé: o formulário mostra o portão e o estado dela. */
+  ligacaoNoFormulario(): boolean {
+    return this.interfone.donoDaHospedagem() === 'delivery' && (this.interfone.discando() || !!this.interfone.chamadaHospedada());
+  }
+
+  /** "Ligando…", "Chamando o facial…", "Em conversa · 0:17" (o mesmo cabeçalho do painel Liberar). */
+  estadoLigacao(): string {
+    this.agora(); // o relógio (1 s) relê o tempo
+    return textoEstadoLigacao(this.interfone);
+  }
+
+  /** Portão da ligação: o da chamada; na discagem, o facial clicado. */
+  portaoLigacao(): string {
+    const c = this.interfone.chamadaHospedada() as { portao?: string | null } | null;
+    return c?.portao || this.facialEmLigacao() || 'Facial';
+  }
+
   interfoneOcupado(): boolean {
     return !!this.interfone.emChamada() || this.interfone.discando() || this.interfone.atendendo() !== null;
   }
 
   ligar(f: FacialParaLigar): void {
     if (!f.registrado || this.interfoneOcupado()) return;
+    this.facialEmLigacao.set(f.nome);
     void this.interfone.ligarFacialNoDelivery(f.id, f.nome);
   }
 

@@ -68,6 +68,53 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     expect(itf.encerrar).toHaveBeenCalled();
   });
 
+  it('I2: enquanto disca mostra "Ligando…" e o nome do portão (antes da API responder)', () => {
+    montar();
+    botao('Ligar para o facial · facial principal')!.click();
+    itf.donoDaHospedagem.set('delivery');
+    itf.discando.set(true);
+    fixture.detectChanges();
+    const estado = el.querySelector('[data-teste="estado-ligacao"]');
+    expect(estado?.textContent?.trim()).toBe('Ligando…');
+    expect(el.querySelector('[data-teste="portao-ligacao"]')?.textContent?.trim()).toBe('facial principal');
+  });
+
+  it('I2: chamando e em conversa com o tempo, e o portão da chamada', () => {
+    montar();
+    itf.donoDaHospedagem.set('delivery');
+    itf.chamadaHospedada.set({ id: 9, portao: 'Portão social' });
+    itf.estado.set('conectando');
+    fixture.detectChanges();
+    expect(el.querySelector('[data-teste="estado-ligacao"]')?.textContent?.trim()).toBe('Chamando o facial…');
+    expect(el.querySelector('[data-teste="portao-ligacao"]')?.textContent?.trim()).toBe('Portão social');
+    itf.estado.set('em_chamada');
+    itf.inicioConversa.set(Date.now() - 17_000);
+    fixture.detectChanges();
+    expect(el.querySelector('[data-teste="estado-ligacao"]')?.textContent?.trim()).toBe('Em conversa · 0:17');
+  });
+
+  it('I2: o tempo da conversa anda sozinho (relógio de 1 s só com a ligação)', () => {
+    jest.useFakeTimers();
+    try {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      itf.chamadaHospedada.set({ id: 9, portao: 'Portão social' });
+      itf.inicioConversa.set(Date.now());
+      fixture.detectChanges();
+      expect(el.querySelector('[data-teste="estado-ligacao"]')?.textContent?.trim()).toBe('Em conversa · 0:00');
+      jest.advanceTimersByTime(3_000);
+      fixture.detectChanges();
+      expect(el.querySelector('[data-teste="estado-ligacao"]')?.textContent?.trim()).toBe('Em conversa · 0:03');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('I2: sem ligação do Delivery não há linha de estado', () => {
+    montar();
+    expect(el.querySelector('[data-teste="estado-ligacao"]')).toBeNull();
+  });
+
   it('nome ouvido preenche a busca do entregador, mas não troca quem já foi escolhido', () => {
     montar();
     itf.nomeOuvidoHospedado.set('Carlos');
