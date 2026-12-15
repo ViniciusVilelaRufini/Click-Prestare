@@ -36,9 +36,13 @@ export function duracaoCurta(ms: number): string {
 /**
  * Quem está dentro (noLocal), com a unidade de destino (a da visita em andamento), o tempo dentro e a
  * validade. Atrasado = passou do fim do horário liberado. Atrasados primeiro (o mais atrasado no topo);
- * depois quem entrou primeiro.
+ * depois quem entrou primeiro (`antigos`, o painel) ou quem entrou por último (`recentes`, a gaveta "Dar baixa").
  */
-export function linhasNaPortaria(pessoas: Pessoa[], agoraMs: number): LinhaNaPortaria[] {
+export function linhasNaPortaria(
+  pessoas: Pessoa[],
+  agoraMs: number,
+  ordem: 'antigos' | 'recentes' = 'antigos',
+): LinhaNaPortaria[] {
   const linhas = pessoas
     .filter((p) => p.noLocal)
     .map((p): LinhaNaPortaria => {
@@ -62,7 +66,7 @@ export function linhasNaPortaria(pessoas: Pessoa[], agoraMs: number): LinhaNaPor
   return linhas.sort((a, b) => {
     if (a.atrasado !== b.atrasado) return a.atrasado ? -1 : 1;
     if (a.atrasado) return b.atrasoMs - a.atrasoMs;
-    return b.dentroMs - a.dentroMs;
+    return ordem === 'recentes' ? a.dentroMs - b.dentroMs : b.dentroMs - a.dentroMs;
   });
 }
 
@@ -71,6 +75,8 @@ export interface FiltroNaPortaria {
   tipo: 'todos' | TipoNaPortaria;
   unidade: string;
   soAtrasados: boolean;
+  /** Visitas que o servidor achou para a busca (documento completo; a lista traz o CPF mascarado). */
+  idsDoServidor?: ReadonlySet<number>;
 }
 
 export function filtrarNaPortaria(linhas: LinhaNaPortaria[], f: FiltroNaPortaria): LinhaNaPortaria[] {
@@ -83,6 +89,7 @@ export function filtrarNaPortaria(linhas: LinhaNaPortaria[], f: FiltroNaPortaria
     if (!busca) return true;
     const doc = (l.pessoa.doc_identificacao ?? '').replace(/\D/g, '');
     return (
+      (l.pessoa.id != null && !!f.idsDoServidor?.has(l.pessoa.id)) ||
       normalizar(l.pessoa.nome).includes(busca) ||
       normalizar(l.unidade).includes(busca) ||
       (digitos.length >= 3 && doc.includes(digitos))

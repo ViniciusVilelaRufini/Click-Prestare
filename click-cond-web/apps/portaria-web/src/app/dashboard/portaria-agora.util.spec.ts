@@ -92,4 +92,37 @@ describe('portaria-agora.util', () => {
       dataEntrada: h(-1), status: 'No local', fotoPessoa: 'https://s3/p.jpg',
     }));
   });
+  describe('modo "Dar baixa" (15/12)', () => {
+    it('ordem "recentes": atrasados primeiro (o mais atrasado no topo), depois quem entrou por último', () => {
+      const linhas = linhasNaPortaria(
+        [
+          pessoa(1, { data_entrada: h(-3) }),
+          pessoa(2, { data_entrada: h(-0.25) }),
+          pessoa(3, { data_entrada: h(-5), data_hora_termino: h(-1) }),
+          pessoa(4, { data_entrada: h(-1) }),
+          pessoa(5, { data_entrada: h(-6), data_hora_termino: h(-3) }),
+        ],
+        AGORA,
+        'recentes',
+      );
+      expect(linhas.map((l) => l.pessoa.id)).toEqual([5, 3, 2, 4, 1]);
+    });
+
+    it('sem a ordem, segue a do painel (quem está há mais tempo primeiro)', () => {
+      const linhas = linhasNaPortaria([pessoa(1, { data_entrada: h(-3) }), pessoa(2, { data_entrada: h(-0.25) })], AGORA);
+      expect(linhas.map((l) => l.pessoa.id)).toEqual([1, 2]);
+    });
+
+    it('busca: quem o servidor achou pelo documento (CPF mascarado na lista) também entra', () => {
+      const linhas = linhasNaPortaria(
+        [pessoa(1, { nome: 'Bia', doc_identificacao: '***.***.*88-52' }), pessoa(2, { nome: 'Zé', doc_identificacao: '***.***.*11-22' })],
+        AGORA,
+      );
+      const base = { busca: '453', tipo: 'todos' as const, unidade: '', soAtrasados: false };
+      expect(filtrarNaPortaria(linhas, base)).toEqual([]);
+      expect(filtrarNaPortaria(linhas, { ...base, idsDoServidor: new Set([1]) }).map((l) => l.pessoa.nome)).toEqual(['Bia']);
+      // Os outros filtros continuam valendo para quem veio do servidor.
+      expect(filtrarNaPortaria(linhas, { ...base, idsDoServidor: new Set([1]), tipo: 'prestador' })).toEqual([]);
+    });
+  });
 });
