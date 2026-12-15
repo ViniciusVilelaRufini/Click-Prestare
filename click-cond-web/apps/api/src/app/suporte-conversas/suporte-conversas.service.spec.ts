@@ -101,6 +101,23 @@ describe('SuporteConversasService', () => {
         expect(chamada[1]).toBe(nomeDoLockMysql('suporte-conversa:3:funcionario_portaria:5'));
       });
 
+      it('429 de dentro do lock é propagado uma vez, sem mensagem duplicada', async () => {
+        const { conversas, mensagens, servico } = comTransacao(true);
+        conversas.findFirst.mockResolvedValue({ id: 42, status: 'aberta', contexto: null });
+        mensagens.count.mockResolvedValue(20);
+        const erro: any = await servico.abrirOuAtual(3, porteiro, primeira).catch(e => e);
+        expect(erro).toBeInstanceOf(HttpException);
+        expect(erro.getStatus()).toBe(429);
+        expect(mensagens.count).toHaveBeenCalledTimes(1);
+        expect(mensagens.create).not.toHaveBeenCalled();
+      });
+
+      it('erro do banco no create é propagado (não vira 503)', async () => {
+        const { conversas, servico } = comTransacao(true);
+        conversas.create.mockRejectedValue(new Error('db caiu'));
+        await expect(servico.abrirOuAtual(3, porteiro, primeira)).rejects.toThrow('db caiu');
+      });
+
       it('sem o lock, devolve a conversa existente sem criar outra', async () => {
         const { conversas, servico } = comTransacao(false);
         conversas.findFirst.mockResolvedValue({ id: 42, status: 'aberta', contexto: null });
@@ -129,6 +146,12 @@ describe('SuporteConversasService', () => {
       expect(obj.agente_online).toBe(true);
       expect(obj.erros.length).toBeLessThan(20);
       expect(obj.erros[0].length).toBeLessThanOrEqual(300);
+    });
+
+    it('contexto guarda só as chaves conhecidas', async () => {
+      const { conversas, servico } = montar();
+      await servico.abrirOuAtual(3, porteiro, { texto: 'oi', contexto: { rota: '/x', token: 'segredo', erros: ['a'] } });
+      expect(JSON.parse(conversas.create.mock.calls[0][0].data.contexto)).toEqual({ rota: '/x', erros: ['a'] });
     });
 
     it('texto vazio ou longo demais é 400 e nada é criado', async () => {
@@ -195,9 +218,16 @@ describe('SuporteConversasService', () => {
       expect(erro).toBeInstanceOf(HttpException);
       expect(erro.getStatus()).toBe(429);
       expect(m.mensagens.count.mock.calls[0][0].where).toMatchObject({
-        id_conversa: 1, criada_em: { gt: new Date(AGORA.getTime() - 60_000) },
+        id_conversa: 1, autor_tipo: { in: ['porteiro', 'sindico'] }, criada_em: { gt: new Date(AGORA.getTime() - 60_000) },
       });
       expect(m.mensagens.create).not.toHaveBeenCalled();
+    });
+
+    it('o limite da operadora conta só as mensagens da operadora', async () => {
+      const m = montar();
+      conversaAberta(m);
+      await m.servico.enviar(1, { tipo: 'operadora', id: 7, nome: 'Ana' }, 'oi');
+      expect(m.mensagens.count.mock.calls[0][0].where.autor_tipo).toBe('operadora');
     });
 
     it('a 20a ainda passa', async () => {
@@ -277,30 +307,42 @@ describe('SuporteConversasService', () => {
   });
 
   describe('listarParaCrm', () => {
-    it('abertas primeiro, depois atualizada_em desc, com não lidas e esperando desde', async () => {
+    const t = (min: number) => new Date(AGORA.getTime() - min * 60_000);
+    const linha = (id: number, status: string, min: number, extra: any = {}) => ({
+      id, status, atualizada_em: t(min), condominio: { nome: 'N' + id }, aberta_por_nome: 'x', aberta_por_tipo: 'sindico', contexto: null, ...extra,
+    });
+
+    it('abertas primeiro (na consulta), depois resolvidas, com não lidas e esperando desde', async () => {
       const m = montar();
-      const t = (min: number) => new Date(AGORA.getTime() - min * 60_000);
-      m.conversas.findMany.mockResolvedValue([
-        { id: 1, status: 'resolvida', atualizada_em: t(1), condominio: { nome: 'A' }, aberta_por_nome: 'x', aberta_por_tipo: 'sindico', contexto: null },
-        { id: 2, status: 'aberta', atualizada_em: t(30), condominio: { nome: 'B' }, aberta_por_nome: 'y', aberta_por_tipo: 'funcionario_portaria', contexto: '{"rota":"/portaria"}' },
-        { id: 3, status: 'em_atendimento', atualizada_em: t(5), condominio: { nome: 'C' }, aberta_por_nome: 'z', aberta_por_tipo: 'sindico', contexto: null },
-      ]);
+      m.conversas.findMany
+        .mockResolvedValueOnce([linha(3, 'em_atendimento', 5), linha(2, 'aberta', 30, { contexto: '{"rota":"/portaria"}' })])
+        .mockResolvedValueOnce([linha(1, 'resolvida', 1)]);
       m.mensagens.groupBy.mockResolvedValue([{ id_conversa: 2, _count: { _all: 3 }, _min: { criada_em: t(40) } }]);
       const lista = await m.servico.listarParaCrm({});
       expect(lista.map(c => c.id)).toEqual([3, 2, 1]);
-      const dois = lista.find(c => c.id === 2)!;
-      expect(dois).toMatchObject({ condominio_nome: 'B', rota: '/portaria', nao_lidas: 3, esperando_desde: t(40) });
+      expect(lista.find(c => c.id === 2)).toMatchObject({ condominio_nome: 'N2', rota: '/portaria', nao_lidas: 3, esperando_desde: t(40) });
       expect(lista.find(c => c.id === 1)!.nao_lidas).toBe(0);
+      const q = m.conversas.findMany.mock.calls.map((c: any) => c[0]);
+      expect(q[0]).toMatchObject({ where: { status: { in: ['aberta', 'em_atendimento'] } }, orderBy: { atualizada_em: 'desc' }, take: 100 });
+      expect(q[1]).toMatchObject({ where: { status: 'resolvida' }, take: 98 });
     });
 
-    it('filtra por abertas e resolvidas', async () => {
+    it('o limite corta resolvidas, nunca abertas', async () => {
+      const m = montar();
+      m.conversas.findMany.mockResolvedValueOnce([linha(1, 'aberta', 90), linha(2, 'aberta', 80)]);
+      const lista = await m.servico.listarParaCrm({ limite: 2 });
+      expect(lista.map(c => c.id)).toEqual([2, 1]);
+      expect(m.conversas.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('filtra por abertas e por resolvidas', async () => {
       const m = montar();
       await m.servico.listarParaCrm({ status: 'abertas', limite: 10 });
       await m.servico.listarParaCrm({ status: 'resolvidas' });
-      const w = m.conversas.findMany.mock.calls.map((c: any) => c[0]);
-      expect(w[0].where.status).toEqual({ in: ['aberta', 'em_atendimento'] });
-      expect(w[0].take).toBe(10);
-      expect(w[1].where.status).toBe('resolvida');
+      const q = m.conversas.findMany.mock.calls.map((c: any) => c[0]);
+      expect(q).toHaveLength(2);
+      expect(q[0]).toMatchObject({ where: { status: { in: ['aberta', 'em_atendimento'] } }, take: 10 });
+      expect(q[1].where.status).toBe('resolvida');
     });
   });
 

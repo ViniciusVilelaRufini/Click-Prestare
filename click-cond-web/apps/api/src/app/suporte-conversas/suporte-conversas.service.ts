@@ -1,6 +1,6 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { executarComLock } from '../common/lock-distribuido';
+import { comLock, executarComLock } from '../common/lock-distribuido';
 
 export const CAUSAS_SUPORTE = [
   'aparelho_facial', 'agente_local', 'internet_rede', 'cadastro_foto', 'regra_acesso',
@@ -66,6 +66,7 @@ const MAX_CONTEXTO_BYTES = 8192;
 const MAX_ERROS = 20;
 const MAX_ERRO_CHARS = 300;
 const RETENCAO_DIAS = 180;
+const CHAVES_CONTEXTO = ['rota', 'versao_console', 'navegador', 'erros', 'agente_online'];
 
 function lerJson(texto: unknown): any {
   if (texto === null || texto === undefined || texto === '') return null;
@@ -87,7 +88,9 @@ function bytes(valor: unknown): number {
 
 /** Contexto da abertura: no máx. 8 KB. Corta primeiro os erros (do mais antigo ao mais novo ficam os iniciais). */
 export function limitarContexto(contexto: unknown): string {
-  const base: any = contexto && typeof contexto === 'object' && !Array.isArray(contexto) ? { ...(contexto as any) } : {};
+  const bruto: any = contexto && typeof contexto === 'object' && !Array.isArray(contexto) ? contexto : {};
+  const base: any = {};
+  for (const k of CHAVES_CONTEXTO) if (bruto[k] !== undefined) base[k] = bruto[k];
   if (Array.isArray(base.erros)) {
     base.erros = base.erros.slice(0, MAX_ERROS).map((e: unknown) => String(e).slice(0, MAX_ERRO_CHARS));
   }
@@ -139,16 +142,15 @@ export class SuporteConversasService implements OnModuleInit {
     const texto = textoValido(primeira.texto);
     const autor: AutorMensagem = { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
 
-    let resultado: { conversa: Conversa; nova: boolean } | null = null;
-    await executarComLock(
+    // comLock (e não executarComLock): erro de dentro da função (429, banco) é propagado, não engolido.
+    const r = await comLock(
       this.prisma as any,
       `suporte-conversa:${idCondominio}:${quem.tipo}:${quem.id}`,
-      async () => {
+      async (): Promise<{ conversa: Conversa; nova: boolean }> => {
         const existente = await this.procurarAtual(idCondominio, quem);
         if (existente) {
           await this.enviar(existente.id, autor, texto);
-          resultado = { conversa: paraConversa(existente), nova: false };
-          return;
+          return { conversa: paraConversa(existente), nova: false };
         }
         const agora = new Date();
         const linha = await this.prisma.suporte_Conversas.create({
@@ -166,11 +168,11 @@ export class SuporteConversasService implements OnModuleInit {
         await this.prisma.suporte_Mensagens.create({
           data: { id_conversa: linha.id, autor_tipo: autor.tipo, autor_id: autor.id, autor_nome: autor.nome, tipo: 'texto', texto, criada_em: agora },
         });
-        resultado = { conversa: paraConversa(linha), nova: true };
+        return { conversa: paraConversa(linha), nova: true };
       },
       { esperaSegundos: 5 },
     );
-    if (resultado) return resultado;
+    if (r.obtido) return r.valor;
 
     // Não pegou o lock: quem está com ele provavelmente está abrindo a mesma conversa.
     const existente = await this.procurarAtual(idCondominio, quem);
@@ -195,7 +197,11 @@ export class SuporteConversasService implements OnModuleInit {
 
     const agora = new Date();
     const recentes = await this.prisma.suporte_Mensagens.count({
-      where: { id_conversa: idConversa, criada_em: { gt: new Date(agora.getTime() - 60_000) } },
+      where: {
+        id_conversa: idConversa,
+        autor_tipo: autor.tipo === 'operadora' ? 'operadora' : { in: ['porteiro', 'sindico'] },
+        criada_em: { gt: new Date(agora.getTime() - 60_000) },
+      },
     });
     if (recentes >= MAX_POR_MINUTO) throw new HttpException('muitas mensagens, aguarde um minuto', 429);
 
@@ -245,15 +251,20 @@ export class SuporteConversasService implements OnModuleInit {
   }
 
   async listarParaCrm(filtro: { status?: 'abertas' | 'resolvidas'; limite?: number }): Promise<ConversaResumo[]> {
-    const where: any = {};
-    if (filtro.status === 'abertas') where.status = { in: ABERTAS };
-    else if (filtro.status === 'resolvidas') where.status = 'resolvida';
-    const linhas: any[] = await this.prisma.suporte_Conversas.findMany({
-      where,
-      orderBy: { atualizada_em: 'desc' },
-      take: Math.min(Math.max(filtro.limite ?? 100, 1), 500),
-      include: { condominio: { select: { nome: true } } },
-    });
+    const limite = Math.min(Math.max(filtro.limite ?? 100, 1), 500);
+    const consulta = (status: any, take: number) =>
+      this.prisma.suporte_Conversas.findMany({
+        where: { status },
+        orderBy: { atualizada_em: 'desc' },
+        take,
+        include: { condominio: { select: { nome: true } } },
+      }) as Promise<any[]>;
+    // Abertas primeiro NA CONSULTA: com o limite, uma aberta antiga nunca fica de fora por causa das resolvidas.
+    let linhas: any[] = [];
+    if (filtro.status !== 'resolvidas') linhas = await consulta({ in: ABERTAS }, limite);
+    if (filtro.status !== 'abertas' && linhas.length < limite) {
+      linhas = linhas.concat(await consulta('resolvida', limite - linhas.length));
+    }
     const ids = linhas.map(l => l.id);
     const naoLidas: any[] = ids.length
       ? await (this.prisma.suporte_Mensagens as any).groupBy({
