@@ -498,7 +498,7 @@ export class DeliveryStore {
    * `idChamadaInterfone`: chamada do facial ligada pelo formulário (vira `id_chamada_interfone`).
    * `aoRegistrar`: roda quando a API aceita a entrega (o formulário solta a hospedagem da ligação).
    */
-  registrarEntrega(opcoes: { idChamadaInterfone?: number | null; aoRegistrar?: () => void } = {}): void {
+  registrarEntrega(opcoes: { idChamadaInterfone?: number | null; aoRegistrar?: () => void; aoVinculoRejeitado?: () => void } = {}): void {
     // O [disabled] só vale depois do próximo render: o clique duplo passaria.
     if (this.salvandoRegistro()) return;
     const r = this.registro;
@@ -548,7 +548,13 @@ export class DeliveryStore {
       },
       error: (error) => {
         this.salvandoRegistro.set(false);
-        this.erroRegistro.set(this.mensagemDe(error, 'Não foi possível registrar a entrega.'));
+        const msg = this.mensagemDe(error, 'Não foi possível registrar a entrega.');
+        if (opcoes.idChamadaInterfone && (error as { status?: number })?.status === 400 && msg.includes('Chamada do interfone inválida')) {
+          opcoes.aoVinculoRejeitado?.();
+          this.erroRegistro.set('Não deu para ligar a foto da chamada a esta entrega. Registre de novo: ela entra sem a foto.');
+        } else {
+          this.erroRegistro.set(msg);
+        }
         this.alertas.atualizarAgora();
       },
     });

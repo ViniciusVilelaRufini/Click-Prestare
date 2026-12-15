@@ -20,6 +20,9 @@ export class DeliveryRegistroComponent implements OnDestroy {
   private readonly interfoneApi = inject(InterfoneApi);
   /** Faciais que o console pode chamar (só com o interfone ativo). */
   readonly faciais = signal<FacialParaLigar[]>([]);
+  private ultimoNomeIA: string | null = null;
+  /** Chamada cujo vínculo a API recusou: o próximo envio vai sem `id_chamada_interfone`. */
+  private chamadaRejeitada: number | null = null;
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
   readonly plataformas = ['iFood', 'Rappi', '99Food', 'Mercado Livre', 'Shopee', 'Amazon'];
   /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
@@ -47,7 +50,13 @@ export class DeliveryRegistroComponent implements OnDestroy {
     effect(() => {
       const nome = this.interfone.nomeOuvidoHospedado();
       untracked(() => {
-        if (nome && !this.store.entregadorDoRegistro()) this.store.buscaEntregadorRegistro.set(nome);
+        if (!nome || this.store.entregadorDoRegistro()) return;
+        const atual = this.store.buscaEntregadorRegistro();
+        // Só escreve em campo vazio ou que ainda tem o último nome que esta tela escreveu (nunca sobre o que o porteiro digitou).
+        if (atual === '' || atual === this.ultimoNomeIA) {
+          this.store.buscaEntregadorRegistro.set(nome);
+          this.ultimoNomeIA = nome;
+        }
       });
     });
     effect(() => {
@@ -98,9 +107,12 @@ export class DeliveryRegistroComponent implements OnDestroy {
 
   /** Registra; com ligação do facial feita aqui, a entrega fica ligada à chamada (se ela ainda existir). */
   registrar(): void {
-    const id = this.interfone.idChamadaHospedadaParaVinculo();
+    const atual = this.interfone.idChamadaHospedadaParaVinculo();
+    if (this.chamadaRejeitada !== null && atual !== this.chamadaRejeitada) this.chamadaRejeitada = null;
+    const id = atual !== null && atual === this.chamadaRejeitada ? null : atual;
     this.store.registrarEntrega({
       idChamadaInterfone: id,
+      aoVinculoRejeitado: () => (this.chamadaRejeitada = id),
       aoRegistrar: () => this.interfone.concluirHospedagemDelivery(),
     });
   }

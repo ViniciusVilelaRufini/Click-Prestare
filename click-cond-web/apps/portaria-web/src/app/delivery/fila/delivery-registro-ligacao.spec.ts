@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
 import { InterfoneApi } from '../../interfone/interfone.api';
 import { InterfoneStore } from '../../interfone/interfone.store';
@@ -111,6 +111,74 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     montar();
     itf.donoDaHospedagem.set('delivery');
     botao('Cancelar')!.click();
+    expect(itf.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
+  });
+
+  it('busca digitada pelo porteiro não é sobrescrita pelo nome da IA', () => {
+    montar();
+    store.buscaEntregadorRegistro.set('Jo');
+    itf.nomeOuvidoHospedado.set('Carlos');
+    fixture.detectChanges();
+    expect(store.buscaEntregadorRegistro()).toBe('Jo');
+  });
+
+  it('a IA refina o próprio nome: Carlos -> Carlos Silva', () => {
+    montar();
+    itf.nomeOuvidoHospedado.set('Carlos');
+    fixture.detectChanges();
+    itf.nomeOuvidoHospedado.set('Carlos Silva');
+    fixture.detectChanges();
+    expect(store.buscaEntregadorRegistro()).toBe('Carlos Silva');
+  });
+
+  it('se o porteiro editou o que a IA escreveu, a IA não escreve de novo', () => {
+    montar();
+    itf.nomeOuvidoHospedado.set('Carlos');
+    fixture.detectChanges();
+    store.buscaEntregadorRegistro.set('Carl');
+    itf.nomeOuvidoHospedado.set('Carlos Silva');
+    fixture.detectChanges();
+    expect(store.buscaEntregadorRegistro()).toBe('Carl');
+  });
+
+  it('400 de chamada inválida: o reenvio vai sem id_chamada_interfone', () => {
+    montar();
+    itf.idChamadaHospedadaParaVinculo.set(77);
+    store.registro.id_apartamento = 1;
+    store.registro.id_entregador = 5;
+    api.registrarNaPortaria
+      .mockReturnValueOnce(throwError(() => ({ status: 400, error: { message: 'Chamada do interfone inválida para esta entrega.' } })))
+      .mockReturnValueOnce(of({ id: 9, status: 'CHEGOU' }));
+    const enviar = () => (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    enviar();
+    expect(api.registrarNaPortaria.mock.calls[0][0]).toHaveProperty('id_chamada_interfone', 77);
+    expect(store.erroRegistro()).toBe('Não deu para ligar a foto da chamada a esta entrega. Registre de novo: ela entra sem a foto.');
+    enviar();
+    expect(api.registrarNaPortaria.mock.calls[1][0]).not.toHaveProperty('id_chamada_interfone');
+  });
+
+  it('erro comum do POST mantém a hospedagem (sem devolver nem concluir)', () => {
+    montar();
+    itf.idChamadaHospedadaParaVinculo.set(77);
+    itf.donoDaHospedagem.set('delivery');
+    store.registro.id_apartamento = 1;
+    store.registro.id_entregador = 5;
+    api.registrarNaPortaria.mockReturnValue(throwError(() => ({ status: 500, error: { message: 'Falhou' } })));
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    expect(itf.devolverAoPainelGlobal).not.toHaveBeenCalled();
+    expect(itf.concluirHospedagemDelivery).not.toHaveBeenCalled();
+  });
+
+  it('registro com sucesso e ligação ainda viva: o formulário fecha e o destroy devolve ao painel global', () => {
+    montar();
+    itf.donoDaHospedagem.set('delivery');
+    itf.idChamadaHospedadaParaVinculo.set(77);
+    store.registro.id_apartamento = 1;
+    store.registro.id_entregador = 5;
+    api.registrarNaPortaria.mockReturnValue(of({ id: 9, status: 'CHEGOU' }));
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    expect(store.registrando()).toBe(false);
+    fixture.destroy();
     expect(itf.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
   });
 });
