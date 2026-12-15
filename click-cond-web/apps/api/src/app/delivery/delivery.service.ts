@@ -19,6 +19,7 @@ import { StorageService } from '../common/storage/storage.service';
 import { parseLocalTimeToUTCNullable } from '../visitantes/visitantes.service';
 import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { textoSimples } from '../interfone/unidade-falada';
+import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { AUTOR_DO_CANAL, MSG_LIBERADA, MSG_NA_PORTARIA, compatibilidadeComAviso } from './entrega-interfone';
 import {
   AtualizarEntregadorDto,
@@ -382,8 +383,13 @@ export class DeliveryService {
         where.AND = [{ status: { in: [...TERMINAIS] } }];
         where.created_at = { gte, lte };
         take = LIMITE_HISTORICO;
+      } else if (filtro.escopo === 'hoje') {
+        // Encerradas do dia (Brasília) para a portaria; sem checagem de síndico, é o que a fila já mostrou hoje.
+        where.AND = [{ status: { in: [...TERMINAIS] } }];
+        where.updated_at = { gte: intervaloHojeBrasilia().inicio };
+        take = 200;
       } else if (filtro.escopo !== undefined && filtro.escopo !== '') {
-        throw new BadRequestException('escopo deve ser "ativos" ou "historico".');
+        throw new BadRequestException('escopo deve ser "ativos", "hoje" ou "historico".');
       }
       const linhas = await (this.prisma as any).deliveryAtendimentos.findMany({
         where,
