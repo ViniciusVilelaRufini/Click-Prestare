@@ -117,7 +117,7 @@ Plano: `docs/superpowers/plans/2026-12-15-suporte-ia-tutorial-e-listagem.md` (se
   "Iniciou o passo a passo: Cadastrar um visitante"; resposta da operadora e Resolver com causa "Dúvida de uso".
 - Regressão: tela de Ocorrências do console normal (chamados automáticos de facial offline fechando sozinhos).
 - **Corrigido no mesmo dia** (14909287): a IA escrevia markdown (`**negrito**`) e o console mostrava os asteriscos — agora
-  regra no prompt + limpeza antes de gravar.
+  regra no prompt + limpeza antes de gravar. Conferido no ar: resposta sobre facial offline veio em texto simples.
 - Não testado em produção: "Corrigir" (remove/regrava rostos) e a remoção real pela varredura horária (acontece sozinha
   na 2ª varredura após a atualização do agente).
 
