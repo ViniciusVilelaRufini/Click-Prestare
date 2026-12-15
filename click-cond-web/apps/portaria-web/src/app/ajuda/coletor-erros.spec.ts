@@ -2,7 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ColetorErros, coletorHttpInterceptor } from './coletor-erros';
+import { ErrorHandler } from '@angular/core';
+import { ColetorErrorHandler, ColetorErros, coletorHttpInterceptor } from './coletor-erros';
 
 describe('ColetorErros', () => {
   it('guarda no máximo 20 erros, os mais recentes', () => {
@@ -38,5 +39,14 @@ describe('ColetorErros', () => {
     http.post('/api/falha?segredo=1', { senha: 'x' }).subscribe({ error: () => undefined });
     ctrl.expectOne('/api/falha?segredo=1').flush({ senha: 'x' }, { status: 502, statusText: 'Bad Gateway' });
     expect(coletor.ultimos()).toEqual(['POST /api/falha → 502']);
+  });
+
+  it('o ErrorHandler tira a query string de URLs dentro da mensagem', () => {
+    TestBed.configureTestingModule({ providers: [{ provide: ErrorHandler, useClass: ColetorErrorHandler }] });
+    const h = TestBed.inject(ErrorHandler);
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    h.handleError(new Error('Falhou https://api.x.com/a/b?cpf=123&t=abc e /rota/c?x=1#h fim'));
+    spy.mockRestore();
+    expect(TestBed.inject(ColetorErros).ultimos()).toEqual(['Falhou https://api.x.com/a/b e /rota/c fim']);
   });
 });

@@ -146,6 +146,55 @@ describe('Ajuda (botão + painel)', () => {
     http.match((x) => /\/lidas$/.test(x.url)).forEach((l) => l.flush({ ok: true }));
   });
 
+  it('suporte resolveu: evento + /atual null (ou status resolvida) mostra "Atendimento encerrado"', async () => {
+    for (const atualDepois of [null, { conversa: conversa({ status: 'resolvida' }), mensagens: [], nao_lidas: 0 }]) {
+      await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+      rt.emitir('suporte:mensagem', { id_conversa: 5 });
+      await assentar();
+      req('GET', /conversas\/5\/mensagens\?depois=1$/).flush([]);
+      await assentar();
+      req('GET', /\/atual$/).flush(atualDepois);
+      await assentar();
+      expect(q('ajuda-encerrada')!.textContent).toContain('Atendimento encerrado');
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('a consulta de 5 s para quando o painel fecha', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+    rt.conectado.set(false);
+    fixture.detectChanges();
+    await jest.advanceTimersByTimeAsync(5000);
+    req('GET', /conversas\/5\/mensagens\?depois=1$/).flush([]);
+    await assentar();
+    req('GET', /\/atual$/).flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+    await assentar();
+    q<HTMLButtonElement>('ajuda-fechar')!.click();
+    await assentar();
+    await jest.advanceTimersByTimeAsync(20000);
+    http.expectNone(() => true);
+  });
+
+  it('sem condomínio na sessão não faz pedido e esconde o botão', async () => {
+    TestBed.configureTestingModule({
+      imports: [AjudaBotaoComponent],
+      providers: [
+        provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { porteiroInfo: signal(null) } },
+        { provide: RealtimeService, useClass: RealtimeStub },
+        { provide: Router, useValue: { url: '/' } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(AjudaBotaoComponent);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    await assentar();
+    http.expectNone(() => true);
+    expect(q('ajuda-botao')).toBeNull();
+  });
+
   it('mensagem com HTML aparece como texto literal', async () => {
     const xss = '<img src=x onerror=alert(1)>';
     await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'operadora', xss)], nao_lidas: 1 });

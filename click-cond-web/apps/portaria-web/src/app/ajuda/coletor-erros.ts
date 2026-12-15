@@ -14,6 +14,11 @@ export function caminhoSemQuery(url: string): string {
   }
 }
 
+/** Tira `?query` e `#hash` de qualquer URL ou caminho dentro de um texto livre (mensagem de erro). */
+export function semQueryNoTexto(texto: string): string {
+  return texto.replace(/([^\s?#]*)[?#]\S+/g, '$1');
+}
+
 /**
  * Guarda os últimos erros do console para ir junto do pedido de ajuda. Só a mensagem e, para HTTP,
  * `METHOD caminho → status`: nunca corpo de requisição, cabeçalho, pilha ou query string.
@@ -23,7 +28,7 @@ export class ColetorErros {
   private readonly lista: string[] = [];
 
   registrar(mensagem: string): void {
-    const texto = String(mensagem ?? '').trim().slice(0, MAX_CARACTERES);
+    const texto = semQueryNoTexto(String(mensagem ?? '')).trim().slice(0, MAX_CARACTERES);
     if (!texto) return;
     this.lista.push(texto);
     if (this.lista.length > MAX_ERROS) this.lista.splice(0, this.lista.length - MAX_ERROS);

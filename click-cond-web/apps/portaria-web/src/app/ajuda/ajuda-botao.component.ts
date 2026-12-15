@@ -48,7 +48,7 @@ export class AjudaBotaoComponent {
     // Sem socket e com o painel aberto: consulta a cada 5 s. Fechado: não consulta.
     effect((limpar) => {
       if (!this.ajuda.aberto() || this.realtime.conectado()) return;
-      const timer = setInterval(() => void this.ajuda.buscarNovas(), CONSULTA_SEM_SOCKET_MS);
+      const timer = setInterval(() => void this.ajuda.atualizar(), CONSULTA_SEM_SOCKET_MS);
       limpar(() => clearInterval(timer));
     });
   }

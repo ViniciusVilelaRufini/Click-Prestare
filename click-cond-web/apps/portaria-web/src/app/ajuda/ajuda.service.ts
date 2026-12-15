@@ -59,20 +59,27 @@ export class AjudaService {
     this.aberto() ? 0 : this.mensagens().filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length,
   );
 
-  private get base(): string {
-    const cid = this.auth.porteiroInfo()?.id_condominio ?? 1;
-    return `${API_BASE}/condominios/${cid}/suporte/conversas`;
+  /** Sem condomínio na sessão não há URL: nunca cai num condomínio padrão. */
+  private get base(): string | null {
+    const cid = this.auth.porteiroInfo()?.id_condominio;
+    return cid ? `${API_BASE}/condominios/${cid}/suporte/conversas` : null;
   }
 
   /** Carrega a conversa em andamento (se houver). Chamado ao montar o botão e ao abrir o painel. */
   async carregar(): Promise<void> {
+    const base = this.base;
+    if (!base) {
+      this.disponivel.set(false);
+      return;
+    }
     try {
-      const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${this.base}/atual`));
-      if (r) {
+      const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${base}/atual`));
+      if (r && r.conversa.status !== 'resolvida') {
         this.conversa.set(r.conversa);
         this.mensagens.set(r.mensagens);
         this.encerrada.set(false);
       } else if (this.conversa()) {
+        // /atual não devolve conversa aberta: o suporte encerrou.
         this.conversa.set(null);
         this.encerrada.set(true);
       }
@@ -94,9 +101,10 @@ export class AjudaService {
   /** Busca o que chegou depois da última mensagem conhecida (evento do socket ou consulta de 5 s). */
   async buscarNovas(): Promise<void> {
     const c = this.conversa();
-    if (!c) return;
+    const base = this.base;
+    if (!c || !base) return;
     const ultimo = this.mensagens().at(-1)?.id;
-    const url = `${this.base}/${c.id}/mensagens` + (ultimo ? `?depois=${ultimo}` : '');
+    const url = `${base}/${c.id}/mensagens` + (ultimo ? `?depois=${ultimo}` : '');
     try {
       const novas = await firstValueFrom(this.http.get<MensagemSuporte[]>(url));
       const conhecidas = new Set(this.mensagens().map((m) => m.id));
@@ -112,16 +120,23 @@ export class AjudaService {
   aoEvento(dados: { id_conversa?: number } | null | undefined): void {
     const c = this.conversa();
     if (!c || dados?.id_conversa !== c.id) return;
-    void this.buscarNovas();
+    void this.atualizar();
+  }
+
+  /** Mensagens novas e, em seguida, se a conversa segue aberta (o suporte pode ter resolvido). */
+  async atualizar(): Promise<void> {
+    await this.buscarNovas();
+    await this.carregar();
   }
 
   private async marcarLidas(): Promise<void> {
     const c = this.conversa();
-    if (!c || !this.mensagens().some((m) => m.autor_tipo === 'operadora' && !m.lida_em)) return;
+    const base = this.base;
+    if (!c || !base || !this.mensagens().some((m) => m.autor_tipo === 'operadora' && !m.lida_em)) return;
     const agora = new Date().toISOString();
     this.mensagens.update((l) => l.map((m) => (m.autor_tipo === 'operadora' && !m.lida_em ? { ...m, lida_em: agora } : m)));
     try {
-      await firstValueFrom(this.http.post(`${this.base}/${c.id}/lidas`, {}));
+      await firstValueFrom(this.http.post(`${base}/${c.id}/lidas`, {}));
     } catch {
       /* só o contador; a próxima abertura marca de novo */
     }
@@ -142,16 +157,18 @@ export class AjudaService {
   async enviar(texto: string): Promise<boolean> {
     const limpo = texto.trim();
     if (!limpo || this.enviando()) return false;
+    const base = this.base;
+    if (!base) return false;
     this.enviando.set(true);
     this.erro.set(null);
     try {
       const c = this.conversa();
       if (c) {
-        const m = await firstValueFrom(this.http.post<MensagemSuporte>(`${this.base}/${c.id}/mensagens`, { texto: limpo }));
+        const m = await firstValueFrom(this.http.post<MensagemSuporte>(`${base}/${c.id}/mensagens`, { texto: limpo }));
         this.mensagens.update((l) => (l.some((x) => x.id === m.id) ? l : [...l, m]));
       } else {
         const r = await firstValueFrom(
-          this.http.post<{ conversa: ConversaSuporte; mensagens: MensagemSuporte[] }>(this.base, {
+          this.http.post<{ conversa: ConversaSuporte; mensagens: MensagemSuporte[] }>(base, {
             texto: limpo,
             contexto: this.contexto(),
           }),

@@ -18,7 +18,7 @@ import { AjudaService } from './ajuda.service';
     >
       <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)]">
         <h2 class="text-[15px] font-semibold text-[var(--ink)] m-0">Ajuda — Suporte Prestare</h2>
-        <button type="button" class="ps-ibtn" aria-label="Fechar ajuda" (click)="ajuda.fechar()">
+        <button type="button" class="ps-ibtn" data-teste="ajuda-fechar" aria-label="Fechar ajuda" (click)="ajuda.fechar()">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </header>
