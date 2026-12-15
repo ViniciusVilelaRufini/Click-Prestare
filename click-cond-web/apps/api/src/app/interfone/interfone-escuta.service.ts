@@ -206,7 +206,12 @@ export class InterfoneEscutaService {
   async trecho(id: number, texto: unknown): Promise<{ ok: true }> {
     if (typeof texto !== 'string' || texto.length > TRECHO_MAX) throw new BadRequestException('Trecho inválido.');
     const c = await this.chamada(id);
-    if (!escutaPermitida(c) || (await this.terminou(id))) return { ok: true };
+    const descartado = !escutaPermitida(c) ? 'escopo' : (await this.terminou(id)) ? 'fim' : null;
+    if (descartado) {
+      // Diagnóstico (só metadados): o trecho do porteiro chegou, mas não virou sugestão.
+      if (!doMorador(c)) this.logger.log(`escuta porteiro chamada=${id} tamanho=${texto.length} descartado=${descartado}`);
+      return { ok: true };
+    }
     const s = sugestoesDaFala(texto);
     if (doMorador(c)) {
       const m = await this.moradorAtivo(id, Number(c.atendida_por_id));

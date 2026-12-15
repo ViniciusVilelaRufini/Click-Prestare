@@ -673,8 +673,29 @@ describe('InterfoneEscutaService — diagnóstico do trecho do porteiro (15/12)'
     expect(linhas[0]).not.toContain('bom dia');
   });
 
-  it('chamada do morador (app) e fora do escopo: nenhuma linha', async () => {
+  it('chamada do morador (app): nenhuma linha', async () => {
     expect(await linhasDoTrecho('meu nome é érica', { ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 })).toHaveLength(0);
-    expect(await linhasDoTrecho('meu nome é érica', { ...base(), estado: 'encerrada' })).toHaveLength(0);
+  });
+
+  it('trecho do porteiro descartado: uma linha "descartado=escopo" ou "descartado=fim", sem conteúdo', async () => {
+    const fora = await linhasDoTrecho('meu nome é érica, cpf 52998224725', { ...base(), estado: 'encerrada' });
+    expect(fora).toHaveLength(1);
+    expect(fora[0]).toContain('chamada=9');
+    expect(fora[0]).toContain('descartado=escopo');
+    expect(fora[0]).not.toMatch(/rica|52998224725|nome=/);
+
+    const espia = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      const { s } = montar();
+      await s.fim(9, 'porteiro');
+      espia.mockClear();
+      await s.trecho(9, 'meu nome é érica');
+      const linhas = espia.mock.calls.map((a) => JSON.stringify(a)).filter((l) => l.includes('escuta porteiro'));
+      expect(linhas).toHaveLength(1);
+      expect(linhas[0]).toContain('descartado=fim');
+      expect(linhas[0]).not.toContain('rica');
+    } finally {
+      espia.mockRestore();
+    }
   });
 });
