@@ -10,8 +10,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-/** CPF ou RG do entregador: letras, números, ponto, hífen, barra e espaço (a API grava sem a pontuação). */
-const DOCUMENTO_ENTREGADOR = /^[0-9A-Za-z.\-/ ]*$/;
+/**
+ * CPF ou RG do entregador: letras, números, ponto, hífen, barra e espaço (a API grava sem a pontuação).
+ * `*` passa só para o mascarado que a tela reenvia (o service o ignora).
+ */
+const DOCUMENTO_ENTREGADOR = /^[0-9A-Za-z.\-/ *]*$/;
 const MSG_DOCUMENTO = 'Documento: use só letras, números, ponto, hífen ou barra.';
 
 const STATUS_DELIVERY = [

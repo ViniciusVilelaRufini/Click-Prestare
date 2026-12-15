@@ -50,7 +50,7 @@ describe('Documento do entregador (CPF ou RG, 15/12)', () => {
   const pipe = new ValidationPipe({ whitelist: true, transform: true, transformOptions: { enableImplicitConversion: true } });
   const transformar = (metatype: any, body: Record<string, unknown>) => pipe.transform(body, { type: 'body', metatype, data: '' });
 
-  it.each(['529.982.247-25', '52998224725', '12.345.678-X', 'MG-12.345.678', '', '12/345 678'])('aceita "%s"', async (documento) => {
+  it.each(['529.982.247-25', '52998224725', '12.345.678-X', 'MG-12.345.678', '', '12/345 678', '***.***.*47-25'])('aceita "%s"', async (documento) => {
     await expect(transformar(CriarEntregadorDto, { id_condominio: 1, nome: 'X', documento })).resolves.toMatchObject({ documento });
     await expect(transformar(AtualizarEntregadorDto, { documento })).resolves.toMatchObject({ documento });
   });

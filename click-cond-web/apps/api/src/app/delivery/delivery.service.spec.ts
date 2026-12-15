@@ -266,13 +266,14 @@ describe('DeliveryService', () => {
     expect(atendimento.apartamento).toEqual({ bloco: 'A', apto: '101' });
   });
 
-  it('mantém dados completos do entregador na listagem operacional da portaria', async () => {
+  it('mantém os dados do entregador na listagem operacional da portaria, com o documento mascarado (15/12)', async () => {
     const { service } = montar();
 
     const [atendimento] = await service.listarAtendimentos(1, undefined, porteiro);
 
+    expect(JSON.stringify(atendimento)).not.toContain('12345678900');
     expect(atendimento.entregador).toMatchObject({
-      documento: '12345678900',
+      documento: '***.***.*89-00',
       status: 'BLOQUEADO',
       motivo_bloqueio: 'Ocorrência interna',
     });
