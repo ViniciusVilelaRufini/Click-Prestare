@@ -375,8 +375,15 @@ html.light {
   /* KPIs */
   .ps-qbar {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 12px;
+  }
+  /* 5 atalhos em 6 colunas: 3 em cima (span 2) e 2 embaixo (span 3), preenchendo a linha sem buraco. */
+  .ps-qb:nth-child(-n+3) {
+    grid-column: span 2;
+  }
+  .ps-qb:nth-child(n+4) {
+    grid-column: span 3;
   }
   .ps-qb {
     display: flex;
@@ -435,6 +442,9 @@ html.light {
   @media (max-width: 1380px) {
     .ps-qbar {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .ps-qb:nth-child(n) {
+      grid-column: auto;
     }
   }
   @media (max-width: 620px) {

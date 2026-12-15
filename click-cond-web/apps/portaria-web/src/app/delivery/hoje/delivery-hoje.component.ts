@@ -1,5 +1,6 @@
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { DeliveryAtendimento } from '../delivery.model';
 import { DeliveryStore } from '../delivery.store';
 import { classesStatus, rotuloCurto } from '../shared/delivery-status';
@@ -10,7 +11,7 @@ import { DeliveryTimelineComponent } from '../shared/delivery-timeline.component
   selector: 'app-delivery-hoje',
   standalone: true,
   host: { class: 'block' },
-  imports: [DatePipe, DeliveryStatusBadgeComponent, DeliveryTimelineComponent],
+  imports: [DatePipe, FormsModule, DeliveryStatusBadgeComponent, DeliveryTimelineComponent],
   templateUrl: './delivery-hoje.component.html',
 })
 export class DeliveryHojeComponent {
@@ -18,6 +19,12 @@ export class DeliveryHojeComponent {
   /** Fica no store para a página abrir uma encerrada vinda do painel (?atendimento=). */
   readonly aberto = this.store.abertoHoje;
   readonly cls = classesStatus;
+  readonly busca = signal('');
+  /** Mesma busca da fila: unidade, nome, telefone ou placa. */
+  readonly visiveis = computed(() => {
+    const b = this.store.buscaNormalizada(this.busca());
+    return this.store.hoje().filter((a) => this.store.correspondeBusca(a, b));
+  });
 
   /** Hora em que a entrega foi encerrada (o campo do desfecho, ou a última atualização). */
   hora(a: DeliveryAtendimento): string | null {

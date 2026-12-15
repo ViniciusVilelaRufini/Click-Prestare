@@ -53,6 +53,12 @@ describe('Layout em telas menores', () => {
     expect(css).toMatch(/@media \(max-width: 620px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
   });
 
+  it('atalhos do painel (5): 6 colunas acima de 1380px, 3 + 2 sem buraco', () => {
+    expect(css).toMatch(/\.ps-qbar\s*\{[^}]*grid-template-columns:\s*repeat\(6, minmax\(0, 1fr\)\)/);
+    expect(css).toMatch(/\.ps-qb:nth-child\(-n\+3\)\s*\{\s*grid-column:\s*span 2/);
+    expect(css).toMatch(/\.ps-qb:nth-child\(n\+4\)\s*\{\s*grid-column:\s*span 3/);
+  });
+
   it('login: formulário vem antes do texto institucional abaixo de 1024px', () => {
     const ts = ler('auth/login-page.component.ts');
     expect(ts).toContain('max-[1023px]:order-2');

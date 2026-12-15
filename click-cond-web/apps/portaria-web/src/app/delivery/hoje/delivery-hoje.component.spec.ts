@@ -49,4 +49,21 @@ describe('DeliveryHojeComponent', () => {
     const fixture = montar([]);
     expect(fixture.nativeElement.textContent).toContain('Nenhuma entrega encerrada hoje.');
   });
+
+  it('busca: "b101" mostra só a entrega do B101; sem resultado mostra a mensagem', () => {
+    const mk = (id: number, bloco: string, apto: string) => ({ ...CONCLUIDA, id, apartamento: { id, bloco, apto } });
+    const fixture = montar([mk(1, 'A', '101'), mk(2, 'B', '101'), mk(3, 'C', '202')]);
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelectorAll('[data-testid="hoje-item"]').length).toBe(3);
+    const input = el.querySelector('input[aria-label="Buscar entrega"]') as HTMLInputElement;
+    input.value = 'b101';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(el.querySelectorAll('[data-testid="hoje-item"]').length).toBe(1);
+    input.value = 'zzz';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(el.querySelectorAll('[data-testid="hoje-item"]').length).toBe(0);
+    expect(el.textContent).toContain('Nenhuma entrega encontrada.');
+  });
 });
