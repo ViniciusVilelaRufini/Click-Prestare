@@ -39,6 +39,7 @@ describe('DashboardService — summary() dataEntrada das encomendas', () => {
       moradores: { count: jest.fn(async () => 0) },
       acessos_Facial: { findMany: jest.fn(async () => []) },
       auditLog: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => []) },
     };
     const r = await new DashboardService(prisma).summary(1);
@@ -60,7 +61,7 @@ describe('DashboardService — summary() dataEntrada das encomendas', () => {
       isConnected: true,
       visitantes: vazio, visitas: vazio, pessoas: vazio, prestadores_servico: vazio, ocorrencias: vazio,
       encomendas: { count: jest.fn(async () => 0), findMany },
-      comunicados: vazio, apartamentos: vazio, moradores: vazio, acessos_Facial: vazio, auditLog: vazio, facial_Devices: vazio,
+      comunicados: vazio, apartamentos: vazio, moradores: vazio, acessos_Facial: vazio, auditLog: vazio, facial_Devices: vazio, deliveryEventos: vazio,
     };
     await new DashboardService(prisma).summary(1);
     const tendencia = (findMany.mock.calls as any[]).map((c) => c[0]).find((a: any) => a?.where?.recebido_em?.gte);

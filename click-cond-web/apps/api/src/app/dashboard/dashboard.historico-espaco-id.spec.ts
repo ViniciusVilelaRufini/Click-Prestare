@@ -43,6 +43,7 @@ describe('DashboardService — histórico do card sem eventos de terceiros (Task
         }),
       },
       auditLog: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 5, nome: 'facial principal' }]) },
     };
     return new DashboardService(prisma);

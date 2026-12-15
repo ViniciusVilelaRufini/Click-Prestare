@@ -30,6 +30,7 @@ describe('DashboardService — ocorrências abertas, urgentes e eventos de dispo
       moradores: { count: jest.fn(async () => 0) },
       acessos_Facial: { findMany: jest.fn(async () => []) },
       auditLog: { findMany: jest.fn(async () => auditLogs) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => []) },
     };
     return { svc: new DashboardService(prisma), prisma };

@@ -69,6 +69,7 @@ describe('DashboardService — summary() (Pessoas/Visitas)', () => {
       moradores: { count: jest.fn(async () => 10) },
       acessos_Facial: { findMany: jest.fn(async () => []) },
       auditLog: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => []) },
     };
     const svc = new DashboardService(prisma);

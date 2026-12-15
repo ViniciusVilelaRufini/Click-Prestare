@@ -29,6 +29,7 @@ describe('DashboardService — eventos pelas colunas de origem e pessoa', () => 
       moradores: { count: jest.fn(async () => 10), findMany: jest.fn(porIds(o.moradores)) },
       acessos_Facial: { findMany: jest.fn(async () => acessos) },
       auditLog: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 5, nome: 'facial principal' }]) },
       interfone_Pedidos: { findMany: jest.fn(async ({ where }: any) => (o.pedidos ?? []).filter((p) => where.id.in.includes(p.id))) },
       interfone_Chamadas: {

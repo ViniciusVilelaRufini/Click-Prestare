@@ -43,6 +43,7 @@ describe('Dashboard — documento sempre mascarado nos cards', () => {
       moradores: { count: jest.fn(async () => 10), findMany: jest.fn(async () => []) },
       acessos_Facial: { findMany: jest.fn(async ({ where }: any) => (where?.id_pessoa?.in ? [] : (o.ultimos ?? []))) },
       auditLog: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 5, nome: 'facial principal' }]) },
     };
     return new DashboardService(prisma);

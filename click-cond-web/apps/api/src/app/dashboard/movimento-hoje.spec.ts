@@ -58,6 +58,7 @@ describe('DashboardService — Movimento de hoje conta cada passagem de entrada'
         }),
       },
       auditLog: vazio,
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: vazio,
     };
     return new DashboardService(prisma);

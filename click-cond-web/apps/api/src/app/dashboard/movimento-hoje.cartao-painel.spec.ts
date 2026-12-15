@@ -105,6 +105,7 @@ describe('Movimento de hoje — cartão e painel contam igual', () => {
         }),
       },
       auditLog: vazio,
+      deliveryEventos: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 7, nome: 'Portão social' }, { id: 8, nome: 'Portão 2' }]) },
     };
     return new DashboardService(prisma);

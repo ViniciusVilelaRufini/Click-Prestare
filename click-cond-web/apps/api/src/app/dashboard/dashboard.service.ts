@@ -247,6 +247,7 @@ export class DashboardService {
       ultEntradasVisitantes,
       ultSaidasVisitantes,
       ultEncomendas,
+      ultDeliveryEventos,
       ultOcorrencias,
       ultAcessosFacial,
       ultAuditLogs,
@@ -384,6 +385,17 @@ export class DashboardService {
         include: {
           recebidoPor: { select: { name: true } },
           entreguePor: { select: { name: true } },
+        },
+      }),
+      // Delivery: as últimas mudanças de status dos atendimentos do condomínio
+      this.prisma.deliveryEventos.findMany({
+        where: { atendimento: { id_condominio: idCondominio } },
+        orderBy: { created_at: 'desc' },
+        take: 15,
+        include: {
+          atendimento: {
+            select: { id: true, estabelecimento: true, apartamento: { select: { bloco: true, apto: true } } },
+          },
         },
       }),
       this.prisma.ocorrencias.findMany({
@@ -726,6 +738,23 @@ export class DashboardService {
           retiradoPor: e.retirado_por || undefined,
           recebidoPor: e.recebidoPor?.name || 'Sistema',
           autorizadoPor: e.entreguePor?.name || undefined,
+        },
+      });
+    }
+
+    for (const d of ultDeliveryEventos) {
+      const nome = d.atendimento.estabelecimento || 'Entrega';
+      const aptoStr = formatarApto(d.atendimento.apartamento.apto, d.atendimento.apartamento.bloco);
+      ultimosEventos.push({
+        tipo: 'Delivery',
+        descricao: `${nome} — ${ROTULO_STATUS_DELIVERY[d.status_novo] ?? d.status_novo} — ${aptoStr}`,
+        quando: d.created_at.toISOString(),
+        detalhes: {
+          id: d.id_atendimento,
+          nome,
+          blocoApto: aptoStr,
+          status: d.status_novo,
+          autorizadoPor: d.autor_nome || undefined,
         },
       });
     }
@@ -1184,6 +1213,17 @@ function eventoComoEntrada(evento: string): string {
  * "Todos") mais os `n` mais recentes de cada tipo (as abas filtram por tipo no front), sem repetir,
  * em ordem decrescente. Exportada para teste.
  */
+const ROTULO_STATUS_DELIVERY: Record<string, string> = {
+  CHEGOU: 'Chegou',
+  AGUARDANDO_AUTORIZACAO: 'Aguardando morador',
+  AUTORIZADA: 'Liberada',
+  RETIRADA_NA_PORTARIA: 'Na portaria',
+  CONCLUIDA: 'Concluída',
+  RECUSADA: 'Recusada',
+  CANCELADA: 'Cancelada',
+  AGENDADA: 'Agendada',
+};
+
 export function selecionarUltimosEventos<T extends { tipo: string; quando: string }>(eventos: T[], n: number): T[] {
   const ordenados = [...eventos].sort((a, b) => new Date(b.quando).getTime() - new Date(a.quando).getTime());
   const escolhidos = new Set<T>(ordenados.slice(0, n));
