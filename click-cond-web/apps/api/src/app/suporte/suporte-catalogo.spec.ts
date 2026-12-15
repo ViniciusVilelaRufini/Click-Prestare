@@ -14,6 +14,8 @@ describe('CATALOGO_SUPORTE', () => {
     expect(acaoDoCatalogo('aparelho.relogio_acertar')!.confirmacao).toBe('simples');
     expect(acaoDoCatalogo('aparelho.info')!.natureza).toBe('le');
   });
+  it('marcas só nas ações de aparelho (agente e condomínio não têm marcas)', () =>
+    CATALOGO_SUPORTE.filter(a => a.alvo !== 'aparelho').forEach(a => expect(a.marcas).toBeUndefined()));
   it('conferência: só dahua (face_id do Control iD é interno do aparelho)', () => {
     for (const id of ['conferencia.ver', 'conferencia.corrigir']) expect(acaoDoCatalogo(id)!.marcas).toEqual(['dahua']);
   });

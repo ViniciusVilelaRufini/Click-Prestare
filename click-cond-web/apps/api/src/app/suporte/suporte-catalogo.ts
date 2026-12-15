@@ -48,7 +48,6 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     natureza: 'le',
     quemPode: ['operadora'],
     confirmacao: 'nenhuma',
-    marcas: ['dahua'],
     executor: 'nuvem',
   },
   {
@@ -84,7 +83,6 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     natureza: 'age',
     quemPode: ['operadora'],
     confirmacao: 'simples',
-    marcas: ['dahua'],
     executor: 'nuvem',
   },
   {
@@ -105,7 +103,6 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     natureza: 'le',
     quemPode: ['operadora'],
     confirmacao: 'nenhuma',
-    marcas: ['dahua'],
     executor: 'nuvem',
   },
   {
