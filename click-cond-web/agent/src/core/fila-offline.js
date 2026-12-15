@@ -26,6 +26,9 @@ let jaEnviadasSemGravar = [];
 // Loga a falha de gravação uma vez (o flush roda a cada poll, ~2 s); volta a
 // avisar se o disco se recuperar e falhar de novo.
 let falhaDeGravacaoAvisada = false;
+// Último erro visto pelo flush (suporte remoto: agente.fila_ver). null = nenhum
+// ou a fila esvaziou depois dele.
+let ultimoErroDoFlush = null;
 
 /** Quantas das primeiras `lines` já subiram num flush anterior que não
  *  conseguiu regravar o arquivo. Se o começo do arquivo não bate mais com o
@@ -110,6 +113,7 @@ async function flushOfflineEvents(token) {
   }
   if (lines.length === 0) {
     jaEnviadasSemGravar = [];
+    ultimoErroDoFlush = null;
     return;
   }
 
@@ -140,9 +144,11 @@ async function flushOfflineEvents(token) {
         // `respostaTransitoria`) ou rede: para e tenta de novo no próximo
         // flush. 2xx = aceito; demais 4xx = a nuvem rejeitou de vez (ex.:
         // acesso negado por regra — já auditado lá), não adianta re-tentar.
+        if (respostaTransitoria(res.status)) ultimoErroDoFlush = `HTTP ${res.status}`;
         if (respostaTransitoria(res.status)) break;
         enviados++;
-      } catch {
+      } catch (err) {
+        ultimoErroDoFlush = String((err && err.message) || err).slice(0, 200);
         break; // nuvem ainda inalcançável — preserva o restante
       }
     }
@@ -180,6 +186,7 @@ async function flushOfflineEvents(token) {
         }
       }
     }
+    if (restantes.length === 0) ultimoErroDoFlush = null;
     if (enviados > jaSubiram) {
       console.log(
         `[agente] fila offline: ${enviados - jaSubiram} reenviado(s), ${restantes.length} restante(s)`,
@@ -188,6 +195,34 @@ async function flushOfflineEvents(token) {
   } finally {
     flushEmAndamento = false;
   }
+}
+
+/**
+ * Estado da fila para o suporte remoto (agente.fila_ver). `mais_antigo_em` e
+ * `primeiro_tipo` vêm da 1ª linha da fila: campos `timestamp` e `event` do
+ * corpo do evento de acesso (core/evento-acesso.js). Nada além disso (sem
+ * ids de pessoa) sai daqui.
+ */
+function estadoDaFila() {
+  let linhas = [];
+  try {
+    const file = offlineQueuePath();
+    if (fs.existsSync(file)) linhas = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    linhas = [];
+  }
+  let mais_antigo_em = null;
+  let primeiro_tipo = null;
+  if (linhas.length > 0) {
+    try {
+      const b = JSON.parse(linhas[0]);
+      if (b && b.timestamp != null) mais_antigo_em = String(b.timestamp);
+      if (b && typeof b.event === 'string') primeiro_tipo = b.event;
+    } catch {
+      /* primeira linha corrompida: o flush a descarta */
+    }
+  }
+  return { pendentes: linhas.length, mais_antigo_em, primeiro_tipo, ultimo_erro: ultimoErroDoFlush };
 }
 
 /** N5: true enquanto a fila offline está sendo reenviada (core/barreira-cadastro.js). */
@@ -201,5 +236,6 @@ module.exports = {
   enqueueOfflineEvent,
   flushOfflineEvents,
   pendentes,
+  estadoDaFila,
   respostaTransitoria,
 };

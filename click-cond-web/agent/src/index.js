@@ -66,8 +66,11 @@ const {
   flushOfflineEvents,
   flushEmCurso: flushOfflineEmCurso,
   pendentes,
+  estadoDaFila,
   respostaTransitoria,
 } = require('./core/fila-offline');
+const { criarSuporte } = require('./core/suporte');
+const { montarRegistros, bufferInstalado } = require('./core/registros');
 const {
   configurar: configurarNuvem,
   cloudRequest,
@@ -606,6 +609,42 @@ async function runCondoLoop(token) {
     },
   });
 
+  // Suporte remoto (core/suporte.js): pedidos da nuvem rodam numa cadeia
+  // própria, fora do laço do poll e do despachante de comandos.
+  let tokenAnterior = null; // token substituído na última rotação (também é segredo a mascarar)
+  const suporte = criarSuporte({
+    executores: {
+      'agente.registros': async (args) => {
+        const segredos = [
+          token,
+          tokenAnterior,
+          ...lastDevices.map((d) => d && d.api_password),
+        ].filter((x) => typeof x === 'string' && x);
+        const r = montarRegistros({
+          dir: configDir(),
+          buffer: bufferInstalado(),
+          n: args && args.linhas,
+          nivel: args && args.nivel,
+          texto: args && args.texto,
+          segredos,
+        });
+        return { ok: true, dados: r };
+      },
+      'agente.fila_ver': async () => ({ ok: true, dados: estadoDaFila() }),
+    },
+    // 404 = pedido não é mais válido: só registra e segue.
+    postarResultado: async (id, resultado) => {
+      const res = await cloudRequest(
+        'POST',
+        `/api/facial/agent/condo/${token}/suporte/${encodeURIComponent(id)}/resultado`,
+        resultado,
+      );
+      if (res.status === 404) console.log(`[agente] suporte: pedido ${id} não é mais válido (404)`);
+      else if (res.status >= 400) console.error(`[agente] suporte: resultado de ${id} recusado (HTTP ${res.status})`);
+    },
+    log: console,
+  });
+
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
@@ -644,12 +683,15 @@ async function runCondoLoop(token) {
       // imediata, solta do laço (não é aguardada). Flag repetida ou
       // verificação já em curso não empilham (core/verificacao-forcada.js).
       if (body.verificar_atualizacao === true) verificacaoForcada.pedir(token);
+      // Pedidos de suporte remoto: só enfileira (síncrono, nunca lança).
+      suporte.receber(body.suporte);
       // Rotação do AGENT_TOKEN (core/rotacao-token.js): grava o novo no .env
       // (atômico) e só então passa a usá-lo — o próximo poll já sai com ele e a
       // API, ao ver o novo em uso, aposenta o antigo. Falha aqui nunca derruba o laço.
       try {
         const novo = novoTokenDoPoll(body, token);
         if (novo && gravarTokenNoEnv(configDir(), novo)) {
+          tokenAnterior = token;
           token = novo;
           AGENT_TOKEN = novo;
           console.log(`[agente] token do agente trocado (rotação automática): ...${novo.slice(-6)}`);
@@ -715,6 +757,7 @@ async function runCondoLoop(token) {
     // saída poderia cortar um cadastro no meio). O teto de segurança do
     // atualizador continua valendo se as filas nunca esvaziarem.
     if (despachante.ocioso()) atualizador.sairSeReinicioPendente();
+    suporte.sairSeReinicioPendente(despachante.ocioso(), (c) => process.exit(c));
     await sleep(errBackoff > 0 ? pollMs * (1 + errBackoff) : pollMs);
   }
 }

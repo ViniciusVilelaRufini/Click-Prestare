@@ -16,7 +16,7 @@
  * usuário com ID = PIN, sem senha e sem a proteção do ID do instalador.
  */
 
-const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token', 'credencial_facial']);
+const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token', 'credencial_facial', 'suporte']);
 const QUERY_CAPACIDADES = `capacidades=${CAPACIDADES.join(',')}`;
 
 /** Acrescenta `capacidades=...` à URL do poll (preserva query existente). */

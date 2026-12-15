@@ -14,6 +14,7 @@ const {
   enqueueOfflineEvent,
   flushOfflineEvents,
   pendentes,
+  estadoDaFila,
 } = require('../src/core/fila-offline');
 
 function limparFila() {
@@ -311,6 +312,48 @@ test('flushOfflineEvents(): disco cheio ao regravar a fila NÃO rejeita (index.j
     console.error = errorOriginal;
     // Zera o estado em memória do módulo para não vazar para outros testes.
     await flushOfflineEvents('tok');
+    await fechar();
+  }
+});
+
+test('estadoDaFila(): 3 linhas + flush com HTTP 503 → pendentes, 1ª linha e ultimo_erro', async () => {
+  const { url, fechar } = await comServidor((req, res) => {
+    res.writeHead(503);
+    res.end();
+  });
+  try {
+    configurarNuvem({ apiUrl: url });
+    enqueueOfflineEvent({ event: 'recognized', timestamp: '2026-12-15T10:00:00Z' }, 'd');
+    enqueueOfflineEvent({ event: 'denied', timestamp: '2026-12-15T10:01:00Z' }, 'd');
+    enqueueOfflineEvent({ event: 'denied', timestamp: '2026-12-15T10:02:00Z' }, 'd');
+    await flushOfflineEvents('tok');
+    assert.deepEqual(estadoDaFila(), {
+      pendentes: 3,
+      mais_antigo_em: '2026-12-15T10:00:00Z',
+      primeiro_tipo: 'recognized',
+      ultimo_erro: 'HTTP 503',
+    });
+  } finally {
+    await fechar();
+  }
+});
+
+test('estadoDaFila(): fila vazia e ultimo_erro volta a null após flush que esvazia', async () => {
+  const { url, fechar } = await comServidor((req, res) => {
+    res.writeHead(200);
+    res.end('{}');
+  });
+  try {
+    configurarNuvem({ apiUrl: url });
+    enqueueOfflineEvent({ event: 'recognized', timestamp: 't' }, 'd');
+    await flushOfflineEvents('tok');
+    assert.deepEqual(estadoDaFila(), {
+      pendentes: 0,
+      mais_antigo_em: null,
+      primeiro_tipo: null,
+      ultimo_erro: null,
+    });
+  } finally {
     await fechar();
   }
 });
