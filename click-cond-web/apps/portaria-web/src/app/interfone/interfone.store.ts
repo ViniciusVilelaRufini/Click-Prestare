@@ -45,7 +45,15 @@ export interface CadastroChamada {
   mensagem: MensagemCadastro | null;
   /** Cadastrou: o formulário só mostra o resultado (com o PIN) e fecha sozinho. */
   concluido: boolean;
+  /**
+   * Spec 15/12: 'entrega' no cadastro escondido da ligação hospedada pelo Delivery (aberto só para receber a escuta da
+   * IA; nunca renderizado). Ausente nos demais.
+   */
+  tipo?: 'entrega';
 }
+
+/** Quem hospeda a ligação ao facial: a gaveta "Liberar visitante" do Dashboard ou o "Entregador chegou" do Delivery. */
+export type DonoHospedagem = 'liberar' | 'delivery';
 
 export interface MensagemCadastro {
   tipo: 'ok' | 'erro';
@@ -267,27 +275,50 @@ export class InterfoneStore {
    */
   readonly preCadastro = signal<{ idChamada: number; dados: PreCadastroChamada } | null>(null);
   /**
-   * Task 7b (dono, 11/12): a ligação pedida pelo painel Liberar fica DENTRO dele (vídeo, botões e cadastro). Enquanto
-   * true, o painel global não mostra a ligação nem o cadastro dela. Sai ao devolver (fechar o painel Liberar) ou quando
-   * não sobra nada da ligação (sem discagem, sem chamada e sem cadastro aberto).
+   * Task 7b (dono, 11/12) e spec 15/12: a ligação ao facial pedida pelo painel Liberar ('liberar') ou pelo "Entregador
+   * chegou" do Delivery ('delivery') fica DENTRO dele (vídeo e botões; no Liberar também o cadastro). Enquanto há dono,
+   * o painel global não mostra a ligação nem o cadastro dela. Sai ao devolver (fechar quem hospeda) ou quando não
+   * sobra nada da ligação (sem discagem, sem chamada e sem cadastro aberto).
    */
-  readonly chamadaNoPainelLiberar = signal(false);
+  readonly donoDaHospedagem = signal<DonoHospedagem | null>(null);
+  /** A ligação está hospedada no painel Liberar (o Dashboard entra no modo ligação). */
+  readonly chamadaNoPainelLiberar = computed(() => this.donoDaHospedagem() === 'liberar');
   /**
-   * Fix wave A1: id da ligação hospedada no painel Liberar (null enquanto disca). A hospedagem é DESSA ligação: um
-   * cadastro de outra chamada (janela de 5 min) nunca é escondido do painel global nem levado para o painel Liberar.
+   * Fix wave A1: id da ligação hospedada (null enquanto disca). A hospedagem é DESSA ligação: um cadastro de outra
+   * chamada (janela de 5 min) nunca é escondido do painel global nem levado para quem hospeda.
    */
-  readonly idChamadaNoPainelLiberar = signal<number | null>(null);
-  /** A chamada em andamento, se for a hospedada no painel Liberar. */
+  private readonly idChamadaHospedadaInterno = signal<number | null>(null);
+  /** O id da ligação hospedada, se o dono é o painel Liberar. */
+  readonly idChamadaNoPainelLiberar = computed(() =>
+    this.donoDaHospedagem() === 'liberar' ? this.idChamadaHospedadaInterno() : null,
+  );
+  /** A chamada em andamento, se for a hospedada (qualquer dono). */
   readonly chamadaHospedada = computed(() => {
-    const id = this.idChamadaNoPainelLiberar();
+    const id = this.idChamadaHospedadaInterno();
     const c = this.emChamada();
-    return this.chamadaNoPainelLiberar() && id !== null && c?.id === id ? c : null;
+    return this.donoDaHospedagem() !== null && id !== null && c?.id === id ? c : null;
   });
-  /** O cadastro aberto, se for o da ligação hospedada no painel Liberar. */
+  /** O cadastro aberto, se for o da ligação hospedada (qualquer dono; o do Delivery nunca é renderizado). */
   readonly cadastroHospedado = computed(() => {
-    const id = this.idChamadaNoPainelLiberar();
+    const id = this.idChamadaHospedadaInterno();
     const cad = this.cadastro();
-    return this.chamadaNoPainelLiberar() && id !== null && cad?.chamada.id === id ? cad : null;
+    return this.donoDaHospedagem() !== null && id !== null && cad?.chamada.id === id ? cad : null;
+  });
+  /** Nome que a IA ouviu na ligação hospedada (o Delivery usa na busca do entregador). */
+  readonly nomeOuvidoHospedado = computed<string | null>(() => this.cadastroHospedado()?.sugestao.nome ?? null);
+  /**
+   * Ligação do Delivery cuja entrega já foi registrada (`concluirHospedagemDelivery`): não vincula de novo nem reabre o
+   * cadastro escondido.
+   */
+  private readonly idDeliveryConcluido = signal<number | null>(null);
+  /**
+   * Id para o `id_chamada_interfone` do registro no Delivery: a ligação hospedada pelo Delivery, viva ou terminada mas
+   * ainda com o cadastro escondido aberto (até 5 min depois do fim). null: nada a vincular.
+   */
+  readonly idChamadaHospedadaParaVinculo = computed<number | null>(() => {
+    const id = this.idChamadaHospedadaInterno();
+    if (this.donoDaHospedagem() !== 'delivery' || id === null || id === this.idDeliveryConcluido()) return null;
+    return this.emChamada()?.id === id || this.cadastro()?.chamada.id === id ? id : null;
   });
   /** Segundo <video> (painel Liberar) que mostra o mesmo stream do <video> registrado pelo painel global. */
   private espelho: HTMLVideoElement | null = null;
@@ -450,8 +481,7 @@ export class InterfoneStore {
     this.limparChamada();
     this.zerarCadastro();
     this.preCadastro.set(null);
-    this.chamadaNoPainelLiberar.set(false);
-    this.idChamadaNoPainelLiberar.set(null);
+    this.soltarHospedagem();
     this.espelharVideo(null);
     this.escutaPendente.clear();
     this.atendendo.set(null);
@@ -489,22 +519,59 @@ export class InterfoneStore {
    * cadastro aberto (e não concluído), o rascunho do formulário de lá vira o pré-cadastro do formulário de cá.
    */
   devolverAoPainelGlobal(rascunho: PreCadastroChamada | null): void {
+    const dono = this.donoDaHospedagem();
     const cad = this.cadastroHospedado();
     const viva = !!this.chamadaHospedada();
+    if (dono === 'delivery') {
+      this.soltarHospedagem();
+      if (!cad) return;
+      // Spec 15/12: o cadastro escondido do Delivery nunca aparece no painel global. Com a ligação viva, a escuta
+      // continua e o que a IA já ouviu fica guardado para o "Iniciar cadastro" de lá.
+      if (viva) this.escutaPendente.set(cad.chamada.id, { escuta: cad.escuta, sugestao: { ...cad.sugestao }, t: Date.now() });
+      this.zerarCadastro();
+      return;
+    }
     if (rascunho && cad && !cad.concluido) this.preCadastro.set({ idChamada: cad.chamada.id, dados: { ...rascunho } });
-    this.chamadaNoPainelLiberar.set(false);
-    this.idChamadaNoPainelLiberar.set(null);
+    this.soltarHospedagem();
     // Fix wave A2: o resultado já apareceu no painel Liberar; sem a ligação, não reaparece no painel global.
     if (cad?.concluido && !viva) this.zerarCadastro();
   }
 
-  /** Não sobrou nada da ligação do painel Liberar: a marca sai (o painel volta ao formulário dele). */
-  private soltarPainelLiberarSeAcabou(): void {
-    if (!this.chamadaNoPainelLiberar() || this.discando()) return;
-    const id = this.idChamadaNoPainelLiberar();
+  /**
+   * Spec 15/12: o Delivery registrou a entrega. O cadastro escondido da ligação sai (o nome ouvido e o vínculo também),
+   * sem encerrar a ligação: viva, ela continua no Delivery até ele devolver.
+   */
+  concluirHospedagemDelivery(): void {
+    const id = this.idChamadaHospedadaInterno();
+    if (this.donoDaHospedagem() !== 'delivery' || id === null) return;
+    this.idDeliveryConcluido.set(id);
+    if (this.cadastro()?.chamada.id === id) this.zerarCadastro();
+    else this.soltarHospedagemSeAcabou();
+  }
+
+  private soltarHospedagem(): void {
+    this.donoDaHospedagem.set(null);
+    this.idChamadaHospedadaInterno.set(null);
+    this.idDeliveryConcluido.set(null);
+  }
+
+  /**
+   * Começa uma hospedagem nova (desde a discagem). O cadastro escondido de uma ligação do Delivery que já terminou sai
+   * antes: sem dono ele apareceria no painel global.
+   */
+  private hospedar(dono: DonoHospedagem): void {
+    const escondido = this.donoDaHospedagem() === 'delivery' ? this.cadastroHospedado() : null;
+    this.soltarHospedagem();
+    if (escondido) this.zerarCadastro();
+    this.donoDaHospedagem.set(dono);
+  }
+
+  /** Não sobrou nada da ligação hospedada: a marca sai (quem hospedava volta ao formulário dele). */
+  private soltarHospedagemSeAcabou(): void {
+    if (this.donoDaHospedagem() === null || this.discando()) return;
+    const id = this.idChamadaHospedadaInterno();
     if (id !== null && (this.emChamada()?.id === id || this.cadastro()?.chamada.id === id)) return;
-    this.chamadaNoPainelLiberar.set(false);
-    this.idChamadaNoPainelLiberar.set(null);
+    this.soltarHospedagem();
   }
 
   async atender(id: number): Promise<void> {
@@ -569,7 +636,7 @@ export class InterfoneStore {
 
   /** Liga do console para o facial do portão: o porteiro fala com quem está lá, vendo o vídeo, e pode abrir o portão. */
   async ligarFacial(idFacial: number, nome: string): Promise<void> {
-    await this.ligarParaFacial(idFacial, nome, null);
+    await this.ligarParaFacial(idFacial, nome, null, null);
   }
 
   /**
@@ -579,10 +646,21 @@ export class InterfoneStore {
   async ligarFacialComCadastro(idFacial: number, nome: string, pre: PreCadastroChamada): Promise<void> {
     if (!this.podeDiscar()) return;
     // Task 7b: a ligação fica no painel Liberar desde a discagem.
-    this.chamadaNoPainelLiberar.set(true);
-    this.idChamadaNoPainelLiberar.set(null);
-    await this.ligarParaFacial(idFacial, nome, pre);
-    this.soltarPainelLiberarSeAcabou(); // recusa da API ou falha antes de existir a chamada
+    this.hospedar('liberar');
+    await this.ligarParaFacial(idFacial, nome, pre, 'liberar');
+    this.soltarHospedagemSeAcabou(); // recusa da API ou falha antes de existir a chamada
+  }
+
+  /**
+   * Spec 15/12: "Ligar para o facial" do "Entregador chegou" do Delivery. A ligação fica no Delivery desde a discagem;
+   * quando conecta, o cadastro da chamada abre escondido (tipo 'entrega', sem pré-cadastro) só para receber o nome que
+   * a IA ouvir (`nomeOuvidoHospedado`). O formulário do Delivery faz o papel do cadastro.
+   */
+  async ligarFacialNoDelivery(idFacial: number, nome: string): Promise<void> {
+    if (!this.podeDiscar()) return;
+    this.hospedar('delivery');
+    await this.ligarParaFacial(idFacial, nome, null, 'delivery');
+    this.soltarHospedagemSeAcabou();
   }
 
   /** O formulário do cadastro pega o pré-cadastro da chamada `idChamada` (uma vez só). */
@@ -593,11 +671,16 @@ export class InterfoneStore {
     return p.dados;
   }
 
-  private async ligarParaFacial(idFacial: number, nome: string, pre: PreCadastroChamada | null): Promise<void> {
+  private async ligarParaFacial(
+    idFacial: number,
+    nome: string,
+    pre: PreCadastroChamada | null,
+    dono: DonoHospedagem | null,
+  ): Promise<void> {
     await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => {
       this.preCadastro.set(pre ? { idChamada: id, dados: { ...pre } } : null);
-      // Ligação do painel Liberar (ainda hospedada: não foi devolvida enquanto discava).
-      if (pre && this.chamadaNoPainelLiberar()) this.idChamadaNoPainelLiberar.set(id);
+      // Ligação hospedada (ainda: não foi devolvida enquanto discava).
+      if (dono && this.donoDaHospedagem() === dono) this.idChamadaHospedadaInterno.set(id);
       return {
         id,
         tipo: 'portaria_facial',
@@ -611,14 +694,34 @@ export class InterfoneStore {
     });
   }
 
-  /** A ligação pedida pelo painel Liberar conectou: abre o cadastro dela pelo mesmo caminho do "Iniciar cadastro". */
+  /**
+   * A ligação pedida pelo painel Liberar (com pré-cadastro) ou pelo Delivery conectou: abre o cadastro dela pelo mesmo
+   * caminho do "Iniciar cadastro" (no Delivery, escondido e com tipo 'entrega').
+   */
   private abrirCadastroPedido(chamada: ChamadaConsole): void {
-    if (this.preCadastro()?.idChamada !== chamada.id || this.estado() !== 'em_chamada') return;
+    const doDelivery = this.ehLigacaoDoDeliveryAberta(chamada.id);
+    if ((!doDelivery && this.preCadastro()?.idChamada !== chamada.id) || this.estado() !== 'em_chamada') return;
     // Fix wave A1: o cadastro de outra chamada com digitação do porteiro não é trocado sozinho — fica no painel global
-    // e o "Iniciar cadastro" (clique) abre o desta ligação.
+    // e o "Iniciar cadastro" (clique) abre o desta ligação. No Delivery, o escondido abre quando aquele fechar.
     const outro = this.cadastro();
     if (outro && outro.chamada.id !== chamada.id && !outro.concluido && this.cadastroMexido) return;
-    this.iniciarCadastro();
+    if (!doDelivery) return this.iniciarCadastro();
+    if (this.podeIniciarCadastro()) this.abrirCadastro(chamada, 'entrega');
+  }
+
+  /** `id` é a ligação hospedada pelo Delivery, ainda sem entrega registrada. */
+  private ehLigacaoDoDeliveryAberta(id: number): boolean {
+    return this.donoDaHospedagem() === 'delivery' && this.idChamadaHospedadaInterno() === id && this.idDeliveryConcluido() !== id;
+  }
+
+  /**
+   * O cadastro aberto saiu com a ligação do Delivery em conversa e sem o escondido (ele não abriu porque o porteiro
+   * digitava no cadastro de outra chamada): abre agora, com o que a IA ouviu desde o começo da ligação.
+   */
+  private reabrirCadastroDoDelivery(): void {
+    const c = this.emChamada();
+    if (this.abrindoCadastro || this.cadastro() || !c || !this.ehLigacaoDoDeliveryAberta(c.id)) return;
+    this.abrirCadastroPedido(c);
   }
 
   private podeDiscar(): boolean {
@@ -1063,8 +1166,13 @@ export class InterfoneStore {
    * Abre o cadastro já com a escuta e a sugestão que chegaram antes (evento mais rápido que o atender, até 10 s). Na
    * ligação em andamento deste console (o "Iniciar cadastro"), vale o que chegou desde o começo dela.
    */
-  private abrirCadastro(chamada: ChamadaConsole): void {
-    this.zerarCadastro();
+  private abrirCadastro(chamada: ChamadaConsole, tipo?: 'entrega'): void {
+    this.abrindoCadastro = true;
+    try {
+      this.zerarCadastro();
+    } finally {
+      this.abrindoCadastro = false;
+    }
     const p = this.escutaPendente.get(chamada.id);
     this.escutaPendente.delete(chamada.id);
     const valida = !!p && (Date.now() - p.t <= PENDENTE_MS || this.ehLigacaoParaFacialAtual(chamada.id));
@@ -1075,8 +1183,12 @@ export class InterfoneStore {
       fim: null,
       mensagem: null,
       concluido: false,
+      ...(tipo ? { tipo } : {}),
     });
   }
+
+  /** O abrirCadastro está trocando o cadastro: o zerar dele não reabre o escondido do Delivery. */
+  private abrindoCadastro = false;
 
   private zerarCadastro(): void {
     for (const t of [this.timerExpira, this.timerConcluido]) if (t) clearTimeout(t);
@@ -1085,7 +1197,8 @@ export class InterfoneStore {
     this.cadastroMexido = false;
     this.cadastrandoId.set(null);
     this.fotografandoId.set(null);
-    this.soltarPainelLiberarSeAcabou();
+    this.soltarHospedagemSeAcabou();
+    this.reabrirCadastroDoDelivery();
   }
 
   /** Mensagem dentro do formulário, só se o cadastro aberto ainda é o da chamada `id`. */
@@ -1133,7 +1246,9 @@ export class InterfoneStore {
   private marcarFimDoCadastro(id: number): void {
     const cad = this.cadastro();
     if (!cad || cad.chamada.id !== id || cad.fim !== null) return;
-    if (!cad.concluido && !this.cadastroMexido && !cad.sugestao.nome && !cad.sugestao.cpf) {
+    // Spec 15/12: o escondido do Delivery fica mesmo intocado — guarda o vínculo da ligação para o registro.
+    const doDelivery = this.cadastroDoDelivery(cad);
+    if (!doDelivery && !cad.concluido && !this.cadastroMexido && !cad.sugestao.nome && !cad.sugestao.cpf) {
       this.zerarCadastro();
       return;
     }
@@ -1144,8 +1259,14 @@ export class InterfoneStore {
       this.timerExpira = null;
       if (this.cadastro()?.chamada.id !== id) return;
       this.zerarCadastro();
-      this.mostrarAviso('O prazo para cadastrar esta visita terminou.');
+      // O escondido do Delivery não é um cadastro de visita: vence calado.
+      if (!doDelivery) this.mostrarAviso('O prazo para cadastrar esta visita terminou.');
     }, JANELA_CADASTRO_MS);
+  }
+
+  /** `cad` é o cadastro escondido da ligação hospedada pelo Delivery. */
+  private cadastroDoDelivery(cad: CadastroChamada | null): boolean {
+    return !!cad && this.donoDaHospedagem() === 'delivery' && this.cadastroHospedado() === cad;
   }
 
   /**
@@ -1154,7 +1275,8 @@ export class InterfoneStore {
    */
   private soltarCadastroVelho(): void {
     const cad = this.cadastro();
-    if (cad && cad.fim !== null && !cad.concluido && !this.cadastroMexido) this.zerarCadastro();
+    // O escondido do Delivery não aparece no painel global (não cobre o ATENDER): fica com o vínculo.
+    if (cad && cad.fim !== null && !cad.concluido && !this.cadastroMexido && !this.cadastroDoDelivery(cad)) this.zerarCadastro();
   }
 
   private aoEscuta(d: unknown): void {
@@ -1196,7 +1318,7 @@ export class InterfoneStore {
     // Não conectou (ou acabou antes de o formulário pegar): o pré-cadastro do painel Liberar sai junto.
     if (atual && this.preCadastro()?.idChamada === atual.id) this.preCadastro.set(null);
     this.emChamada.set(null);
-    this.soltarPainelLiberarSeAcabou();
+    this.soltarHospedagemSeAcabou();
     this.estado.set(null);
     this.mudo.set(false);
     this.abrindo.set(false);

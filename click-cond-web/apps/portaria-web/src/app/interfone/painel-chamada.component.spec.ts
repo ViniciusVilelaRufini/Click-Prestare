@@ -666,6 +666,38 @@ describe('PainelChamadaComponent', () => {
       expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
     });
 
+    it('spec 15/12: hospedada pelo Delivery não aparece nem o cadastro escondido, também depois do fim', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      await store.ligarFacialNoDelivery(12, 'Facial principal');
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      expect(store.cadastroHospedado()?.tipo).toBe('entrega');
+      expect(painel().classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+      expect(document.documentElement.style.getPropertyValue('--chamada-coluna')).toBe('0px');
+
+      // A ligação termina dentro do Delivery: o escondido fica (vínculo) e continua fora daqui.
+      sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+      await fixture.whenStable();
+      expect(store.cadastro()?.chamada.id).toBe(82);
+      expect(painel().classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+    });
+
+    it('spec 15/12: devolvida pelo Delivery com a ligação viva, o painel global mostra a ligação sem o cadastro escondido', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      await store.ligarFacialNoDelivery(12, 'Facial principal');
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      store.devolverAoPainelGlobal(null);
+      await fixture.whenStable();
+      expect(painel().classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+      expect(el.querySelector('[data-teste="iniciar-cadastro"]')).not.toBeNull();
+    });
+
     it('hospedada e outra chamada tocando: o painel aparece só com o toque', async () => {
       const { fixture, el, painel, botao } = render(undefined, 1440);
       await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
