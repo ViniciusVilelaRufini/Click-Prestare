@@ -144,6 +144,32 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
       await expect(service.atualizarEntregador(8, { nome: 'Outro nome' }, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
     });
 
+    it('documento (CPF ou RG): grava sem pontuação nem espaço, em maiúsculas; vazio vira null', async () => {
+      const { service, entregadores } = montar();
+      const criado: any = await service.criarEntregador({ id_condominio: 1, nome: 'Doc', documento: ' 529.982.247-25 ' }, porteiro);
+      expect(criado.documento).toBe('52998224725');
+      await service.atualizarEntregador(7, { documento: '12.345.678-x' }, porteiro);
+      expect(entregadores.find((e) => e.id === 7).documento).toBe('12345678X');
+      await service.atualizarEntregador(7, { documento: '  ' }, porteiro);
+      expect(entregadores.find((e) => e.id === 7).documento).toBeNull();
+    });
+
+    it('busca da lista também acha pelo documento (com ou sem pontuação)', async () => {
+      const { service, prisma } = montar();
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => []);
+      await service.listarEntregadores(1, '529.982', porteiro);
+      const or = prisma.deliveryEntregadores.findMany.mock.calls[0][0].where.OR;
+      expect(or).toEqual(expect.arrayContaining([{ documento: { contains: '529.982' } }, { documento: { contains: '529982' } }]));
+    });
+
+    it('busca sem letra nem número não filtra por documento vazio', async () => {
+      const { service, prisma } = montar();
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => []);
+      await service.listarEntregadores(1, 'é', porteiro);
+      const or = prisma.deliveryEntregadores.findMany.mock.calls[0][0].where.OR;
+      expect(or).not.toContainEqual({ documento: { contains: '' } });
+    });
+
     it('síndico continua bloqueando', async () => {
       const { service } = montar();
       await expect(service.atualizarEntregador(7, { status: 'BLOQUEADO', motivo_bloqueio: 'Briga' }, sindico))

@@ -1380,7 +1380,12 @@ export class DeliveryService {
     return (this.prisma as any).deliveryEntregadores.findMany({
       where: {
         id_condominio: Number(idCondominio),
-        ...(busca?.trim() && { OR: [{ nome: { contains: busca.trim() } }, { telefone: { contains: busca.trim() } }, { veiculos: { some: { placa: { contains: this.normalizarPlaca(busca) } } } }] }),
+        ...(busca?.trim() && { OR: [
+          { nome: { contains: busca.trim() } }, { telefone: { contains: busca.trim() } }, { veiculos: { some: { placa: { contains: this.normalizarPlaca(busca) } } } },
+          // Documento: gravado sem pontuação (normalizarDocumento); o texto cru acha os antigos, gravados como digitados.
+          { documento: { contains: busca.trim() } },
+          ...(this.normalizarDocumento(busca) ? [{ documento: { contains: this.normalizarDocumento(busca) } }] : []),
+        ] }),
       },
       include: { veiculos: true },
       orderBy: { nome: 'asc' },
@@ -1399,7 +1404,7 @@ export class DeliveryService {
       const entregador = await tx.deliveryEntregadores.create({
         data: {
           id_condominio: Number(dto.id_condominio), nome: dto.nome.trim(), telefone: dto.telefone?.trim() || null,
-          documento: dto.documento?.trim() || null, plataforma: dto.plataforma?.trim() || null, foto: dto.foto || null,
+          documento: this.normalizarDocumento(dto.documento) || null, plataforma: dto.plataforma?.trim() || null, foto: dto.foto || null,
         },
       });
       const veiculo = dto.veiculo
@@ -1438,7 +1443,7 @@ export class DeliveryService {
           where: { id: Number(id) },
           data: {
             ...(dto.nome !== undefined && { nome: dto.nome.trim() }), ...(dto.telefone !== undefined && { telefone: dto.telefone.trim() || null }),
-            ...(dto.documento !== undefined && { documento: dto.documento.trim() || null }), ...(dto.plataforma !== undefined && { plataforma: dto.plataforma.trim() || null }),
+            ...(dto.documento !== undefined && { documento: this.normalizarDocumento(dto.documento) || null }), ...(dto.plataforma !== undefined && { plataforma: dto.plataforma.trim() || null }),
             ...(dto.foto !== undefined && { foto: dto.foto || null }), ...(dto.status !== undefined && { status: dto.status }),
             ...(dto.status === 'BLOQUEADO' && { motivo_bloqueio: dto.motivo_bloqueio!.trim() }), ...(dto.status === 'ATIVO' && { motivo_bloqueio: null }),
           },
@@ -1917,6 +1922,8 @@ export class DeliveryService {
   }
 
   private normalizarPlaca(placa: string) { return placa.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  /** CPF/RG do entregador sem pontuação nem espaço ("529.982.247-25" → "52998224725"): a busca acha por dígitos. */
+  private normalizarDocumento(doc: string | null | undefined) { return (doc ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
   private paraMorador(atendimento: any) {
     const {
       id_condominio: _idCondominio,
