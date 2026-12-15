@@ -43,6 +43,7 @@
         @if (mostraNoMenu(item.path)) {
           <a
             [routerLink]="item.path"
+            [attr.data-guia]="ancoraMenu(item.path)"
             (click)="linkClicked.emit()"
             routerLinkActive="on"
             [routerLinkActiveOptions]="{exact: item.path === '/dashboard' || item.path === '/prestadores'}"

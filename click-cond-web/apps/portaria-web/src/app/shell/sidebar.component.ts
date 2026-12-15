@@ -21,6 +21,19 @@ interface NavGroup {
   items: NavItem[];
 }
 
+/**
+ * Âncoras do tutorial (Ajuda → passo a passo) nos itens do menu: `data-guia="<valor>"` no link.
+ * O teste estático dos roteiros (ajuda/guia) aceita estes valores como âncoras existentes.
+ */
+export const ANCORAS_MENU: Readonly<Record<string, string>> = {
+  '/dashboard': 'menu-dashboard',
+  '/visitantes': 'menu-visitantes',
+  '/prestadores': 'menu-prestadores',
+  '/encomendas': 'menu-encomendas',
+  '/delivery': 'menu-delivery',
+  '/ocorrencias': 'menu-ocorrencias',
+};
+
 @Component({
   selector: 'app-sidebar',
   standalone: true,
@@ -107,6 +120,10 @@ export class SidebarComponent {
    * O porteiro não vê as telas que o guard recusa a ele (ROTAS_SO_SINDICO). Configurações aparece: ele abre a
    * tela para trocar a própria senha, e ela só mostra a aba "Segurança e Perfil".
    */
+  ancoraMenu(path: string): string | null {
+    return ANCORAS_MENU[path] ?? null;
+  }
+
   mostraNoMenu(path: string): boolean {
     if (path === '/interfone') return this.interfone.ativo();
     return !this.isPorteiro() || !ROTAS_SO_SINDICO.includes(path.replace(/^\//, ''));

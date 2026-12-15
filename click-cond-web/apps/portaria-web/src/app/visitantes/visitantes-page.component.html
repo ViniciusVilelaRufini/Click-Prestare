@@ -43,7 +43,7 @@
         Validar PIN
       </button>
 
-      <button (click)="showForm ? cancelarForm() : abrirNovo()" class="ps-btn">
+      <button (click)="showForm ? cancelarForm() : abrirNovo()" class="ps-btn" data-guia="visitantes-novo">
         @if (showForm) {
           <svg
             class="w-4 h-4"
@@ -325,6 +325,7 @@
                 [(ngModel)]="novo.nome"
                 [readonly]="!!novaVisitaPara()"
                 data-campo="nome"
+                data-guia="visita-nome"
                 [attr.aria-invalid]="erroCampo()?.campo === 'nome' ? 'true' : null"
                 [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : null"
                 placeholder="Ex: João da Silva"
@@ -357,6 +358,7 @@
                 <input
                   [(ngModel)]="novo.doc_identificacao"
                   data-campo="doc"
+                  data-guia="visita-doc"
                   [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
                   [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : null"
                   appMask="cpfCnpj"
@@ -415,7 +417,7 @@
 
             <!-- Apartamento de Destino (a edição da pessoa não muda a visita: ver dica abaixo) -->
             @if (!(editingId && editandoIdentidade())) {
-              <div class="block">
+              <div class="block" data-guia="visita-apto">
                 <span class="ps-label mb-1.5 block">
                   Apartamento de destino <span class="text-rose-500">*</span>
                 </span>
@@ -653,7 +655,7 @@
                   </p>
                 </div>
 
-                <div class="flex items-center gap-2 flex-wrap">
+                <div class="flex items-center gap-2 flex-wrap" data-guia="visita-foto">
                   <button
                     type="button"
                     (click)="iniciarCamera('pessoa')"
@@ -823,6 +825,7 @@
           (click)="salvar()"
           [disabled]="saving()"
           class="ps-btn disabled:opacity-50"
+          data-guia="visita-salvar"
         >
           @if (saving()) {
             <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>

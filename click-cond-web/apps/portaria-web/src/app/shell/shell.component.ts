@@ -4,11 +4,12 @@ import { SidebarComponent } from './sidebar.component';
 import { CommonModule } from '@angular/common';
 import { PainelChamadaComponent } from '../interfone/painel-chamada.component';
 import { AjudaBotaoComponent } from '../ajuda/ajuda-botao.component';
+import { GuiaOverlayComponent } from '../ajuda/guia/guia-overlay.component';
 
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent, AjudaBotaoComponent],
+  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent, AjudaBotaoComponent, GuiaOverlayComponent],
   template: `
     <div class="app-bg flex flex-col min-[900px]:flex-row overflow-x-hidden min-h-screen min-[900px]:h-screen min-[900px]:overflow-hidden">
       <!-- Topbar mobile -->
@@ -65,6 +66,9 @@ import { AjudaBotaoComponent } from '../ajuda/ajuda-botao.component';
 
       <!-- Ajuda do suporte: botão flutuante que respeita a coluna e a faixa do interfone (CSS vars). -->
       <app-ajuda-botao />
+
+      <!-- Passo a passo da Ajuda (z-180/181): acima de gavetas e modais, abaixo do painel da Ajuda e do interfone. -->
+      <app-guia-overlay />
     </div>
   `,
 })

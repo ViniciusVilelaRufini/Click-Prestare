@@ -58,7 +58,7 @@ const TRAVA_CONFIRMAR_MS = 400;
         <div class="px-5 py-3 border-b border-[var(--line-100)] flex flex-wrap items-center gap-2">
           <label class="ps-field flex-1 min-w-[200px] !h-[36px]">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-            <input #campoBusca type="search" placeholder="Nome, documento ou unidade" aria-label="Buscar quem está no local"
+            <input #campoBusca type="search" placeholder="Nome, documento ou unidade" aria-label="Buscar quem está no local" data-guia="baixa-busca"
                    [value]="busca()" (input)="aoDigitar($any($event.target).value)" (keydown.enter)="aoEnter($event)" />
           </label>
           <div class="ps-seg" role="group" aria-label="Tipo" [psSlideIndicator]="'x'" psSlideInd=".ps-seg-pill">
@@ -165,7 +165,7 @@ const TRAVA_CONFIRMAR_MS = 400;
                     @if (confirmandoBaixa() === l.pessoa.id) {
                       <span class="ps-cap">Registrar a saída?</span>
                       <!-- Confirmar antes do Cancelar: o segundo clique de um clique duplo cai no Cancelar, não no Confirmar. -->
-                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa (click)="aoConfirmar(l)"
+                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa data-guia="baixa-confirmar" (click)="aoConfirmar(l)"
                               (keydown.enter)="aoEnterConfirmar($event, l)" [disabled]="processando() !== null">
                         {{ processando() === l.pessoa.id ? 'Registrando…' : 'Confirmar' }}
                       </button>
@@ -175,7 +175,7 @@ const TRAVA_CONFIRMAR_MS = 400;
                       @if (podeLigar(l)) {
                         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ligar(l)" [attr.aria-label]="'Ligar para ' + l.unidade">Ligar</button>
                       }
-                      <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-danger]="baixa()" (click)="pedirBaixa(l)" [disabled]="processando() !== null || l.pessoa.id == null"
+                      <button type="button" class="ps-btn ps-btn-sm" data-guia="baixa-dar" [class.ps-btn-danger]="baixa()" (click)="pedirBaixa(l)" [disabled]="processando() !== null || l.pessoa.id == null"
                               [attr.aria-label]="'Dar baixa de ' + l.pessoa.nome">Dar baixa</button>
                     }
                   </div>
