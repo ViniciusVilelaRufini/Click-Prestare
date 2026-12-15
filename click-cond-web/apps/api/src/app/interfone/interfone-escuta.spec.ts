@@ -527,3 +527,57 @@ describe('InterfoneEscutaService — primeira sugestão confirmada fica (auditor
     expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
   });
 });
+
+describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => {
+  const APTOS = [
+    { id: 11, apto: '106', bloco: 'A' },
+    { id: 12, apto: '106', bloco: 'B' },
+    { id: 13, apto: '201', bloco: 'A' },
+  ];
+  function comBanco(aptos = APTOS, chamada: any = { ...base(), id_facial: 4 }) {
+    const m = montar(chamada);
+    const prisma = {
+      facial_Devices: { findFirst: jest.fn(async () => ({ interfone_blocos: null })) },
+      apartamentos: { findMany: jest.fn(async () => aptos) },
+    };
+    const s = new InterfoneEscutaService(m.nucleo as any, m.rt as any, undefined, undefined, prisma as any);
+    s.reconferirErroMs = 0;
+    return { ...m, s, prisma };
+  }
+
+  it('empresa: "sou do iFood, tenho uma entrega" emite só a empresa e não consulta unidades', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'sou do iFood, tenho uma entrega');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, empresa: expect.stringMatching(/ifood/i) });
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('unidade: "é pro 106 do bloco A" com um só resultado', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'é pro 106 do bloco A');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', {
+      id: 9,
+      unidade: { id_apartamento: 11, rotulo: 'Bloco A · Apto 106' },
+    });
+  });
+
+  it('unidade ambígua ("106" em dois blocos) não emite', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'é pro 106');
+    expect(rt.emitirPorteiro).not.toHaveBeenCalled();
+  });
+
+  it('nome sozinho segue igual, sem consultar unidades', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'meu nome é érica');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, nome: 'Érica' });
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('chamada atendida pelo morador: nada vai ao porteiro e não consulta unidades', async () => {
+    const { s, rt, prisma } = comBanco(APTOS, { ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7, id_facial: 4 });
+    await s.trecho(9, 'sou do iFood, é pro 201 do bloco A');
+    expect(rt.emitirPorteiro).not.toHaveBeenCalled();
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+});

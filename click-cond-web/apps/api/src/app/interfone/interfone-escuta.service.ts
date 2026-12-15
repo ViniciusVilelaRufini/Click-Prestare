@@ -7,6 +7,10 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { formatarApto } from '../common/formatar-apto.util';
+import { PrismaService } from '../prisma/prisma.service';
+import { facialAtendeBloco } from './regras';
+import { acharUnidade, lerUnidadeFalada } from './unidade-falada';
 
 /** Estado da escuta mostrado ao porteiro: "IA ouvindo", "escuta indisponível", "escuta encerrada". */
 export type EstadoEscuta = 'ouvindo' | 'indisponivel' | 'encerrada';
@@ -62,6 +66,15 @@ const chaveMorador = (id: number) => `interfone:escuta:morador:${id}`;
 
 function escutaVazia(escuta: EstadoEscuta): EscutaDoMorador {
   return { escuta, nome: null, cpf: null, motivo: null, entrega: false, empresa: null };
+}
+
+/** Payload de `interfone:sugestao` para o porteiro (valores brutos de cada trecho, sem estado). */
+export interface SugestaoPorteiro {
+  id: number;
+  nome?: string;
+  cpf?: string;
+  empresa?: string;
+  unidade?: { id_apartamento: number; rotulo: string };
 }
 
 interface ChamadaEscuta {
@@ -148,6 +161,8 @@ export class InterfoneEscutaService {
     @Optional() private readonly fotos?: InterfoneFotoService,
     /** R-versao: a versão do aparelho do morador que atendeu (sem o serviço, como antes: testes). */
     @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
+    /** Unidade falada (15/12): lê as unidades do condomínio só quando o trecho cita número/bloco. */
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   async inicio(id: number): Promise<{ ok: true } | { ok: false; motivo: 'fora_do_escopo' }> {
@@ -194,11 +209,39 @@ export class InterfoneEscutaService {
       }
       return { ok: true };
     }
-    const dados: { id: number; nome?: string; cpf?: string } = { id };
+    const dados: SugestaoPorteiro = { id };
     if (s.nome) dados.nome = s.nome;
     if (s.cpf) dados.cpf = s.cpf;
-    if (dados.nome || dados.cpf) this.realtime.emitirPorteiro(Number(c.atendida_por_id), 'interfone:sugestao', dados);
+    if (s.entrega?.empresa) dados.empresa = s.entrega.empresa;
+    const unidade = await this.unidadeFalada(c, texto);
+    if (unidade) dados.unidade = unidade;
+    if (dados.nome || dados.cpf || dados.empresa || dados.unidade) {
+      this.realtime.emitirPorteiro(Number(c.atendida_por_id), 'interfone:sugestao', dados);
+    }
     return { ok: true };
+  }
+
+  /** A unidade dita no trecho, só se for exatamente uma das que o portão da chamada atende. */
+  private async unidadeFalada(c: ChamadaEscuta, texto: string): Promise<SugestaoPorteiro['unidade'] | null> {
+    if (!this.prisma || lerUnidadeFalada(texto).aptos.length === 0) return null;
+    try {
+      const idFacial = (c as { id_facial?: number | null }).id_facial;
+      const facial = idFacial
+        ? await this.prisma.facial_Devices.findFirst({ where: { id: idFacial }, select: { interfone_blocos: true } })
+        : null;
+      const todos = await this.prisma.apartamentos.findMany({
+        where: { id_condominio: c.id_condominio },
+        select: { id: true, apto: true, bloco: true },
+        orderBy: { id: 'asc' },
+        take: 5000,
+      });
+      const aptos = todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
+      const r = acharUnidade(texto, aptos, { blocosDoCondominio: todos.map((a) => a.bloco) });
+      if (r.tipo !== 'achou') return null;
+      return { id_apartamento: r.apto.id, rotulo: formatarApto(r.apto.apto, r.apto.bloco) };
+    } catch {
+      return null;
+    }
   }
 
   async fim(id: number, motivo: unknown): Promise<{ ok: true }> {
