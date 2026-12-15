@@ -48,6 +48,11 @@ describe('Layout em telas menores', () => {
     expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.ps-tabela-cards[\s\S]*attr\(data-label\)/);
   });
 
+  it('atalhos do painel (5): 3 colunas até 1380px (3+2 em 1366) e 1 coluna no celular', () => {
+    expect(css).toMatch(/@media \(max-width: 1380px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/);
+    expect(css).toMatch(/@media \(max-width: 620px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
+  });
+
   it('login: formulário vem antes do texto institucional abaixo de 1024px', () => {
     const ts = ler('auth/login-page.component.ts');
     expect(ts).toContain('max-[1023px]:order-2');

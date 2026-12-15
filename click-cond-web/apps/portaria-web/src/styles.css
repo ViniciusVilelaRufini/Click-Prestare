@@ -431,9 +431,10 @@ html.light {
   .ps-qb-pri small {
     color: rgba(0, 0, 0, 0.65);
   }
+  /* 5 atalhos: 3 colunas (3+2) até 1380px; com 2 colunas virava 2+2+1 e três linhas em 1366px. */
   @media (max-width: 1380px) {
     .ps-qbar {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
   @media (max-width: 620px) {
