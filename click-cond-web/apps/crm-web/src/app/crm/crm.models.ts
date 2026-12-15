@@ -133,3 +133,79 @@ export interface ConfigImposto {
   folhaMensal: number;
   inicioAtividade: string | null; // 'MM/AAAA'
 }
+
+// ── Suporte remoto (aba Suporte do condomínio) ──
+export type NaturezaSuporte = 'le' | 'age';
+export type ConfirmacaoSuporte = 'nenhuma' | 'simples' | 'digitar_nome';
+
+export interface AcaoCatalogoSuporte {
+  id: string;
+  titulo: string;
+  descricao: string;
+  alvo: 'agente' | 'aparelho' | 'condominio';
+  natureza: NaturezaSuporte;
+  quemPode: string[];
+  confirmacao: ConfirmacaoSuporte;
+  args?: Record<string, unknown>;
+}
+
+export interface DisponibilidadeAcaoSuporte {
+  id: string;
+  disponivel: boolean;
+  motivo?: string;
+}
+
+export interface AparelhoSuporte {
+  id: number;
+  nome: string;
+  fabricante: string;
+  modelo: string | null;
+  ip: string;
+  tipo: string;
+  ativo: boolean;
+  online: boolean | null;
+  agenteConectado: boolean;
+  ouvinteAtivo: boolean | null;
+  ultimoErro: string | null;
+  relogioDesvioS: number | null;
+  acoes: DisponibilidadeAcaoSuporte[];
+}
+
+export interface EstadoSuporte {
+  condominioAtivo: boolean;
+  agente: {
+    online: boolean;
+    ultimoPollEm: string | null;
+    versao: string | null;
+    so: string | null;
+    iniciadoEm: string | null;
+    eventosPendentes: number | null;
+    atualizacao: unknown;
+    falaSuporte: boolean | null;
+  };
+  aparelhos: AparelhoSuporte[];
+  acoesAgente: DisponibilidadeAcaoSuporte[];
+}
+
+export type StatusPedidoSuporte = 'pendente' | 'entregue' | 'concluido' | 'falhou' | 'expirado';
+
+export interface PedidoSuporte {
+  id: string;
+  id_condominio: number;
+  id_device: number | null;
+  acao: string;
+  args: any;
+  status: StatusPedidoSuporte;
+  resultado: any;
+  erro: string | null;
+  solicitante_nome: string;
+  criado_em: string;
+  concluido_em: string | null;
+}
+
+export interface CorpoPedidoSuporte {
+  acao: string;
+  id_device?: number;
+  args?: object;
+  confirmado?: boolean;
+}

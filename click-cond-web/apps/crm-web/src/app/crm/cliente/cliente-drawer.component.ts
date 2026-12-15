@@ -9,8 +9,9 @@ import { ToastService } from '../../shared/toast.service';
 import { Apartamento, ClienteEdicao, Morador } from '../crm.models';
 import { ModalShellComponent } from '../../shared/ui/modal-shell.component';
 import * as fmt from '../crm-format';
+import { SuporteAbaComponent } from './suporte/suporte-aba.component';
 
-type SubAba = 'geral' | 'portaria' | 'servicos' | 'unidades' | 'moradores';
+type SubAba = 'geral' | 'portaria' | 'suporte' | 'servicos' | 'unidades' | 'moradores';
 
 /**
  * Drawer de detalhe do cliente: visão geral/financeira, hardware e acessos,
@@ -20,7 +21,7 @@ type SubAba = 'geral' | 'portaria' | 'servicos' | 'unidades' | 'moradores';
 @Component({
   selector: 'crm-cliente-drawer',
   standalone: true,
-  imports: [CommonModule, FormsModule, ModalShellComponent],
+  imports: [CommonModule, FormsModule, ModalShellComponent, SuporteAbaComponent],
   templateUrl: './cliente-drawer.component.html',
 })
 export class ClienteDrawerComponent {

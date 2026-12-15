@@ -1,0 +1,168 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { SuporteAbaComponent } from './suporte-aba.component';
+import { ToastService } from '../../../shared/toast.service';
+
+const CATALOGO = [
+  { id: 'agente.registros', titulo: 'Registros do agente', alvo: 'agente', natureza: 'le', confirmacao: 'nenhuma' },
+  { id: 'agente.reiniciar', titulo: 'Reiniciar o agente', alvo: 'agente', natureza: 'age', confirmacao: 'simples' },
+  { id: 'aparelho.foto', titulo: 'Foto da câmera do aparelho', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
+  { id: 'aparelho.abrir_porta_teste', titulo: 'Abrir a porta (teste)', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
+];
+
+function estado(over: any = {}) {
+  return {
+    condominioAtivo: true,
+    agente: { online: true, ultimoPollEm: null, versao: '2026.12.20', so: 'win', iniciadoEm: null, eventosPendentes: 0, atualizacao: null, falaSuporte: true },
+    acoesAgente: [
+      { id: 'agente.registros', disponivel: false, motivo: 'agente desatualizado — atualize' },
+      { id: 'agente.reiniciar', disponivel: true },
+    ],
+    aparelhos: [
+      {
+        id: 7, nome: 'Portão Social', fabricante: 'Intelbras', modelo: 'SS 3530', ip: '10.0.0.5', tipo: 'facial',
+        ativo: true, online: true, agenteConectado: true, ouvinteAtivo: true, ultimoErro: null, relogioDesvioS: 2,
+        acoes: [
+          { id: 'aparelho.foto', disponivel: true },
+          { id: 'aparelho.abrir_porta_teste', disponivel: true },
+        ],
+      },
+    ],
+    ...over,
+  };
+}
+
+function pedido(status: string, over: any = {}) {
+  return {
+    id: 'p1', id_condominio: 1, id_device: null, acao: 'agente.reiniciar', args: null, status,
+    resultado: null, erro: null, solicitante_nome: 'Vinicius', criado_em: '2026-12-15T14:02:00Z', concluido_em: null, ...over,
+  };
+}
+
+describe('SuporteAbaComponent', () => {
+  let http: HttpTestingController;
+  let fixture: ComponentFixture<SuporteAbaComponent>;
+  const toast = { trigger: jest.fn() };
+
+  function montar(est: any = estado()) {
+    TestBed.configureTestingModule({
+      imports: [SuporteAbaComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: ToastService, useValue: toast }],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(SuporteAbaComponent);
+    fixture.componentRef.setInput('idCondominio', 1);
+    fixture.componentRef.setInput('nomeCondominio', 'Residencial Boa Vista');
+    fixture.detectChanges();
+    http.expectOne('/api/crm/suporte/catalogo').flush(CATALOGO);
+    http.expectOne('/api/crm/clientes/1/suporte/estado').flush(est);
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos?limite=50').flush([]);
+    fixture.detectChanges();
+  }
+
+  const el = () => fixture.nativeElement as HTMLElement;
+  const botao = (texto: string) =>
+    Array.from(el().querySelectorAll('button')).find((b) => b.textContent?.trim() === texto) as HTMLButtonElement | undefined;
+
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => {
+    jest.useRealTimers();
+    fixture?.destroy();
+    http.verify();
+  });
+
+  it('ação indisponível fica desabilitada com o motivo visível', () => {
+    montar();
+    const b = botao('Ver registros')!;
+    expect(b.disabled).toBe(true);
+    expect(el().textContent).toContain('agente desatualizado — atualize');
+  });
+
+  it('reiniciar agente pede confirmação e só depois faz POST com confirmado: true', () => {
+    montar();
+    botao('Reiniciar agente')!.click();
+    fixture.detectChanges();
+    http.expectNone((r) => r.method === 'POST');
+    expect(el().textContent).toContain('Confirmar: Reiniciar o agente?');
+    (el().querySelector('[data-testid="confirmar"]') as HTMLButtonElement).click();
+    const req = http.expectOne((r) => r.method === 'POST' && r.url === '/api/crm/clientes/1/suporte/pedidos');
+    expect(req.request.body).toEqual({ acao: 'agente.reiniciar', confirmado: true });
+    req.flush(pedido('concluido', { resultado: { reiniciando: true } }));
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos?limite=50').flush([]);
+    http.expectOne('/api/crm/clientes/1/suporte/estado').flush(estado());
+  });
+
+  it('abrir porta só habilita o Confirmar com o nome exato do aparelho', () => {
+    montar();
+    botao('Abrir porta')!.click();
+    fixture.detectChanges();
+    expect(el().textContent).toContain('Para confirmar, digite o nome do aparelho: Portão Social');
+    const confirmar = () => el().querySelector('[data-testid="confirmar"]') as HTMLButtonElement;
+    const input = el().querySelector('input[name="confirmaNome"]') as HTMLInputElement;
+    expect(confirmar().disabled).toBe(true);
+    input.value = 'portão social';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(confirmar().disabled).toBe(true);
+    input.value = ' Portão Social ';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(confirmar().disabled).toBe(false);
+    confirmar().click();
+    const req = http.expectOne((r) => r.method === 'POST');
+    expect(req.request.body).toEqual({ acao: 'aparelho.abrir_porta_teste', id_device: 7, confirmado: true });
+    req.flush(pedido('pendente', { acao: 'aparelho.abrir_porta_teste', id_device: 7 }));
+  });
+
+  it('consulta o pedido a cada 2 s até concluir e para; foto vira <img>', () => {
+    montar();
+    botao('Foto')!.click();
+    const req = http.expectOne((r) => r.method === 'POST');
+    expect(req.request.body).toEqual({ acao: 'aparelho.foto', id_device: 7 });
+    req.flush(pedido('pendente', { acao: 'aparelho.foto', id_device: 7 }));
+
+    jest.advanceTimersByTime(2000);
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos/p1').flush(pedido('entregue', { acao: 'aparelho.foto', id_device: 7 }));
+    jest.advanceTimersByTime(2000);
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos/p1').flush(
+      pedido('concluido', { acao: 'aparelho.foto', id_device: 7, resultado: { imagemBase64: 'QUJD' } }),
+    );
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos?limite=50').flush([]);
+    http.expectOne('/api/crm/clientes/1/suporte/estado').flush(estado());
+    fixture.detectChanges();
+    jest.advanceTimersByTime(6000);
+    http.expectNone('/api/crm/clientes/1/suporte/pedidos/p1');
+    const img = el().querySelector('img') as HTMLImageElement;
+    expect(img.src).toBe('data:image/jpeg;base64,QUJD');
+  });
+
+  it('ao destruir o componente, a consulta para', () => {
+    montar();
+    botao('Foto')!.click();
+    http.expectOne((r) => r.method === 'POST').flush(pedido('pendente', { acao: 'aparelho.foto', id_device: 7 }));
+    jest.advanceTimersByTime(2000);
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos/p1').flush(pedido('entregue'));
+    fixture.destroy();
+    jest.advanceTimersByTime(10000);
+    http.expectNone('/api/crm/clientes/1/suporte/pedidos/p1');
+  });
+
+  it('erro do POST aparece como toast e libera o botão', () => {
+    montar();
+    botao('Foto')!.click();
+    http.expectOne((r) => r.method === 'POST').flush({ message: 'condomínio desativado' }, { status: 403, statusText: 'Forbidden' });
+    expect(toast.trigger).toHaveBeenCalledWith('condomínio desativado', 'error');
+    fixture.detectChanges();
+    expect(botao('Foto')!.disabled).toBe(false);
+  });
+
+  it('condomínio desativado mostra só o bloco de estado, sem botões de ação', () => {
+    montar(estado({ condominioAtivo: false }));
+    expect(el().querySelector('[data-testid="agente-estado"]')).toBeTruthy();
+    expect(el().querySelector('[data-testid="condominio-inativo"]')).toBeTruthy();
+    expect(botao('Reiniciar agente')).toBeUndefined();
+    expect(botao('Foto')).toBeUndefined();
+  });
+});
