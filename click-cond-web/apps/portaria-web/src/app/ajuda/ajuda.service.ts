@@ -61,6 +61,14 @@ export function roteiroDaMensagem(m: MensagemSuporte): string | null {
   return typeof id === 'string' && id ? id : null;
 }
 
+/**
+ * Resposta do outro lado que conta como não lida no botão "Ajuda": operadora e Assistente Prestare (IA),
+ * inclusive a mensagem de passo a passo (`tipo: 'guia'`). Mesmo critério do POST /lidas da API.
+ */
+export function ehRespostaNaoLida(m: MensagemSuporte): boolean {
+  return !m.lida_em && (m.autor_tipo === 'operadora' || m.autor_tipo === 'ia' || m.tipo === 'guia');
+}
+
 /** Estado e chamadas do chat "Ajuda — Suporte Prestare" do console. */
 @Injectable({ providedIn: 'root' })
 export class AjudaService {
@@ -85,7 +93,7 @@ export class AjudaService {
     return !!c && c.status === 'aberta' && !!c.ia_ativa;
   });
   readonly naoLidas = computed(() =>
-    this.aberto() ? 0 : this.mensagens().filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length,
+    this.aberto() ? 0 : this.mensagens().filter(ehRespostaNaoLida).length,
   );
 
   /** Id da conversa encerrada ainda com respostas por marcar como lidas (a conversa em si já é null). */
@@ -241,9 +249,9 @@ export class AjudaService {
   private async marcarLidas(): Promise<void> {
     const id = this.conversa()?.id ?? this.idEncerrada;
     const base = this.base;
-    if (!id || !base || !this.mensagens().some((m) => m.autor_tipo === 'operadora' && !m.lida_em)) return;
+    if (!id || !base || !this.mensagens().some(ehRespostaNaoLida)) return;
     const agora = new Date().toISOString();
-    this.mensagens.update((l) => l.map((m) => (m.autor_tipo === 'operadora' && !m.lida_em ? { ...m, lida_em: agora } : m)));
+    this.mensagens.update((l) => l.map((m) => (ehRespostaNaoLida(m) ? { ...m, lida_em: agora } : m)));
     try {
       await firstValueFrom(this.http.post(`${base}/${id}/lidas`, {}));
     } catch {

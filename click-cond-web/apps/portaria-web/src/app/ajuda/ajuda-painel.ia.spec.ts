@@ -70,6 +70,42 @@ describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
     sessionStorage.clear();
   });
 
+  it('painel fechado: resposta da IA e mensagem de guia contam como não lidas; abrir zera e marca como lidas', async () => {
+    TestBed.configureTestingModule({
+      imports: [AjudaBotaoComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: { porteiroInfo: signal<any>({ id: 1, id_condominio: 7 }) } },
+        { provide: RealtimeService, useClass: RealtimeStub },
+        { provide: Router, useValue: { url: '/moradores', navigateByUrl: jest.fn() } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(AjudaBotaoComponent);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    const atual = {
+      conversa: conversa(),
+      mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'ia', 'Olá!'), guiaMsg(3, 'cadastrar-visitante'), msg(4, 'ia', 'lida', { lida_em: '2026-12-15T12:01:00Z' })],
+      nao_lidas: 2,
+    };
+    req('GET', /\/atual$/).flush(atual);
+    await assentar();
+    expect(q('ajuda-contador')!.textContent!.trim()).toBe('2');
+
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    req('GET', /\/atual$/).flush(atual);
+    await assentar();
+    req('POST', /conversas\/5\/lidas$/).flush({ ok: true });
+    await assentar();
+    // Fechar de novo não traz o contador de volta (as respostas da IA ficaram lidas).
+    q<HTMLButtonElement>('ajuda-fechar')!.click();
+    await assentar();
+    expect(q('ajuda-contador')).toBeNull();
+  });
+
   it('balão da IA tem rótulo próprio e texto literal', async () => {
     const html = '<b>negrito</b>';
     await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'ia', html)], nao_lidas: 0 });
