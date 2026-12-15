@@ -101,6 +101,9 @@
 
       @if (r.pedido.status !== 'concluido') {
         <p class="text-sm text-red-600">{{ r.pedido.erro || statusTexto(r.pedido) }}</p>
+        @if (aberturaIncerta(r.pedido)) {
+          <p class="text-sm font-medium text-amber-700" data-testid="abertura-incerta">Pode ter aberto — confira com a portaria antes de repetir</p>
+        }
       } @else {
         @switch (r.pedido.acao) {
           @case ('aparelho.foto') {

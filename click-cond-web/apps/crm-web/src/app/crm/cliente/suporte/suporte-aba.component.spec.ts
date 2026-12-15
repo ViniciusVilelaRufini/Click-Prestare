@@ -165,4 +165,31 @@ describe('SuporteAbaComponent', () => {
     expect(botao('Reiniciar agente')).toBeUndefined();
     expect(botao('Foto')).toBeUndefined();
   });
+
+  it('abertura que falhou com incerto mostra o aviso "pode ter aberto"', () => {
+    montar();
+    botao('Foto')!.click();
+    http.expectOne((r) => r.method === 'POST').flush(
+      pedido('falhou', { acao: 'aparelho.abrir_porta_teste', id_device: 7, erro: 'sem resposta', resultado: { incerto: true } }),
+    );
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos?limite=50').flush([]);
+    fixture.detectChanges();
+    expect(el().querySelector('[data-testid="abertura-incerta"]')?.textContent).toContain('Pode ter aberto — confira com a portaria antes de repetir');
+  });
+
+  it('5 erros seguidos ao acompanhar liberam o botão e avisam por toast', () => {
+    toast.trigger.mockClear();
+    montar();
+    botao('Foto')!.click();
+    http.expectOne((r) => r.method === 'POST').flush(pedido('pendente', { acao: 'aparelho.foto', id_device: 7 }));
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(2000);
+      http.expectOne('/api/crm/clientes/1/suporte/pedidos/p1').flush({}, { status: 500, statusText: 'err' });
+    }
+    expect(toast.trigger).toHaveBeenCalledWith('Não foi possível acompanhar o pedido', 'error');
+    fixture.detectChanges();
+    expect(botao('Foto')!.disabled).toBe(false);
+    jest.advanceTimersByTime(6000);
+    http.expectNone('/api/crm/clientes/1/suporte/pedidos/p1');
+  });
 });

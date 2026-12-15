@@ -61,6 +61,7 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
   readonly resultadosLista = computed(() => Object.entries(this.resultados()).map(([chave, pedido]) => ({ chave, pedido })));
 
   private paradores = new Set<() => void>();
+  private destruido = false;
 
   ngOnInit(): void {
     this.api.suporteCatalogo().subscribe({ next: (c) => this.catalogo.set(c), error: () => undefined });
@@ -155,6 +156,7 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
   }
 
   private acompanhar(chave: string, p: PedidoSuporte): void {
+    if (this.destruido) return;
     if (pedidoFinalizado(p)) {
       this.finalizar(chave, p);
       return;
@@ -166,6 +168,11 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
           this.paradores.delete(parar);
           this.finalizar(chave, n);
         }
+      },
+      () => {
+        this.paradores.delete(parar);
+        this.liberar(chave);
+        this.toast.trigger('Não foi possível acompanhar o pedido', 'error');
       },
     );
     this.paradores.add(parar);
@@ -221,7 +228,13 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Falha de abertura sem confirmação: a porta pode ter aberto. */
+  aberturaIncerta(p: PedidoSuporte): boolean {
+    return p.acao === 'aparelho.abrir_porta_teste' && p.resultado?.incerto === true;
+  }
+
   ngOnDestroy(): void {
+    this.destruido = true;
     this.paradores.forEach((p) => p());
     this.paradores.clear();
   }
