@@ -140,6 +140,10 @@ export const CONCLUI_ENTREGA_INTERFONE_MS = 30 * 60_000;
 export const MSG_CONCLUIDA_APOS_ENTRADA = 'Concluído automaticamente após a entrada';
 const ORIGEM_INTERFONE = 'interfone';
 
+/** Chamadas do facial a que a entrega registrada pela portaria pode ser ligada (o porteiro ligou ou o facial chamou). */
+const TIPOS_CHAMADA_FACIAL: readonly string[] = ['portaria_facial', 'facial_portaria', 'facial_unidade'];
+const CHAMADA_MAX_IDADE_MS = 2 * 60 * 60 * 1000;
+
 /** Entrada de registrarEntregaDoInterfone (o tipo mora em common/entrega-interfone.ts). */
 export type { EntregaDoInterfone };
 
@@ -1450,10 +1454,12 @@ export class DeliveryService {
     }
     const observacao = (dto.observacao ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
     const plataforma = dto.plataforma?.trim() || entregador.plataforma?.trim() || null;
+    const idChamada = dto.id_chamada_interfone ? Number(dto.id_chamada_interfone) : null;
+    if (idChamada) await this.assertChamadaDoFacialLivre(idChamada, idCondominio);
 
     // Dono (12/12): o aviso que o morador já abriu para a unidade não é duplicado — a chegada
     // registrada pela portaria entra nele, com as mesmas janelas do QR do portão e do interfone.
-    const juntado = await this.juntarNoAvisoDoMorador(idCondominio, idApartamento, entregador, plataforma, observacao, user);
+    const juntado = await this.juntarNoAvisoDoMorador(idCondominio, idApartamento, entregador, plataforma, observacao, user, idChamada);
     if (juntado) {
       return { ...(await this.respostaComEventos(juntado)), juntado_ao_aviso: true };
     }
@@ -1472,6 +1478,7 @@ export class DeliveryService {
           modo_entrega: dto.modo_entrega === 'PORTARIA' ? 'PORTARIA' : 'UNIDADE',
           status: 'CHEGOU',
           chegou_em: new Date(),
+          ...(idChamada ? { id_chamada_interfone: idChamada } : {}),
         },
       });
       const mensagem = observacao ? `${MSG_REGISTRADA_NA_PORTARIA}: ${observacao}` : MSG_REGISTRADA_NA_PORTARIA;
@@ -1486,6 +1493,24 @@ export class DeliveryService {
   }
 
   /**
+   * A chamada do facial a que a entrega da portaria será ligada: existe, é do mesmo condomínio, é de
+   * facial, tem até 2 h e nenhum atendimento do Delivery já a usa. Senão 400, sem gravar nada.
+   */
+  private async assertChamadaDoFacialLivre(idChamada: number, idCondominio: number): Promise<void> {
+    const invalida = () => new BadRequestException('Chamada do interfone inválida para esta entrega.');
+    const c: any = await (this.prisma as any).interfone_Chamadas.findUnique({
+      where: { id: idChamada },
+      select: { id: true, id_condominio: true, tipo: true, created_at: true },
+    });
+    const criada = c?.created_at ? new Date(c.created_at).getTime() : NaN;
+    if (!c || c.id_condominio !== idCondominio || !TIPOS_CHAMADA_FACIAL.includes(c.tipo) || !(criada >= this.agora() - CHAMADA_MAX_IDADE_MS)) {
+      throw invalida();
+    }
+    const usada = await (this.prisma as any).deliveryAtendimentos.findFirst({ where: { id_chamada_interfone: idChamada }, select: { id: true } });
+    if (usada) throw invalida();
+  }
+
+  /**
    * Aviso AGENDADA da unidade, recente e compatível com a plataforma (mesma regra do QR do portão e
    * do interfone), vira CHEGOU com o entregador escolhido pela portaria. A instrução e a empresa
    * escritas pelo morador ficam. Sem aviso que sirva (ou perdendo a corrida 3 vezes) → null.
@@ -1497,6 +1522,7 @@ export class DeliveryService {
     plataforma: string | null,
     observacao: string,
     user: JwtPayload,
+    idChamada: number | null = null,
   ): Promise<any | null> {
     const db = (this.prisma as any).deliveryAtendimentos;
     const agoraMs = this.agora();
@@ -1535,6 +1561,7 @@ export class DeliveryService {
             nome_entregador: entregador.nome ?? escolhido.nome_entregador ?? null,
             telefone_entregador: entregador.telefone ?? escolhido.telefone_entregador ?? null,
             ...(!escolhido.estabelecimento && plataforma ? { estabelecimento: plataforma } : {}),
+            ...(idChamada ? { id_chamada_interfone: idChamada } : {}),
           },
         });
         if (r.count !== 1) return false;

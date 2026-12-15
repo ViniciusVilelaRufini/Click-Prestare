@@ -23,6 +23,8 @@ export interface CadastroPortariaCorpo {
    * ESSA Pessoa (do mesmo condomínio, senão 403) e o CPF dela fica como está (o console não reenvia o mascarado).
    */
   id_pessoa?: number;
+  /** Só `tipo: 'entrega'`: o porteiro escolheu onde registrar (vale sobre a empresa dita). Ausente = automático. */
+  destino_entrega?: 'delivery' | 'encomenda';
 }
 
 const TIPOS: readonly string[] = ['visita', 'servico', 'entrega'];
@@ -64,6 +66,13 @@ export function validarCadastroPortaria(body: unknown): CadastroPortariaCorpo {
     idPessoa = pessoa;
   }
 
+  let destino: 'delivery' | 'encomenda' | null = null;
+  const dest = o['destino_entrega'];
+  if (dest !== undefined && dest !== null) {
+    if (dest !== 'delivery' && dest !== 'encomenda') throw erro('destino_entrega', 'Escolha Delivery ou Encomenda.');
+    destino = dest;
+  }
+
   const assistido = (o['assistido'] && typeof o['assistido'] === 'object' ? o['assistido'] : {}) as Record<string, unknown>;
   return {
     nome,
@@ -76,5 +85,6 @@ export function validarCadastroPortaria(body: unknown): CadastroPortariaCorpo {
     foto_nova: o['foto_nova'] === true,
     confirmou_mesma_pessoa: o['confirmou_mesma_pessoa'] === true,
     ...(idPessoa ? { id_pessoa: idPessoa } : {}),
+    ...(destino ? { destino_entrega: destino } : {}),
   };
 }

@@ -195,4 +195,10 @@ export class RegistrarEntregaPortariaDto {
   @IsOptional()
   @IsIn(['UNIDADE', 'PORTARIA'])
   modo_entrega?: 'UNIDADE' | 'PORTARIA';
+
+  /** Chamada do facial em que o porteiro está (interfone): liga a entrega a ela (foto e portão na lista). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  id_chamada_interfone?: number;
 }

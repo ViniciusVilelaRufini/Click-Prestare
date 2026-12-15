@@ -1818,6 +1818,25 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     });
   });
 
+  it('destino escolhido pelo porteiro vale sobre a empresa: "João iFood" + encomenda → Encomendas; "Mercado Livre" + delivery → Delivery; sem destino, automático', async () => {
+    const cadastra = async (nome: string, destino?: 'delivery' | 'encomenda') => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome, tipo: 'entrega', ...(destino ? { destino_entrega: destino } : {}) });
+      await m.nucleo.ociosos();
+      return { m, id };
+    };
+    const a = await cadastra('João iFood', 'encomenda');
+    expect(a.m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(a.m.encomendas.registrarEntregaDoInterfone).toHaveBeenCalledWith(expect.objectContaining({ idChamada: a.id, destino: 'encomenda' }));
+    const b = await cadastra('Pedro Mercado Livre', 'delivery');
+    expect(b.m.encomendas.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(b.m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith(expect.objectContaining({ idChamada: b.id, destino: 'delivery' }));
+    const c = await cadastra('João iFood');
+    expect(c.m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledTimes(1);
+    expect(c.m.delivery.registrarEntregaDoInterfone.mock.calls[0][0]).not.toHaveProperty('destino');
+  });
+
   it('dono 01/12: o porteiro libera "Rodrigo Correios" → Encomendas, não Delivery', async () => {
     const m = montarCadastro();
     const id = await atendidaPeloPorteiro(m);

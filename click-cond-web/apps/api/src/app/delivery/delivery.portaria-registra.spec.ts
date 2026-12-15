@@ -12,7 +12,7 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
   const morador = { sub: 10, nome: 'Morador', typeAccess: 'Morador' } as any;
   const administrador = { sub: 31, nome: 'Administrador', role: 'crm_admin' } as any;
 
-  function montar(opcoes: { semPermissao?: boolean; aptoDeOutroCondominio?: boolean; vinculos?: number[]; avisos?: any[] } = {}) {
+  function montar(opcoes: { chamada?: any; semPermissao?: boolean; aptoDeOutroCondominio?: boolean; vinculos?: number[]; avisos?: any[] } = {}) {
     let proximoId = 100;
     const atendimentos: any[] = [...(opcoes.avisos ?? [])];
     const eventos: any[] = [];
@@ -36,6 +36,7 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
           atendimentos.push(a);
           return a;
         }),
+        findFirst: jest.fn(async ({ where }: any) => atendimentos.find((a) => a.id_chamada_interfone === where.id_chamada_interfone) ?? null),
         // Filtro simplificado: o teste confere o `where` à parte.
         findMany: jest.fn(async ({ where }: any) =>
           atendimentos.filter((a) => a.id_apartamento === where.id_apartamento && a.status === 'AGENDADA'),
@@ -75,6 +76,7 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
         findMany: jest.fn(async () => eventos),
       },
       deliveryPedidosPortao: { findUnique: jest.fn(async () => null) },
+      interfone_Chamadas: { findUnique: jest.fn(async () => opcoes.chamada ?? null) },
     };
     prisma.$transaction = jest.fn(async (cb: any) => cb(prisma));
     const tenant: any = {
@@ -209,6 +211,36 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
     it('sem entregador → 400', async () => {
       const { service } = montar();
       await expect(service.registrarNaPortaria({ id_condominio: 1, id_apartamento: 101 } as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    describe('ligada à chamada do facial', () => {
+      const chamada = (extra: any = {}) => ({ id: 77, id_condominio: 1, tipo: 'portaria_facial', created_at: new Date(Date.now() - 5 * 60_000), ...extra });
+      const comChamada = { ...dto, id_chamada_interfone: 77 };
+
+      it('chamada válida: grava o id no atendimento', async () => {
+        const { service, atendimentos } = montar({ chamada: chamada() });
+        await service.registrarNaPortaria(comChamada as any, porteiro);
+        expect(atendimentos[0]).toMatchObject({ origem: 'portaria', id_chamada_interfone: 77 });
+      });
+
+      it.each([
+        ['de outro condomínio', { id_condominio: 2 }],
+        ['de 3 horas atrás', { created_at: new Date(Date.now() - 3 * 3600_000) }],
+        ['que não é de facial', { tipo: 'unidade_portaria' }],
+        ['inexistente', null],
+      ])('chamada %s → 400 e nada gravado', async (_n, extra) => {
+        const { service, atendimentos, prisma } = montar({ chamada: extra === null ? null : chamada(extra) });
+        await expect(service.registrarNaPortaria(comChamada as any, porteiro)).rejects.toThrow('Chamada do interfone inválida para esta entrega.');
+        await expect(service.registrarNaPortaria(comChamada as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.deliveryAtendimentos.create).not.toHaveBeenCalled();
+        expect(atendimentos).toHaveLength(0);
+      });
+
+      it('id já usado por outro atendimento → 400 sem criar', async () => {
+        const { service, atendimentos, prisma } = montar({ chamada: chamada(), avisos: [{ id: 60, id_condominio: 1, id_apartamento: 5, status: 'CONCLUIDA', id_chamada_interfone: 77 }] });
+        await expect(service.registrarNaPortaria(comChamada as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.deliveryAtendimentos.create).not.toHaveBeenCalled();
+      });
     });
 
     describe('junta com o aviso aberto do morador (como o QR do portão e o interfone)', () => {

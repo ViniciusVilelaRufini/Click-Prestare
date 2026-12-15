@@ -31,6 +31,8 @@ export interface EntregaDoInterfone {
    * morador ao pedido). null = nenhuma: vale a do aviso do morador, se houver, senão o padrão.
    */
   instrucao?: 'portaria' | null;
+  /** Escolha do porteiro no cadastro da chamada: vale sobre `categoriaDaEntrega`. Ausente = automático. */
+  destino?: 'delivery' | 'encomenda';
 }
 
 /** Sem acento, minúsculo, só letras/algarismos separados por um espaço. */

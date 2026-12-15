@@ -593,7 +593,8 @@ export class InterfoneAcoesService {
    * Só depois do portão aberto, em segundo plano: não atrasa nem desfaz a abertura.
    */
   registrarEntregaLiberada(d: EntregaDoInterfone): void {
-    if (categoriaDaEntrega(d) === 'comida') {
+    const vaiParaDelivery = d.destino ? d.destino === 'delivery' : categoriaDaEntrega(d) === 'comida';
+    if (vaiParaDelivery) {
       const delivery = this.delivery;
       if (!delivery) return;
       this.nucleo.emSegundoPlano(`entrega da chamada ${d.idChamada} no Delivery`, () => delivery.registrarEntregaDoInterfone(d));
@@ -996,6 +997,7 @@ export class InterfoneAcoesService {
           nomeEntregador: corpo.nome,
           canal: 'chamada_portaria',
           liberadoPor: { tipo: 'portaria', nome: quem.nome },
+          ...(corpo.destino_entrega ? { destino: corpo.destino_entrega } : {}),
         });
       }
       return ab.ok

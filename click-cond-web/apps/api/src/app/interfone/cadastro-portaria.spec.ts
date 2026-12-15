@@ -59,4 +59,11 @@ describe('validarCadastroPortaria', () => {
     expect(validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita', id_pessoa: null })).not.toHaveProperty('id_pessoa');
     for (const id of [0, -3, 1.5, '12', true]) expect(motivo(() => validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita', id_pessoa: id }))).toBe('id_pessoa');
   });
+
+  it('destino_entrega: delivery/encomenda passam; ausente fica de fora; outro valor → 400', () => {
+    expect(validarCadastroPortaria({ nome: 'Jo', tipo: 'entrega', destino_entrega: 'encomenda' })).toMatchObject({ destino_entrega: 'encomenda' });
+    expect(validarCadastroPortaria({ nome: 'Jo', tipo: 'entrega', destino_entrega: 'delivery' })).toMatchObject({ destino_entrega: 'delivery' });
+    expect(validarCadastroPortaria({ nome: 'Jo', tipo: 'entrega' })).not.toHaveProperty('destino_entrega');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Jo', tipo: 'entrega', destino_entrega: 'pacote' }))).toBe('destino_entrega');
+  });
 });
