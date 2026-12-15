@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { juntarSugestao, sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
@@ -156,6 +156,8 @@ export function escutaPermitida(c: ChamadaEscuta): boolean {
  */
 @Injectable()
 export class InterfoneEscutaService {
+  /** Diagnóstico do trecho do porteiro: só metadados (id, tamanho, campos achados), nunca o texto ou o que foi ouvido. */
+  private readonly logger = new Logger(InterfoneEscutaService.name);
   /** Público para os testes zerarem a espera. */
   reconferirErroMs = RECONFERIR_ERRO_MS;
   /**
@@ -234,6 +236,10 @@ export class InterfoneEscutaService {
     if (dados.nome || dados.cpf || dados.empresa) this.realtime.emitirPorteiro(porteiro, 'interfone:sugestao', dados);
     const unidade = await this.unidadeFalada(c, id, texto);
     if (unidade) this.realtime.emitirPorteiro(porteiro, 'interfone:sugestao', { id, unidade });
+    // Bancada 15/12 ("só uma de três registrou o nome"): saber se o trecho chegou e o que rendeu, sem conteúdo.
+    this.logger.log(
+      `escuta porteiro chamada=${id} tamanho=${texto.length} nome=${!!dados.nome} cpf=${!!dados.cpf} empresa=${!!dados.empresa} unidade=${!!unidade}`,
+    );
     return { ok: true };
   }
 

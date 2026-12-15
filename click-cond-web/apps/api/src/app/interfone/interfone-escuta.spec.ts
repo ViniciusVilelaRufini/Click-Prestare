@@ -637,3 +637,44 @@ describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => 
     expect(prisma.apartamentos.findMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('InterfoneEscutaService — diagnóstico do trecho do porteiro (15/12)', () => {
+  /** Linhas de log do prefixo "escuta porteiro" (só metadados). */
+  async function linhasDoTrecho(texto: string, chamada: any = base()): Promise<string[]> {
+    const espia = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      const { s } = montar(chamada);
+      await s.trecho(9, texto);
+      return espia.mock.calls.map((a) => JSON.stringify(a)).filter((l) => l.includes('escuta porteiro'));
+    } finally {
+      espia.mockRestore();
+    }
+  }
+
+  it('uma linha por trecho com chamada, tamanho e o que foi extraído (booleanos), sem conteúdo', async () => {
+    const texto = 'meu nome é érica, cpf 529.982.247-25, entrega do ifood';
+    const linhas = await linhasDoTrecho(texto);
+    expect(linhas).toHaveLength(1);
+    const l = linhas[0];
+    expect(l).toContain('chamada=9');
+    expect(l).toContain(`tamanho=${texto.length}`);
+    expect(l).toContain('nome=true');
+    expect(l).toContain('cpf=true');
+    expect(l).toContain('unidade=false');
+    for (const proibido of ['rica', '52998224725', '529.982', 'ifood', 'iFood', 'meu nome']) expect(l).not.toContain(proibido);
+  });
+
+  it('trecho sem nada reconhecido também gera a linha (com tudo false)', async () => {
+    const linhas = await linhasDoTrecho('bom dia, tudo bem?');
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]).toContain('nome=false');
+    expect(linhas[0]).toContain('cpf=false');
+    expect(linhas[0]).toContain('empresa=false');
+    expect(linhas[0]).not.toContain('bom dia');
+  });
+
+  it('chamada do morador (app) e fora do escopo: nenhuma linha', async () => {
+    expect(await linhasDoTrecho('meu nome é érica', { ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 })).toHaveLength(0);
+    expect(await linhasDoTrecho('meu nome é érica', { ...base(), estado: 'encerrada' })).toHaveLength(0);
+  });
+});
