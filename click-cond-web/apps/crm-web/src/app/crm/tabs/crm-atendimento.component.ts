@@ -2,7 +2,6 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
 import type { AtendimentoDetalhe, AtendimentoResumo } from '../crm.models';
-import { SUBABAS_DO_DRAWER } from '../cliente/cliente-drawer.component';
 import { ToastService } from '../../shared/toast.service';
 import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 
@@ -56,9 +55,6 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   readonly resolvendo = signal(false);
   readonly causa = signal('');
   readonly como = signal('');
-
-  /** O botão "Abrir Suporte do condomínio" só existe se o drawer do cliente tem a aba Suporte. */
-  readonly suporteNoDrawer = signal((SUBABAS_DO_DRAWER as readonly string[]).includes('suporte'));
 
   readonly aberta = computed(() => ABERTAS.includes(this.detalhe()?.conversa.status ?? ''));
   readonly podeConfirmar = computed(() => {
@@ -172,7 +168,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Abre o drawer do condomínio já na aba Suporte (só disponível quando a aba existe). */
+  /** Abre o drawer do condomínio já na aba Suporte . */
   abrirSuporteDoCondominio(): void {
     const d = this.detalhe();
     if (!d) return;

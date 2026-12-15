@@ -147,9 +147,13 @@ export class AgentController {
     // pendentes (token de dispositivo nunca). Falha aqui não derruba o poll.
     const declaraSuporte = listaCapacidades.includes('suporte');
     // Fire-and-forget: nunca soma latência antes do pollVarios (comandos de porta).
-    void Promise.resolve()
-      .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte && soDispositivo == null))
-      .catch(() => undefined);
+    // Só o poll do token do condomínio grava: um poll de dispositivo não escreve nada, para a
+    // capacidade não oscilar true/false em condomínios com agentes mistos.
+    if (soDispositivo == null) {
+      void Promise.resolve()
+        .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte))
+        .catch(() => undefined);
+    }
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');

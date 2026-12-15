@@ -23,7 +23,7 @@ describe('CrmAtendimentoComponent', () => {
   let api: Record<string, jest.Mock>;
   let store: { clientes: ReturnType<typeof signal>; abrirCliente: jest.Mock; abaPedidaDrawer: ReturnType<typeof signal<string | null>> };
 
-  function render(opts: { suporteNoDrawer?: boolean } = {}) {
+  function render() {
     api = {
       atendimentoLista: jest.fn(() => of(RESUMOS)),
       atendimentoCausas: jest.fn(() => of(['aparelho_facial', 'agente_local', 'internet_rede', 'cadastro_foto', 'regra_acesso', 'app_conta', 'interfone', 'console', 'duvida_de_uso', 'outro'])),
@@ -43,7 +43,6 @@ describe('CrmAtendimentoComponent', () => {
       ],
     });
     const fixture = TestBed.createComponent(CrmAtendimentoComponent);
-    if (opts.suporteNoDrawer !== undefined) fixture.componentInstance.suporteNoDrawer.set(opts.suporteNoDrawer);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     const q = <T extends Element>(sel: string) => el.querySelector(sel) as T;
@@ -153,16 +152,10 @@ describe('CrmAtendimentoComponent', () => {
     expect(api['atendimentoResolver']).toHaveBeenCalledWith(2, { causa: 'agente_local', como_resolveu: 'Reiniciei o agente' });
   });
 
-  it('"Abrir Suporte do condomínio" só aparece se o drawer tiver a aba Suporte e abre o drawer nela', () => {
-    const sem = render();
-    sem.clicar('[data-conversa="2"]');
-    expect(sem.el.querySelector('[data-abrir-suporte]')).toBeNull();
-    sem.fixture.destroy();
-    TestBed.resetTestingModule();
-
-    const com = render({ suporteNoDrawer: true });
-    com.clicar('[data-conversa="2"]');
-    com.clicar('[data-abrir-suporte]');
+  it('"Abrir Suporte do condomínio" abre o drawer do condomínio já na aba Suporte', () => {
+    const { clicar } = render();
+    clicar('[data-conversa="2"]');
+    clicar('[data-abrir-suporte]');
     expect(store.abrirCliente).toHaveBeenCalledWith({ id: 3, nome: 'Boa Vista' });
     expect(store.abaPedidaDrawer()).toBe('suporte');
   });

@@ -59,9 +59,7 @@
             }
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            @if (suporteNoDrawer()) {
-              <button type="button" class="btn-ghost btn-sm press" data-abrir-suporte (click)="abrirSuporteDoCondominio()">Abrir Suporte do condomínio</button>
-            }
+            <button type="button" class="btn-ghost btn-sm press" data-abrir-suporte (click)="abrirSuporteDoCondominio()">Abrir Suporte do condomínio</button>
             @if (aberta()) {
               @if (d.conversa.status === 'aberta') {
                 <button type="button" class="btn-ghost btn-sm press" data-assumir (click)="assumir()">Assumir</button>

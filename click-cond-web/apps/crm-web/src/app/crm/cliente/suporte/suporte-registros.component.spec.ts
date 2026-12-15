@@ -32,4 +32,25 @@ describe('SuporteRegistrosComponent', () => {
     fixture.destroy();
     http.verify();
   });
+
+  it('após 5 erros seguidos ao acompanhar, para o spinner e mostra o erro', () => {
+    TestBed.configureTestingModule({
+      imports: [SuporteRegistrosComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: ToastService, useValue: { trigger: jest.fn() } }],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(SuporteRegistrosComponent);
+    fixture.componentRef.setInput('idCondominio', 1);
+    fixture.detectChanges();
+    http.expectOne((r) => r.method === 'POST').flush({ id: 'r1', status: 'pendente' });
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(2000);
+      http.expectOne('/api/crm/clientes/1/suporte/pedidos/r1').flush('x', { status: 500, statusText: 'err' });
+    }
+    fixture.detectChanges();
+    expect(fixture.componentInstance.carregando()).toBe(false);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Não foi possível acompanhar o pedido. Tente de novo.');
+    fixture.destroy();
+    http.verify();
+  });
 });

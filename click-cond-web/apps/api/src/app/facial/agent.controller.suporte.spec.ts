@@ -53,8 +53,20 @@ describe('AgentController — canal de suporte remoto', () => {
 
   it('token de dispositivo não marca a capacidade de suporte do condomínio', async () => {
     const { ctrl, bridge } = montar({ agente: { viaTokenDispositivo: true, idDispositivo: 3 } });
+    const marcar = jest.spyOn(bridge, 'marcarCapacidadeSuporte');
     await ctrl.condoPoll('tok', 'suporte');
+    await ctrl.condoPoll('tok', '');
+    expect(marcar).not.toHaveBeenCalled();
     expect(await bridge.agenteFalaSuporte(7)).not.toBe(true);
+  });
+
+  it('token do condomínio: grava true ao declarar e false ao deixar de declarar (fire-and-forget)', async () => {
+    const { ctrl, bridge } = montar();
+    const marcar = jest.spyOn(bridge, 'marcarCapacidadeSuporte');
+    await ctrl.condoPoll('tok', 'suporte');
+    await ctrl.condoPoll('tok', 'credencial_facial');
+    expect(marcar).toHaveBeenNthCalledWith(1, 7, true);
+    expect(marcar).toHaveBeenNthCalledWith(2, 7, false);
   });
 
   it('falha ao buscar pedidos não derruba o poll', async () => {

@@ -107,6 +107,10 @@ export class SuporteRegistrosComponent implements OnInit, OnDestroy {
       this.parar = acompanharPedido(
         () => this.api.suportePedido(this.idCondominio, p.id),
         (n) => this.aoAtualizar(n),
+        () => {
+          this.carregando.set(false);
+          this.erro.set('Não foi possível acompanhar o pedido. Tente de novo.');
+        },
       );
     }
   }
