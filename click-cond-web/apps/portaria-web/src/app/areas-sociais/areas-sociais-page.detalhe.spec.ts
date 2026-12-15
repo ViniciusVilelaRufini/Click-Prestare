@@ -141,7 +141,7 @@ describe('AreasSociaisPageComponent — detalhe da reserva', () => {
     });
     abrir(apr.el);
     apr.f.detectChanges();
-    expect(painel(apr.el)!.textContent).toMatch(/entram pelo facial do espaço[^]*20\/12\/2099[^]*18:00 às 22:00/);
+    expect(painel(apr.el)!.textContent).toMatch(/moradores com rosto cadastrado entram pelo facial do espaço[^]*20\/12\/2099[^]*18:00 às 22:00/);
   });
 
   it('abre na hora com o que o card tem, mostra "carregando" e depois o titular', () => {
@@ -250,6 +250,106 @@ describe('AreasSociaisPageComponent — detalhe da reserva', () => {
     expect(api.getAgendamentoDetalhe).toHaveBeenCalledWith(2);
     expect(painel(el)!.textContent).toContain('Carlos Lima');
     expect(painel(el)!.textContent).not.toContain('Maria Silva');
+  });
+
+  it('sem contato liberado (ou sem cadastro): nada de rótulo vazio, iniciais no lugar da foto', () => {
+    const t = { ...detalhe().titular!, telefone: null, email: null, foto_pessoa: null };
+    const { f, el } = build({ api: { getAgendamentoDetalhe: jest.fn(() => of(detalhe({ titular: t }))) } });
+    abrir(el);
+    f.detectChanges();
+    const p = painel(el)!;
+    expect(p.textContent).not.toMatch(/Telefone|E-mail|Não cadastrado/);
+    expect(p.textContent).toContain('Sem contato disponível');
+    expect(p.querySelector('img')).toBeNull();
+    expect(p.textContent).toContain('MS');
+  });
+
+  it('foto do titular que não carrega cai nas iniciais', () => {
+    const t = { ...detalhe().titular!, foto_pessoa: 'https://bucket/quebrada.jpg' };
+    const { f, el } = build({ api: { getAgendamentoDetalhe: jest.fn(() => of(detalhe({ titular: t }))) } });
+    abrir(el);
+    f.detectChanges();
+    const img = painel(el)!.querySelector('[data-detalhe-avatar] img') as HTMLImageElement;
+    expect(img).toBeTruthy();
+    img.dispatchEvent(new Event('error'));
+    f.detectChanges();
+    expect(painel(el)!.querySelector('[data-detalhe-avatar] img')).toBeNull();
+    expect(painel(el)!.querySelector('[data-detalhe-avatar]')!.textContent).toContain('MS');
+  });
+
+  it('abrir o painel limpa o erro de uma ação anterior (era de outra reserva)', () => {
+    const { f, el } = build({
+      lista: [reserva({ id: 1 }), reserva({ id: 2, nomeArea: 'Churrasqueira' })],
+      api: { updateStatus: jest.fn(() => throwError(() => ({ error: { message: 'Esta reserva já foi cancelada.' } }))) },
+    });
+    botaoEm(el, 'Aprovar')!.click();
+    f.detectChanges();
+    expect(el.textContent).toContain('Esta reserva já foi cancelada.');
+    abrir(el, 1);
+    f.detectChanges();
+    expect(painel(el)!.textContent).not.toContain('Esta reserva já foi cancelada.');
+  });
+
+  describe('quem cancelou', () => {
+    const cancelada = (over: Partial<ReservaDetalhe>) => {
+      const { f, el } = build({
+        lista: [reserva({ status: 'cancelado' })],
+        api: { getAgendamentoDetalhe: jest.fn(() => of(detalhe({ status: 'cancelado', ...over }))) },
+      });
+      f.componentInstance.filtroReservas.set('todas');
+      f.detectChanges();
+      abrir(el);
+      f.detectChanges();
+      return painel(el)!.textContent!;
+    };
+
+    it('nome gravado na última escrita (aprovado_em = atualizado_em) vale mesmo sem motivo', () => {
+      expect(cancelada({ aprovado_por_nome: 'João Junior', aprovado_em: '16/12/2026 às 09:00', atualizado_em: '16/12/2026 às 09:00', motivo_recusa: null }))
+        .toContain('Cancelada por João Junior em 16/12/2026 às 09:00');
+    });
+
+    it('nome antigo (a última escrita foi outra): só a data', () => {
+      const t = cancelada({ aprovado_por_nome: 'Síndica Ana', aprovado_em: '15/12/2026 às 15:00', atualizado_em: '20/12/2026 às 18:00', motivo_recusa: null });
+      expect(t).toContain('Cancelada em 20/12/2026 às 18:00');
+      expect(t).not.toContain('Cancelada por Síndica Ana');
+    });
+
+    it('marcador "Cancelado pelo Síndico" não vira nome de pessoa', () => {
+      const t = cancelada({ aprovado_por_nome: 'Cancelado pelo Síndico', aprovado_em: '16/12/2026 às 09:00', atualizado_em: '16/12/2026 às 09:00' });
+      expect(t).toContain('Cancelada pelo síndico em 16/12/2026 às 09:00');
+      expect(t).not.toContain('Cancelada por Cancelado');
+    });
+  });
+
+  describe('foco', () => {
+    it('fechar depois que o card saiu da lista leva o foco para a lista', () => {
+      const { f, el } = build();
+      abrir(el);
+      f.detectChanges();
+      botaoEm(painel(el)!, 'Recusar')!.click();
+      f.detectChanges();
+      const dialogo = el.querySelector('[aria-label="Recusar reserva"]') as HTMLElement;
+      botaoEm(dialogo, 'Recusar')!.click();
+      f.detectChanges();
+      // Recusada sai do filtro "Ativas": o card que abriu o painel não existe mais.
+      expect(el.querySelector('[data-abrir-reserva]')).toBeNull();
+      (painel(el)!.querySelector('[data-detalhe-fechar]') as HTMLButtonElement).click();
+      f.detectChanges();
+      expect(document.activeElement).toBe(el.querySelector('[data-lista-reservas]'));
+    });
+
+    it('fechar o motivo da recusa devolve o foco ao painel', () => {
+      const { f, el } = build();
+      document.body.appendChild(el);
+      abrir(el);
+      f.detectChanges();
+      botaoEm(painel(el)!, 'Recusar')!.click();
+      f.detectChanges();
+      botaoEm(el.querySelector('[aria-label="Recusar reserva"]') as HTMLElement, 'Voltar')!.click();
+      f.detectChanges();
+      expect(document.activeElement).toBe(painel(el));
+      el.remove();
+    });
   });
 
   it('reserva sem titular (conta excluída) explica em vez de ficar em branco', () => {

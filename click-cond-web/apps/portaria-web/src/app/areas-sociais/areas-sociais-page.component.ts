@@ -250,13 +250,21 @@ export class AreasSociaisPageComponent implements OnInit {
 
   fecharRecusa() {
     this.recusaAlvo.set(null);
+    this.focarPainel();
   }
 
   confirmarRecusa() {
     const ag = this.recusaAlvo();
     if (!ag) return;
     this.recusaAlvo.set(null);
+    this.focarPainel();
     this.alterarStatus(ag.id, false, this.motivoRecusa.trim());
+  }
+
+  /** Motivo da recusa aberto de dentro do painel: ao fechar, o foco volta ao painel (que segue aberto). */
+  private focarPainel() {
+    if (this.detalheId() === null || typeof document === 'undefined') return;
+    (document.querySelector('[data-detalhe-reserva]') as HTMLElement | null)?.focus();
   }
 
   // ---- Horário da reserva (a lista traz dd/mm/aaaa + HH:mm, no relógio do condomínio) ----
@@ -327,6 +335,8 @@ export class AreasSociaisPageComponent implements OnInit {
   readonly detalhe = signal<ReservaDetalhe | null>(null);
   readonly detalheCarregando = signal(false);
   readonly detalheErro = signal<string | null>(null);
+  /** A foto do titular não carregou: o avatar mostra as iniciais. */
+  readonly fotoFalhou = signal(false);
   private detalheSub: Subscription | null = null;
   /** Quem abriu o painel: o foco volta para ele ao fechar. */
   private abertoPor: HTMLElement | null = null;
@@ -343,9 +353,13 @@ export class AreasSociaisPageComponent implements OnInit {
 
   readonly telefoneExibicao = formatarTelefoneExibicao;
 
-  abrirDetalhe(ag: AgendamentoArea) {
-    const ativo = typeof document !== 'undefined' ? document.activeElement : null;
-    this.abertoPor = ativo instanceof HTMLElement ? ativo : null;
+  /** `ev`: o clique no card — o botão dele recebe o foco de volta (o Safari não foca botão clicado). */
+  abrirDetalhe(ag: AgendamentoArea, ev?: Event) {
+    const alvo = ev?.currentTarget ?? (typeof document !== 'undefined' ? document.activeElement : null);
+    this.abertoPor = alvo instanceof HTMLElement && alvo !== document.body ? alvo : null;
+    // O aviso de uma ação anterior é de outra reserva (ou da lista): não entra no painel.
+    this.acaoErro.set(null);
+    this.fotoFalhou.set(false);
     this.detalheBase.set(ag);
     this.detalheId.set(ag.id);
     this.detalhe.set(null);
@@ -385,7 +399,12 @@ export class AreasSociaisPageComponent implements OnInit {
     this.detalheCarregando.set(false);
     const volta = this.abertoPor;
     this.abertoPor = null;
-    if (volta?.isConnected) volta.focus();
+    if (volta?.isConnected) {
+      volta.focus();
+    } else if (typeof document !== 'undefined') {
+      // O card saiu da lista (ex.: recusada fora do filtro "Ativas"): o foco vai para a lista.
+      (document.querySelector('[data-lista-reservas]') as HTMLElement | null)?.focus();
+    }
   }
 
   /** Depois de uma ação sobre a reserva aberta: relê quem decidiu e quando. */
@@ -419,9 +438,10 @@ export class AreasSociaisPageComponent implements OnInit {
    * decisão do detalhe só valem se ele já está no mesmo status — logo depois
    * de uma ação, até a releitura chegar, sai só o status.
    *
-   * Cancelada: só o cancelamento pelo morador e o da administração (que grava
-   * motivo) registram quem foi; o cancelamento por falta de confirmação, por
-   * manutenção ou pelo "remover" do síndico mudam só o status — aí sai a data.
+   * Cancelada: o cancelamento pelo morador e o da administração registram quem
+   * foi; o cancelamento por falta de confirmação, por manutenção ou pelo
+   * "remover" do síndico mudam só o status (o nome que fica é o de quem aprovou)
+   * — aí sai só a data.
    */
   decisaoDaReserva(ag: AgendamentoArea, d: ReservaDetalhe | null): string {
     const mesmo = d && d.status === ag.status ? d : null;
@@ -436,8 +456,14 @@ export class AreasSociaisPageComponent implements OnInit {
       case 'recusado':
         return nome ? `Recusada por ${nome}${em}` : 'Recusada';
       case 'cancelado':
+        // Marcadores gravados só no cancelamento: nunca viram nome de pessoa.
         if (nome === 'Cancelado pelo Morador') return `Cancelada pelo morador${em}`;
-        if (nome && mesmo?.motivo_recusa) return `Cancelada por ${nome}${em}`;
+        if (nome === 'Cancelado pelo Síndico') return `Cancelada pelo síndico${em}`;
+        // O nome gravado é de quem cancelou quando a última escrita foi a decisão (mesmo minuto em
+        // aprovado_em e updated_at) ou quando veio com motivo; senão é o de uma decisão anterior.
+        if (nome && (mesmo?.motivo_recusa || (!!mesmo?.aprovado_em && mesmo.aprovado_em === mesmo.atualizado_em))) {
+          return `Cancelada por ${nome}${em}`;
+        }
         return mesmo?.atualizado_em ? `Cancelada em ${mesmo.atualizado_em}` : 'Cancelada';
       default:
         return ag.status;

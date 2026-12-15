@@ -210,14 +210,15 @@
       <button type="button" (click)="filtroReservas.set('todas')" [class.on]="filtroReservas() === 'todas'">Todas</button>
     </div>
     @if (agendamentosVisiveis().length === 0) {
-      <div class="ps-panel ps-empty">
+      <!-- data-lista-reservas: destino do foco ao fechar o painel cujo card saiu da lista. -->
+      <div class="ps-panel ps-empty focus:outline-none" tabindex="-1" data-lista-reservas>
         <p class="text-sm text-slate-300 font-medium">Nenhuma solicitação de reserva encontrada</p>
         <p class="text-xs text-slate-500 mt-1">
           {{ agendamentos().length > 0 ? 'Use "Todas" para ver canceladas e recusadas' : 'Os pedidos feitos pelos moradores aparecerão aqui' }}
         </p>
       </div>
     } @else {
-      <div class="space-y-3">
+      <div class="space-y-3 focus:outline-none" tabindex="-1" data-lista-reservas aria-label="Solicitações de reserva">
         @for (ag of agendamentosVisiveis(); track ag.id) {
           <!-- O card inteiro abre o detalhe: o botão do título estica a área de clique sobre o card
                (sem botão dentro de botão); as ações ficam por cima (relative z-10). -->
@@ -257,7 +258,7 @@
                   <h4 class="text-sm font-semibold text-white tracking-wide">
                     <button type="button" data-abrir-reserva aria-haspopup="dialog"
                             [attr.aria-label]="'Ver detalhes da reserva: ' + ag.nomeArea + ', ' + (ag.apto | unidade: ag.bloco) + ', ' + ag.data"
-                            (click)="abrirDetalhe(ag)"
+                            (click)="abrirDetalhe(ag, $event)"
                             class="text-left font-semibold tracking-wide hover:underline focus-visible:outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--brand)]">{{ ag.nomeArea }}</button>
                   </h4>
                   <span
@@ -387,12 +388,12 @@
        titular, unidade e regras do espaço, do GET agendamento/detalhe. -->
   @if (reservaAberta(); as ag) {
     <div class="ps-scrim on" (click)="fecharDetalhe()"></div>
-    <div class="ps-drawer on !w-[min(640px,100%)]" data-detalhe-reserva role="dialog" aria-modal="true"
+    <div class="ps-drawer on !w-[min(640px,100%)] focus:outline-none" tabindex="-1" data-detalhe-reserva role="dialog" aria-modal="true"
          aria-labelledby="areas-detalhe-titulo">
       <!-- Capa no padrão da ficha do morador -->
       <div class="ps-mor-hero"
            [style.--tom]="ag.status === 'aprovado' ? 'var(--signal-ok)' : ag.status === 'pendente' ? 'var(--signal-warn)' : ag.status === 'recusado' ? 'var(--signal-danger)' : 'var(--ink-subtle)'">
-        @if (detalhe()?.titular?.foto_pessoa; as foto) {
+        @if (!fotoFalhou() && detalhe()?.titular?.foto_pessoa; as foto) {
           <div class="ps-pessoa-hero-foto" aria-hidden="true">
             <img [src]="foto" alt="" (error)="$any($event.target).hidden = true" />
           </div>
@@ -403,9 +404,9 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
         <div class="relative px-6 pt-6 pb-5 flex items-start gap-4">
-          <div class="ps-avatar ps-pessoa-avatar overflow-hidden shrink-0 flex items-center justify-center">
-            @if (detalhe()?.titular?.foto_pessoa; as foto) {
-              <img [src]="foto" [alt]="'Foto de ' + detalhe()!.titular!.nome" class="w-full h-full object-cover" />
+          <div class="ps-avatar ps-pessoa-avatar overflow-hidden shrink-0 flex items-center justify-center" data-detalhe-avatar>
+            @if (!fotoFalhou() && detalhe()?.titular?.foto_pessoa; as foto) {
+              <img [src]="foto" [alt]="'Foto de ' + detalhe()!.titular!.nome" class="w-full h-full object-cover" (error)="fotoFalhou.set(true)" />
             } @else {
               <span class="ps-pessoa-ini" aria-hidden="true">{{ iniciais(detalhe()?.titular?.nome || ag.nomeArea) }}</span>
             }
@@ -484,19 +485,19 @@
                 <dd class="text-[var(--ink)] break-words">{{ t.nome }}</dd>
                 <dt class="ps-cap self-center">Unidade</dt>
                 <dd class="text-[var(--ink)]">{{ ag.apto | unidade: ag.bloco }}@if (t.tipo) { · {{ rotuloVinculo(t.tipo) }} }</dd>
-                <dt class="ps-cap self-center">Telefone</dt>
-                <dd>
-                  @if (t.telefone) {
-                    <a [href]="telHref(t.telefone)" class="font-mono text-[var(--ink)] underline-offset-2 hover:underline">{{ telefoneExibicao(t.telefone) }}</a>
-                  } @else { <span class="ps-cap">Não cadastrado</span> }
-                </dd>
-                <dt class="ps-cap self-center">E-mail</dt>
-                <dd class="min-w-0">
-                  @if (t.email) {
-                    <a [href]="'mailto:' + t.email" class="text-[var(--ink)] break-all underline-offset-2 hover:underline">{{ t.email }}</a>
-                  } @else { <span class="ps-cap">Não cadastrado</span> }
-                </dd>
+                <!-- Contato: só o que existe e o perfil pode ver (funcionário sem "Apartamentos" recebe sem). -->
+                @if (t.telefone) {
+                  <dt class="ps-cap self-center">Telefone</dt>
+                  <dd><a [href]="telHref(t.telefone)" class="font-mono text-[var(--ink)] underline-offset-2 hover:underline">{{ telefoneExibicao(t.telefone) }}</a></dd>
+                }
+                @if (t.email) {
+                  <dt class="ps-cap self-center">E-mail</dt>
+                  <dd class="min-w-0"><a [href]="'mailto:' + t.email" class="text-[var(--ink)] break-all underline-offset-2 hover:underline">{{ t.email }}</a></dd>
+                }
               </dl>
+              @if (!t.telefone && !t.email) {
+                <p class="ps-cap mt-2">Sem contato disponível.</p>
+              }
               @if (!t.vinculado_a_unidade) {
                 <p class="ps-cap mt-2">O titular não está vinculado a esta unidade: a reserva foi feita pela administração quando a unidade não tinha morador vinculado.</p>
               } @else if (d.em_nome_da_unidade) {
@@ -571,7 +572,7 @@
               <h3 id="areas-detalhe-facial" class="ps-label mb-2">Acesso pelo facial</h3>
               <p class="text-sm text-[var(--ink)]">
                 @if (ag.status === 'aprovado' && !reservaJaTerminou(ag)) {
-                  Os moradores da unidade entram pelo facial do espaço {{ janelaFacial(ag) }}.
+                  Os moradores com rosto cadastrado entram pelo facial do espaço {{ janelaFacial(ag) }}.
                 } @else if (ag.status === 'aprovado') {
                   A janela do facial desta reserva já terminou.
                 } @else if (ag.status === 'pendente') {
