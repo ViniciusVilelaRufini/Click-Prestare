@@ -1,3 +1,4 @@
+import { provideRouter } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
@@ -79,6 +80,7 @@ describe('Delivery — correções do teste em produção', () => {
     TestBed.configureTestingModule({
       imports: [DeliveryPageComponent],
       providers: [
+        provideRouter([]),
         { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Síndico' }) } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
       ],

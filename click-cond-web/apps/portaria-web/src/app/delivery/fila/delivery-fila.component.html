@@ -11,43 +11,44 @@
     }
   </div>
 
-  <div class="ps-panel flex flex-wrap items-end gap-3 p-3">
-    <label class="min-w-[220px] flex-1">
-      <span class="ps-label mb-1.5 block">Buscar</span>
-      <span class="ps-field">
-        <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/></svg>
-        <input
-          [ngModel]="store.busca()" (ngModelChange)="store.busca.set($event)" placeholder="Unidade, nome, telefone ou placa — ex.: A 101 ou ABC1D23">
-      </span>
-    </label>
-    <label class="w-full sm:w-56">
-      <span class="ps-label mb-1.5 block">Status</span>
-      <span class="ps-field">
-        <select
-          [ngModel]="store.filtroStatus()" (ngModelChange)="store.filtroStatus.set($event)">
-          <option value="">Todos</option>
-          @for (status of opcoesFiltro; track status) {
-            <option [value]="status">{{ rotulo(status) }}</option>
-          }
-        </select>
-      </span>
-    </label>
-  </div>
+  <!-- Faixa de etapas: o caminho da entrega, de ponta a ponta; clicar filtra a lista. -->
+  <nav aria-label="Etapas do delivery" class="grid grid-cols-2 gap-2 sm:grid-cols-3 min-[1181px]:grid-cols-5 min-[1181px]:gap-0">
+    @for (status of cards; track status; let i = $index) {
+      <div class="relative min-[1181px]:pr-3">
+        <button type="button" (click)="store.alternarFiltro(status)" [attr.aria-pressed]="filtroAtivo(status)"
+          [class]="'ps-kpi flex h-full w-full flex-col justify-center gap-0.5 px-3 py-2 text-left min-[1181px]:max-h-[72px] ' + (filtroAtivo(status) ? 'outline outline-1 -outline-offset-1 [outline-color:var(--ink)]' : '')">
+          <span class="flex items-center justify-between gap-2">
+            <span class="ps-label flex items-center gap-2"><span [class]="'ps-dot ' + cls(status).ponto"></span>{{ rotulo(status) }}</span>
+            <span class="ps-num text-lg leading-none">{{ store.contador(status) }}</span>
+          </span>
+          <span class="truncate text-[11px] text-slate-500">{{ legenda[status] }}</span>
+        </button>
+        @if (i > 0 && i < 4) {
+          <span aria-hidden="true" class="pointer-events-none absolute -left-2.5 top-1/2 hidden -translate-y-1/2 text-slate-500 min-[1181px]:block">→</span>
+        }
+      </div>
+    }
+  </nav>
 
   <div class="grid gap-4 lg:grid-cols-5">
     <section class="ps-panel overflow-hidden lg:col-span-3">
-      <header class="ps-panel-head">
-        <h2 class="ps-h2">Fila ativa <span class="ps-tag ml-1">{{ pendentes() }}</span></h2>
-        <span class="flex items-center gap-3">
+      <header class="ps-panel-head flex-wrap gap-2">
+        <h2 class="ps-h2">Fila ativa <span class="ps-tag ml-1" data-testid="fila-contagem">{{ store.filaAtiva().length }}</span></h2>
+        <span class="flex flex-1 items-center justify-end gap-3">
           @if (store.carregando()) {
             <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[var(--ink)]" aria-label="Carregando"></span>
           }
+          <span class="ps-field min-w-[180px] max-w-[320px] flex-1">
+            <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/></svg>
+            <input aria-label="Buscar entrega"
+              [ngModel]="store.busca()" (ngModelChange)="store.busca.set($event)" placeholder="Unidade, nome, telefone ou placa — ex.: A 101 ou ABC1D23">
+          </span>
           <!-- Entregador chegou sem aviso do morador: a portaria registra. -->
-          <button type="button" class="ps-btn ps-btn-sm" (click)="store.abrirRegistro()">Registrar entrega</button>
+          <button type="button" class="ps-btn ps-btn-sm shrink-0" (click)="store.abrirRegistro()">+ Entregador chegou</button>
         </span>
       </header>
 
-      @for (a of store.fila(); track a.id) {
+      <ng-template #linha let-a>
         <button type="button" (click)="store.selecionar(a)"
           [class]="'flex w-full items-stretch gap-3 border-b border-slate-200 px-4 py-3 text-left transition last:border-b-0 hover:bg-graphite-300 ' + (store.selecionado()?.id === a.id ? 'bg-graphite-300 ' : '') + (terminal(a) ? 'opacity-70' : '') + (parado(a) ? ' bg-red-500/5' : '')">
           <span [class]="'w-0.5 shrink-0 ' + cls(a.status).ponto"></span>
@@ -79,12 +80,21 @@
             </span>
           </span>
         </button>
+      </ng-template>
+      @for (a of store.filaAtiva(); track a.id) {
+        <ng-container [ngTemplateOutlet]="linha" [ngTemplateOutletContext]="{ $implicit: a }" />
       } @empty {
         @if (!store.carregando()) {
           <div class="p-10 text-center">
             <p class="text-sm font-medium text-slate-300">Nenhuma entrega na fila</p>
-            <p class="mt-1 text-xs text-slate-500">{{ store.busca() || store.filtroStatus() ? 'Ajuste a busca ou o filtro.' : 'Novos avisos dos moradores aparecem aqui automaticamente.' }}</p>
+            <p class="mt-1 text-xs text-slate-500">{{ store.busca() || store.filtroStatus() ? 'Ajuste a busca ou o filtro.' : 'Entregador chegou sem aviso? Clique em + Entregador chegou.' }}</p>
           </div>
+        }
+      }
+      @if (store.encerradasRecentes().length) {
+        <h3 class="ps-label border-b border-t border-slate-200 px-4 py-2">Encerradas há pouco</h3>
+        @for (a of store.encerradasRecentes(); track a.id) {
+          <ng-container [ngTemplateOutlet]="linha" [ngTemplateOutletContext]="{ $implicit: a }" />
         }
       }
     </section>

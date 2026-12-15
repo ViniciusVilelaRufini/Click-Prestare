@@ -85,12 +85,12 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
   });
 
   describe('registrar entrega sem aviso', () => {
-    it('botão "Registrar entrega" na fila abre o painel com unidade e entregador', () => {
+    it('botão "+ Entregador chegou" na fila abre o painel com unidade e entregador', () => {
       configurar('porteiro');
       api.listUnidades.mockReturnValue(of([{ id: 11, bloco: 'B', apto: '202' }, { id: 10, bloco: 'A', apto: '101' }]));
       const fixture = TestBed.createComponent(DeliveryFilaComponent);
       fixture.detectChanges();
-      botaoCom(fixture.nativeElement, 'Registrar entrega')!.click();
+      botaoCom(fixture.nativeElement, '+ Entregador chegou')!.click();
       fixture.detectChanges();
       const el: HTMLElement = fixture.nativeElement;
       expect(store.registrando()).toBe(true);

@@ -23,6 +23,8 @@ export class DeliveryDetalheComponent {
   private readonly motivoPara = signal<ComMotivo | null>(null);
   private readonly idSelecionado = computed(() => this.store.selecionado()?.id);
   readonly verbo = verboAcao;
+  /** Mostra o seletor de entregador mesmo com um já identificado ("Trocar entregador"). */
+  readonly trocando = signal(false);
   readonly relacoes = RELACOES_RETIRADA;
   /** Dica do "Liberar subida" desabilitado (só quando essa ação está entre as próximas). */
   readonly dicaAutorizar = computed(() => {
@@ -39,6 +41,11 @@ export class DeliveryDetalheComponent {
   readonly acoes = computed(() => {
     const a = this.store.selecionado();
     return a ? organizarAcoes(this.store.proximosStatus(a), a.modo_entrega, a.status) : null;
+  });
+  /** "Liberar subida" aparece (primária ou secundária): explica quando usar. */
+  readonly dicaLiberar = computed(() => {
+    const acoes = this.acoes();
+    return !!acoes && (acoes.primaria === 'AUTORIZADA' || acoes.secundarias.includes('AUTORIZADA'));
   });
   /** Formulário de motivo: só aparece enquanto o atendimento aberto ainda aceita a ação. */
   readonly confirmandoMotivo = computed<ComMotivo | null>(() => {
@@ -69,8 +76,16 @@ export class DeliveryDetalheComponent {
     // Trocar de atendimento sempre fecha o formulário (o motivo digitado pertence ao anterior).
     effect(() => {
       this.idSelecionado();
-      untracked(() => this.motivoPara.set(null));
+      untracked(() => {
+        this.motivoPara.set(null);
+        this.trocando.set(false);
+      });
     });
+  }
+
+  /** Entregador já conhecido: o seletor só volta por "Trocar entregador". */
+  identificado(a: DeliveryAtendimento): boolean {
+    return !!a.entregador || this.store.entregadorSelecionadoId() != null;
   }
 
   desabilitada(status: DeliveryStatus): boolean {

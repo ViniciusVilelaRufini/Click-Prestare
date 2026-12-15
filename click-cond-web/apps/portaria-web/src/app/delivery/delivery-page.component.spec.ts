@@ -103,4 +103,27 @@ describe('DeliveryPageComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('Falhou');
   });
+
+  it('aba Hoje existe para o porteiro e abrir carrega as de hoje', () => {
+    authInfo = { id_condominio: 1, nome: 'Porteiro', turno: 'Noturno' };
+    tokenAtual = null;
+    fixture.detectChanges();
+    expect(aba('Hoje')).toBeDefined();
+    aba('Hoje').click();
+    fixture.detectChanges();
+    expect(api.listHoje).toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Nenhuma entrega encerrada hoje.');
+  });
+
+  it('?registrar=1 abre o registro e limpa o parâmetro', async () => {
+    const { ActivatedRoute, Router } = await import('@angular/router');
+    const rota = TestBed.inject(ActivatedRoute);
+    jest.spyOn(rota.snapshot, 'queryParamMap', 'get').mockReturnValue({ get: (k: string) => (k === 'registrar' ? '1' : null) } as any);
+    const router = TestBed.inject(Router);
+    const nav = jest.spyOn(router, 'navigate').mockResolvedValue(true);
+    fixture = TestBed.createComponent(DeliveryPageComponent);
+    fixture.detectChanges();
+    expect(fixture.debugElement.injector.get(DeliveryStore).registrando()).toBe(true);
+    expect(nav).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { registrar: null }, replaceUrl: true }));
+  });
 });

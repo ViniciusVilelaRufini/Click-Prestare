@@ -41,6 +41,7 @@
 
   @switch (store.aba()) {
     @case ('fila') { <app-delivery-fila /> }
+    @case ('hoje') { <app-delivery-hoje /> }
     @case ('entregadores') { <app-delivery-entregadores /> }
     @case ('historico') {
       @if (store.podeGerenciarEntregadores()) { <app-delivery-historico /> }

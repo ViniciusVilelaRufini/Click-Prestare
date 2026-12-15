@@ -18,6 +18,9 @@
       @if (a.observacao_morador) {
         <p class="border border-slate-200 p-3 text-sm text-slate-300"><span class="block text-xs text-slate-500">Observação do morador</span>{{ a.observacao_morador }}</p>
       }
+      @if (store.observacaoPortaria(a); as obs) {
+        <p class="border border-slate-200 p-3 text-sm text-slate-300" data-testid="observacao-portaria"><span class="block text-xs text-slate-500">Observação da portaria</span>{{ obs }}</p>
+      }
 
       <div class="border border-slate-200 bg-graphite-300 p-3">
         <p class="text-xs text-slate-500">Entregador</p>
@@ -68,17 +71,21 @@
       }
 
       @if (acoes()?.primaria || acoes()?.secundarias?.length || acoes()?.recusar || acoes()?.cancelar) {
-        <label class="block">
-          <span class="ps-label mb-1.5 block">Identificar entregador</span>
-          <select class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
-            [ngModel]="store.entregadorSelecionadoId()" (ngModelChange)="store.entregadorSelecionadoId.set($event ? +$event : null)">
-            <option [ngValue]="null">Não identificado</option>
-            @for (e of store.entregadores(); track e.id) {
-              <option [ngValue]="e.id">{{ e.nome }}{{ e.status === 'BLOQUEADO' ? ' (bloqueado)' : '' }}</option>
-            }
-          </select>
-        </label>
-        <button type="button" class="text-xs font-medium text-slate-300 hover:underline" (click)="store.iniciarCadastroNoAtendimento()">+ Cadastrar novo entregador</button>
+        @if (identificado(a) && !trocando()) {
+          <button type="button" class="text-xs font-medium text-slate-300 hover:underline" (click)="trocando.set(true)">Trocar entregador</button>
+        } @else {
+          <label class="block">
+            <span class="ps-label mb-1.5 block">Identificar entregador</span>
+            <select class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
+              [ngModel]="store.entregadorSelecionadoId()" (ngModelChange)="store.entregadorSelecionadoId.set($event ? +$event : null)">
+              <option [ngValue]="null">Não identificado</option>
+              @for (e of store.entregadores(); track e.id) {
+                <option [ngValue]="e.id">{{ e.nome }}{{ e.status === 'BLOQUEADO' ? ' (bloqueado)' : '' }}</option>
+              }
+            </select>
+          </label>
+          <button type="button" class="text-xs font-medium text-slate-300 hover:underline" (click)="store.iniciarCadastroNoAtendimento()">+ Cadastrar novo entregador</button>
+        }
 
         @if (!confirmandoMotivo()) {
           <div class="space-y-2">
@@ -116,6 +123,9 @@
                     class="ps-btn ps-btn-sec h-auto min-h-10 py-2 whitespace-normal leading-tight text-center disabled:opacity-40">{{ verbo(s) }}</button>
                 }
               </div>
+            }
+            @if (dicaLiberar()) {
+              <p class="text-xs text-slate-500" data-testid="dica-liberar">Use quando o morador autorizou por telefone ou interfone</p>
             }
             @if (dicaAutorizar(); as dica) {
               <p class="text-xs text-slate-500" data-testid="dica-autorizar">{{ dica }}</p>

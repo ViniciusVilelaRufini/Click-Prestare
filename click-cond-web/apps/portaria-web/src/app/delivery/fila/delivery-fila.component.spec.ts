@@ -1,3 +1,4 @@
+import { of } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../../auth/auth.service';
 import { DeliveryApi } from '../delivery.service';
@@ -8,7 +9,7 @@ import { DeliveryFilaComponent } from './delivery-fila.component';
 describe('DeliveryFilaComponent', () => {
   let store: DeliveryStore;
 
-  function montar() {
+  function montar(lista?: any[]) {
     TestBed.configureTestingModule({
       imports: [DeliveryFilaComponent],
       providers: [
@@ -17,6 +18,7 @@ describe('DeliveryFilaComponent', () => {
         { provide: DeliveryApi, useClass: DeliveryApiStub },
       ],
     });
+    if (lista) (TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub).listAtivos.mockReturnValue(of(lista));
     store = TestBed.inject(DeliveryStore);
     store.carregarFila();
     const fixture = TestBed.createComponent(DeliveryFilaComponent);
@@ -295,5 +297,62 @@ describe('DeliveryFilaComponent', () => {
     store.agora.set(new Date('2026-09-27T20:00:00.000Z'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('[data-testid="delivery-parado"]')).toHaveLength(0);
+  });
+
+  it('faixa de etapas: nav com 5 botões, legenda e sem select de status', () => {
+    const el: HTMLElement = montar().nativeElement;
+    const nav = el.querySelector('nav[aria-label="Etapas do delivery"]')!;
+    expect(nav).not.toBeNull();
+    expect(nav.querySelectorAll('button').length).toBe(5);
+    expect(nav.textContent).toContain('morador avisou');
+    expect(nav.textContent).toContain('falta pedir ou liberar');
+    expect(nav.textContent).toContain('esperando o app');
+    expect(nav.textContent).toContain('entregador subindo');
+    expect(nav.textContent).toContain('morador vai buscar');
+    expect(el.querySelector('select')).toBeNull();
+  });
+
+  it('"+ Entregador chegou" abre o registro', () => {
+    const fixture = montar();
+    botaoCom(fixture.nativeElement, '+ Entregador chegou').click();
+    fixture.detectChanges();
+    expect(store.registrando()).toBe(true);
+  });
+
+  it('recusada aparece em "Encerradas há pouco" e a contagem só soma a fila ativa', () => {
+    const fixture = montar([ATENDIMENTOS[0], { ...ATENDIMENTOS[1], id: 9, status: 'RECUSADA' }]);
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.textContent).toContain('Encerradas há pouco');
+    expect(el.querySelector('[data-testid="fila-contagem"]')!.textContent?.trim()).toBe('1');
+    expect(el.textContent!.indexOf('Encerradas há pouco')).toBeLessThan(el.textContent!.indexOf('Mercado'));
+  });
+
+  it('vazio orienta o porteiro a registrar quem chegou sem aviso', () => {
+    const fixture = montar([]);
+    expect(fixture.nativeElement.textContent).toContain('Nenhuma entrega na fila');
+    expect(fixture.nativeElement.textContent).toContain('Entregador chegou sem aviso? Clique em + Entregador chegou.');
+  });
+
+  it('detalhe: com entregador identificado o select some até "Trocar entregador" e a observação da portaria aparece', () => {
+    const fixture = montar();
+    const ativo = { ...ATENDIMENTOS[0], entregador: { ...ATENDIMENTOS[0].entregador!, status: 'ATIVO' },
+      eventos: [{ id: 5, status_anterior: null, status_novo: 'CHEGOU', autor_papel: 'portaria', mensagem: 'Registrada na portaria (sem aviso do morador): Deixou caixa grande', created_at: '2026-09-27T12:00:00.000Z' }] } as any;
+    store.selecionar(ativo);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-delivery-detalhe select')).toBeNull();
+    expect(el.textContent).toContain('Observação da portaria');
+    expect(el.textContent).toContain('Deixou caixa grande');
+    botaoCom(el, 'Trocar entregador').click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-delivery-detalhe select')).not.toBeNull();
+    expect(el.textContent).toContain('+ Cadastrar novo entregador');
+  });
+
+  it('detalhe: dica do Liberar subida aparece sob o botão', () => {
+    const fixture = montar();
+    store.selecionar(ATENDIMENTOS[0]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Use quando o morador autorizou por telefone ou interfone');
   });
 });
