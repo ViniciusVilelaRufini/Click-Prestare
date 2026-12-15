@@ -20,6 +20,7 @@ describe('Ajuda (botão + painel)', () => {
   let rt: RealtimeStub;
   let fixture: ComponentFixture<AjudaBotaoComponent>;
   let el: HTMLElement;
+  let info: ReturnType<typeof signal<any>>;
 
   const q = <T extends HTMLElement>(t: string) => el.querySelector(`[data-teste="${t}"]`) as T | null;
   const assentar = async () => {
@@ -32,14 +33,15 @@ describe('Ajuda (botão + painel)', () => {
     http.expectOne((r) => r.method === metodo && url.test(r.urlWithParams));
 
   async function montar(atual: unknown = null) {
+    info = signal<any>({ id: 1, id_condominio: 7 });
     TestBed.configureTestingModule({
       imports: [AjudaBotaoComponent],
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: AuthService, useValue: { porteiroInfo: signal({ id_condominio: 7 }) } },
+        { provide: AuthService, useValue: { porteiroInfo: info } },
         { provide: RealtimeService, useClass: RealtimeStub },
-        { provide: Router, useValue: { url: '/moradores?x=1' } },
+        { provide: Router, useValue: { url: '/moradores?x=1#topo' } },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -95,7 +97,7 @@ describe('Ajuda (botão + painel)', () => {
     await digitarEEnviar('A câmera não abre');
     const abrir = req('POST', /conversas$/);
     expect(abrir.request.body.texto).toBe('A câmera não abre');
-    expect(abrir.request.body.contexto.rota).toBe('/moradores?x=1');
+    expect(abrir.request.body.contexto.rota).toBe('/moradores');
     expect(abrir.request.body.contexto.erros).toEqual(['GET /api/x → 500']);
     expect(abrir.request.body.contexto.agente_online).toBeNull();
     abrir.flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'A câmera não abre')] });
@@ -244,5 +246,76 @@ describe('Ajuda (botão + painel)', () => {
     req('GET', /\/atual$/).flush({ message: 'x' }, { status: 403, statusText: 'Forbidden' });
     await assentar();
     expect(q('ajuda-botao')).toBeNull();
+  });
+  it('botão fechado usa z-45 (abaixo de scrim, gavetas e toast) e o painel aberto z-190', async () => {
+    await montar();
+    expect(q('ajuda-botao')!.className).toContain('z-[45]');
+    expect(q('ajuda-botao')!.className).not.toContain('z-[180]');
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    req('GET', /\/atual$/).flush(null);
+    await assentar();
+    expect(q('ajuda-painel')!.className).toContain('z-[190]');
+  });
+
+  it('troca de sessão (A -> B) zera mensagens e contador e busca /atual de novo; logout zera sem pedido', async () => {
+    await montar({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'segredo do A'), msg(2, 'operadora', 'resposta')], nao_lidas: 1 });
+    expect(q('ajuda-contador')!.textContent!.trim()).toBe('1');
+    info.set({ id: 2, id_condominio: 8 });
+    fixture.detectChanges();
+    await assentar();
+    const r = http.expectOne((x) => x.method === 'GET' && /\/condominios\/8\/suporte\/conversas\/atual$/.test(x.url));
+    expect(q('ajuda-contador')).toBeNull();
+    r.flush(null);
+    await assentar();
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    http.expectOne((x) => /\/condominios\/8\/.*\/atual$/.test(x.url)).flush(null);
+    await assentar();
+    expect(el.textContent).not.toContain('segredo do A');
+    expect(q('ajuda-mensagem')).toBeNull();
+
+    info.set(null);
+    fixture.detectChanges();
+    await assentar();
+    http.expectNone(() => true);
+    expect(q('ajuda-botao')).toBeNull();
+    expect(q('ajuda-painel')).toBeNull();
+  });
+
+  it('/atual devolve resolvida com resposta não lida: mostra mensagens + "Atendimento encerrado" e marca como lidas ao abrir', async () => {
+    const resolvida = { conversa: conversa({ status: 'resolvida' }), mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'operadora', 'resolvi')], nao_lidas: 1 };
+    await montar(resolvida);
+    expect(q('ajuda-contador')!.textContent!.trim()).toBe('1');
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    req('GET', /\/atual$/).flush(resolvida);
+    await assentar();
+    expect(q('ajuda-encerrada')).not.toBeNull();
+    expect(el.textContent).toContain('resolvi');
+    req('POST', /conversas\/5\/lidas$/).flush({ ok: true });
+    await assentar();
+    expect(q('ajuda-contador')).toBeNull();
+    // a próxima mensagem abre conversa nova
+    await digitarEEnviar('de novo');
+    expect(req('POST', /conversas$/).request.body.texto).toBe('de novo');
+  });
+
+  it('conversa que encerra com resposta não lida: ao abrir o painel o contador zera e POST /lidas sai', async () => {
+    await montar({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'operadora', 'ok')], nao_lidas: 1 });
+    rt.emitir('suporte:mensagem', { id_conversa: 5 });
+    await assentar();
+    req('GET', /conversas\/5\/mensagens\?depois=2$/).flush([]);
+    await assentar();
+    req('GET', /\/atual$/).flush(null);
+    await assentar();
+    expect(q('ajuda-contador')!.textContent!.trim()).toBe('1');
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    req('GET', /\/atual$/).flush(null);
+    await assentar();
+    req('POST', /conversas\/5\/lidas$/).flush({ ok: true });
+    await assentar();
+    expect(q('ajuda-encerrada')).not.toBeNull();
   });
 });

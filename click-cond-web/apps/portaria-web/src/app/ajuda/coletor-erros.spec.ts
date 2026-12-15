@@ -50,3 +50,24 @@ describe('ColetorErros', () => {
     expect(TestBed.inject(ColetorErros).ultimos()).toEqual(['Falhou https://api.x.com/a/b e /rota/c fim']);
   });
 });
+
+describe('ColetorErros: entrada enorme', () => {
+  it('mensagem de 200 mil caracteres é cortada antes do regex e termina rápido', () => {
+    const c = new ColetorErros();
+    const t0 = Date.now();
+    c.registrar('a?b'.repeat(70_000));
+    expect(Date.now() - t0).toBeLessThan(200);
+    expect(c.ultimos()[0].length).toBeLessThanOrEqual(300);
+  });
+
+  it('o ErrorHandler segue para o tratamento padrão mesmo se o coletor lançar', () => {
+    TestBed.configureTestingModule({
+      providers: [ColetorErrorHandler, { provide: ColetorErros, useValue: { registrar: () => { throw new Error('boom'); } } }],
+    });
+    const h = TestBed.inject(ColetorErrorHandler);
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(() => h.handleError(new Error('x'))).not.toThrow();
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

@@ -1,11 +1,11 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
 import { AuthService } from '../auth/auth.service';
 import { pacotePrincipal } from '../core/versao-nova.service';
-import { ColetorErros } from './coletor-erros';
+import { ColetorErros, caminhoSemQuery } from './coletor-erros';
 
 export interface ConversaSuporte {
   id: number;
@@ -59,6 +59,38 @@ export class AjudaService {
     this.aberto() ? 0 : this.mensagens().filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length,
   );
 
+  /** Id da conversa encerrada ainda com respostas por marcar como lidas (a conversa em si já é null). */
+  private idEncerrada: number | null = null;
+  /** Sessão (id + condomínio) a que o estado pertence; undefined = ainda não iniciado. */
+  private chaveSessao: string | null | undefined;
+  /** Muda a cada troca de sessão: resposta de requisição da sessão anterior é descartada. */
+  private geracao = 0;
+
+  constructor() {
+    // O serviço é singleton e sobrevive ao logout (só navega): sem isto o porteiro B veria mensagens do A.
+    effect(() => {
+      const info = this.auth.porteiroInfo();
+      const chave = info ? `${info.id ?? ''}:${info.id_condominio ?? ''}` : null;
+      untracked(() => this.aoTrocarSessao(chave, !!info?.id_condominio));
+    });
+  }
+
+  private aoTrocarSessao(chave: string | null, temCondominio: boolean): void {
+    if (chave === this.chaveSessao) return;
+    const primeira = this.chaveSessao === undefined;
+    this.chaveSessao = chave;
+    if (!primeira) this.geracao++;
+    this.aberto.set(false);
+    this.conversa.set(null);
+    this.mensagens.set([]);
+    this.encerrada.set(false);
+    this.erro.set(null);
+    this.enviando.set(false);
+    this.idEncerrada = null;
+    this.disponivel.set(chave !== null && temCondominio);
+    if (this.disponivel()) void this.carregar();
+  }
+
   /** Sem condomínio na sessão não há URL: nunca cai num condomínio padrão. */
   private get base(): string | null {
     const cid = this.auth.porteiroInfo()?.id_condominio;
@@ -72,19 +104,31 @@ export class AjudaService {
       this.disponivel.set(false);
       return;
     }
+    const g = this.geracao;
     try {
       const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${base}/atual`));
+      if (g !== this.geracao) return;
       if (r && r.conversa.status !== 'resolvida') {
         this.conversa.set(r.conversa);
         this.mensagens.set(r.mensagens);
         this.encerrada.set(false);
+        this.idEncerrada = null;
+      } else if (r) {
+        // Resolvida com resposta ainda não lida (o console recarregou depois do "resolvido"): mostra como encerrada.
+        this.conversa.set(null);
+        this.mensagens.set(r.mensagens);
+        this.encerrada.set(true);
+        this.idEncerrada = r.conversa.id;
+        if (this.aberto()) await this.marcarLidas();
       } else if (this.conversa()) {
         // /atual não devolve conversa aberta: o suporte encerrou.
+        this.idEncerrada = this.conversa()!.id;
         this.conversa.set(null);
         this.encerrada.set(true);
+        if (this.aberto()) await this.marcarLidas();
       }
     } catch (e) {
-      if (e instanceof HttpErrorResponse && e.status === 403) this.disponivel.set(false);
+      if (g === this.geracao && e instanceof HttpErrorResponse && e.status === 403) this.disponivel.set(false);
     }
   }
 
@@ -105,8 +149,10 @@ export class AjudaService {
     if (!c || !base) return;
     const ultimo = this.mensagens().at(-1)?.id;
     const url = `${base}/${c.id}/mensagens` + (ultimo ? `?depois=${ultimo}` : '');
+    const g = this.geracao;
     try {
       const novas = await firstValueFrom(this.http.get<MensagemSuporte[]>(url));
+      if (g !== this.geracao) return;
       const conhecidas = new Set(this.mensagens().map((m) => m.id));
       const inedit = novas.filter((m) => !conhecidas.has(m.id));
       if (inedit.length) this.mensagens.update((l) => [...l, ...inedit]);
@@ -130,13 +176,13 @@ export class AjudaService {
   }
 
   private async marcarLidas(): Promise<void> {
-    const c = this.conversa();
+    const id = this.conversa()?.id ?? this.idEncerrada;
     const base = this.base;
-    if (!c || !base || !this.mensagens().some((m) => m.autor_tipo === 'operadora' && !m.lida_em)) return;
+    if (!id || !base || !this.mensagens().some((m) => m.autor_tipo === 'operadora' && !m.lida_em)) return;
     const agora = new Date().toISOString();
     this.mensagens.update((l) => l.map((m) => (m.autor_tipo === 'operadora' && !m.lida_em ? { ...m, lida_em: agora } : m)));
     try {
-      await firstValueFrom(this.http.post(`${base}/${c.id}/lidas`, {}));
+      await firstValueFrom(this.http.post(`${base}/${id}/lidas`, {}));
     } catch {
       /* só o contador; a próxima abertura marca de novo */
     }
@@ -145,7 +191,7 @@ export class AjudaService {
   private contexto() {
     const src = typeof document !== 'undefined' ? document.querySelector('script[src*="main-"]')?.getAttribute('src') : null;
     return {
-      rota: this.router.url,
+      rota: caminhoSemQuery(this.router.url),
       versao_console: (src ? pacotePrincipal(src) : null) ?? 'dev',
       navegador: (typeof navigator !== 'undefined' ? navigator.userAgent : '').slice(0, 200),
       erros: this.coletor.ultimos(),
@@ -176,14 +222,17 @@ export class AjudaService {
         this.conversa.set(r.conversa);
         this.mensagens.set(r.mensagens);
         this.encerrada.set(false);
+        this.idEncerrada = null;
       }
       return true;
     } catch (e) {
       const msg = mensagemDoErro(e);
       if (e instanceof HttpErrorResponse && e.status === 400 && /resolvida/i.test(msg)) {
         // O suporte encerrou: a conversa some do envio e a próxima mensagem abre outra.
+        this.idEncerrada = this.conversa()?.id ?? this.idEncerrada;
         this.conversa.set(null);
         this.encerrada.set(true);
+        if (this.aberto()) await this.marcarLidas();
       } else {
         this.erro.set(msg);
       }

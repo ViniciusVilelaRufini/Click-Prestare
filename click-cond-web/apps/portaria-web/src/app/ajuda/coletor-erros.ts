@@ -4,6 +4,8 @@ import { tap } from 'rxjs';
 
 const MAX_ERROS = 20;
 const MAX_CARACTERES = 300;
+/** Corte antes do regex: texto enorme não pode travar a thread principal (o regex é quadrático). */
+const MAX_ENTRADA = 2000;
 
 /** Remove query string, hash e origem: sobra só `/caminho` (nada de token ou dado pessoal na URL). */
 export function caminhoSemQuery(url: string): string {
@@ -28,7 +30,7 @@ export class ColetorErros {
   private readonly lista: string[] = [];
 
   registrar(mensagem: string): void {
-    const texto = semQueryNoTexto(String(mensagem ?? '')).trim().slice(0, MAX_CARACTERES);
+    const texto = semQueryNoTexto(String(mensagem ?? '').slice(0, MAX_ENTRADA)).trim().slice(0, MAX_CARACTERES);
     if (!texto) return;
     this.lista.push(texto);
     if (this.lista.length > MAX_ERROS) this.lista.splice(0, this.lista.length - MAX_ERROS);
@@ -50,7 +52,11 @@ export class ColetorErrorHandler extends ErrorHandler {
 
   override handleError(erro: unknown): void {
     const msg = erro instanceof Error ? erro.message : typeof erro === 'string' ? erro : 'erro desconhecido';
-    this.coletor.registrar(msg);
+    try {
+      this.coletor.registrar(msg);
+    } catch {
+      /* o coletor nunca pode impedir o tratamento padrão */
+    }
     super.handleError(erro);
   }
 }
