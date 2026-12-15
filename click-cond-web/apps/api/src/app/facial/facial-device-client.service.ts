@@ -5,7 +5,8 @@ import * as https from 'https';
 import * as crypto from 'crypto';
 import { AgentBridgeService, type AgentResult } from './agent-bridge.service';
 import { agentesSemRedeInterna, lookupSeguro, urlExternaSegura } from '../common/url-segura.util';
-import { FABRICANTE_GENERICO, normalizarFabricante, protocoloSemHttp } from './fabricantes';
+import { FABRICANTE_GENERICO, familiaDoFabricante, normalizarFabricante, protocoloSemHttp } from './fabricantes';
+import { ehIdDeCredencial } from './credencial-facial.util';
 import { ERRO_CONDOMINIO_INATIVO } from './agente-condominio-inativo.util';
 
 /**
@@ -157,6 +158,30 @@ export function motivoDaFalha(
  * usuários criados direto no aparelho pelo instalador. Ver listUserIds.
  */
 const NOSSO_EXTERNAL_ID = /^(morador|visitante|prestador_servico|pessoa)_\d+$/;
+
+/**
+ * Dahua/Intelbras (e Hikvision) listam o UserID como gravado: só entram na varredura os ids no
+ * nosso formato (NOSSO_EXTERNAL_ID) e os de credencial PIN/QR (6 dígitos, ID = PIN — quem decide se
+ * é nosso ou alheio é a varredura, por Facial_Credenciais). Usuário criado no aparelho pelo
+ * instalador ("1", "admin", "zelador"…) nunca sai daqui, logo nunca é apagado. Control iD fica de
+ * fora: lá o id listado é o INTERNO (o filtro é o `registration`, aplicado na própria listagem).
+ */
+export function soIdsDaPrestare(ids: unknown[]): string[] {
+  return ids
+    .map((id) => String(id ?? '').trim())
+    .filter((id) => NOSSO_EXTERNAL_ID.test(id) || ehIdDeCredencial(id));
+}
+
+/**
+ * Remoção em lote que parou no meio (agente devolveu ok:false ou parte do loop falhou): `removidos`
+ * é quantos saíram do aparelho antes da falha — a varredura audita esses mesmo marcando a falha.
+ */
+export class RemocaoParcialError extends Error {
+  constructor(message: string, readonly removidos: number) {
+    super(message);
+    this.name = 'RemocaoParcialError';
+  }
+}
 
 /**
  * Fabricantes que NÃO falam HTTP para comandos (abrir porta / cadastrar rosto)
@@ -1060,18 +1085,23 @@ export class FacialDeviceClientService {
    * `face_id` no enrollment: UserID (Intelbras), employeeNo (Hikvision) ou o id
    * interno do usuário (Control iD).
    *
-   * Em Hikvision e Control iD a lista é restrita às pessoas que NÓS
-   * cadastramos (ver NOSSO_EXTERNAL_ID) — senão a varredura apagaria o usuário
-   * admin criado pelo instalador no próprio aparelho, trancando-o para fora.
-   * Intelbras mantém o comportamento atual (varre tudo), já rodando em produção.
+   * Em TODAS as marcas a lista é restrita às pessoas que NÓS cadastramos —
+   * senão a varredura apagaria o usuário admin criado pelo instalador no
+   * próprio aparelho, trancando-o para fora. Hikvision/Dahua/Intelbras: só
+   * ids no nosso formato (NOSSO_EXTERNAL_ID) ou de credencial PIN/QR
+   * (`soIdsDaPrestare`); Control iD: pelo `registration`. O filtro vale também
+   * para o que o agente devolve (o driver Dahua do agente lista TODOS os
+   * UserIDs do aparelho).
    */
   async listUserIds(device: FacialDeviceConfig): Promise<string[]> {
+    const ehControlId = familiaDoFabricante(device.fabricante) === 'control_id';
     if (this.agent.isOnline(device.id)) {
       const r = await this.agent.enqueue(device.id, { type: 'list_users' });
       if (!r.ok) {
         throw new Error(r.error ?? 'Falha ao listar pessoas via agente');
       }
-      return (r as any).userIds || [];
+      const ids: unknown[] = (r as any).userIds || [];
+      return ehControlId ? ids.map(String) : soIdsDaPrestare(ids);
     }
 
     if (device.fabricante === 'hikvision') {
@@ -1163,24 +1193,30 @@ export class FacialDeviceClientService {
       startNo += PAGE;
       if (list.length < PAGE) break;
     }
-    return ids;
+    return soIdsDaPrestare(ids);
   }
 
-  /** Remove em lote os identificadores listados por {@link listUserIds}. */
+  /**
+   * Remove em lote os identificadores listados por {@link listUserIds}. Devolve quantos saíram do
+   * aparelho. Falha no meio → {@link RemocaoParcialError} com `removidos` (o que saiu antes da falha),
+   * para quem chamou auditar a remoção parcial.
+   */
   async removeUsers(
     device: FacialDeviceConfig,
     userIds: string[],
-  ): Promise<void> {
-    if (userIds.length === 0) return;
+  ): Promise<{ removidos: number }> {
+    if (userIds.length === 0) return { removidos: 0 };
     if (this.agent.isOnline(device.id)) {
       const r = await this.agent.enqueue(device.id, {
         type: 'remove_users',
         faceIds: userIds,
       });
+      const n = Number((r as any).removidos);
+      const removidos = Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), userIds.length) : null;
       if (!r.ok) {
-        throw new Error(r.error ?? 'Falha ao remover pessoas via agente');
+        throw new RemocaoParcialError(r.error ?? 'Falha ao remover pessoas via agente', removidos ?? 0);
       }
-      return;
+      return { removidos: removidos ?? userIds.length };
     }
 
     // Sem remoção em lote nessas marcas: cai para o caminho individual já
@@ -1196,11 +1232,12 @@ export class FacialDeviceClientService {
         }
       }
       if (falhas.length > 0) {
-        throw new Error(
+        throw new RemocaoParcialError(
           `Falha ao remover ${falhas.length}/${userIds.length} usuário(s): ${falhas.slice(0, 10).join(', ')}`,
+          userIds.length - falhas.length,
         );
       }
-      return;
+      return { removidos: userIds.length };
     }
 
     const r = await this.send(
@@ -1219,6 +1256,7 @@ export class FacialDeviceClientService {
     if (!data || data.result === false) {
       throw new Error('Falha ao remover usuários via RPC2');
     }
+    return { removidos: userIds.length };
   }
 
   private buildMultipart(

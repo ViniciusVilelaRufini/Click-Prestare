@@ -256,7 +256,9 @@ function contagensCorrecao(dados: unknown): string | null {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   const regravados = d['recargaCompleta'] === true ? 'recarga completa iniciada' : `${n(d['regravadas'])} regravados`;
   const revogados = n(d['revogadas']) > 0 ? `, ${n(d['revogadas'])} revogados` : '';
-  return `${regravados}, ${n(d['removidas'])} removidos${revogados}`;
+  // Sobras cuja pessoa ainda existe: ficam para a varredura horária confirmar.
+  const aguardando = n(d['sobrandoAguardandoTotal']) > 0 ? `, ${n(d['sobrandoAguardandoTotal'])} aguardando confirmação` : '';
+  return `${regravados}, ${n(d['removidas'])} removidos${revogados}${aguardando}`;
 }
 
 /** Frase pt-BR para o log de auditoria (nome do aparelho entra só nas ações de aparelho). */

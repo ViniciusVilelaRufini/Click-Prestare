@@ -47,6 +47,7 @@ describe('FacialService.conferirDispositivo', () => {
     jest.fn(async ({ where }: any = {}) =>
       linhas.filter((l) => {
         if (where?.face_id?.in && !where.face_id.in.includes(l.face_id)) return false;
+        if (where?.id?.in && !where.id.in.includes(l.id)) return false;
         if (where?.face_id?.not === null && l.face_id == null) return false;
         if (where?.face_sync_status !== undefined && l.face_sync_status !== where.face_sync_status) return false;
         return true;
@@ -458,12 +459,107 @@ describe('FacialService.conferirDispositivo', () => {
       const { svc, client, prisma, sync } = build({ idsNoAparelho: ['morador_1', 'morador_99'], moradores: [M(1, 'Ana'), M(2, 'Bruno')] });
       prisma.facial_Devices.findMany = jest.fn(async () => [DEVICE()]);
       jest.spyOn(svc as any, 'revogarRostosIndevidos').mockResolvedValue(undefined);
+      // 2º avistamento da regra da varredura horária (ver tick-fantasmas.spec).
+      await (svc as any).estado.definir('facial:candidatos-fantasma:7', { morador_99: Date.now() - 31 * 60 * 1000 }, 3 * 60 * 60 * 1000);
 
       await svc.tickFantasmas();
 
       expect(client.removeUsers).toHaveBeenCalledWith(expect.anything(), ['morador_99']);
       expect(sync.morador).not.toHaveBeenCalled();
       expect(sync.tudo).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('corrigir só remove sobra cuja pessoa não existe mais', () => {
+    it('pessoa que ainda existe (cadastro em andamento) e id sem tabela ficam aguardando; o resto sai', async () => {
+      const { svc, client, auditoria } = build({
+        // Usuário do instalador ('admin', '1') nem é sobra.
+        idsNoAparelho: ['morador_1', 'morador_3', 'morador_99', 'visitante_5', 'admin', '1', 'pessoa_7', 'pessoa_8', 'prestador_servico_4'],
+        moradores: [M(1, 'Ana'), { id: 3, nome: 'Carla', face_id: null, face_sync_status: 'pending', tipo: 'morador' }],
+        pessoas: [{ id: 7, nome: 'Visita', face_id: null, face_sync_status: 'pending' }],
+      });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+      expect(client.removeUsers).toHaveBeenCalledTimes(1);
+      expect(client.removeUsers.mock.calls[0][1]).toEqual(['morador_99', 'visitante_5', 'pessoa_8', 'prestador_servico_4']);
+      expect(r).toMatchObject({
+        removidas: 4,
+        sobrandoTotal: 6,
+        sobrandoAguardando: ['morador_3', 'pessoa_7'],
+        sobrandoAguardandoTotal: 2,
+      });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'FANTASMAS_REMOVIDOS', detalhes: expect.objectContaining({ count: 4 }) }),
+      );
+    });
+
+    it('Control iD: id interno (sem prefixo, a tabela não é conhecida) fica aguardando', async () => {
+      const { svc, client } = build({ device: DEVICE({ fabricante: 'control_id' }), idsNoAparelho: ['4242'], moradores: [] });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+      expect(client.removeUsers).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ sobrandoTotal: 1, sobrandoAguardando: ['4242'], sobrandoAguardandoTotal: 1 });
+    });
+
+    it('a existência é conferida no condomínio do aparelho', async () => {
+      const { svc, prisma } = build({ idsNoAparelho: ['morador_1', 'morador_99'], moradores: [M(1, 'Ana')] });
+
+      await svc.conferirDispositivo(7, { corrigir: true });
+
+      const consulta = prisma.moradores.findMany.mock.calls.find((c: any[]) => c[0]?.where?.id?.in);
+      expect(consulta[0].where).toEqual({ id: { in: [99] }, id_condominio: 1 });
+    });
+
+    it('todas as sobras aguardando → nada removido, sem auditoria', async () => {
+      const { svc, client, auditoria } = build({
+        idsNoAparelho: ['morador_3'],
+        moradores: [{ id: 3, nome: 'Carla', face_id: null, face_sync_status: 'pending', tipo: 'morador' }],
+      });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+      expect(client.removeUsers).not.toHaveBeenCalled();
+      expect(auditoria.registrar).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ removidas: 0, sobrandoAguardandoTotal: 1, sobrandoAguardando: ['morador_3'] });
+    });
+
+    it('consulta da existência falhou → tudo daquela tabela aguardando (nunca remove no escuro)', async () => {
+      const { svc, client, prisma } = build({ idsNoAparelho: ['morador_99'], moradores: [] });
+      prisma.moradores.findMany = jest.fn(async ({ where }: any = {}) => {
+        if (where?.id?.in) throw new Error('banco caiu');
+        return [];
+      });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+      expect(client.removeUsers).not.toHaveBeenCalled();
+      expect(r.sobrandoAguardando).toEqual(['morador_99']);
+    });
+
+    it('conferencia.ver continua só leitura (sem consulta de existência nem aguardando)', async () => {
+      const { svc, client, prisma } = build({ idsNoAparelho: ['morador_99'], moradores: [] });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: false });
+
+      expect(client.removeUsers).not.toHaveBeenCalled();
+      expect(prisma.moradores.findMany.mock.calls.some((c: any[]) => c[0]?.where?.id?.in)).toBe(false);
+      expect(r.sobrandoAguardando).toBeUndefined();
+      expect(r.sobrando).toEqual(['morador_99']);
+    });
+
+    it('remoção parcial: conta e audita o que saiu, com erro', async () => {
+      const { svc, client, auditoria } = build({ idsNoAparelho: ['morador_98', 'morador_99'], moradores: [] });
+      client.removeUsers.mockRejectedValue(Object.assign(new Error('prazo; o restante fica para a próxima rodada'), { removidos: 1 }));
+
+      const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+      expect(r.removidas).toBe(1);
+      expect(r.erro).toContain('prazo');
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ detalhes: expect.objectContaining({ count: 1, tentados: 2, parcial: true }) }),
+      );
     });
   });
 });

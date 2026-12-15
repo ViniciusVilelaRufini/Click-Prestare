@@ -440,6 +440,8 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 31, id_visita: 78, id_no_aparelho: '222222', status: 'removida', gravada_em: new Date() });
       linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 32, id_visita: 79, id_no_aparelho: '333333', status: 'conflito' });
       client.listUserIds.mockResolvedValue(['123456', '654321', '222222', '333333', 'pessoa_99']);
+      // 2º avistamento (regra dos dois avistamentos da varredura horária).
+      await (service as any).estado.definir('facial:candidatos-fantasma:900', { '222222': Date.now() - 31 * 60 * 1000, 'pessoa_99': Date.now() - 31 * 60 * 1000 }, 3 * 60 * 60 * 1000);
       usar(pessoa()); // a visita 77 ainda tem o PIN 123456: a credencial vale
       const logs: string[] = [];
       jest.spyOn((service as any).logger, 'log').mockImplementation((...a: any[]) => {
@@ -784,6 +786,8 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
         mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
         linha({ id_device: 903, id_no_aparelho: '345678', status: 'conflito' });
         client.listUserIds.mockResolvedValue(['234567', '345678']);
+        // 2º avistamento (regra dos dois avistamentos da varredura horária).
+        await (service as any).estado.definir('facial:candidatos-fantasma:903', { '234567': Date.now() - 31 * 60 * 1000, '345678': Date.now() - 31 * 60 * 1000 }, 3 * 60 * 60 * 1000);
         await (service as any).tickFantasmas();
         expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 903 }), ['234567', '345678']);
         expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
@@ -896,6 +900,8 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
     it('Ruling 15 (mantido): removida com gravada_em ainda no aparelho Dahua sai na varredura', async () => {
       linha({ id_no_aparelho: '222222', status: 'removida', gravada_em: new Date() });
       client.listUserIds.mockResolvedValue(['222222']);
+      // 2º avistamento (regra dos dois avistamentos da varredura horária).
+      await (service as any).estado.definir('facial:candidatos-fantasma:900', { '222222': Date.now() - 31 * 60 * 1000 }, 3 * 60 * 60 * 1000);
       await (service as any).tickFantasmas();
       expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), ['222222']);
     });

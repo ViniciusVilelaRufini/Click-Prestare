@@ -32,6 +32,7 @@ import {
   FacialDeviceClientService,
   FacialDeviceConfig,
   MotivoDiagnostico,
+  soIdsDaPrestare,
 } from './facial-device-client.service';
 import { SEM_CREDENCIAL, capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
 import {
@@ -182,6 +183,16 @@ export function pessoaRevogadaComRosto(agora: Date, comCredencial: number[] = []
 const TOLERANCIA_PIN_VENCIDO_MS = 15 * 60 * 1000;
 /** Resultado da varredura de fantasmas (roda de hora em hora) vale até a próxima, com folga. */
 const FANTASMAS_TTL_MS = 3 * 60 * 60 * 1000;
+/**
+ * Corrida com o cadastro: o sync grava o face_id no banco só DEPOIS de passar por todos os
+ * terminais, então uma varredura no meio vê o `morador_N` recém-gravado como fantasma. A varredura
+ * horária só remove o id que já era candidato a fantasma NESTE aparelho numa varredura anterior com
+ * pelo menos 30 min de distância (dois avistamentos). A primeira vez só anota.
+ */
+const CONFIRMA_FANTASMA_APOS_MS = 30 * 60 * 1000;
+/** Candidatos a fantasma por aparelho (estado compartilhado): sem varredura por 3 h, recomeça. */
+const CANDIDATOS_FANTASMA_TTL_MS = 3 * 60 * 60 * 1000;
+const chaveCandidatosFantasma = (idDevice: number) => `facial:candidatos-fantasma:${Number(idDevice)}`;
 /** Conferência facial × nuvem (spec da etapa 2): regravações por rodada; o resto fica para a próxima. */
 const LIMITE_REGRAVACOES_POR_RODADA = 100;
 /** Listas do resultado da conferência (faltando/sobrando) cortadas neste tamanho. */
@@ -204,6 +215,13 @@ export interface ResultadoConferencia {
   sobrando: string[];
   faltandoTotal: number;
   sobrandoTotal: number;
+  /**
+   * Só no `corrigir`: sobras cuja pessoa ainda existe no banco (cadastro em andamento, face_id ainda
+   * não gravado) ou cujo id não diz a tabela (PIN, id interno do Control iD). NÃO são removidas aqui:
+   * a varredura horária confirma em dois avistamentos. Cortada em 200; total em `sobrandoAguardandoTotal`.
+   */
+  sobrandoAguardando?: string[];
+  sobrandoAguardandoTotal?: number;
   /** Faltantes que o sync gravou de novo neste facial. */
   regravadas: number;
   /** Faltantes que o sync, ao reavaliar, tirou por não terem mais direito (visita vencida, sem foto…). */
@@ -7133,6 +7151,11 @@ export class FacialService {
       return !e || e.status === 'conflito' || (e.status === 'removida' && !e.nossa);
     };
 
+    // Defesa em profundidade (a listagem já filtra): fora do Control iD (id interno), só id no nosso
+    // formato ou de credencial pode ser fantasma — usuário do instalador ("1", "admin") nunca sai.
+    const nossos = familiaDoFabricante(device.fabricante) === 'control_id' ? null : new Set(soIdsDaPrestare(idsNoAparelho));
+    const podeSerFantasma = (id: string) => !nossos || nossos.has(id);
+
     return {
       linhas: [
         ...visitantesNoBanco.map((v: any) => ({ fonte: 'visitante' as const, id: v.id, face_id: v.face_id })),
@@ -7140,16 +7163,25 @@ export class FacialService {
         ...prestadoresNoBanco.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id })),
         ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
       ],
-      fantasmas: idsNoAparelho.filter((id) => !idsNoBanco.has(id) && !credencialAtiva(id) && !alheio(id)),
+      fantasmas: idsNoAparelho.filter((id) => podeSerFantasma(id) && !idsNoBanco.has(id) && !credencialAtiva(id) && !alheio(id)),
       alheios: idsNoAparelho.filter(alheio),
       listaTemPin,
     };
   }
 
   /** Log + AuditLog das sobras já removidas de um aparelho. */
-  private async registrarFantasmasRemovidos(device: any, fantasmas: string[], usuarioNome: string): Promise<void> {
+  private async registrarFantasmasRemovidos(
+    device: any,
+    fantasmas: string[],
+    usuarioNome: string,
+    /** Quantos saíram de fato (remoção parcial: menos que `fantasmas.length`, sem saber quais). */
+    removidos: number = fantasmas.length,
+  ): Promise<void> {
+    const parcial = removidos < fantasmas.length;
     this.logger.log(
-      `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.map(mascararCredencial).join(', ')}`,
+      parcial
+        ? `tickFantasmas device ${device.id}: remoção parcial — ${removidos} de ${fantasmas.length} fantasma(s) removido(s) — tentados: ${fantasmas.map(mascararCredencial).join(', ')}`
+        : `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.map(mascararCredencial).join(', ')}`,
     );
     // Persiste o resultado — sem isso, "quantos fantasmas foram removidos
     // na última varredura" só existia nos logs do processo, invisível
@@ -7160,9 +7192,136 @@ export class FacialService {
       acao: 'FANTASMAS_REMOVIDOS',
       modulo: 'facial-health',
       entidade_id: device.id,
-      descricao: `${fantasmas.length} biometria(s) órfã(s) removida(s) do terminal "${device.nome}".`,
-      detalhes: { count: fantasmas.length, deviceNome: device.nome },
+      descricao: parcial
+        ? `${removidos} de ${fantasmas.length} biometria(s) órfã(s) removida(s) do terminal "${device.nome}" (remoção interrompida).`
+        : `${fantasmas.length} biometria(s) órfã(s) removida(s) do terminal "${device.nome}".`,
+      detalhes: parcial
+        ? { count: removidos, tentados: fantasmas.length, parcial: true, deviceNome: device.nome }
+        : { count: fantasmas.length, deviceNome: device.nome },
     });
+  }
+
+  /**
+   * Remove `fantasmas` do aparelho e audita o que saiu — inclusive a remoção PARCIAL (agente devolveu
+   * ok:false com `removidos`): esses também saíram do aparelho e precisam constar na auditoria. A
+   * falha continua sendo lançada (quem chama marca o aparelho como falho). Devolve quantos saíram.
+   */
+  private async removerEAuditarFantasmas(config: any, device: any, fantasmas: string[], usuarioNome: string): Promise<number> {
+    let removidos: number;
+    try {
+      const res: any = await this.client.removeUsers(config, fantasmas);
+      const n = Number(res?.removidos);
+      removidos = Number.isFinite(n) && n >= 0 ? n : fantasmas.length;
+    } catch (e: any) {
+      const parcial = Number(e?.removidos);
+      if (Number.isFinite(parcial) && parcial > 0) {
+        try {
+          await this.registrarFantasmasRemovidos(device, fantasmas, usuarioNome, Math.min(parcial, fantasmas.length));
+        } catch (ea: any) {
+          this.logger.warn(`tickFantasmas device ${device.id}: auditoria da remoção parcial falhou: ${ea?.message ?? ea}`);
+        }
+        if (e && typeof e === 'object') e.removidosAuditados = Math.min(parcial, fantasmas.length);
+      }
+      throw e;
+    }
+    // Falha na auditoria depois da remoção não invalida a varredura (os ids já saíram).
+    try {
+      await this.registrarFantasmasRemovidos(device, fantasmas, usuarioNome, Math.min(removidos, fantasmas.length));
+    } catch (ea: any) {
+      this.logger.warn(`tickFantasmas device ${device.id}: auditoria da remoção falhou: ${ea?.message ?? ea}`);
+    }
+    return removidos;
+  }
+
+  /**
+   * Dois avistamentos (corrida com o cadastro, ver CONFIRMA_FANTASMA_APOS_MS): guarda os candidatos
+   * deste aparelho com o instante em que cada um apareceu pela primeira vez e devolve só os que já
+   * eram candidatos há pelo menos 30 min. Id que deixou de ser candidato sai da lista (recomeça do
+   * zero se voltar). Falha ao ler o estado = ninguém confirmado (nunca remove por engano).
+   */
+  private async confirmarFantasmas(idDevice: number, candidatos: string[]): Promise<string[]> {
+    const chave = chaveCandidatosFantasma(idDevice);
+    const agora = Date.now();
+    let anteriores: Record<string, number> = {};
+    let leu = false;
+    try {
+      const e = await this.estado.obter<Record<string, number>>(chave);
+      if (e?.valor && typeof e.valor === 'object') anteriores = e.valor;
+      leu = true;
+    } catch (err: any) {
+      this.logger.warn(`tickFantasmas device ${idDevice}: candidatos anteriores não lidos: ${err?.message ?? err}`);
+    }
+    const atuais: Record<string, number> = {};
+    const confirmados: string[] = [];
+    for (const id of new Set(candidatos)) {
+      const visto = Number(anteriores[id]);
+      const primeiro = leu && Number.isFinite(visto) && visto > 0 && visto <= agora ? visto : agora;
+      atuais[id] = primeiro;
+      if (agora - primeiro >= CONFIRMA_FANTASMA_APOS_MS) confirmados.push(id);
+    }
+    try {
+      if (Object.keys(atuais).length) await this.estado.definir(chave, atuais, CANDIDATOS_FANTASMA_TTL_MS);
+      else if (Object.keys(anteriores).length) await this.estado.remover(chave);
+    } catch (err: any) {
+      this.logger.warn(`tickFantasmas device ${idDevice}: candidatos não gravados: ${err?.message ?? err}`);
+    }
+    return confirmados;
+  }
+
+  /**
+   * Conferência com `corrigir` (operador): das sobras, só sai quem provadamente não existe mais — o
+   * prefixo do id diz a tabela e o id (morador_N → Moradores, visitante_N → Visitantes,
+   * prestador_servico_N → Prestadores_servico, pessoa_N → Pessoas) e a linha não existe no
+   * condomínio do aparelho. Pessoa que ainda existe (cadastro em andamento: o face_id só é gravado
+   * depois de passar por todos os terminais) ou id sem tabela (PIN, id interno do Control iD) fica
+   * `aguardando` — a varredura horária confirma em dois avistamentos. Falha na consulta = aguardando.
+   */
+  private async separarSobrasSemPessoa(
+    device: any,
+    sobras: string[],
+  ): Promise<{ remover: string[]; aguardando: string[] }> {
+    const fontes: Array<{ re: RegExp; tabela: any }> = [
+      { re: /^morador_(\d+)$/, tabela: this.prisma.moradores },
+      { re: /^visitante_(\d+)$/, tabela: this.prisma.visitantes },
+      { re: /^prestador_servico_(\d+)$/, tabela: this.prisma.prestadores_servico },
+      { re: /^pessoa_(\d+)$/, tabela: this.prisma.pessoas },
+    ];
+    const porFonte = fontes.map(() => new Map<number, string[]>());
+    const aguardando: string[] = [];
+    for (const id of sobras) {
+      const i = fontes.findIndex((f) => f.re.test(id));
+      const n = i >= 0 ? Number(fontes[i].re.exec(id)![1]) : NaN;
+      if (i < 0 || !Number.isSafeInteger(n) || n <= 0) {
+        aguardando.push(id);
+        continue;
+      }
+      const m = porFonte[i];
+      m.set(n, [...(m.get(n) ?? []), id]);
+    }
+    const remover: string[] = [];
+    await Promise.all(
+      fontes.map(async (f, i) => {
+        const m = porFonte[i];
+        if (m.size === 0) return;
+        let existem: Set<number>;
+        try {
+          const linhas: any[] = await f.tabela.findMany({
+            where: { id: { in: [...m.keys()] }, id_condominio: device.id_condominio },
+            select: { id: true },
+          });
+          existem = new Set((linhas ?? []).map((l) => Number(l.id)));
+        } catch (e: any) {
+          this.logger.warn(`Conferência device ${device.id}: consulta das sobras falhou: ${e?.message ?? e}`);
+          for (const ids of m.values()) aguardando.push(...ids);
+          return;
+        }
+        for (const [n, ids] of m) (existem.has(n) ? aguardando : remover).push(...ids);
+      }),
+    );
+    // Ordem estável (a da listagem).
+    const ordem = new Map(sobras.map((id, k) => [id, k]));
+    const porOrdem = (a: string, b: string) => (ordem.get(a) ?? 0) - (ordem.get(b) ?? 0);
+    return { remover: remover.sort(porOrdem), aguardando: aguardando.sort(porOrdem) };
   }
 
   /**
@@ -7299,12 +7458,18 @@ export class FacialService {
     }
 
     if (fantasmas.length) {
-      try {
-        await this.client.removeUsers(config, fantasmas);
-        r.removidas = fantasmas.length;
-        await this.registrarFantasmasRemovidos(device, fantasmas, 'Sistema (conferência)');
-      } catch (e: any) {
-        r.erro = `falha ao remover as sobras: ${String(e?.message ?? e).slice(0, 200)}`;
+      const { remover, aguardando } = await this.separarSobrasSemPessoa(device, fantasmas);
+      r.sobrandoAguardando = aguardando.slice(0, MAX_ITENS_CONFERENCIA);
+      r.sobrandoAguardandoTotal = aguardando.length;
+      if (remover.length) {
+        try {
+          r.removidas = await this.removerEAuditarFantasmas(config, device, remover, 'Sistema (conferência)');
+        } catch (e: any) {
+          // Remoção parcial (agente ok:false com `removidos`): o que saiu conta e já foi auditado.
+          const parcial = Number(e?.removidosAuditados);
+          if (Number.isFinite(parcial) && parcial > 0) r.removidas = parcial;
+          r.erro = `falha ao remover as sobras: ${String(e?.message ?? e).slice(0, 200)}`;
+        }
       }
     }
 
@@ -7387,6 +7552,7 @@ export class FacialService {
               await this.revogarCredenciaisIndevidas(device, await this.credenciaisFacial.ativasDoDevice(device.id));
               if (idsNoAparelho.length === 0) {
                 // Lista vazia: nada a remover, o aparelho respondeu — conta como varrido.
+                await this.confirmarFantasmas(device.id, []);
                 r.terminaisVarridos++;
                 return;
               }
@@ -7399,18 +7565,20 @@ export class FacialService {
               // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
               await this.revogarRostosIndevidos(device.id, sobras.linhas);
 
-              const fantasmas = sobras.fantasmas;
+              // Dois avistamentos com 30 min de distância (corrida com o cadastro): na primeira vez o
+              // candidato só é anotado.
+              const fantasmas = await this.confirmarFantasmas(device.id, sobras.fantasmas);
               if (fantasmas.length === 0) {
                 r.terminaisVarridos++;
                 return;
               }
 
               // Credencial nossa que já constava como removida e ainda estava no aparelho sai agora (a
-              // linha já está 'removida': nada a marcar).
-              await this.client.removeUsers(config, fantasmas);
+              // linha já está 'removida': nada a marcar). Remoção parcial é auditada e o aparelho
+              // fica como falho (o resto sai na próxima varredura).
+              await this.removerEAuditarFantasmas(config, device, fantasmas, 'Sistema (varredura horária)');
               varrido = true;
               r.terminaisVarridos++;
-              await this.registrarFantasmasRemovidos(device, fantasmas, 'Sistema (varredura horária)');
             },
             { duracaoMaximaMs: LOCK_CONFERIR_DURACAO_MS },
           );
