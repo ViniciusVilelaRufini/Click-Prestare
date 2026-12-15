@@ -96,7 +96,7 @@ export function mascaraCpf(valor: string): string {
               class="ps-btn flex-1 !py-1.5 !px-2 text-xs"
               [class.ps-btn-sec]="tipo() !== t.valor"
               [attr.aria-checked]="tipo() === t.valor"
-              (click)="tipo.set(t.valor)"
+              (click)="escolherTipo(t.valor)"
             >{{ t.rotulo }}</button>
           }
         </div>
@@ -344,8 +344,7 @@ export function mascaraCpf(valor: string): string {
                 >{{ d.rotulo }}</button>
               }
             </div>
-            <p class="ps-cap">Delivery: o morador vê a entrega no app e avisa quando chega. Encomenda: o pacote fica registrado para retirada.</p>
-            <p class="ps-cap">Entrega não é cadastrada: use "Cadastrar e abrir portão".</p>
+            <p class="ps-cap">Delivery vai para a tela Delivery; Encomenda vai para Encomendas. Use "Cadastrar e abrir portão".</p>
           </div>
         }
 
@@ -589,7 +588,7 @@ export class CadastroChamadaComponent {
     this.cpfDeOutra.set(null);
     this.erroLocal.set(null);
     this.confirmouMesma.set(false);
-    this.tipo.set(p.tipo === 'prestador' ? 'servico' : 'visita');
+    this.escolherTipo(p.tipo === 'prestador' ? 'servico' : 'visita');
     if (cad.chamada.tipo !== 'facial_unidade' && p.ultima_unidade && !this.unidade()) {
       this.unidade.set({ id: p.ultima_unidade.id, rotulo: p.ultima_unidade.rotulo });
       this.unidadeSugerida.set(p.ultima_unidade.id);
@@ -639,7 +638,7 @@ export class CadastroChamadaComponent {
    * painel fica livre para a sugestão.
    */
   private aplicarPreCadastro(cad: CadastroChamada, pre: PreCadastroChamada): void {
-    this.tipo.set(pre.tipo);
+    this.escolherTipo(pre.tipo);
     const nome = pre.nome.trim();
     if (nome) this.editarNome(nome);
     const cpf = soDigitos(pre.cpf);
@@ -812,6 +811,12 @@ export class CadastroChamadaComponent {
   confirmarCpfDeOutraPessoa(): Promise<void> {
     const c = this.cpfDeOutra();
     return c ? this.enviar(c.abrir, true) : Promise.resolve();
+  }
+
+  /** Sair de Entrega descarta a escolha Delivery/Encomenda (voltar exige escolher de novo). */
+  escolherTipo(t: TipoVisitante): void {
+    this.tipo.set(t);
+    if (t !== 'entrega') this.destinoEntrega.set(null);
   }
 
   async enviar(abrir: boolean, confirmouCpf = false): Promise<void> {

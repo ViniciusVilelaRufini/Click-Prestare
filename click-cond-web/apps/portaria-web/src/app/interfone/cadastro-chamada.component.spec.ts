@@ -266,7 +266,7 @@ describe('CadastroChamadaComponent', () => {
       await estavel();
       expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('false');
       expect(botao('Encomenda (pacote)')!.getAttribute('aria-pressed')).toBe('false');
-      expect(el.textContent).toContain('Delivery: o morador vê a entrega no app e avisa quando chega. Encomenda: o pacote fica registrado para retirada.');
+      expect(el.textContent).toContain('Delivery vai para a tela Delivery; Encomenda vai para Encomendas. Use "Cadastrar e abrir portão".');
     });
 
     it('sem escolha: mostra "Escolha Delivery ou Encomenda." e não cadastra', async () => {
@@ -301,6 +301,7 @@ describe('CadastroChamadaComponent', () => {
       botao('Delivery (comida)')!.click();
       await estavel();
       botao('Visita')!.click();
+      await estavel();
       await digitar('campo-nome', 'Maria');
       expect(botao('Delivery (comida)')).toBeNull();
       botao('Cadastrar')!.click();
@@ -308,16 +309,35 @@ describe('CadastroChamadaComponent', () => {
       expect(api.cadastrar.mock.calls[0][1]).not.toHaveProperty('destino_entrega');
     });
 
-    it('outra chamada zera a escolha', async () => {
-      const { fixture, botao, estavel } = await render();
+    it('outra chamada (novo cadastro no store) zera a escolha', async () => {
+      const { botao, estavel } = await render();
       botao('Entrega')!.click();
       await estavel();
       botao('Delivery (comida)')!.click();
       await estavel();
-      (fixture.componentInstance as unknown as { zerar(id: number): void }).zerar(999);
+      const atual = store.cadastro()!;
+      store.cadastro.set({ ...atual, chamada: { ...atual.chamada, id: atual.chamada.id + 1 } });
+      await estavel();
       botao('Entrega')!.click();
       await estavel();
       expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('sair de Entrega e voltar descarta a escolha anterior', async () => {
+      const { el, botao, digitar, estavel } = await render();
+      botao('Entrega')!.click();
+      await estavel();
+      botao('Encomenda (pacote)')!.click();
+      await estavel();
+      botao('Visita')!.click();
+      await estavel();
+      botao('Entrega')!.click();
+      await digitar('campo-nome', 'iFood');
+      expect(botao('Encomenda (pacote)')!.getAttribute('aria-pressed')).toBe('false');
+      botao('Cadastrar e abrir portão')!.click();
+      await estavel();
+      expect(el.textContent).toContain('Escolha Delivery ou Encomenda.');
+      expect(api.cadastrar).not.toHaveBeenCalled();
     });
   });
 
