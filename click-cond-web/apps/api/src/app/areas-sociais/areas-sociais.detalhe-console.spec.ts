@@ -3,6 +3,7 @@ import { AreasSociaisService } from './areas-sociais.service';
 import { AreasSociaisController } from './areas-sociais.controller';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 
 /**
  * Detalhe da reserva no console (dono, 15/12): ao clicar no card da fila, o
@@ -36,7 +37,7 @@ describe('AreasSociaisService.getAgendamentoDetalhe — detalhe da reserva no co
     };
   }
 
-  function build(opts: { reserva?: any; moradoresDoTitular?: any[]; vinculos?: any[]; foraDoCondominio?: boolean } = {}) {
+  function build(opts: { reserva?: any; moradoresDoTitular?: any[]; vinculos?: any[]; foraDoCondominio?: boolean; flags?: Parameters<typeof operadorComFake>[0] } = {}) {
     const prisma: any = {
       isConnected: true,
       areas_Sociais_Agendamentos: {
@@ -64,7 +65,9 @@ describe('AreasSociaisService.getAgendamentoDetalhe — detalhe da reserva no co
       sindicos_Condominios: { count: jest.fn(async () => 0), findFirst: jest.fn(async () => null) },
       funcionarios: { count: jest.fn(async () => 0), findFirst: jest.fn(async () => null) },
     };
-    const svc = new AreasSociaisService(prisma, {} as any, {} as any, {} as any, new TenantAccessService(prisma));
+    // Tenant real (posse pelo condomínio do token) + flags do funcionário do app pelo fake.
+    const tenant = Object.assign(new TenantAccessService(prisma), operadorComFake(opts.flags ?? {}));
+    const svc = new AreasSociaisService(prisma, {} as any, {} as any, {} as any, tenant);
     return { svc, prisma };
   }
 
@@ -150,6 +153,40 @@ describe('AreasSociaisService.getAgendamentoDetalhe — detalhe da reserva no co
   it('reserva inexistente: 404', async () => {
     const { svc } = build({ reserva: null });
     await expect(svc.getAgendamentoDetalhe(123, porteiro)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  describe('permissões (regra F3-4 do dono, 11/12)', () => {
+    const funcionarioApp: JwtPayload = { sub: 6, nome: 'Zelador', id_condominio: 2, typeAccess: 'Funcionario' } as any;
+    const sindico: JwtPayload = { sub: 50, nome: 'Síndica Ana', id_condominio: 2, typeAccess: 'Sindico' } as any;
+
+    it('funcionário do app sem a flag areas_sociais: 403, sem ler moradores', async () => {
+      const { svc, prisma } = build({ flags: { apartamentos: true } });
+      await expect(svc.getAgendamentoDetalhe(77, funcionarioApp)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.moradores.findMany).not.toHaveBeenCalled();
+    });
+
+    it('funcionário com areas_sociais mas sem apartamentos: detalhe sem telefone, e-mail e foto', async () => {
+      const { svc } = build({ flags: { areas_sociais: true } });
+      const d: any = await svc.getAgendamentoDetalhe(77, funcionarioApp);
+      expect(d.titular).toMatchObject({ nome: 'Maria Silva', tipo: 'proprietario', telefone: null, email: null, foto_pessoa: null });
+      expect(JSON.stringify(d)).not.toMatch(/11988887777|maria@x\.com|m900\.jpg|11900000000|conta@x\.com|u5\.jpg/);
+      expect(d.outros_moradores).toEqual([{ nome: 'Pedro Silva', tipo: 'dependente' }]);
+    });
+
+    it('funcionário com areas_sociais e apartamentos: com contato e foto', async () => {
+      const { svc } = build({ flags: { areas_sociais: true, apartamentos: true } });
+      const d: any = await svc.getAgendamentoDetalhe(77, funcionarioApp);
+      expect(d.titular).toMatchObject({ telefone: '11988887777', email: 'maria@x.com', foto_pessoa: 'https://bucket/m900.jpg' });
+    });
+
+    it.each([
+      ['síndico', sindico],
+      ['porteiro do console', porteiro],
+    ])('%s continua vendo contato e foto (sem depender de flag)', async (_rotulo, token) => {
+      const { svc } = build();
+      const d: any = await svc.getAgendamentoDetalhe(77, token);
+      expect(d.titular).toMatchObject({ telefone: '11988887777', email: 'maria@x.com', foto_pessoa: 'https://bucket/m900.jpg' });
+    });
   });
 
   it('controller expõe GET agendamento/detalhe?id= e repassa id numérico e o token', async () => {

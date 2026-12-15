@@ -1502,7 +1502,11 @@ export class AreasSociaisService {
     });
     if (!ag || !ag.area) throw new NotFoundException('Reserva não encontrada.');
     await this.tenant.assertEntidade(ag.area.id_condominio, user, 'reserva');
+    // Regra F3-4 (11/12): o funcionário do app só abre a reserva com a flag `areas_sociais`;
+    // contato e foto do morador, só com a flag `apartamentos`. Síndico e console passam direto.
+    await this.tenant.assertOperadorCom(ag.area.id_condominio, 'areas_sociais', user, 'ver o detalhe de uma reserva');
     const idCond = ag.area.id_condominio;
+    const veContato = await this.tenant.podeOperadorCom(idCond, 'apartamentos', user);
     const unidade = chaveUnidade(ag.apartamento?.bloco, ag.apartamento?.apto);
 
     // Uma linha de Moradores por unidade: a desta unidade, senão a do condomínio.
@@ -1540,15 +1544,15 @@ export class AreasSociaisService {
       const vinculo = vinculos.find((v) => v.id_user === ag.id_user);
       const conta = ag.user;
       // A conta só completa o cadastro daqui (sem cadastro aqui, só o nome).
-      const precisaDaConta = !!m && !!conta && !!((!m.telefone && conta.phone) || (!m.email && conta.email) || (!m.foto_pessoa && conta.photo));
+      const precisaDaConta = veContato && !!m && !!conta && !!((!m.telefone && conta.phone) || (!m.email && conta.email) || (!m.foto_pessoa && conta.photo));
       const contaUsavel = precisaDaConta && !(await usuarioTemVinculoEmOutroCondominio(this.prisma as any, ag.id_user, idCond));
       titular = {
         id_morador: m?.id ?? null,
         nome: m?.nome ?? conta?.name ?? '',
         tipo: vinculo?.tipo ?? m?.tipo ?? null,
-        telefone: m?.telefone ?? (contaUsavel ? conta?.phone ?? null : null),
-        email: m?.email ?? (contaUsavel ? conta?.email ?? null : null),
-        foto_pessoa: m?.foto_pessoa ?? (contaUsavel ? conta?.photo ?? null : null),
+        telefone: veContato ? m?.telefone ?? (contaUsavel ? conta?.phone ?? null : null) : null,
+        email: veContato ? m?.email ?? (contaUsavel ? conta?.email ?? null : null) : null,
+        foto_pessoa: veContato ? m?.foto_pessoa ?? (contaUsavel ? conta?.photo ?? null : null) : null,
         vinculado_a_unidade: !!vinculo,
       };
     }
