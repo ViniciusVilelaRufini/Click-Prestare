@@ -87,9 +87,8 @@
 
         <div class="flex-1 space-y-2 overflow-y-auto p-3" data-mensagens>
           @for (m of d.mensagens; track m.id) {
-            @if (m.tipo === 'guia') {
-              <p class="text-center text-xs italic text-ink-muted" data-guia>Iniciou o passo a passo: {{ tituloRoteiro(m.dados?.roteiro_id) }}</p>
-            } @else {
+            <!-- Guia: o texto da IA (quando há) E a linha do passo a passo que ela iniciou. -->
+            @if (m.tipo !== 'guia' || m.texto?.trim()) {
               <div class="flex" [class.justify-end]="m.autor_tipo === 'operadora'">
                 <div
                   class="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm"
@@ -106,6 +105,9 @@
                   {{ m.texto }}
                 </div>
               </div>
+            }
+            @if (m.tipo === 'guia') {
+              <p class="text-center text-xs italic text-ink-muted" data-guia>Iniciou o passo a passo: {{ tituloRoteiro(m.dados?.roteiro_id) }}</p>
             }
           }
         </div>

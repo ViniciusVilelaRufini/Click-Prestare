@@ -113,6 +113,25 @@ describe('CrmAtendimentoComponent', () => {
     expect(m.querySelector('[data-guia]')!.textContent).toContain('Iniciou o passo a passo: Receber uma encomenda');
   });
 
+  it('guia com texto da IA: mostra o balão da IA E a linha "Iniciou o passo a passo"', () => {
+    const { el, clicar } = render();
+    api['atendimentoDetalhe'].mockImplementation((id: number) => {
+      const d = DETALHE(id, ['oi']);
+      d.mensagens.push({
+        id: 7, id_conversa: id, autor_tipo: 'ia', autor_nome: 'IA', tipo: 'guia', texto: 'Vou te mostrar na tela, passo a passo.',
+        dados: { roteiro_id: 'receber-encomenda' }, criada_em: min(8), lida_em: null,
+      } as any);
+      return of(d);
+    });
+    clicar('[data-conversa="2"]');
+    const m = el.querySelector('[data-mensagens]')!;
+    const ia = m.querySelectorAll('[data-autor="ia"]');
+    expect(ia).toHaveLength(1);
+    expect(ia[0].textContent).toContain('Assistente Prestare (IA)');
+    expect(ia[0].textContent).toContain('Vou te mostrar na tela, passo a passo.');
+    expect(m.querySelector('[data-guia]')!.textContent).toContain('Iniciou o passo a passo: Receber uma encomenda');
+  });
+
   it('estado vazio', () => {
     const { fixture, el } = render();
     api['atendimentoLista'].mockReturnValue(of([]));

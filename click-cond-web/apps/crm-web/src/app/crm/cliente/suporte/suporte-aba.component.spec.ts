@@ -363,6 +363,24 @@ describe('SuporteAbaComponent', () => {
       expect(el().textContent).toContain('… e mais 248');
     });
 
+    it('correção com sobras aguardando confirmação mostra a contagem; sem elas, a linha não muda', () => {
+      montar();
+      fixture.componentInstance.resultados.set({
+        a: pedido('concluido', {
+          acao: 'conferencia.corrigir', id_device: 7,
+          resultado: { ...CONF, sobrandoTotal: 3, removidas: 1, sobrandoAguardando: ['morador_3', 'pessoa_7'], sobrandoAguardandoTotal: 2 },
+        }),
+      });
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim())
+        .toBe('Regravados: 0 · removidos: 1 · revogados: 0 · aguardando confirmação: 2');
+      fixture.componentInstance.resultados.set({
+        a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, removidas: 1, sobrandoAguardandoTotal: 0 } }),
+      });
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 0 · removidos: 1 · revogados: 0');
+    });
+
     it('correção mostra regravados e removidos; recarga completa avisa', () => {
       montar();
       fixture.componentInstance.resultados.set({

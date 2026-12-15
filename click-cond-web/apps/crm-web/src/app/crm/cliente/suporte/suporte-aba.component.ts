@@ -317,6 +317,16 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
     return `No aparelho: ${n(r.noAparelho)} · esperadas: ${n(r.esperadas)} · faltando: ${n(r.faltandoTotal, r.faltando)} · sobrando: ${n(r.sobrandoTotal, r.sobrando)}`;
   }
 
+  /**
+   * Sobras que a correção NÃO removeu porque a pessoa ainda existe no banco (cadastro em andamento) ou o id
+   * não diz a tabela: a varredura horária confirma em dois avistamentos.
+   */
+  aguardandoConfirmacao(p: PedidoSuporte): number {
+    const r = p.resultado ?? {};
+    if (typeof r.sobrandoAguardandoTotal === 'number') return r.sobrandoAguardandoTotal;
+    return Array.isArray(r.sobrandoAguardando) ? r.sobrandoAguardando.length : 0;
+  }
+
   faltandoConferencia(p: PedidoSuporte): Array<{ nome: string; tipo: string }> {
     return Array.isArray(p.resultado?.faltando) ? p.resultado.faltando : [];
   }
