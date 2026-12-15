@@ -21,6 +21,8 @@ import { InterfoneModule } from '../interfone/interfone.module';
 import { CrmSuporteController } from './crm-suporte.controller';
 import { SuporteModule } from '../suporte/suporte.module';
 import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
+import { CrmAtendimentoController } from './crm-atendimento.controller';
+import { SuporteConversasModule } from '../suporte-conversas/suporte-conversas.module';
 
 @Module({
   imports: [
@@ -46,8 +48,10 @@ import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
     // Aba Suporte (suporte remoto): regras/executores e histórico de pedidos.
     SuporteModule,
     SuportePedidosModule,
+    // Aba Atendimento: chat de suporte (Pedir ajuda) visto pela operadora.
+    SuporteConversasModule,
   ],
-  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController],
+  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController],
   providers: [
     CrmService,
     CrmCondominiosService,

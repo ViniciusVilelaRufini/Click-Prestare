@@ -125,6 +125,9 @@
               @if (item.rota === 'whatsapp' && naoLidasWa() > 0) {
                 <span class="absolute right-0.5 top-0.5 rounded-full bg-emerald-600 px-1.5 text-[10px] font-semibold leading-4 text-white">{{ naoLidasWa() }}</span>
               }
+              @if (item.rota === 'atendimento' && atendimentosAbertos() > 0) {
+                <span class="absolute right-0.5 top-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold leading-4 text-white" data-selo-atendimento>{{ atendimentosAbertos() }}</span>
+              }
             </a>
           }
         </nav>
@@ -162,6 +165,9 @@
               {{ item.labelCurto }}
               @if (item.rota === 'whatsapp' && naoLidasWa() > 0) {
                 <span class="rounded-full bg-emerald-600 px-1.5 text-[10px] font-semibold text-white">{{ naoLidasWa() }}</span>
+              }
+              @if (item.rota === 'atendimento' && atendimentosAbertos() > 0) {
+                <span class="rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{{ atendimentosAbertos() }}</span>
               }
             </a>
           }
