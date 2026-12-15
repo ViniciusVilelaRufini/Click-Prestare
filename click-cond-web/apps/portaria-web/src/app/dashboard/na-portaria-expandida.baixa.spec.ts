@@ -272,4 +272,32 @@ describe('NaPortariaExpandidaComponent — modo "Dar baixa"', () => {
       expect(botoes[botoes.length - 1].textContent?.trim()).toBe('Cancelar');
     });
   });
+  describe('lote no modo baixa: só os atrasados mostrados (revisão 15/12)', () => {
+    it('com a busca, o lote age só nos atrasados da lista e o N acompanha; a confirmação lista os nomes', async () => {
+      const f = build([
+        pessoa(1, { nome: 'Ana Souza', data_hora_termino: h(-1) }),
+        pessoa(2, { nome: 'Bruno Lima', data_hora_termino: h(-3) }),
+        pessoa(3, { nome: 'Ana Prado' }),
+      ]);
+      const c = f.componentInstance;
+      c.aoDigitar('ana');
+      f.detectChanges();
+      expect(texto(f)).toContain('Dar baixa nos atrasados (1)');
+      c.pedirBaixaLote();
+      f.detectChanges();
+      expect(texto(f)).toContain('Confirmar baixa (1)');
+      expect(texto(f)).toContain('Ana Souza');
+      await c.confirmarBaixaLote();
+      expect(service.checkOut.mock.calls.map((x: any[]) => x[0])).toEqual([1]);
+      expect(c.linhas().map((l) => l.pessoa.id).sort()).toEqual([2, 3]);
+    });
+
+    it('mais de 5 atrasados: a confirmação não lista os nomes', () => {
+      const f = build([1, 2, 3, 4, 5, 6].map((i) => pessoa(i, { nome: `Nome${i}`, data_hora_termino: h(-1) })));
+      f.componentInstance.pedirBaixaLote();
+      f.detectChanges();
+      expect(texto(f)).toContain('Confirmar baixa (6)');
+      expect(f.nativeElement.querySelector('[data-nomes-lote]')).toBeNull();
+    });
+  });
 });

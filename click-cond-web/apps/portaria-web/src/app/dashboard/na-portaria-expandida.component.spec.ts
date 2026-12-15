@@ -156,4 +156,13 @@ describe('NaPortariaExpandidaComponent', () => {
     f.detectChanges();
     expect(f.nativeElement.textContent).toContain('Ninguém está no condomínio agora');
   });
+  it('modo painel: o lote segue agindo em todos os atrasados, mesmo com busca', async () => {
+    const f = build([pessoa(1, { nome: 'Ana', data_hora_termino: h(-1) }), pessoa(2, { nome: 'Bruno', data_hora_termino: h(-3) })]);
+    const c = f.componentInstance;
+    c.busca.set('ana');
+    c.pedirBaixaLote();
+    await c.confirmarBaixaLote();
+    expect(service.checkOut).toHaveBeenCalledTimes(2);
+    expect(f.nativeElement.querySelector('[data-nomes-lote]')).toBeNull();
+  });
 });

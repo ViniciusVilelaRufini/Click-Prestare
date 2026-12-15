@@ -78,28 +78,31 @@ const TRAVA_CONFIRMAR_MS = 400;
                   (click)="soAtrasados.set(!soAtrasados())">Só atrasados</button>
         </div>
 
-        <!-- Baixa em lote dos atrasados -->
-        @if (atrasados().length && !carregando()) {
+        <!-- Baixa em lote dos atrasados (no modo baixa, só os da lista filtrada) -->
+        @if (alvoLote().length && !carregando()) {
           <div class="px-5 py-3 border-b border-[var(--line-100)] flex flex-wrap items-center gap-3"
                [style.background]="'color-mix(in srgb, var(--signal-danger) 8%, transparent)'">
             @if (confirmandoLote()) {
               <p class="text-sm flex-1 min-w-[220px]" role="alert">
-                Registrar a saída de <b>{{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa' : 'pessoas' }}</b> que
-                {{ atrasados().length === 1 ? 'passou' : 'passaram' }} do horário liberado?
+                Registrar a saída de <b>{{ alvoLote().length }} {{ alvoLote().length === 1 ? 'pessoa' : 'pessoas' }}</b> que
+                {{ alvoLote().length === 1 ? 'passou' : 'passaram' }} do horário liberado?
+                @if (baixa() && alvoLote().length <= 5) {
+                  <span class="block ps-cap mt-0.5" data-nomes-lote>{{ nomesLote() }}</span>
+                }
               </p>
               <!-- Confirmar antes do Cancelar: o segundo clique de um clique duplo cai no Cancelar, não no Confirmar. -->
               <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-lote (click)="aoConfirmarLote()"
                       (keydown.enter)="aoEnterConfirmar($event)" [disabled]="processando() !== null">
-                {{ processando() === 'lote' ? 'Registrando…' : 'Confirmar baixa (' + atrasados().length + ')' }}
+                {{ processando() === 'lote' ? 'Registrando…' : 'Confirmar baixa (' + alvoLote().length + ')' }}
               </button>
               <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
             } @else {
               <p class="text-sm flex-1 min-w-[220px]">
                 <span class="ps-dot ps-dot-danger inline-block mr-1.5 align-middle"></span>
-                {{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa passou' : 'pessoas passaram' }} do horário liberado.
+                {{ alvoLote().length }} {{ alvoLote().length === 1 ? 'pessoa passou' : 'pessoas passaram' }} do horário liberado@if (alvoLote().length !== atrasados().length) { nesta lista (de {{ atrasados().length }})}.
               </p>
               <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="pedirBaixaLote()" [disabled]="processando() !== null">
-                Dar baixa nos atrasados ({{ atrasados().length }})
+                Dar baixa nos atrasados ({{ alvoLote().length }})
               </button>
             }
           </div>
@@ -241,6 +244,11 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     linhasNaPortaria(this.pessoas(), this.agora().getTime(), this.baixa() ? 'recentes' : 'antigos'),
   );
   readonly atrasados = computed(() => this.linhas().filter((l) => l.atrasado && l.pessoa.id != null));
+  /** Quem o lote atinge: no painel, todos os atrasados; no modo baixa, só os atrasados da lista mostrada (filtros e busca). */
+  readonly alvoLote = computed(() =>
+    this.baixa() ? this.filtradas().filter((l) => l.atrasado && l.pessoa.id != null) : this.atrasados(),
+  );
+  readonly nomesLote = computed(() => this.alvoLote().map((l) => l.pessoa.nome).join(', '));
   readonly unidades = computed(() =>
     [...new Set(this.linhas().map((l) => l.unidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt', { numeric: true })),
   );
@@ -424,16 +432,16 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
   }
 
   pedirBaixaLote(): void {
-    if (!this.atrasados().length) return;
+    if (!this.alvoLote().length) return;
     this.confirmandoBaixa.set(null);
     this.confirmandoLote.set(true);
     this.confirmacaoAbertaEm = Date.now();
     if (this.baixa()) this.focarSeletor('[data-confirmar-lote]');
   }
 
-  /** Baixa de todos os atrasados, um de cada vez (a API registra cada saída como no botão individual). */
+  /** Baixa dos atrasados do lote, um de cada vez (a API registra cada saída como no botão individual). */
   async confirmarBaixaLote(): Promise<void> {
-    const alvo = this.atrasados();
+    const alvo = this.alvoLote();
     if (!alvo.length || this.processando() !== null) return;
     this.processando.set('lote');
     const ok: number[] = [];
