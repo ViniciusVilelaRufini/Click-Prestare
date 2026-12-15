@@ -2,10 +2,10 @@ import { CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, PRAZO_EXECUCAO_MS
 
 describe('CATALOGO_SUPORTE', () => {
   it('ids únicos', () => expect(new Set(CATALOGO_SUPORTE.map(a => a.id)).size).toBe(CATALOGO_SUPORTE.length));
-  it('tem exatamente estas ações (fase 1 + aparelho da fase 2)', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
+  it('tem exatamente estas 14 ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
     'agente.atualizar','agente.estado','agente.fila_ver','agente.registros','agente.reiniciar',
     'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar',
-    'aparelho.info','aparelho.relogio_acertar','aparelho.reiniciar'].sort()));
+    'aparelho.info','aparelho.relogio_acertar','aparelho.reiniciar','conferencia.corrigir','conferencia.ver'].sort()));
   it('ações de aparelho da fase 2: só dahua, versão mínima, fila do aparelho', () => {
     for (const id of ['aparelho.info', 'aparelho.relogio_acertar', 'aparelho.reiniciar']) {
       expect(acaoDoCatalogo(id)).toMatchObject({ alvo: 'aparelho', marcas: ['dahua'], versaoMinimaAgente: '2026.12.15.1', executor: 'fila_aparelho' });
@@ -32,10 +32,13 @@ describe('CATALOGO_SUPORTE', () => {
     expect(acaoDoCatalogo('aparelho.ping')!.executor).toBe('fila_aparelho');
   });
   it('id desconhecido → null', () => expect(acaoDoCatalogo('x.y')).toBeNull());
-  it('só as ações aparelho.* têm alvo aparelho', () =>
-    CATALOGO_SUPORTE.forEach(a => expect(a.alvo === 'aparelho').toBe(a.id.startsWith('aparelho.'))));
+  it('só as ações aparelho.* e conferencia.* têm alvo aparelho', () =>
+    CATALOGO_SUPORTE.forEach(a => expect(a.alvo === 'aparelho').toBe(/^(aparelho|conferencia)\./.test(a.id))));
   it('prazos do canal de agente', () => {
-    expect(PRAZO_EXECUCAO_MS).toEqual({ 'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000, 'rede.procurar': 300_000 });
+    expect(PRAZO_EXECUCAO_MS).toEqual({
+      'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000, 'rede.procurar': 300_000,
+      'conferencia.ver': 300_000, 'conferencia.corrigir': 300_000,
+    });
     expect(PRAZO_ENTREGA_MS).toBe(120_000);
   });
   it('registros declara linhas, nivel e texto', () => {
@@ -43,5 +46,22 @@ describe('CATALOGO_SUPORTE', () => {
     expect(args.linhas).toMatchObject({ tipo: 'numero', padrao: 500, max: 5000 });
     expect(args.nivel).toMatchObject({ tipo: 'lista', opcoes: ['erro', 'aviso', 'tudo'], padrao: 'tudo' });
     expect(args.texto.tipo).toBe('texto');
+  });
+  it('conferência: ver lê sem confirmação, corrigir age com confirmação simples; nuvem, alvo aparelho', () => {
+    expect(acaoDoCatalogo('conferencia.ver')).toMatchObject({ alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma', executor: 'nuvem' });
+    expect(acaoDoCatalogo('conferencia.corrigir')).toMatchObject({ alvo: 'aparelho', natureza: 'age', confirmacao: 'simples', executor: 'nuvem' });
+  });
+  it('auditoria da conferência em frase legível, com as contagens da correção', () => {
+    expect(descricaoAuditoria('conferencia.ver', 'concluido', 'Portão')).toBe('Suporte Prestare conferiu os cadastros do aparelho Portão');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 2, removidas: 1 }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (2 regravados, 1 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 0, removidas: 0, recargaCompleta: true }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (recarga completa iniciada, 0 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 2, removidas: 1, revogadas: 3 }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (2 regravados, 1 removidos, 3 revogados)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'falhou', 'Portão', 'falha ao remover as sobras', { regravadas: 2, removidas: 0, revogadas: 0 }))
+      .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão (falhou: falha ao remover as sobras; 2 regravados, 0 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'falhou', 'Portão', 'agente offline'))
+      .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão (falhou: agente offline)');
   });
 });

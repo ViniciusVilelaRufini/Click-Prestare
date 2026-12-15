@@ -12,6 +12,8 @@ const CATALOGO = [
   { id: 'aparelho.relogio_acertar', titulo: 'Acertar o relógio do aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'simples' },
   { id: 'aparelho.reiniciar', titulo: 'Reiniciar o aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
   { id: 'aparelho.abrir_porta_teste', titulo: 'Abrir a porta (teste)', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
+  { id: 'conferencia.ver', titulo: 'Conferir os cadastros do facial', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
+  { id: 'conferencia.corrigir', titulo: 'Corrigir os cadastros do facial', alvo: 'aparelho', natureza: 'age', confirmacao: 'simples' },
 ];
 
 function estado(over: any = {}) {
@@ -29,6 +31,8 @@ function estado(over: any = {}) {
         acoes: [
           { id: 'aparelho.foto', disponivel: true },
           { id: 'aparelho.abrir_porta_teste', disponivel: true },
+          { id: 'conferencia.ver', disponivel: true },
+          { id: 'conferencia.corrigir', disponivel: true },
         ],
       },
     ],
@@ -278,6 +282,96 @@ describe('SuporteAbaComponent', () => {
     it('resultado sem dados não renderiza nada', () => {
       mostrar('aparelho.sincronizar', null);
       expect(el().querySelector('pre')).toBeNull();
+    });
+  });
+
+  describe('conferência dos cadastros', () => {
+    const CONF = {
+      noAparelho: 58, esperadas: 60, faltandoTotal: 2, sobrandoTotal: 0, regravadas: 0, revogadas: 0, removidas: 0, recargaCompleta: false,
+      faltando: [
+        { face_id: 'morador_2', nome: 'Bruno Lima', tipo: 'morador' },
+        { face_id: 'visitante_9', nome: 'Carla <b>Souza</b>', tipo: 'visitante' },
+      ],
+      sobrando: [],
+    };
+
+    it('"Conferir cadastros" pede sem confirmação', () => {
+      montar();
+      botao('Conferir cadastros')!.click();
+      const req = http.expectOne((r) => r.method === 'POST');
+      expect(req.request.body).toEqual({ acao: 'conferencia.ver', id_device: 7 });
+      req.flush(pedido('pendente', { acao: 'conferencia.ver', id_device: 7 }));
+    });
+
+    it('"Corrigir" pede confirmação simples e envia confirmado', () => {
+      montar();
+      botao('Corrigir')!.click();
+      fixture.detectChanges();
+      http.expectNone((r) => r.method === 'POST');
+      expect(el().textContent).toContain('Confirmar: Corrigir os cadastros do facial?');
+      (el().querySelector('[data-testid="confirmar"]') as HTMLButtonElement).click();
+      const req = http.expectOne((r) => r.method === 'POST');
+      expect(req.request.body).toEqual({ acao: 'conferencia.corrigir', id_device: 7, confirmado: true });
+      req.flush(pedido('pendente', { acao: 'conferencia.corrigir', id_device: 7 }));
+    });
+
+    it('resultado mostra as contagens e a lista de quem falta (texto, sem HTML)', () => {
+      montar();
+      fixture.componentInstance.resultados.set({ k: pedido('concluido', { acao: 'conferencia.ver', id_device: 7, resultado: CONF }) });
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="conferencia-contagem"]')!.textContent!.trim())
+        .toBe('No aparelho: 58 · esperadas: 60 · faltando: 2 · sobrando: 0');
+      const nomes = Array.from(el().querySelectorAll('[data-testid="conferencia-faltando"] li')).map((li) => li.textContent!.trim());
+      expect(nomes).toEqual(['Bruno Lima (morador)', 'Carla <b>Souza</b> (visitante)']);
+      expect(el().querySelector('b')).toBeNull();
+      expect(el().querySelector('pre')).toBeNull();
+      expect(el().textContent).not.toContain('Regravados');
+    });
+
+    it('lista cortada avisa quantos ficaram de fora', () => {
+      montar();
+      const r = { ...CONF, faltandoTotal: 250, faltando: CONF.faltando };
+      fixture.componentInstance.resultados.set({ k: pedido('concluido', { acao: 'conferencia.ver', id_device: 7, resultado: r }) });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('… e mais 248');
+    });
+
+    it('correção mostra regravados e removidos; recarga completa avisa', () => {
+      montar();
+      fixture.componentInstance.resultados.set({
+        a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, regravadas: 2, removidas: 1, revogadas: 1 } }),
+      });
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 2 · removidos: 1 · revogados: 1');
+      fixture.componentInstance.resultados.set({
+        a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, noAparelho: 0, recargaCompleta: true } }),
+      });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('Aparelho vazio: recarga completa iniciada.');
+    });
+
+    it('conferência com erro e sem números mostra só o erro', () => {
+      montar();
+      const vazio = { ...CONF, noAparelho: 0, esperadas: 0, faltando: [], faltandoTotal: 0 };
+      fixture.componentInstance.resultados.set({
+        k: pedido('falhou', { acao: 'conferencia.ver', id_device: 7, erro: 'conferência em andamento neste aparelho', resultado: vazio }),
+      });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('conferência em andamento neste aparelho');
+      expect(el().querySelector('[data-testid="conferencia-contagem"]')).toBeNull();
+    });
+
+    it('correção que falhou no meio mostra o erro e as contagens', () => {
+      montar();
+      fixture.componentInstance.resultados.set({
+        k: pedido('falhou', {
+          acao: 'conferencia.corrigir', id_device: 7, erro: 'falha ao remover as sobras: aparelho ocupado',
+          resultado: { ...CONF, regravadas: 2, sobrandoTotal: 1 },
+        }),
+      });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('falha ao remover as sobras: aparelho ocupado');
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 2 · removidos: 0 · revogados: 0');
     });
   });
 });

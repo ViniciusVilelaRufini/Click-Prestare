@@ -171,6 +171,27 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     marcas: ['dahua'],
     executor: 'fila_aparelho',
   },
+  // Fase 3: conferência facial × nuvem (spec da etapa 2). Só facial de marca com listagem.
+  {
+    id: 'conferencia.ver',
+    titulo: 'Conferir os cadastros do facial',
+    descricao: 'Compara quem está gravado no facial com quem deveria estar pela nuvem e mostra quem falta e quem sobra, sem mudar nada.',
+    alvo: 'aparelho',
+    natureza: 'le',
+    quemPode: ['operadora'],
+    confirmacao: 'nenhuma',
+    executor: 'nuvem',
+  },
+  {
+    id: 'conferencia.corrigir',
+    titulo: 'Corrigir os cadastros do facial',
+    descricao: 'Regrava no facial quem falta (até 100 por vez; aparelho vazio recebe a carga completa) e remove quem sobra.',
+    alvo: 'aparelho',
+    natureza: 'age',
+    quemPode: ['operadora'],
+    confirmacao: 'simples',
+    executor: 'nuvem',
+  },
 ];
 
 /** Tempo máximo para o agente concluir cada pedido de nível de agente (depois disso vira 'expirado'). */
@@ -180,6 +201,9 @@ export const PRAZO_EXECUCAO_MS: Record<string, number> = {
   'agente.fila_ver': 60_000,
   // rede.procurar é da nuvem, mas espera a descoberta chegar (até 60 s) com folga.
   'rede.procurar': 300_000,
+  // Conferência roda na nuvem (executor solto): o pedido fica 'entregue' com este prazo enquanto lista e cruza.
+  'conferencia.ver': 300_000,
+  'conferencia.corrigir': 300_000,
 };
 
 /** Tempo máximo para o agente buscar (entregar) um pedido pendente. */
@@ -202,7 +226,23 @@ const FRASES: Record<string, { pedido: string; concluido: string }> = {
   'aparelho.info': { pedido: 'pediu as informações do aparelho', concluido: 'consultou as informações do aparelho' },
   'aparelho.relogio_acertar': { pedido: 'pediu o acerto do relógio do aparelho', concluido: 'acertou o relógio do aparelho' },
   'aparelho.reiniciar': { pedido: 'pediu o reinício do aparelho', concluido: 'reiniciou o aparelho' },
+  'conferencia.ver': { pedido: 'pediu a conferência dos cadastros do aparelho', concluido: 'conferiu os cadastros do aparelho' },
+  'conferencia.corrigir': { pedido: 'pediu a correção dos cadastros do aparelho', concluido: 'corrigiu os cadastros do aparelho' },
 };
+
+/**
+ * Contagens da correção para a frase de auditoria: "N regravados, M removidos" (+ ", R revogados"
+ * só quando houve). null quando o resultado não traz contagens (falha antes de corrigir).
+ */
+function contagensCorrecao(dados: unknown): string | null {
+  if (!dados || typeof dados !== 'object') return null;
+  const d = dados as Record<string, unknown>;
+  if (typeof d['regravadas'] !== 'number' && d['recargaCompleta'] !== true) return null;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const regravados = d['recargaCompleta'] === true ? 'recarga completa iniciada' : `${n(d['regravadas'])} regravados`;
+  const revogados = n(d['revogadas']) > 0 ? `, ${n(d['revogadas'])} revogados` : '';
+  return `${regravados}, ${n(d['removidas'])} removidos${revogados}`;
+}
 
 /** Frase pt-BR para o log de auditoria (nome do aparelho entra só nas ações de aparelho). */
 export function descricaoAuditoria(
@@ -210,14 +250,18 @@ export function descricaoAuditoria(
   fase: 'pedido' | 'concluido' | 'falhou',
   nomeAparelho?: string | null,
   erro?: string | null,
+  /** Resultado do pedido concluído (só `conferencia.corrigir` usa, para as contagens). */
+  dados?: unknown,
 ): string {
   const f = FRASES[acao];
-  const alvo = acao.startsWith('aparelho.') && nomeAparelho ? ` ${nomeAparelho}` : '';
+  const alvo = /^(aparelho|conferencia)\./.test(acao) && nomeAparelho ? ` ${nomeAparelho}` : '';
   if (!f) return `Suporte Prestare: ${acao} (${fase})`;
   if (fase === 'pedido') return `Suporte Prestare ${f.pedido}${alvo}`;
-  if (fase === 'concluido') return `Suporte Prestare ${f.concluido}${alvo}`;
+  const contagens = acao === 'conferencia.corrigir' ? contagensCorrecao(dados) : null;
+  if (fase === 'concluido') return `Suporte Prestare ${f.concluido}${alvo}${contagens ? ` (${contagens})` : ''}`;
   const motivo = erro ? `: ${String(erro).slice(0, 120)}` : '';
-  return `Suporte Prestare ${f.pedido}${alvo} (falhou${motivo})`;
+  // Falha parcial (ex.: remoção das sobras falhou, regravações feitas): as contagens vão junto.
+  return `Suporte Prestare ${f.pedido}${alvo} (falhou${motivo}${contagens ? `; ${contagens}` : ''})`;
 }
 
 /** Normaliza `args` pelo esquema do catálogo: chaves desconhecidas saem, número limitado, lista só com opções, texto aparado. */

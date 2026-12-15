@@ -200,7 +200,7 @@ export class SuportePedidosService implements OnModuleInit {
         acao: 'SUPORTE_REMOTO',
         modulo: 'suporte-remoto',
         entidade_id: p.id_device ?? undefined,
-        descricao: descricaoAuditoria(p.acao, ok ? 'concluido' : 'falhou', nome, p.erro),
+        descricao: descricaoAuditoria(p.acao, ok ? 'concluido' : 'falhou', nome, p.erro, lerJson(p.resultado)),
         detalhes: { pedido: p.id, acao: p.acao, id_device: p.id_device, ok, ...(p.erro ? { erro: String(p.erro).slice(0, 200) } : {}) },
       });
     } catch {

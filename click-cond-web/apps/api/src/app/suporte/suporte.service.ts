@@ -4,10 +4,15 @@ import { AgentBridgeService, AgentCommandType } from '../facial/agent-bridge.ser
 import { compararVersoesAgente } from '../facial/agent-version.service';
 import { familiaDoFabricante } from '../facial/fabricantes';
 import { DescobertaService } from '../facial/descoberta.service';
-import { FacialService } from '../facial/facial.service';
+import { FABRICANTES_COM_LISTAGEM, FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuportePedidosService, PedidoSuporte, ResultadoPedido } from './suporte-pedidos.service';
 import { AcaoSuporte, CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, normalizarArgs } from './suporte-catalogo';
+
+/** Conferência (Fase 3) só em facial de marca que sabe listar quem está gravado. */
+function conferivel(d: { tipo?: string | null; fabricante?: string | null }): boolean {
+  return d.tipo === 'facial' && FABRICANTES_COM_LISTAGEM.includes(String(d.fabricante ?? ''));
+}
 
 /** Sem telemetria nos últimos 3 min o agente conta como offline (mesma régua do portal). */
 const TELEMETRIA_RECENTE_MS = 3 * 60_000;
@@ -136,6 +141,9 @@ export class SuporteService {
     if (!c.condominioAtivo) return nao('condomínio desativado');
     if (a.alvo === 'aparelho' && !c.aparelhoAtivo) return nao('aparelho desativado');
     if (a.id === 'aparelho.foto' && c.aparelhoTipo !== 'facial') return nao('aparelho sem câmera');
+    if (a.id.startsWith('conferencia.') && !conferivel({ tipo: c.aparelhoTipo, fabricante: c.aparelhoFabricante })) {
+      return nao('aparelho sem listagem');
+    }
     // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
     if (a.id !== 'agente.estado' && !c.agenteOnline) return nao('agente offline');
     if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
@@ -176,6 +184,7 @@ export class SuporteService {
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
       if (acao.id === 'aparelho.foto' && (d as any).tipo !== 'facial') throw new BadRequestException('aparelho sem câmera');
       if (!this.marcaLiberada(acao, (d as any).fabricante)) throw new BadRequestException('marca não validada');
+      if (acao.id.startsWith('conferencia.') && !conferivel(d as any)) throw new BadRequestException('aparelho sem listagem');
       idDevice = d.id;
       nomeAparelho = (d as any).nome ?? null;
     }
@@ -285,6 +294,13 @@ export class SuporteService {
         return this.comandoAparelho(pedido.id_device as number, 'relogio_acertar');
       case 'aparelho.reiniciar':
         return this.comandoAparelho(pedido.id_device as number, 'reiniciar');
+      case 'conferencia.ver':
+      case 'conferencia.corrigir': {
+        // Lista e cruza pode levar minutos (milhares de pessoas): 'entregue' estende o prazo para 5 min.
+        await this.pedidos.marcarEntregue(pedido.id);
+        const r = await this.facial.conferirDispositivo(pedido.id_device as number, { corrigir: acao.id === 'conferencia.corrigir' });
+        return r.erro ? { ok: false, erro: r.erro, dados: r } : { ok: true, dados: r };
+      }
       default:
         return { ok: false, erro: 'ação sem executor' };
     }
