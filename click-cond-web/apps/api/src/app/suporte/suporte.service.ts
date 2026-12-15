@@ -1,0 +1,261 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { AgentBridgeService } from '../facial/agent-bridge.service';
+import { DescobertaService } from '../facial/descoberta.service';
+import { FacialService } from '../facial/facial.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { SuportePedidosService, PedidoSuporte, ResultadoPedido } from './suporte-pedidos.service';
+import { AcaoSuporte, CATALOGO_SUPORTE, acaoDoCatalogo } from './suporte-catalogo';
+
+/** Sem telemetria nos últimos 3 min o agente conta como offline (mesma régua do portal). */
+const TELEMETRIA_RECENTE_MS = 3 * 60_000;
+
+export interface DisponibilidadeAcao {
+  id: string;
+  disponivel: boolean;
+  motivo?: string;
+}
+
+export interface EstadoSuporte {
+  condominioAtivo: boolean;
+  agente: {
+    online: boolean;
+    ultimoPollEm: string | null;
+    versao: string | null;
+    so: string | null;
+    iniciadoEm: string | null;
+    eventosPendentes: number | null;
+    atualizacao: unknown;
+    falaSuporte: boolean | null;
+  };
+  aparelhos: Array<{
+    id: number;
+    nome: string;
+    fabricante: string;
+    modelo: string | null;
+    ip: string;
+    tipo: string;
+    ativo: boolean;
+    online: boolean | null;
+    agenteConectado: boolean;
+    ouvinteAtivo: boolean | null;
+    ultimoErro: string | null;
+    relogioDesvioS: number | null;
+    acoes: DisponibilidadeAcao[];
+  }>;
+  acoesAgente: DisponibilidadeAcao[];
+}
+
+export interface EntradaPedidoSuporte {
+  acao: string;
+  idDevice?: number;
+  args?: object;
+  confirmado?: boolean;
+}
+
+@Injectable()
+export class SuporteService {
+  private readonly logger = new Logger(SuporteService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pedidos: SuportePedidosService,
+    private readonly bridge: AgentBridgeService,
+    private readonly descoberta: DescobertaService,
+    private readonly facial: FacialService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  private async condominioAtivo(idCondominio: number): Promise<boolean> {
+    const c = await this.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { ativo: true } });
+    return !!c && Number(c.ativo) === 1;
+  }
+
+  async estado(idCondominio: number): Promise<EstadoSuporte> {
+    const [condominioAtivo, telemetria, falaSuporte, devices] = await Promise.all([
+      this.condominioAtivo(idCondominio),
+      this.bridge.getTelemetria(idCondominio),
+      this.bridge.agenteFalaSuporte(idCondominio),
+      this.prisma.facial_Devices.findMany({ where: { id_condominio: idCondominio }, orderBy: { nome: 'asc' } }),
+    ]);
+    const agenteOnline = this.agenteOnline(telemetria);
+
+    const acoesAgente = CATALOGO_SUPORTE.filter(a => a.alvo !== 'aparelho').map(a =>
+      this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: true }),
+    );
+    const aparelhos = (devices as any[]).map(d => {
+      const t = telemetria?.dispositivos?.find(x => x.id === d.id);
+      return {
+        id: d.id,
+        nome: d.nome,
+        fabricante: d.fabricante,
+        modelo: d.modelo ?? null,
+        ip: d.ip,
+        tipo: d.tipo,
+        ativo: d.ativo === 1,
+        online: this.bridge.isDeviceOnline(d.id),
+        agenteConectado: this.bridge.isOnline(d.id),
+        ouvinteAtivo: t ? t.ouvinte_ativo : null,
+        ultimoErro: t?.ultimo_erro ?? null,
+        relogioDesvioS: t?.relogio_desvio_s ?? null,
+        acoes: CATALOGO_SUPORTE.filter(a => a.alvo === 'aparelho').map(a =>
+          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1 }),
+        ),
+      };
+    });
+    return {
+      condominioAtivo,
+      agente: {
+        online: agenteOnline,
+        ultimoPollEm: telemetria?.recebido_em ?? null,
+        versao: telemetria?.versao ?? null,
+        so: telemetria?.so ?? null,
+        iniciadoEm: telemetria?.iniciado_em ?? null,
+        eventosPendentes: telemetria?.eventos_pendentes ?? null,
+        atualizacao: telemetria?.atualizacao ?? null,
+        falaSuporte,
+      },
+      aparelhos,
+      acoesAgente,
+    };
+  }
+
+  private agenteOnline(telemetria: { recebido_em: string } | null): boolean {
+    if (!telemetria) return false;
+    const t = Date.parse(telemetria.recebido_em);
+    return Number.isFinite(t) && Date.now() - t < TELEMETRIA_RECENTE_MS;
+  }
+
+  private disponibilidade(
+    a: AcaoSuporte,
+    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean },
+  ): DisponibilidadeAcao {
+    const nao = (motivo: string) => ({ id: a.id, disponivel: false, motivo });
+    if (!c.condominioAtivo) return nao('condomínio desativado');
+    if (a.alvo === 'aparelho' && !c.aparelhoAtivo) return nao('aparelho desativado');
+    // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
+    if (a.id !== 'agente.estado' && a.alvo !== 'aparelho' && !c.agenteOnline) return nao('agente offline');
+    if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
+    return { id: a.id, disponivel: true };
+  }
+
+  async pedir(
+    idCondominio: number,
+    entrada: EntradaPedidoSuporte,
+    operador: { id: number; nome: string },
+  ): Promise<PedidoSuporte> {
+    const acao = acaoDoCatalogo(entrada?.acao);
+    if (!acao) throw new BadRequestException('ação desconhecida');
+    if (!(await this.condominioAtivo(idCondominio))) throw new ForbiddenException('condomínio desativado');
+
+    let idDevice: number | undefined;
+    if (acao.alvo === 'aparelho') {
+      if (typeof entrada.idDevice !== 'number') throw new BadRequestException('aparelho obrigatório');
+      const d = await this.prisma.facial_Devices.findFirst({
+        where: { id: entrada.idDevice, id_condominio: idCondominio },
+        select: { id: true, ativo: true },
+      });
+      if (!d) throw new NotFoundException('aparelho não encontrado');
+      if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
+      idDevice = d.id;
+    }
+    if (acao.confirmacao !== 'nenhuma' && entrada.confirmado !== true) {
+      throw new BadRequestException('confirmação obrigatória');
+    }
+    if (acao.executor === 'agente' && (await this.bridge.agenteFalaSuporte(idCondominio)) !== true) {
+      throw new BadRequestException('atualize o agente');
+    }
+
+    const { pedido, reaproveitado } = await this.pedidos.criar({
+      idCondominio,
+      acao: acao.id,
+      idDevice,
+      args: entrada.args,
+      solicitante: { tipo: 'operadora', id: operador.id, nome: operador.nome },
+      canal: 'crm',
+    });
+    if (reaproveitado) return pedido;
+
+    if (acao.natureza === 'age') {
+      await this.auditar(pedido, 'pedido criado', { acao: acao.id });
+    }
+    if (acao.executor !== 'agente') void this.executar(pedido, acao);
+    return pedido;
+  }
+
+  /** `rede.procurar` conclui aqui quando a descoberta chegou depois do pedido. */
+  async obterAtualizado(idCondominio: number, id: string): Promise<PedidoSuporte | null> {
+    const pedido = await this.pedidos.obter(idCondominio, id);
+    if (!pedido) return null;
+    if (pedido.acao !== 'rede.procurar' || !['pendente', 'entregue'].includes(pedido.status)) return pedido;
+    const d = await this.descoberta.listar(idCondominio);
+    if (!d.recebido_em || Date.parse(d.recebido_em) <= new Date(pedido.criado_em).getTime()) return pedido;
+    const r: ResultadoPedido = { ok: true, dados: { achados: d.achados, avisos: d.avisos } };
+    await this.pedidos.concluir(id, r);
+    await this.auditar(pedido, 'pedido concluído', { acao: pedido.acao, ok: true });
+    return (await this.pedidos.obter(idCondominio, id)) ?? pedido;
+  }
+
+  private async executar(pedido: PedidoSuporte, acao: AcaoSuporte): Promise<void> {
+    let r: ResultadoPedido;
+    try {
+      r = await this.rodar(pedido, acao);
+    } catch (e: any) {
+      r = { ok: false, erro: e?.message ?? 'falhou' };
+    }
+    // rede.procurar espera a descoberta: não conclui aqui.
+    if (acao.id === 'rede.procurar' && r.ok) return;
+    try {
+      await this.pedidos.concluir(pedido.id, r);
+    } catch (e: any) {
+      this.logger.warn(`Pedido ${pedido.id} não concluiu: ${e?.message ?? e}`);
+    }
+    await this.auditar(pedido, 'pedido concluído', { acao: acao.id, ok: r.ok, erro: r.erro });
+  }
+
+  private async rodar(pedido: PedidoSuporte, acao: AcaoSuporte): Promise<ResultadoPedido> {
+    const idCond = pedido.id_condominio;
+    switch (acao.id) {
+      case 'agente.estado':
+        return { ok: true, dados: await this.estado(idCond) };
+      case 'agente.atualizar':
+        await this.bridge.pedirVerificacaoDeAtualizacao(idCond);
+        return { ok: true };
+      case 'rede.procurar':
+        await this.descoberta.pedirProcura(idCond);
+        return { ok: true };
+      case 'aparelho.ping': {
+        const t = await this.facial.testDevice(pedido.id_device as number);
+        return { ok: true, dados: { online: t.online === true } };
+      }
+      case 'aparelho.foto': {
+        const f = await this.facial.captureSnapshot(pedido.id_device as number);
+        return { ok: true, dados: { imagemBase64: String(f.foto).replace(/^data:[^,]*,/, '') } };
+      }
+      case 'aparelho.abrir_porta_teste': {
+        const r = await this.facial.abrirDispositivoInterno(pedido.id_device as number, {
+          origem: 'suporte_remoto',
+          tipoPessoa: 'suporte',
+          nomePessoa: `Suporte Prestare (${pedido.solicitante_nome})`,
+        });
+        return { ok: r.ok, erro: r.erro, dados: { incerto: r.incerto === true } };
+      }
+      default:
+        return { ok: false, erro: 'ação sem executor' };
+    }
+  }
+
+  /** Roda fora da requisição: autor e nome vão explícitos. Nunca lança (o registrar já não lança). */
+  private async auditar(pedido: PedidoSuporte, o_que: string, detalhes: object): Promise<void> {
+    await this.auditoria.registrar({
+      id_condominio: pedido.id_condominio,
+      usuario_nome: pedido.solicitante_nome,
+      autor_id: pedido.solicitante_id,
+      autor_tipo: 'crm_admin',
+      acao: 'SUPORTE_REMOTO',
+      modulo: 'suporte-remoto',
+      descricao: `Suporte remoto: ${pedido.acao} (${o_que})`,
+      detalhes: { ...detalhes, id_pedido: pedido.id, id_device: pedido.id_device },
+    });
+  }
+}

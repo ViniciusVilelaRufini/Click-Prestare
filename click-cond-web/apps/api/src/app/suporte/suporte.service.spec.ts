@@ -1,0 +1,211 @@
+import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import { SuporteService } from './suporte.service';
+
+const op = { id: 7, nome: 'Fulano' };
+const pedidoBase = (extra: any = {}) => ({
+  id: 'p1', id_condominio: 1, id_device: null, acao: 'aparelho.ping', args: null, status: 'pendente',
+  resultado: null, erro: null, solicitante_tipo: 'operadora', solicitante_id: 7, solicitante_nome: 'Fulano',
+  canal: 'crm', criado_em: new Date('2026-12-15T12:00:00Z'), entregue_em: null, concluido_em: null,
+  expira_em: new Date('2026-12-15T12:02:00Z'), ...extra,
+});
+
+function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any } = {}) {
+  const device = o.device === undefined ? { id: 20, ativo: 1 } : o.device;
+  const prisma: any = {
+    condominios: { findUnique: jest.fn(async () => ({ ativo: o.ativo ?? 1 })) },
+    facial_Devices: {
+      findFirst: jest.fn(async ({ where }: any) => (device && where.id === device.id && where.id_condominio === 1 ? device : null)),
+      findMany: jest.fn(async () => [{ id: 20, nome: 'Portaria', fabricante: 'intelbras', modelo: null, ip: '10.0.0.5', tipo: 'facial', ativo: 1 }]),
+    },
+  };
+  const pedidos: any = {
+    criar: jest.fn(async (e: any) => ({
+      pedido: pedidoBase({ acao: e.acao, id_device: e.idDevice ?? null }),
+      reaproveitado: o.reaproveitado ?? false,
+    })),
+    concluir: jest.fn(async () => undefined),
+    obter: jest.fn(async () => pedidoBase()),
+  };
+  const bridge: any = {
+    getTelemetria: jest.fn(async () => ({ recebido_em: new Date().toISOString(), versao: '1', so: 'win', iniciado_em: 'x', eventos_pendentes: 0, dispositivos: [{ id: 20, ouvinte_ativo: true, ultimo_erro: 'e', relogio_desvio_s: 3 }] })),
+    agenteFalaSuporte: jest.fn(async () => (o.fala === undefined ? true : o.fala)),
+    isDeviceOnline: jest.fn(() => true),
+    isOnline: jest.fn(() => true),
+    pedirVerificacaoDeAtualizacao: jest.fn(async () => undefined),
+  };
+  const descoberta: any = {
+    pedirProcura: jest.fn(async () => undefined),
+    listar: jest.fn(async () => ({ recebido_em: null, achados: [], avisos: [] })),
+  };
+  const facial: any = {
+    abrirDispositivoInterno: jest.fn(async () => ({ ok: false, erro: 'x', incerto: true })),
+    testDevice: jest.fn(async () => ({ online: true })),
+    captureSnapshot: jest.fn(async () => ({ foto: 'data:image/jpeg;base64,AAAA' })),
+  };
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  const svc = new SuporteService(prisma, pedidos, bridge, descoberta, facial, auditoria);
+  return { svc, prisma, pedidos, bridge, descoberta, facial, auditoria };
+}
+const solta = () => new Promise(r => setImmediate(r));
+
+describe('SuporteService', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+
+  describe('pedir: validações', () => {
+    it('ação inexistente → 400', async () => {
+      const { svc } = montar();
+      await expect(svc.pedir(1, { acao: 'x.y' }, op)).rejects.toBeInstanceOf(BadRequestException);
+    });
+    it('aparelho de outro condomínio → 404', async () => {
+      const { svc, pedidos } = montar();
+      await expect(svc.pedir(2, { acao: 'aparelho.ping', idDevice: 20 }, op)).rejects.toBeInstanceOf(NotFoundException);
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+    it('age sem confirmado → 400 confirmação obrigatória', async () => {
+      const { svc } = montar();
+      await expect(svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20 }, op)).rejects.toThrow('confirmação obrigatória');
+    });
+    it('condomínio inativo → 403 para qualquer ação, inclusive le', async () => {
+      const { svc, pedidos } = montar({ ativo: 0 });
+      const p = svc.pedir(1, { acao: 'agente.estado' }, op);
+      await expect(p).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(p).rejects.toThrow('condomínio desativado');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+    it.each([false, null])('ação de agente com falaSuporte %s → atualize o agente, nada gravado', async fala => {
+      const { svc, pedidos } = montar({ fala });
+      await expect(svc.pedir(1, { acao: 'agente.fila_ver' }, op)).rejects.toThrow('atualize o agente');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+    it('ação de agente com falaSuporte true só grava (não executa)', async () => {
+      const { svc, pedidos } = montar();
+      await svc.pedir(1, { acao: 'agente.fila_ver' }, op);
+      await solta();
+      expect(pedidos.criar).toHaveBeenCalled();
+      expect(pedidos.concluir).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('executores', () => {
+    it('abrir_porta_teste chama abrirDispositivoInterno e conclui com ok/erro/incerto', async () => {
+      const { svc, facial, pedidos } = montar();
+      await svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(facial.abrirDispositivoInterno).toHaveBeenCalledWith(20, {
+        origem: 'suporte_remoto', tipoPessoa: 'suporte', nomePessoa: 'Suporte Prestare (Fulano)',
+      });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'x', dados: { incerto: true } });
+    });
+    it('pedido igual reaproveitado não executa de novo', async () => {
+      const { svc, facial, pedidos, auditoria } = montar({ reaproveitado: true });
+      await svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+      expect(pedidos.concluir).not.toHaveBeenCalled();
+      expect(auditoria.registrar).not.toHaveBeenCalled();
+    });
+    it('agente.atualizar pede a verificação e conclui ok', async () => {
+      const { svc, bridge, pedidos } = montar();
+      await svc.pedir(1, { acao: 'agente.atualizar', confirmado: true }, op);
+      await solta();
+      expect(bridge.pedirVerificacaoDeAtualizacao).toHaveBeenCalledWith(1);
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true });
+    });
+    it('ping devolve { online }', async () => {
+      const { svc, pedidos } = montar();
+      await svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { online: true } });
+    });
+    it('foto devolve imagemBase64 sem o prefixo data:', async () => {
+      const { svc, pedidos } = montar();
+      await svc.pedir(1, { acao: 'aparelho.foto', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { imagemBase64: 'AAAA' } });
+    });
+    it('exceção do executor vira falhou', async () => {
+      const { svc, pedidos, facial } = montar();
+      facial.testDevice.mockRejectedValue(new Error('boom'));
+      await svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'boom' });
+    });
+    it('rede.procurar pede a procura e NÃO conclui', async () => {
+      const { svc, descoberta, pedidos } = montar();
+      await svc.pedir(1, { acao: 'rede.procurar' }, op);
+      await solta();
+      expect(descoberta.pedirProcura).toHaveBeenCalledWith(1);
+      expect(pedidos.concluir).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('obterAtualizado', () => {
+    const procurar = (extra: any = {}) => pedidoBase({ acao: 'rede.procurar', ...extra });
+    it('conclui rede.procurar quando a descoberta chegou depois do pedido', async () => {
+      const { svc, pedidos, descoberta, auditoria } = montar();
+      pedidos.obter.mockResolvedValueOnce(procurar()).mockResolvedValueOnce(procurar({ status: 'concluido' }));
+      descoberta.listar.mockResolvedValue({ recebido_em: '2026-12-15T12:00:30.000Z', achados: [{ ip: '1' }], avisos: [] });
+      const r = await svc.obterAtualizado(1, 'p1');
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { achados: [{ ip: '1' }], avisos: [] } });
+      expect(r?.status).toBe('concluido');
+      expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    });
+    it('descoberta anterior ao pedido não conclui', async () => {
+      const { svc, pedidos, descoberta } = montar();
+      pedidos.obter.mockResolvedValue(procurar());
+      descoberta.listar.mockResolvedValue({ recebido_em: '2026-12-15T11:00:00.000Z', achados: [], avisos: [] });
+      await svc.obterAtualizado(1, 'p1');
+      expect(pedidos.concluir).not.toHaveBeenCalled();
+    });
+    it('outra ação ou já concluído: só devolve; inexistente: null', async () => {
+      const { svc, pedidos, descoberta } = montar();
+      pedidos.obter.mockResolvedValueOnce(pedidoBase()).mockResolvedValueOnce(procurar({ status: 'concluido' })).mockResolvedValueOnce(null);
+      expect((await svc.obterAtualizado(1, 'a'))?.acao).toBe('aparelho.ping');
+      expect((await svc.obterAtualizado(1, 'b'))?.status).toBe('concluido');
+      expect(await svc.obterAtualizado(1, 'c')).toBeNull();
+      expect(descoberta.listar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('auditoria', () => {
+    it('age registra 2× e le 1×, com autor explícito', async () => {
+      const a = montar();
+      await a.svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(a.auditoria.registrar).toHaveBeenCalledTimes(2);
+      expect(a.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+        acao: 'SUPORTE_REMOTO', modulo: 'suporte-remoto', autor_tipo: 'crm_admin', autor_id: 7, usuario_nome: 'Fulano', id_condominio: 1,
+      }));
+      const b = montar();
+      await b.svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op);
+      await solta();
+      expect(b.auditoria.registrar).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('estado', () => {
+    it('condomínio inativo: tudo indisponível com o motivo', async () => {
+      const { svc } = montar({ ativo: 0 });
+      const e = await svc.estado(1);
+      expect(e.condominioAtivo).toBe(false);
+      const todas = [...e.acoesAgente, ...e.aparelhos.flatMap(a => a.acoes)];
+      expect(todas.length).toBeGreaterThan(5);
+      expect(todas.every(a => !a.disponivel && a.motivo === 'condomínio desativado')).toBe(true);
+    });
+    it('agente sem suporte: ações de agente "atualize o agente"; aparelhos trazem telemetria', async () => {
+      const { svc } = montar({ fala: false });
+      const e = await svc.estado(1);
+      expect(e.acoesAgente.find(a => a.id === 'agente.fila_ver')).toEqual({ id: 'agente.fila_ver', disponivel: false, motivo: 'atualize o agente' });
+      expect(e.acoesAgente.find(a => a.id === 'agente.estado')?.disponivel).toBe(true);
+      expect(e.aparelhos[0]).toMatchObject({ id: 20, ouvinteAtivo: true, ultimoErro: 'e', relogioDesvioS: 3 });
+    });
+    it('agente offline e aparelho desativado', async () => {
+      const { svc, bridge, prisma } = montar();
+      bridge.getTelemetria.mockResolvedValue(null);
+      prisma.facial_Devices.findMany.mockResolvedValue([{ id: 20, nome: 'P', fabricante: 'x', ip: '1', tipo: 'facial', ativo: 0 }]);
+      const e = await svc.estado(1);
+      expect(e.acoesAgente.find(a => a.id === 'agente.reiniciar')?.motivo).toBe('agente offline');
+      expect(e.aparelhos[0].acoes[0].motivo).toBe('aparelho desativado');
+    });
+  });
+});

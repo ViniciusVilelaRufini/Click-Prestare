@@ -2852,7 +2852,7 @@ export class FacialService {
   async abrirDispositivoInterno(
     idDevice: number,
     ctx: {
-      origem: 'credencial_qr' | 'delivery_portao' | 'interfone';
+      origem: 'credencial_qr' | 'delivery_portao' | 'interfone' | 'suporte_remoto';
       tipoPessoa: string;
       idPessoa?: number | null;
       nomePessoa: string;
