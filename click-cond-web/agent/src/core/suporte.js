@@ -26,6 +26,8 @@ function criarSuporte({
   log = console,
   agora = Date.now,
   tetoReinicioMs = TETO_REINICIO_MS,
+  // Sem laço de reinício (serviço) o exit 0 derrubaria o agente de vez: recusa antes.
+  podeReiniciar = () => true,
 } = {}) {
   const vistos = new Set(); // ids recentes (ordem de inserção) — executa uma vez só
   const fila = [];
@@ -49,6 +51,16 @@ function criarSuporte({
   async function executar(pedido) {
     const { id, acao, args } = pedido;
     if (acao === 'agente.reiniciar') {
+      let pode = false;
+      try {
+        pode = podeReiniciar() === true;
+      } catch {
+        pode = false;
+      }
+      if (!pode) {
+        await postar(id, { ok: false, erro: 'sem laço de reinício — reinstale o agente pelo portal' });
+        return;
+      }
       await postar(id, { ok: true, dados: { reiniciando: true } });
       if (reinicioDesde === null) reinicioDesde = agora();
       log.log('[agente] suporte: reinício solicitado — sai quando as filas de comando esvaziarem');

@@ -70,6 +70,7 @@ const {
   respostaTransitoria,
 } = require('./core/fila-offline');
 const { criarSuporte } = require('./core/suporte');
+const { isSeaReal, temLacoDeReinicio } = require('./core/atualizador');
 const { montarRegistros, bufferInstalado } = require('./core/registros');
 const {
   configurar: configurarNuvem,
@@ -613,6 +614,7 @@ async function runCondoLoop(token) {
   // própria, fora do laço do poll e do despachante de comandos.
   let tokenAnterior = null; // token substituído na última rotação (também é segredo a mascarar)
   const suporte = criarSuporte({
+    podeReiniciar: () => isSeaReal() && temLacoDeReinicio(configDir()),
     executores: {
       'agente.registros': async (args) => {
         const segredos = [

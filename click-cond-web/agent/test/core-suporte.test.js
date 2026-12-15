@@ -115,3 +115,17 @@ test('agente.reiniciar: teto de 5 min sai mesmo ocupado (relógio injetado)', as
   assert.equal(s.sairSeReinicioPendente(false, (c) => saidas.push(c)), true);
   assert.deepEqual(saidas, [0]);
 });
+
+test('agente.reiniciar: sem laço de reinício recusa e nunca marca o reinício', async () => {
+  const posts = [];
+  const s = criarSuporte({
+    podeReiniciar: () => false,
+    postarResultado: async (id, r) => posts.push(r),
+    log: mudo,
+  });
+  s.receber([{ id: 'r', acao: 'agente.reiniciar', args: {} }]);
+  await ate(() => posts.length === 1);
+  assert.deepEqual(posts[0], { ok: false, erro: 'sem laço de reinício — reinstale o agente pelo portal' });
+  assert.equal(s.reinicioPendente(), false);
+  assert.equal(s.sairSeReinicioPendente(true, () => assert.fail('não pode sair')), false);
+});

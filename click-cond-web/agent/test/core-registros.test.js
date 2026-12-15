@@ -186,3 +186,14 @@ test('sanear: variantes de api_password/authorization, hex 64, Digest solto, dat
   assert.strictEqual(out[7], 'foto [base64 omitido] fim');
   assert.strictEqual(out[8], 'tel *** ok');
 });
+
+test('texto: pré-filtra o bruto e o buffer corta linha em 2048', () => {
+  const c = consoleFalso();
+  const b = instalarBuffer(c, 10);
+  c.log('x'.repeat(5000));
+  assert.ok(b.linhas()[0].length < 2048 + 60);
+  assert.ok(b.linhas()[0].includes('…[linha cortada]'));
+  const brutas = ['[t] [info] alfa', '[t] [info] BETA ok', '[t] [info] gama'];
+  const r = montarRegistros({ dir: null, buffer: { linhas: () => brutas }, n: 10, texto: 'beta' });
+  assert.deepStrictEqual(r.linhas, ['[t] [info] BETA ok']);
+});

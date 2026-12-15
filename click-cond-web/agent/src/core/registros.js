@@ -24,7 +24,8 @@ const LOG_ANTERIOR = 'agent-service.1.log';
 const LIMITE_BYTES = 512 * 1024;
 const MAX_LINHAS = 5000;
 const PADRAO_LINHAS = 500;
-const MAX_LINHA = 8192; // por linha, na captura e na saída
+const MAX_LINHA = 8192; // por linha na saída
+const MAX_LINHA_BUFFER = 2048; // por linha capturada no buffer em memória
 const SUFIXO_CORTE = ' …[linha cortada]';
 const LEITURA_FIM = 1024 * 1024; // só o último ~1 MB de cada arquivo
 const MIN_SEGREDO = 6; // segredo curto mascararia pedaços comuns de texto
@@ -32,8 +33,8 @@ const NIVEIS = { log: 'info', warn: 'aviso', error: 'erro' };
 
 let instalado = null;
 
-function cortarLinha(l) {
-  return l.length > MAX_LINHA ? l.slice(0, MAX_LINHA) + SUFIXO_CORTE : l;
+function cortarLinha(l, max = MAX_LINHA) {
+  return l.length > max ? l.slice(0, max) + SUFIXO_CORTE : l;
 }
 
 function formatarArg(a) {
@@ -58,7 +59,7 @@ function instalarBuffer(consoleAlvo = console, max = MAX_LINHAS) {
     consoleAlvo[metodo] = function (...args) {
       try {
         // Corta na captura: 5000 linhas com foto em base64 estourariam a memória do processo.
-        anel.push(cortarLinha(`[${new Date().toISOString()}] [${nivel}] ${args.map(formatarArg).join(' ')}`));
+        anel.push(cortarLinha(`[${new Date().toISOString()}] [${nivel}] ${args.map(formatarArg).join(' ')}`, MAX_LINHA_BUFFER));
         if (anel.length > max) anel.splice(0, anel.length - max);
       } catch {
         /* registrar nunca pode derrubar o agente */
@@ -171,10 +172,13 @@ function montarRegistros({ dir, buffer, n, nivel = 'tudo', texto, segredos = [] 
   let linhas = bruto.filter((l) => passaNivel(l, nivel));
   // O filtro de texto vem DEPOIS de sanear: não pode servir para confirmar um segredo.
   if (busca) {
-    linhas = sanear(linhas, segredos).map(cortarLinha).filter((l) => l.toLowerCase().includes(busca));
+    // Pré-filtro barato sobre o texto bruto (superset do filtro final): evita rodar os
+    // regexes do saneamento em 10.000 linhas. O definitivo continua sobre o texto saneado.
+    linhas = linhas.filter((l) => l.toLowerCase().includes(busca));
+    linhas = sanear(linhas, segredos).map((l) => cortarLinha(l)).filter((l) => l.toLowerCase().includes(busca));
     linhas = linhas.slice(-quantas);
   } else {
-    linhas = sanear(linhas.slice(-quantas), segredos).map(cortarLinha);
+    linhas = sanear(linhas.slice(-quantas), segredos).map((l) => cortarLinha(l));
   }
 
   // Teto de 512 KB: descarta as mais antigas (pode chegar a zero linhas).

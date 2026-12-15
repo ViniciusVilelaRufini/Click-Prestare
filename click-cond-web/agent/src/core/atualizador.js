@@ -929,4 +929,6 @@ module.exports = {
   HOSTS_CDN_GITHUB,
   motivoUrlRecusada,
   erroParaEstado,
+  temLacoDeReinicio,
+  isSeaReal,
 };
