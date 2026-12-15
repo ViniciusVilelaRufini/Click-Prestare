@@ -657,6 +657,28 @@ test('interfone_config chega ao driver com _prazoRestanteMs (para parar antes de
   assert.equal(visto(), 0);
 });
 
+test('remove_users chega ao driver com _prazoRestanteMs descontando a espera na fila', async () => {
+  const relogio = { t: 0 };
+  let visto = null;
+  const d = criarDespachante({
+    executar: async (device, cmd) => {
+      visto = cmd._prazoRestanteMs;
+      return { ok: true, removidos: 0 };
+    },
+    postarResultado: async () => {},
+    log: logMudo,
+    agora: () => relogio.t,
+  });
+  const p = d.despachar([{ device: PORTA, commands: [{ id: 'ru', type: 'remove_users', faceIds: ['morador_1'] }] }]);
+  relogio.t = 5000;
+  await p;
+  assert.equal(typeof visto, 'function');
+  // Prazo longo padrão (20 s) menos os 5 s na fila.
+  assert.equal(visto(), 15000);
+  relogio.t = 30000;
+  assert.equal(visto(), 0, 'nunca negativo');
+});
+
 test('interfone_config enxerga um open_door que chegou depois na fila do mesmo aparelho (para ceder a vez)', async () => {
   const segura = adiado();
   let ifn = null;

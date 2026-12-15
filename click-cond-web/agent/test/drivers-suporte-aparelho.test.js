@@ -136,6 +136,19 @@ test('dahua diag_listagem: as 3 formas funcionam, total e amostra de até 5 IDs,
   assert.equal(estado.dahua.sessoesAbertas, 0);
 });
 
+test('dahua diag_listagem: ID com cara de PIN (credencial) sai mascarado na amostra', async () => {
+  estado.dahua.usuarios.set('482913', { UserID: '482913' });
+  estado.dahua.usuarios.set('morador_1', { UserID: 'morador_1' });
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(r.ok, true);
+  for (const f of FORMAS) {
+    assert.equal(r.dados[f].ok, true, `${f}: ${r.dados[f].erro}`);
+    assert.ok(!r.dados[f].amostra.includes('482913'), f);
+    assert.ok(r.dados[f].amostra.includes('cred:****13'), f);
+    assert.ok(r.dados[f].amostra.includes('morador_1'), f);
+  }
+});
+
 test('dahua diag_listagem: é só leitura (nenhuma gravação/remoção no aparelho)', async () => {
   cadastrar(2);
   estado.dahua.requisicoes.length = 0;

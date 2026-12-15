@@ -1937,7 +1937,8 @@ async function diagListagem(device) {
       return {
         ok: true,
         total,
-        amostra: ids.filter((id) => id && id !== ID_SEM_USUARIO).slice(0, AMOSTRA_LISTAGEM),
+        // PIN (ID de credencial) nunca sai do agente: mascarado como no log.
+        amostra: ids.filter((id) => id && id !== ID_SEM_USUARIO).slice(0, AMOSTRA_LISTAGEM).map(mascararId),
         erro: null,
       };
     } catch (e) {

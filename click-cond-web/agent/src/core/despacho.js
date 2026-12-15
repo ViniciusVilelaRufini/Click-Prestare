@@ -151,6 +151,12 @@ function criarDespachante({ executar, postarResultado, log = console, agora = ()
       // consulta isto entre as gravações e cede.
       cmd._haUrgenteNaFila = () => fila.itens.some((i) => i && i.cmd && TIPOS_COM_TETO.has(i.cmd.type));
     }
+    // remove_users: o driver desconta o tempo já gasto na fila do orçamento da
+    // remoção (removerUsuarios) e devolve o parcial antes de a nuvem desistir.
+    if (cmd.type === 'remove_users') {
+      const fim = item.chegouEm + prazo;
+      cmd._prazoRestanteMs = () => Math.max(0, fim - agora());
+    }
     // Colapso: vários "abrir porta" seguidos na fila (cliques acumulados
     // enquanto o aparelho não respondia) viram UMA abertura física; os que
     // vinham logo atrás recebem o mesmo resultado.
