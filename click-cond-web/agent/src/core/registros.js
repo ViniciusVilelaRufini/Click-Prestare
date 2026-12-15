@@ -24,10 +24,17 @@ const LOG_ANTERIOR = 'agent-service.1.log';
 const LIMITE_BYTES = 512 * 1024;
 const MAX_LINHAS = 5000;
 const PADRAO_LINHAS = 500;
+const MAX_LINHA = 8192; // por linha, na captura e na saída
+const SUFIXO_CORTE = ' …[linha cortada]';
+const LEITURA_FIM = 1024 * 1024; // só o último ~1 MB de cada arquivo
 const MIN_SEGREDO = 6; // segredo curto mascararia pedaços comuns de texto
 const NIVEIS = { log: 'info', warn: 'aviso', error: 'erro' };
 
 let instalado = null;
+
+function cortarLinha(l) {
+  return l.length > MAX_LINHA ? l.slice(0, MAX_LINHA) + SUFIXO_CORTE : l;
+}
 
 function formatarArg(a) {
   if (typeof a === 'string') return a;
@@ -50,7 +57,8 @@ function instalarBuffer(consoleAlvo = console, max = MAX_LINHAS) {
     const original = consoleAlvo[metodo];
     consoleAlvo[metodo] = function (...args) {
       try {
-        anel.push(`[${new Date().toISOString()}] [${nivel}] ${args.map(formatarArg).join(' ')}`);
+        // Corta na captura: 5000 linhas com foto em base64 estourariam a memória do processo.
+        anel.push(cortarLinha(`[${new Date().toISOString()}] [${nivel}] ${args.map(formatarArg).join(' ')}`));
         if (anel.length > max) anel.splice(0, anel.length - max);
       } catch {
         /* registrar nunca pode derrubar o agente */
@@ -69,12 +77,32 @@ function bufferInstalado() {
 }
 
 function linhasDe(arquivo) {
+  let fd = null;
   try {
-    const t = fs.readFileSync(arquivo, 'utf8').split(/\r?\n/);
+    fd = fs.openSync(arquivo, 'r');
+    const tam = fs.fstatSync(fd).size;
+    const ini = Math.max(0, tam - LEITURA_FIM);
+    const buf = Buffer.alloc(tam - ini);
+    let lido = 0;
+    while (lido < buf.length) {
+      const r = fs.readSync(fd, buf, lido, buf.length - lido, ini + lido);
+      if (r <= 0) break;
+      lido += r;
+    }
+    const t = buf.toString('utf8', 0, lido).split(/\r?\n/);
+    if (ini > 0) t.shift(); // a primeira linha da janela pode estar pela metade
     if (t.length && t[t.length - 1] === '') t.pop();
     return t;
   } catch {
     return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignora */
+      }
+    }
   }
 }
 
@@ -101,9 +129,12 @@ function sanear(linhas, segredos = []) {
     let s = String(l);
     if (reSegredos) s = s.replace(reSegredos, '***');
     s = s
-      .replace(/("api_password"\s*:\s*")[^"]*(")/gi, '$1***$2')
-      .replace(/(api_password=)[^&\s"']*/gi, '$1***')
-      .replace(/(Authorization\s*:\s*).*$/gi, '$1***')
+      // api_password em JSON, JSON escapado (\"), inspect ('x') e query string
+      .replace(/(api_password\\?["']?\s*[:=]\s*\\?["']?)[^"'&\s\\,}]+/gi, '$1***')
+      // authorization (cabeçalho ou chave JSON/inspect): vai até o fim da linha
+      .replace(/(authorization\\?["']?\s*[:=]\s*).*$/gi, '$1***')
+      // hash/segredo de 64 hex solto (token do agente), mesmo sem constar em `segredos`
+      .replace(/\b[0-9a-fA-F]{64}\b/g, '***')
       .replace(/\bDigest\s+\w+=.*$/g, 'Digest ***')
       .replace(/(?:data:[^;,\s]+;base64,)?[A-Za-z0-9+/=]{201,}/g, '[base64 omitido]')
       .replace(/(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)/g, '***')
@@ -137,13 +168,20 @@ function montarRegistros({ dir, buffer, n, nivel = 'tudo', texto, segredos = [] 
     bruto = buffer ? buffer.linhas() : [];
   }
   const busca = typeof texto === 'string' && texto ? texto.toLowerCase() : '';
-  let linhas = bruto.filter((l) => passaNivel(l, nivel) && (!busca || l.toLowerCase().includes(busca)));
-  linhas = sanear(linhas.slice(-quantas), segredos);
+  let linhas = bruto.filter((l) => passaNivel(l, nivel));
+  // O filtro de texto vem DEPOIS de sanear: não pode servir para confirmar um segredo.
+  if (busca) {
+    linhas = sanear(linhas, segredos).map(cortarLinha).filter((l) => l.toLowerCase().includes(busca));
+    linhas = linhas.slice(-quantas);
+  } else {
+    linhas = sanear(linhas.slice(-quantas), segredos).map(cortarLinha);
+  }
 
+  // Teto de 512 KB: descarta as mais antigas (pode chegar a zero linhas).
   let cortado = false;
   let bytes = linhas.reduce((t, l) => t + Buffer.byteLength(l, 'utf8') + 1, 0) - 1;
   let inicio = 0;
-  while (bytes > LIMITE_BYTES && inicio < linhas.length - 1) {
+  while (bytes > LIMITE_BYTES && inicio < linhas.length) {
     bytes -= Buffer.byteLength(linhas[inicio], 'utf8') + 1;
     inicio += 1;
     cortado = true;

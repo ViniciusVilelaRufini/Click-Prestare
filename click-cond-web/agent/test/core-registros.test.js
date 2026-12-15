@@ -115,3 +115,74 @@ test('montarRegistros corta as mais antigas acima de 512 KB e marca cortado', ()
   const pequeno = montarRegistros({ dir: d, buffer: null, n: 5, nivel: 'tudo', segredos: [] });
   assert.strictEqual(pequeno.cortado, false);
 });
+
+test('buffer corta cada linha capturada em 8 KB', () => {
+  const c = consoleFalso();
+  const b = instalarBuffer(c, 5);
+  c.log('abc '.repeat(10000));
+  const l = b.linhas()[0];
+  assert.ok(l.length < 8300);
+  assert.match(l, /…\[linha cortada\]$/);
+  assert.strictEqual(c.saidas[0][1].length, 40000); // saída original intacta
+});
+
+test('uma linha gigante (1 MB, não base64) não passa de 512 KB', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 'agent-service.log'), 'abc '.repeat(262144) + '\nfim\n');
+  const r = montarRegistros({ dir: d, buffer: null, n: 10, nivel: 'tudo', segredos: [] });
+  assert.ok(Buffer.byteLength(r.linhas.join('\n'), 'utf8') <= 512 * 1024);
+  assert.ok(r.linhas[0].length <= 8300);
+  assert.strictEqual(r.linhas[r.linhas.length - 1], 'fim');
+});
+
+test('o teto de 512 KB pode descartar todas as linhas', () => {
+  const d = tmp();
+  const l = ('abc def ').repeat(1000); // 8000 chars
+  fs.writeFileSync(path.join(d, 'agent-service.log'), Array(100).fill(l).join('\n') + '\n');
+  const r = montarRegistros({ dir: d, buffer: null, n: 100, nivel: 'tudo', segredos: [] });
+  assert.ok(Buffer.byteLength(r.linhas.join('\n'), 'utf8') <= 512 * 1024);
+  assert.strictEqual(r.cortado, true);
+});
+
+test('lerFimDoLog lê só o fim de arquivo grande e descarta linha pela metade', () => {
+  const d = tmp();
+  const linha = 'l'.repeat(99) + '\n';
+  fs.writeFileSync(path.join(d, 'agent-service.log'), linha.repeat(20000)); // ~2 MB
+  const r = lerFimDoLog(d, 100000);
+  assert.ok(r.length < 11000 && r.length > 10000);
+  assert.ok(r.every((x) => x.length === 99));
+});
+
+test('filtro de texto roda depois de sanear (não confirma segredo)', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 'agent-service.log'), 'token meusegredo123 aqui\noutra\n');
+  const r = montarRegistros({ dir: d, buffer: null, n: 10, nivel: 'tudo', texto: 'meusegredo123', segredos: ['meusegredo123'] });
+  assert.deepStrictEqual(r.linhas, []);
+});
+
+test('sanear: variantes de api_password/authorization, hex 64, Digest solto, data URI, telefone', () => {
+  const hex = 'a1'.repeat(32);
+  const out = sanear(
+    [
+      'x {\\"api_password\\":\\"s3nha\\"} y',
+      "inspect { api_password: 'abc' }",
+      "api_password='abc' fim",
+      '{"authorization":"Bearer abc.def"}',
+      "{ authorization: 'xyz' }",
+      `hash ${hex} fim`,
+      'Digest username="a", realm="b"',
+      'foto data:image/png;base64,' + 'QUJD'.repeat(100) + ' fim',
+      'tel 17996608148 ok',
+    ],
+    [],
+  );
+  assert.strictEqual(out[0], 'x {\\"api_password\\":\\"***\\"} y');
+  assert.strictEqual(out[1], "inspect { api_password: '***' }");
+  assert.strictEqual(out[2], "api_password='***' fim");
+  assert.strictEqual(out[3], '{"authorization":***');
+  assert.strictEqual(out[4], '{ authorization: ***');
+  assert.strictEqual(out[5], 'hash *** fim');
+  assert.strictEqual(out[6], 'Digest ***');
+  assert.strictEqual(out[7], 'foto [base64 omitido] fim');
+  assert.strictEqual(out[8], 'tel *** ok');
+});
