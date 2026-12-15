@@ -87,11 +87,8 @@ export const DIGITANDO_MAX_MS = 25_000;
             (click)="ajuda.chamarAtendente()"
           >Falar com atendente</button>
         </div>
-      } @else if (ajuda.conversa()?.pediu_atendente_em && ajuda.conversa()?.status === 'aberta') {
-        <p class="px-4 py-2 text-[12px] text-[var(--ink-muted)] border-t border-[var(--line-100)] m-0" data-teste="ajuda-atendente-chamado">
-          Um atendente da Prestare foi chamado
-        </p>
       }
+      <!-- Depois do "Falar com atendente" o botão some; o aviso é a mensagem "sistema" que a API grava. -->
 
       @if (ajuda.erro(); as erro) {
         <p class="px-4 py-2 text-[12px] text-red-400 m-0" role="alert" data-teste="ajuda-erro">{{ erro }}</p>

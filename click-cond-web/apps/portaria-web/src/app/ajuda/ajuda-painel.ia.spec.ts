@@ -15,8 +15,9 @@ const msg = (id: number, autor_tipo: string, texto: string, extra: object = {}) 
   id, id_conversa: 5, autor_tipo, autor_nome: autor_tipo === 'ia' ? 'Assistente Prestare' : autor_tipo, tipo: 'texto', texto,
   dados: null, criada_em: '2026-12-15T12:00:00Z', lida_em: null, ...extra,
 });
+// A API devolve `dados` como texto JSON.
 const guiaMsg = (id: number, roteiro_id: string) =>
-  msg(id, 'ia', 'Vou te mostrar na tela, passo a passo.', { tipo: 'guia', dados: { roteiro_id } });
+  msg(id, 'ia', 'Vou te mostrar na tela, passo a passo.', { tipo: 'guia', dados: JSON.stringify({ roteiro_id }) });
 
 describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
   let http: HttpTestingController;
@@ -110,7 +111,23 @@ describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
     expect(q('ajuda-painel')).toBeNull();
   });
 
-  it('"Falar com atendente" chama a rota nova, some e mostra "Um atendente da Prestare foi chamado"', async () => {
+  it('dados como objeto também vale; texto JSON inválido não mostra botão', async () => {
+    await abrirPainel({
+      conversa: conversa(),
+      mensagens: [
+        msg(1, 'ia', 'a', { tipo: 'guia', dados: { roteiro_id: 'dar-baixa-saida' } }),
+        msg(2, 'ia', 'b', { tipo: 'guia', dados: '{quebrado' }),
+      ],
+      nao_lidas: 0,
+    });
+    const botoes = el.querySelectorAll('[data-teste="ajuda-guia-comecar"]');
+    expect(botoes).toHaveLength(1);
+    (botoes[0] as HTMLButtonElement).click();
+    await assentar();
+    expect(guia.roteiro()?.id).toBe('dar-baixa-saida');
+  });
+
+  it('"Falar com atendente" chama a rota nova e some; o aviso é só a mensagem "sistema" da API', async () => {
     await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'ia', 'Olá!')], nao_lidas: 0 });
     q<HTMLButtonElement>('ajuda-atendente')!.click();
     await assentar();
@@ -121,7 +138,8 @@ describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
     req('GET', /conversas\/5\/mensagens\?depois=2$/).flush([msg(3, 'sistema', 'Um atendente da Prestare foi chamado')]);
     await assentar();
     expect(q('ajuda-atendente')).toBeNull();
-    expect(q('ajuda-atendente-chamado')!.textContent).toContain('Um atendente da Prestare foi chamado');
+    expect(q('ajuda-atendente-chamado')).toBeNull();
+    expect(el.textContent!.split('Um atendente da Prestare foi chamado')).toHaveLength(2); // uma vez só
   });
 
   it('sem IA ativa não mostra "Falar com atendente" nem "digitando"', async () => {

@@ -6,7 +6,7 @@
   <p class="text-xs text-slate-500">Preencha e o sistema já pede a autorização ao morador, libera a subida ou deixa na portaria, conforme a escolha.</p>
 
   @if (interfone.ativo() && faciais().length) {
-    <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial">
+    <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial" data-guia-livre>
       @if (ligacaoNoFormulario()) {
         <div class="min-w-0">
           <p class="ps-label flex items-center gap-2">

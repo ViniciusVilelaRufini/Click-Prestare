@@ -1,7 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { GuiaOverlayComponent, FALTAS_PARA_SUMIR, PREENCHER_MS, PROCURA_MS } from './guia-overlay.component';
+import { GuiaOverlayComponent, FALTAS_PARA_SUMIR, PREENCHER_MS, PROCURA_MS, posicionarBalao } from './guia-overlay.component';
 import { CHAVE_GUIA, GuiaService } from './guia.service';
 
 @Component({ standalone: true, template: '' })
@@ -26,6 +26,12 @@ class VazioComponent {}
       <button type="button" data-guia="pin-confirmar">Confirmar Entrada</button>
     }
     <button type="button" data-teste="fora">Outro botão</button>
+    @if (portao()) {
+      <div data-guia-livre data-teste="portao"><button type="button">Abrir portão</button></div>
+    }
+    @if (gaveta()) {
+      <div class="ps-drawer on" data-teste="gaveta"></div>
+    }
     <app-guia-overlay />
   `,
 })
@@ -34,7 +40,12 @@ class HostComponent {
   readonly form = signal(false);
   readonly salvar = signal(false);
   readonly pinResultado = signal(false);
+  readonly portao = signal(false);
+  readonly gaveta = signal(false);
 }
+
+const caixa = (top: number, left: number, width: number, height: number) =>
+  ({ top, left, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 
 describe('GuiaOverlayComponent (passo a passo)', () => {
   let fixture: ComponentFixture<HostComponent>;
@@ -249,5 +260,107 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     expect(guia.indice()).toBe(2);
     expect(guia.iniciar('nao-existe')).toBe(false);
     expect(guia.roteiro()?.id).toBe('cadastrar-visitante');
+  });
+
+  it('o balão desvia da área do portão (data-guia-livre) e o escurecimento some enquanto ela está visível', async () => {
+    await montar();
+    await router.navigateByUrl('/visitantes');
+    host.portao.set(true);
+    guia.iniciar('cadastrar-visitante');
+    await tick();
+    (el.querySelector('[data-guia="visitantes-novo"]') as HTMLElement).getBoundingClientRect = () => caixa(100, 200, 120, 40);
+    q('portao')!.getBoundingClientRect = () => caixa(154, 0, 1024, 200);
+    await tick(PROCURA_MS);
+    const balao = q('guia-balao')!;
+    const top = parseFloat(balao.style.top);
+    expect(top).toBe(768 - 190 - 16); // canto inferior: abaixo/acima/direita/esquerda cobririam o portão ou saem da tela
+    expect(top >= 354 || top + 190 <= 154).toBe(true);
+    expect(q('guia-destaque')!.style.boxShadow).toBe('');
+
+    host.portao.set(false);
+    await tick(PROCURA_MS);
+    expect(q('guia-destaque')!.style.boxShadow).toContain('9999px');
+    expect(parseFloat(q('guia-balao')!.style.top)).toBe(154); // volta para abaixo da âncora
+  });
+
+  it('último passo ("nada") não escurece a tela', async () => {
+    await montar();
+    await router.navigateByUrl('/visitantes');
+    host.salvar.set(true);
+    guia.iniciar('cadastrar-visitante');
+    guia.irPara(6);
+    await tick();
+    (q('salvar') as HTMLElement).getBoundingClientRect = () => caixa(600, 600, 150, 40);
+    await tick(PROCURA_MS);
+    expect(q('guia-destaque')).not.toBeNull();
+    expect(q('guia-destaque')!.style.boxShadow).toBe('');
+  });
+
+  it('Esc para o guia só se ninguém tratou a tecla e não há gaveta aberta', async () => {
+    await montar();
+    guia.iniciar('cadastrar-visitante');
+    await tick();
+    const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+    const tratar = (e: Event) => e.preventDefault();
+    document.body.addEventListener('keydown', tratar);
+    esc();
+    document.body.removeEventListener('keydown', tratar);
+    expect(guia.ativo()).toBe(true);
+
+    host.gaveta.set(true);
+    await tick();
+    esc();
+    expect(guia.ativo()).toBe(true);
+
+    host.gaveta.set(false);
+    await tick();
+    esc();
+    expect(guia.ativo()).toBe(false);
+  });
+
+  it('remove os ouvintes do document e da janela ao ser destruído', async () => {
+    const tipos = ['click', 'input', 'change', 'keydown', 'resize', 'scroll'];
+    const docAdd = jest.spyOn(document, 'addEventListener');
+    const docRem = jest.spyOn(document, 'removeEventListener');
+    const winAdd = jest.spyOn(window, 'addEventListener');
+    const winRem = jest.spyOn(window, 'removeEventListener');
+    await montar();
+    const adicionados = [...docAdd.mock.calls, ...winAdd.mock.calls].filter((c) => tipos.includes(c[0] as string));
+    expect(adicionados.length).toBeGreaterThanOrEqual(6);
+    fixture.destroy();
+    const removidos = [...docRem.mock.calls, ...winRem.mock.calls];
+    for (const [tipo, fn] of adicionados) expect(removidos.some((r) => r[0] === tipo && r[1] === fn)).toBe(true);
+    [docAdd, docRem, winAdd, winRem].forEach((s) => s.mockRestore());
+  });
+});
+
+describe('posicionarBalao', () => {
+  const tela = { largura: 1024, altura: 768 };
+  const balao = { largura: 340, altura: 190 };
+  const alvo = { top: 100, left: 200, width: 120, height: 40 };
+
+  it('prefere abaixo da âncora; sem espaço embaixo, acima; depois direita e esquerda', () => {
+    expect(posicionarBalao(alvo, [], tela, balao)).toEqual({ top: 154, left: 200 });
+    expect(posicionarBalao({ ...alvo, top: 650 }, [], tela, balao)).toEqual({ top: 650 - 14 - 190, left: 200 });
+    // âncora alta que ocupa a tela toda na vertical: direita
+    expect(posicionarBalao({ top: 10, left: 100, width: 200, height: 740 }, [], tela, balao)).toEqual({ top: 16, left: 314 });
+    // e encostada à direita: esquerda
+    expect(posicionarBalao({ top: 10, left: 600, width: 400, height: 740 }, [], tela, balao)).toEqual({ top: 16, left: 600 - 14 - 340 });
+  });
+
+  it('não cobre área livre: pula para o próximo lugar', () => {
+    const portaoAbaixo = { top: 150, left: 0, width: 1024, height: 220 };
+    const r = posicionarBalao({ ...alvo, top: 400 }, [portaoAbaixo], tela, balao);
+    // abaixo (454) não cruza o portão (150–370): fica abaixo
+    expect(r).toEqual({ top: 454, left: 200 });
+    const r2 = posicionarBalao({ ...alvo, top: 400 }, [{ top: 440, left: 0, width: 1024, height: 300 }], tela, balao);
+    expect(r2).toEqual({ top: 400 - 14 - 190, left: 200 }); // acima
+  });
+
+  it('balão mais alto que a tela fica preso dentro dela (o "Parar" nunca sai)', () => {
+    const r = posicionarBalao(alvo, [], { largura: 400, altura: 500 }, { largura: 368, altura: 900 });
+    expect(r.top).toBe(16);
+    expect(r.left).toBe(16);
   });
 });

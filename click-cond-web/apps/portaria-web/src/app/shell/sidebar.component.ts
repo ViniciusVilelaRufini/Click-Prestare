@@ -116,14 +116,15 @@ export class SidebarComponent {
   /** Interfone ligado para este login (porteiro de condomínio com o módulo contratado e ativo). */
   private readonly interfone = inject(InterfoneStore);
 
-  /**
-   * O porteiro não vê as telas que o guard recusa a ele (ROTAS_SO_SINDICO). Configurações aparece: ele abre a
-   * tela para trocar a própria senha, e ela só mostra a aba "Segurança e Perfil".
-   */
+  /** Âncora do passo a passo da Ajuda para o item do menu (null = item sem âncora). */
   ancoraMenu(path: string): string | null {
     return ANCORAS_MENU[path] ?? null;
   }
 
+  /**
+   * O porteiro não vê as telas que o guard recusa a ele (ROTAS_SO_SINDICO). Configurações aparece: ele abre a
+   * tela para trocar a própria senha, e ela só mostra a aba "Segurança e Perfil".
+   */
   mostraNoMenu(path: string): boolean {
     if (path === '/interfone') return this.interfone.ativo();
     return !this.isPorteiro() || !ROTAS_SO_SINDICO.includes(path.replace(/^\//, ''));

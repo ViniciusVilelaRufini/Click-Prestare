@@ -78,6 +78,7 @@ const CLASSES_FAIXA =
       [class.hidden]="!visivel()"
       [attr.data-modo]="modo()"
       data-teste="painel-interfone"
+      data-guia-livre
       #painelRaiz
     >
       @if (modo() === 'faixa' && chamadaAqui()) {
@@ -220,6 +221,7 @@ const CLASSES_FAIXA =
         class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
         [style.right.px]="colunaAberta() ? 396 : null"
         data-teste="avisos-interfone"
+        data-guia-livre
       >
         @for (al of store.alertasUrgentes(); track al.id) {
           <!-- Emergência da portaria virtual: fica até o porteiro fechar; o som toca enquanto estiver aberta. -->

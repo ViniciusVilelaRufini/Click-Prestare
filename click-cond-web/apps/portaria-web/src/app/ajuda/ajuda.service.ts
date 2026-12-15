@@ -25,7 +25,8 @@ export interface MensagemSuporte {
   /** 'texto' | 'sistema' | 'guia' (a IA propõe um passo a passo: `dados.roteiro_id`). */
   tipo: string;
   texto: string;
-  dados?: { roteiro_id?: string } | Record<string, unknown> | null;
+  /** A API devolve como texto JSON ('{"roteiro_id":"…"}'); aceita também o objeto. */
+  dados?: string | { roteiro_id?: string } | Record<string, unknown> | null;
   criada_em: string;
   lida_em: string | null;
 }
@@ -48,7 +49,15 @@ export function mensagemDoErro(e: unknown): string {
 /** Id do roteiro de uma mensagem `guia` (null se não for guia). */
 export function roteiroDaMensagem(m: MensagemSuporte): string | null {
   if (m.tipo !== 'guia') return null;
-  const id = (m.dados as { roteiro_id?: unknown } | null | undefined)?.roteiro_id;
+  let dados: unknown = m.dados;
+  if (typeof dados === 'string') {
+    try {
+      dados = JSON.parse(dados);
+    } catch {
+      return null;
+    }
+  }
+  const id = dados && typeof dados === 'object' ? (dados as { roteiro_id?: unknown }).roteiro_id : null;
   return typeof id === 'string' && id ? id : null;
 }
 

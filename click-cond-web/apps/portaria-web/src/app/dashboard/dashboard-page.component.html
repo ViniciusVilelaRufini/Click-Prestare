@@ -121,7 +121,7 @@
     </div>
 
     <!-- Módulo Guarita: portões e alertas (nada aparece sem Guarita) -->
-    <app-guarita-portaria />
+    <app-guarita-portaria data-guia-livre />
 
     <!-- KPIs -->
     <div class="ps-kpis">
@@ -977,7 +977,7 @@
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
           </div>
-          <div class="ps-drawer-body" data-teste="modo-ligacao">
+          <div class="ps-drawer-body" data-teste="modo-ligacao" data-guia-livre>
             <div class="relative bg-[var(--bg-000)] border border-[var(--line-100)]" [class.hidden]="!interfone.chamadaHospedada()">
               <video #videoLigacao autoplay playsinline muted class="w-full aspect-video object-contain"></video>
             </div>
@@ -1165,7 +1165,7 @@
             <div role="tabpanel" aria-labelledby="liberar-aba-novo" class="space-y-4">
               <!-- Adendo 11/12: liga para o facial; ao conectar, o cadastro da chamada abre já com o que foi digitado aqui. -->
               @if (interfone.ativo() && (faciaisLigar().length > 0 || erroFaciais() || carregandoFaciais())) {
-                <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial">
+                <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial" data-guia-livre>
                   <div class="px-3 py-2 border-b border-[var(--line-100)]">
                     <span class="ps-label block" id="novo-ligar-facial-titulo">Ligar para o facial</span>
                     <span class="ps-cap">A IA ouve a conversa e sugere nome e CPF</span>
