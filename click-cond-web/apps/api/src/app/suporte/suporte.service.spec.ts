@@ -9,8 +9,8 @@ const pedidoBase = (extra: any = {}) => ({
   expira_em: new Date('2026-12-15T12:02:00Z'), ...extra,
 });
 
-function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any } = {}) {
-  const device = o.device === undefined ? { id: 20, ativo: 1, nome: 'Portão Social' } : o.device;
+function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any; incerta?: boolean } = {}) {
+  const device = o.device === undefined ? { id: 20, ativo: 1, nome: 'Portão Social', tipo: 'facial' } : o.device;
   const prisma: any = {
     condominios: { findUnique: jest.fn(async () => ({ ativo: o.ativo ?? 1 })) },
     facial_Devices: {
@@ -26,6 +26,7 @@ function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: bool
     concluir: jest.fn(async () => true),
     marcarEntregue: jest.fn(async () => true),
     obter: jest.fn(async () => pedidoBase()),
+    aberturaIncertaRecente: jest.fn(async () => o.incerta === true),
   };
   const bridge: any = {
     getTelemetria: jest.fn(async () => ({ recebido_em: new Date().toISOString(), versao: '1', so: 'win', iniciado_em: 'x', eventos_pendentes: 0, dispositivos: [{ id: 20, ouvinte_ativo: true, ultimo_erro: 'e', relogio_desvio_s: 3 }] })),
@@ -84,6 +85,38 @@ describe('SuporteService', () => {
       await solta();
       expect(pedidos.criar).toHaveBeenCalled();
       expect(pedidos.concluir).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('abertura incerta e foto', () => {
+    it('recusa nova abertura em 30 s após falha incerta', async () => {
+      const { svc, pedidos } = montar({ incerta: true });
+      await expect(svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op))
+        .rejects.toThrow('a última abertura pode ter funcionado');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+    it('sem falha incerta recente, abre normalmente', async () => {
+      const { svc, pedidos } = montar();
+      await svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op);
+      expect(pedidos.criar).toHaveBeenCalled();
+    });
+    it('foto em aparelho que não é facial → 400 aparelho sem câmera', async () => {
+      const { svc, pedidos } = montar({ device: { id: 20, ativo: 1, nome: 'Leitor', tipo: 'guarita' } });
+      await expect(svc.pedir(1, { acao: 'aparelho.foto', idDevice: 20 }, op)).rejects.toThrow('aparelho sem câmera');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+    it('estado: foto só para facial; ping e abrir para todos', async () => {
+      const { svc, prisma } = montar();
+      prisma.facial_Devices.findMany.mockResolvedValue([
+        { id: 20, nome: 'A', fabricante: 'x', modelo: null, ip: '1', tipo: 'facial', ativo: 1 },
+        { id: 21, nome: 'B', fabricante: 'x', modelo: null, ip: '2', tipo: 'guarita', ativo: 1 },
+      ]);
+      const e = await svc.estado(1);
+      const por = (i: number, id: string) => e.aparelhos.find(a => a.id === i)!.acoes.find(a => a.id === id)!;
+      expect(por(20, 'aparelho.foto').disponivel).toBe(true);
+      expect(por(21, 'aparelho.foto')).toMatchObject({ disponivel: false, motivo: 'aparelho sem câmera' });
+      expect(por(21, 'aparelho.ping').disponivel).toBe(true);
+      expect(por(21, 'aparelho.abrir_porta_teste').disponivel).toBe(true);
     });
   });
 

@@ -2,7 +2,7 @@ import { Injectable, OnModuleInit, ServiceUnavailableException } from '@nestjs/c
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { executarComLock } from '../common/lock-distribuido';
+import { comLock, executarComLock } from '../common/lock-distribuido';
 import { CATALOGO_SUPORTE, PRAZO_ENTREGA_MS, PRAZO_EXECUCAO_MS, descricaoAuditoria } from './suporte-catalogo';
 
 /** Linha de Suporte_Pedidos com `args` e `resultado` já lidos do JSON. */
@@ -59,7 +59,11 @@ export class SuportePedidosService implements OnModuleInit {
   /** Os timers só nascem aqui (os testes não chamam onModuleInit). */
   onModuleInit(): void {
     setInterval(() => void executarComLock(this.prisma, 'suporte:expirar', async () => { await this.expirarVencidos(); }), 60_000).unref?.();
-    setInterval(() => void executarComLock(this.prisma, 'suporte:limpar', () => this.limpar()), 6 * 60 * 60 * 1000).unref?.();
+    // Retenção: warm-up de 3 min + tick de 1 h; intervaloMinimoMs (persistido) garante 1 execução a cada 6 h
+    // no cluster, mesmo com deploys frequentes zerando os timers.
+    const limpar = () => void executarComLock(this.prisma, 'suporte:limpar', () => this.limpar(), { intervaloMinimoMs: 6 * 3600_000 });
+    setTimeout(limpar, 3 * 60_000).unref?.();
+    setInterval(limpar, 3600_000).unref?.();
   }
 
   /** Só grava; quem chama valida permissão. Pedido igual em curso é reaproveitado. */
@@ -79,16 +83,12 @@ export class SuportePedidosService implements OnModuleInit {
       });
 
     // Find + create sob lock: dois cliques simultâneos não geram dois pedidos em curso.
-    let resultado: { pedido: PedidoSuporte; reaproveitado: boolean } | null = null;
-    await executarComLock(
+    const r = await comLock<{ pedido: PedidoSuporte; reaproveitado: boolean }>(
       this.prisma,
       `suporte:criar:${entrada.idCondominio}:${entrada.acao}:${idDevice ?? 0}`,
       async () => {
         const emCurso = await procurarEmCurso();
-        if (emCurso) {
-          resultado = { pedido: paraPedido(emCurso), reaproveitado: true };
-          return;
-        }
+        if (emCurso) return { pedido: paraPedido(emCurso), reaproveitado: true };
         const criadoEm = new Date();
         const linha = await this.prisma.suporte_Pedidos.create({
           data: {
@@ -106,11 +106,12 @@ export class SuportePedidosService implements OnModuleInit {
             expira_em: new Date(criadoEm.getTime() + PRAZO_ENTREGA_MS),
           },
         });
-        resultado = { pedido: paraPedido(linha), reaproveitado: false };
+        return { pedido: paraPedido(linha), reaproveitado: false };
       },
       { esperaSegundos: 5 },
     );
-    if (resultado) return resultado;
+    // Erro real (banco) já propagou: só "não obteve o lock" chega aqui como obtido:false.
+    if (r.obtido) return r.valor;
 
     // Não pegou o lock: quem está com ele provavelmente está criando o mesmo pedido.
     const existente = await procurarEmCurso();
@@ -217,8 +218,30 @@ export class SuportePedidosService implements OnModuleInit {
       where: { id_condominio: idCondominio },
       orderBy: { criado_em: 'desc' },
       take: limite,
+      // O histórico não precisa do resultado (logs de 512 KB, fotos): GET pedidos/:id devolve completo.
+      select: {
+        id: true, id_condominio: true, id_device: true, acao: true, args: true, status: true, erro: true,
+        solicitante_tipo: true, solicitante_id: true, solicitante_nome: true, canal: true,
+        criado_em: true, entregue_em: true, concluido_em: true, expira_em: true,
+      },
     });
-    return linhas.map(paraPedido);
+    return linhas.map((l: any) => paraPedido({ ...l, resultado: null }));
+  }
+
+  /** Abertura de porta que falhou sem confirmação nos últimos 30 s (pode ter aberto). */
+  async aberturaIncertaRecente(idCondominio: number, idDevice: number, agora = new Date()): Promise<boolean> {
+    const l = await this.prisma.suporte_Pedidos.findFirst({
+      where: {
+        id_condominio: idCondominio,
+        id_device: idDevice,
+        acao: 'aparelho.abrir_porta_teste',
+        status: 'falhou',
+        concluido_em: { gt: new Date(agora.getTime() - 30_000) },
+        resultado: { contains: '"incerto":true' },
+      },
+      select: { id: true },
+    });
+    return !!l;
   }
 
   async expirarVencidos(agora = new Date()): Promise<number> {

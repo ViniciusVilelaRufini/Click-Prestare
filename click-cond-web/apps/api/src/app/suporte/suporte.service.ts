@@ -99,7 +99,7 @@ export class SuporteService {
         ultimoErro: t?.ultimo_erro ?? null,
         relogioDesvioS: t?.relogio_desvio_s ?? null,
         acoes: CATALOGO_SUPORTE.filter(a => a.alvo === 'aparelho').map(a =>
-          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1 }),
+          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1, aparelhoTipo: d.tipo }),
         ),
       };
     });
@@ -128,11 +128,12 @@ export class SuporteService {
 
   private disponibilidade(
     a: AcaoSuporte,
-    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean },
+    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean; aparelhoTipo?: string },
   ): DisponibilidadeAcao {
     const nao = (motivo: string) => ({ id: a.id, disponivel: false, motivo });
     if (!c.condominioAtivo) return nao('condomínio desativado');
     if (a.alvo === 'aparelho' && !c.aparelhoAtivo) return nao('aparelho desativado');
+    if (a.id === 'aparelho.foto' && c.aparelhoTipo !== 'facial') return nao('aparelho sem câmera');
     // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
     if (a.id !== 'agente.estado' && !c.agenteOnline) return nao('agente offline');
     if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
@@ -154,15 +155,19 @@ export class SuporteService {
       if (typeof entrada.idDevice !== 'number') throw new BadRequestException('aparelho obrigatório');
       const d = await this.prisma.facial_Devices.findFirst({
         where: { id: entrada.idDevice, id_condominio: idCondominio },
-        select: { id: true, ativo: true, nome: true },
+        select: { id: true, ativo: true, nome: true, tipo: true },
       });
       if (!d) throw new NotFoundException('aparelho não encontrado');
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
+      if (acao.id === 'aparelho.foto' && (d as any).tipo !== 'facial') throw new BadRequestException('aparelho sem câmera');
       idDevice = d.id;
       nomeAparelho = (d as any).nome ?? null;
     }
     if (acao.confirmacao !== 'nenhuma' && entrada.confirmado !== true) {
       throw new BadRequestException('confirmação obrigatória');
+    }
+    if (acao.id === 'aparelho.abrir_porta_teste' && idDevice !== undefined && (await this.pedidos.aberturaIncertaRecente(idCondominio, idDevice))) {
+      throw new BadRequestException('a última abertura pode ter funcionado — confira com a portaria e tente de novo em 30 s');
     }
     if (acao.id !== 'agente.estado' && !this.agenteOnline(await this.bridge.getTelemetria(idCondominio))) {
       throw new BadRequestException('agente offline');

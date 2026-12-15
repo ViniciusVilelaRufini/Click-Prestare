@@ -83,6 +83,13 @@ describe('SuportePedidosService', () => {
       expect(tabela.create).not.toHaveBeenCalled();
     });
 
+    it('erro real do banco dentro do lock propaga (não vira 503)', async () => {
+      const { tabela, servico } = comTransacao(true);
+      tabela.create.mockRejectedValue(new Error('db caiu'));
+      await expect(servico.criar({ idCondominio: 1, acao: 'agente.reiniciar', solicitante, canal: 'crm' }))
+        .rejects.toThrow('db caiu');
+    });
+
     it('sem o lock e sem pedido em curso, falha com 503', async () => {
       const { servico } = comTransacao(false);
       await expect(servico.criar({ idCondominio: 1, acao: 'agente.reiniciar', solicitante, canal: 'crm' }))
@@ -189,11 +196,39 @@ describe('SuportePedidosService', () => {
 
     it('listar ordena do mais novo e limita', async () => {
       const { tabela, servico } = montar();
-      tabela.findMany.mockResolvedValue([{ id: 'x', args: null, resultado: null }]);
-      expect(await servico.listar(1, 10)).toHaveLength(1);
+      tabela.findMany.mockResolvedValue([{ id: 'x', args: null }]);
+      const lista = await servico.listar(1, 10);
+      expect(lista).toHaveLength(1);
+      expect(lista[0].resultado).toBeNull();
+      expect(tabela.findMany.mock.calls[0][0].select.resultado).toBeUndefined();
       expect(tabela.findMany.mock.calls[0][0]).toMatchObject({
         where: { id_condominio: 1 }, orderBy: { criado_em: 'desc' }, take: 10,
       });
+    });
+  });
+
+  describe('aberturaIncertaRecente', () => {
+    it('procura falhou+incerto concluído nos últimos 30 s do aparelho', async () => {
+      const { tabela, servico } = montar();
+      tabela.findFirst.mockResolvedValue({ id: 'a' });
+      expect(await servico.aberturaIncertaRecente(1, 20)).toBe(true);
+      const w = tabela.findFirst.mock.calls[0][0].where;
+      expect(w).toMatchObject({ id_condominio: 1, id_device: 20, acao: 'aparelho.abrir_porta_teste', status: 'falhou' });
+      expect(w.concluido_em.gt).toEqual(new Date(AGORA.getTime() - 30_000));
+      tabela.findFirst.mockResolvedValue(null);
+      expect(await servico.aberturaIncertaRecente(1, 20)).toBe(false);
+    });
+  });
+
+  describe('retenção agendada', () => {
+    it('limpar roda via warm-up de 3 min e depois a cada 1 h (lock com intervalo de 6 h)', async () => {
+      const { servico } = montar();
+      const limpar = jest.spyOn(servico, 'limpar').mockResolvedValue(undefined);
+      servico.onModuleInit();
+      await jest.advanceTimersByTimeAsync(3 * 60_000 + 10);
+      expect(limpar).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(3600_000);
+      expect(limpar.mock.calls.length).toBeGreaterThanOrEqual(1);
     });
   });
 

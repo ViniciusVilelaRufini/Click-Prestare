@@ -51,6 +51,12 @@ describe('AgentController — canal de suporte remoto', () => {
     expect(pedidos.pegarParaAgente).not.toHaveBeenCalled();
   });
 
+  it('token de dispositivo não marca a capacidade de suporte do condomínio', async () => {
+    const { ctrl, bridge } = montar({ agente: { viaTokenDispositivo: true, idDispositivo: 3 } });
+    await ctrl.condoPoll('tok', 'suporte');
+    expect(await bridge.agenteFalaSuporte(7)).not.toBe(true);
+  });
+
   it('falha ao buscar pedidos não derruba o poll', async () => {
     const { ctrl, pedidos } = montar();
     pedidos.pegarParaAgente.mockRejectedValue(new Error('banco fora'));

@@ -146,8 +146,9 @@ export class AgentController {
     // Suporte remoto: o agente que declara `suporte` e usa o token do condomínio recebe os pedidos
     // pendentes (token de dispositivo nunca). Falha aqui não derruba o poll.
     const declaraSuporte = listaCapacidades.includes('suporte');
-    await Promise.resolve()
-      .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte))
+    // Fire-and-forget: nunca soma latência antes do pollVarios (comandos de porta).
+    void Promise.resolve()
+      .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte && soDispositivo == null))
       .catch(() => undefined);
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
