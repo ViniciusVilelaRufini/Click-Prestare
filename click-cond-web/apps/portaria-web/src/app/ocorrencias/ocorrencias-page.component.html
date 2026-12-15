@@ -11,7 +11,7 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         Categorias / SLA
       </button>
-      <button (click)="alternarForm()" class="ps-btn">
+      <button (click)="alternarForm()" class="ps-btn" data-guia="ocorrencias-nova">
         @if (showForm) {
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
           Cancelar
@@ -67,6 +67,7 @@
           <span class="ps-label mb-1.5 block">Categoria *</span>
           <select [(ngModel)]="novo.tipo"
             aria-label="Categoria da ocorrência"
+            data-guia="ocorrencia-categoria"
             class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition">
             <option [ngValue]="0" disabled>Selecione a categoria</option>
             @for (c of categorias(); track c.id) {
@@ -76,7 +77,7 @@
         </label>
         <label class="block">
           <span class="ps-label mb-1.5 block">Descrição detalhada *</span>
-          <textarea [(ngModel)]="novo.descricao" rows="5" placeholder="Descreva o que aconteceu, onde e quando..."
+          <textarea [(ngModel)]="novo.descricao" rows="5" placeholder="Descreva o que aconteceu, onde e quando..." data-guia="ocorrencia-descricao"
             class="w-full px-3 py-2.5 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition resize-none"></textarea>
         </label>
         @if (formErro()) {
@@ -85,7 +86,7 @@
       </div>
       <div class="ps-drawer-foot">
         <button (click)="alternarForm(false)" class="ps-btn ps-btn-sec">Cancelar</button>
-        <button (click)="registrar()" [disabled]="registrando()" class="ps-btn disabled:opacity-50">Registrar</button>
+        <button (click)="registrar()" [disabled]="registrando()" class="ps-btn disabled:opacity-50" data-guia="ocorrencia-registrar">Registrar</button>
       </div>
     </div>
   }

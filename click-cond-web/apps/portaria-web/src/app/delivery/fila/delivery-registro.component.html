@@ -6,7 +6,7 @@
   <p class="text-xs text-slate-500">Preencha e o sistema já pede a autorização ao morador, libera a subida ou deixa na portaria, conforme a escolha.</p>
 
   @if (interfone.ativo() && faciais().length) {
-    <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial">
+    <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial" data-guia-livre>
       @if (ligacaoNoFormulario()) {
         <div class="min-w-0">
           <p class="ps-label flex items-center gap-2">
@@ -51,7 +51,7 @@
     </div>
   }
 
-  <div>
+  <div data-guia="delivery-unidade">
     <span class="ps-label mb-1.5 block">Unidade *</span>
     @if (store.unidadeDoRegistro(); as u) {
       <div class="flex items-center justify-between gap-2 border border-slate-200 p-3">
@@ -82,7 +82,7 @@
     }
   </div>
 
-      <fieldset class="space-y-2 border border-slate-200 p-3">
+      <fieldset class="space-y-2 border border-slate-200 p-3" data-guia="delivery-entregador">
         <legend class="ps-label px-1">Entregador *</legend>
         @if (store.entregadorDoRegistro(); as e) {
           <div class="flex items-center justify-between gap-2">
@@ -124,7 +124,7 @@
         }
       </fieldset>
 
-  <div role="radiogroup" aria-label="Plataforma">
+  <div role="radiogroup" aria-label="Plataforma" data-guia="delivery-plataforma">
     <span class="ps-label mb-1.5 block">Plataforma</span>
     <div class="flex flex-wrap gap-2">
       @for (p of plataformas; track p) {
@@ -138,7 +138,7 @@
     }
   </div>
 
-  <div role="radiogroup" aria-label="Entrega">
+  <div role="radiogroup" aria-label="Entrega" data-guia="delivery-entrega">
     <span class="ps-label mb-1.5 block">Entrega</span>
     <div class="flex flex-wrap gap-2">
       <button type="button" [class]="classeOpcao + (store.registro.modo_entrega === 'UNIDADE' ? ' ' + classeSelecionada : '')"
@@ -168,5 +168,5 @@
   @if (store.erroRegistro()) {
     <p role="alert" class="text-sm text-red-700 dark:text-red-300">{{ store.erroRegistro() }}</p>
   }
-  <button class="ps-btn w-full disabled:opacity-50" type="submit" [disabled]="store.salvandoRegistro() || preparandoRegistro()">{{ preparandoRegistro() ? 'Tirando a foto da entrada…' : store.textoBotaoRegistro() }}</button>
+  <button class="ps-btn w-full disabled:opacity-50" type="submit" data-guia="delivery-registrar" [disabled]="store.salvandoRegistro() || preparandoRegistro()">{{ preparandoRegistro() ? 'Tirando a foto da entrada…' : store.textoBotaoRegistro() }}</button>
 </form>

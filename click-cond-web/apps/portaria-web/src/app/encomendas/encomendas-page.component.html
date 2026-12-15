@@ -6,7 +6,7 @@
       <h1 class="ps-h1">Encomendas</h1>
       <p class="text-sm">Recebimento, armazenamento e retirada de pacotes</p>
     </div>
-    <button (click)="showForm = !showForm; formError.set(null)" class="ps-btn">
+    <button (click)="showForm = !showForm; formError.set(null)" class="ps-btn" data-guia="encomendas-novo">
       @if (showForm) {
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
         Cancelar
@@ -176,7 +176,7 @@
 
       <div class="ps-drawer-body">
         <!-- Foto da encomenda + leitura da etiqueta -->
-        <div class="block space-y-1.5" data-testid="foto-encomenda">
+        <div class="block space-y-1.5" data-testid="foto-encomenda" data-guia="encomenda-foto">
           <span class="ps-label block">Foto da encomenda</span>
           <input #fotoInput type="file" accept="image/*" capture="environment" class="hidden" (change)="onFotoEscolhida($event)" />
           <div class="flex gap-3 items-start">
@@ -222,13 +222,13 @@
         <label class="block">
           <span class="ps-label mb-1.5 block">Descrição do volume *</span>
           <span class="ps-field">
-            <input [(ngModel)]="novo.descricao" placeholder="Ex: Caixa pequena Mercado Livre" />
+            <input [(ngModel)]="novo.descricao" placeholder="Ex: Caixa pequena Mercado Livre" data-guia="encomenda-descricao" />
           </span>
         </label>
         <label class="block">
           <span class="ps-label mb-1.5 block">Destinatário (Bloco / Apto) *</span>
           <span class="ps-field">
-            <select [(ngModel)]="selectedApto" aria-label="Destinatário (Bloco / Apto)">
+            <select [(ngModel)]="selectedApto" aria-label="Destinatário (Bloco / Apto)" data-guia="encomenda-destinatario">
               <option [ngValue]="null">Selecione o destinatário...</option>
               @for (a of apartamentos(); track a.id) {
                 <option [ngValue]="a">{{ a.apto | unidade: a.bloco }}</option>
@@ -262,7 +262,7 @@
         <button (click)="fecharForm()" class="ps-btn ps-btn-sec">
           Cancelar
         </button>
-        <button (click)="registrar()" [disabled]="salvando()" class="ps-btn disabled:opacity-50">
+        <button (click)="registrar()" [disabled]="salvando()" class="ps-btn disabled:opacity-50" data-guia="encomenda-salvar">
           {{ salvando() ? 'Salvando…' : 'Confirmar recebimento' }}
         </button>
       </div>

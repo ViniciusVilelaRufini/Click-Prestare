@@ -21,6 +21,19 @@ interface NavGroup {
   items: NavItem[];
 }
 
+/**
+ * Âncoras do tutorial (Ajuda → passo a passo) nos itens do menu: `data-guia="<valor>"` no link.
+ * O teste estático dos roteiros (ajuda/guia) aceita estes valores como âncoras existentes.
+ */
+export const ANCORAS_MENU: Readonly<Record<string, string>> = {
+  '/dashboard': 'menu-dashboard',
+  '/visitantes': 'menu-visitantes',
+  '/prestadores': 'menu-prestadores',
+  '/encomendas': 'menu-encomendas',
+  '/delivery': 'menu-delivery',
+  '/ocorrencias': 'menu-ocorrencias',
+};
+
 @Component({
   selector: 'app-sidebar',
   standalone: true,
@@ -102,6 +115,11 @@ export class SidebarComponent {
   readonly isPorteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));
   /** Interfone ligado para este login (porteiro de condomínio com o módulo contratado e ativo). */
   private readonly interfone = inject(InterfoneStore);
+
+  /** Âncora do passo a passo da Ajuda para o item do menu (null = item sem âncora). */
+  ancoraMenu(path: string): string | null {
+    return ANCORAS_MENU[path] ?? null;
+  }
 
   /**
    * O porteiro não vê as telas que o guard recusa a ele (ROTAS_SO_SINDICO). Configurações aparece: ele abre a

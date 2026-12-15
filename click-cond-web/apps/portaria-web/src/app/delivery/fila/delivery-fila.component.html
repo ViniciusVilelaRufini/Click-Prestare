@@ -32,7 +32,7 @@
               [ngModel]="store.busca()" (ngModelChange)="store.busca.set($event)" placeholder="Unidade, nome, telefone ou placa — ex.: A 101 ou ABC1D23">
           </span>
           <!-- Entregador chegou sem aviso do morador: a portaria registra. -->
-          <button type="button" class="ps-btn ps-btn-sm shrink-0" (click)="store.abrirRegistro()">+ Entregador chegou</button>
+          <button type="button" class="ps-btn ps-btn-sm shrink-0" data-guia="delivery-novo" (click)="store.abrirRegistro()">+ Entregador chegou</button>
         </span>
       </header>
 

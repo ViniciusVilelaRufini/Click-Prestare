@@ -102,26 +102,26 @@
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span>
         <div><b>Liberar visitante</b><small>Entrada com PIN ou cadastro</small></div>
       </button>
-      <button type="button" (click)="abrirValidador()" class="ps-qb">
+      <button type="button" (click)="abrirValidador()" class="ps-qb" data-guia="dash-validar-pin">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg></span>
         <div><b>Validar PIN</b><small>Código do visitante</small></div>
       </button>
-      <a routerLink="/encomendas" [queryParams]="{novo: 'true'}" class="ps-qb">
+      <a routerLink="/encomendas" [queryParams]="{novo: 'true'}" class="ps-qb" data-guia="dash-receber-encomenda">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg></span>
         <div><b>Receber encomenda</b><small>Registrar e avisar morador</small></div>
       </a>
-      <a routerLink="/delivery" [queryParams]="{registrar: '1'}" class="ps-qb">
+      <a routerLink="/delivery" [queryParams]="{registrar: '1'}" class="ps-qb" data-guia="dash-entregador-chegou">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10m10 0H3m10 0h2m4 0h1v-4.5L18.5 8H13m6 8a2 2 0 11-4 0m4 0a2 2 0 10-4 0M9 16a2 2 0 11-4 0m4 0a2 2 0 10-4 0"/></svg></span>
         <div><b>Entregador chegou</b><small>Registrar delivery sem aviso</small></div>
       </a>
-      <button type="button" (click)="abrirModalBaixa()" class="ps-qb">
+      <button type="button" (click)="abrirModalBaixa()" class="ps-qb" data-guia="dash-dar-baixa">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg></span>
         <div><b>Dar baixa</b><small>Saída de quem está no local</small></div>
       </button>
     </div>
 
     <!-- Módulo Guarita: portões e alertas (nada aparece sem Guarita) -->
-    <app-guarita-portaria />
+    <app-guarita-portaria data-guia-livre />
 
     <!-- KPIs -->
     <div class="ps-kpis">
@@ -977,7 +977,7 @@
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
           </div>
-          <div class="ps-drawer-body" data-teste="modo-ligacao">
+          <div class="ps-drawer-body" data-teste="modo-ligacao" data-guia-livre>
             <div class="relative bg-[var(--bg-000)] border border-[var(--line-100)]" [class.hidden]="!interfone.chamadaHospedada()">
               <video #videoLigacao autoplay playsinline muted class="w-full aspect-video object-contain"></video>
             </div>
@@ -1165,7 +1165,7 @@
             <div role="tabpanel" aria-labelledby="liberar-aba-novo" class="space-y-4">
               <!-- Adendo 11/12: liga para o facial; ao conectar, o cadastro da chamada abre já com o que foi digitado aqui. -->
               @if (interfone.ativo() && (faciaisLigar().length > 0 || erroFaciais() || carregandoFaciais())) {
-                <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial">
+                <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial" data-guia-livre>
                   <div class="px-3 py-2 border-b border-[var(--line-100)]">
                     <span class="ps-label block" id="novo-ligar-facial-titulo">Ligar para o facial</span>
                     <span class="ps-cap">A IA ouve a conversa e sugere nome e CPF</span>
@@ -1448,12 +1448,14 @@
                   <input
                     type="text"
                     placeholder="000-000"
+                    data-guia="pin-codigo"
                     [ngModel]="pinCode()"
                     (ngModelChange)="pinCode.set($event)"
                     (keyup.enter)="validarPIN()"
                     class="flex-1 min-w-0 h-12 px-4 text-lg font-mono text-center tracking-widest bg-[var(--bg-200)] border border-[var(--line-200)] text-[var(--ink)] focus:outline-none focus:border-[var(--brand)]" />
                   <button
                     (click)="validarPIN()"
+                    data-guia="pin-buscar"
                     [disabled]="validating() || !pinCompleto()"
                     class="ps-btn !h-12 disabled:opacity-50">
                     @if (validating()) {
@@ -1557,6 +1559,7 @@
                 </button>
                 <button
                   (click)="confirmarEntradaPIN()"
+                  data-guia="pin-confirmar"
                   [disabled]="checkingIn() || (!validationResult().data_entrada && validationResult().status_vigencia === 'EXPIRADO')"
                   [ngClass]="validationResult().data_entrada ? 'ps-btn-danger' : ''"
                   class="ps-btn flex-1 disabled:opacity-50">

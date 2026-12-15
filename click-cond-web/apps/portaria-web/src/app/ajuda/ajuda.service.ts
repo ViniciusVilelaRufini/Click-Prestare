@@ -6,20 +6,27 @@ import { API_BASE } from '../shared/api.config';
 import { AuthService } from '../auth/auth.service';
 import { pacotePrincipal } from '../core/versao-nova.service';
 import { ColetorErros, caminhoSemQuery } from './coletor-erros';
+import { GuiaService } from './guia/guia.service';
 
 export interface ConversaSuporte {
   id: number;
   status: 'aberta' | 'em_atendimento' | 'resolvida' | string;
   atendente_nome: string | null;
+  /** A IA (Assistente Prestare) responde enquanto verdadeiro (a API pode mandar 0/1). */
+  ia_ativa?: boolean | number;
+  pediu_atendente_em?: string | null;
 }
 
 export interface MensagemSuporte {
   id: number;
   id_conversa: number;
-  autor_tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | string;
+  autor_tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia' | string;
   autor_nome: string;
+  /** 'texto' | 'sistema' | 'guia' (a IA propõe um passo a passo: `dados.roteiro_id`). */
   tipo: string;
   texto: string;
+  /** A API devolve como texto JSON ('{"roteiro_id":"…"}'); aceita também o objeto. */
+  dados?: string | { roteiro_id?: string } | Record<string, unknown> | null;
   criada_em: string;
   lida_em: string | null;
 }
@@ -39,6 +46,21 @@ export function mensagemDoErro(e: unknown): string {
   return 'Não foi possível enviar agora. Tente novamente.';
 }
 
+/** Id do roteiro de uma mensagem `guia` (null se não for guia). */
+export function roteiroDaMensagem(m: MensagemSuporte): string | null {
+  if (m.tipo !== 'guia') return null;
+  let dados: unknown = m.dados;
+  if (typeof dados === 'string') {
+    try {
+      dados = JSON.parse(dados);
+    } catch {
+      return null;
+    }
+  }
+  const id = dados && typeof dados === 'object' ? (dados as { roteiro_id?: unknown }).roteiro_id : null;
+  return typeof id === 'string' && id ? id : null;
+}
+
 /** Estado e chamadas do chat "Ajuda — Suporte Prestare" do console. */
 @Injectable({ providedIn: 'root' })
 export class AjudaService {
@@ -46,6 +68,7 @@ export class AjudaService {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly coletor = inject(ColetorErros);
+  private readonly guia = inject(GuiaService);
 
   readonly aberto = signal(false);
   /** false quando a sessão não pode pedir ajuda (403): o botão some. */
@@ -55,6 +78,12 @@ export class AjudaService {
   readonly encerrada = signal(false);
   readonly erro = signal<string | null>(null);
   readonly enviando = signal(false);
+  readonly chamandoAtendente = signal(false);
+  /** A IA ainda atende esta conversa (o botão "Falar com atendente" aparece). */
+  readonly iaAtiva = computed(() => {
+    const c = this.conversa();
+    return !!c && c.status === 'aberta' && !!c.ia_ativa;
+  });
   readonly naoLidas = computed(() =>
     this.aberto() ? 0 : this.mensagens().filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length,
   );
@@ -79,7 +108,10 @@ export class AjudaService {
     if (chave === this.chaveSessao) return;
     const primeira = this.chaveSessao === undefined;
     this.chaveSessao = chave;
-    if (!primeira) this.geracao++;
+    if (!primeira) {
+      this.geracao++;
+      this.guia.parar();
+    }
     this.aberto.set(false);
     this.conversa.set(null);
     this.mensagens.set([]);
@@ -156,6 +188,9 @@ export class AjudaService {
       const conhecidas = new Set(this.mensagens().map((m) => m.id));
       const inedit = novas.filter((m) => !conhecidas.has(m.id));
       if (inedit.length) this.mensagens.update((l) => [...l, ...inedit]);
+      // Passo a passo que a IA acabou de propor, com o painel aberto: começa sozinho (o último, se vieram vários).
+      const guiaNovo = this.aberto() ? inedit.filter((m) => roteiroDaMensagem(m)).at(-1) : undefined;
+      if (guiaNovo) this.comecarGuia(guiaNovo);
       if (this.aberto()) await this.marcarLidas();
     } catch {
       /* próxima tentativa (evento ou consulta) resolve */
@@ -173,6 +208,34 @@ export class AjudaService {
   async atualizar(): Promise<void> {
     await this.buscarNovas();
     await this.carregar();
+  }
+
+  /** Começa o passo a passo de uma mensagem `guia` e fecha o painel para a tela ficar livre. */
+  comecarGuia(m: MensagemSuporte): boolean {
+    if (!this.guia.iniciar(roteiroDaMensagem(m))) return false;
+    this.fechar();
+    return true;
+  }
+
+  /** "Falar com atendente": a IA para e a conversa vai para a fila da Prestare. */
+  async chamarAtendente(): Promise<void> {
+    const c = this.conversa();
+    const base = this.base;
+    if (!c || !base || this.chamandoAtendente()) return;
+    const g = this.geracao;
+    this.chamandoAtendente.set(true);
+    this.erro.set(null);
+    try {
+      const r = await firstValueFrom(this.http.post<ConversaSuporte | { conversa: ConversaSuporte }>(`${base}/${c.id}/atendente`, {}));
+      if (g !== this.geracao) return;
+      const nova = r && 'conversa' in r ? r.conversa : (r as ConversaSuporte | null);
+      this.conversa.set(nova?.id === c.id ? nova : { ...c, ia_ativa: false, pediu_atendente_em: new Date().toISOString() });
+      await this.buscarNovas();
+    } catch (e) {
+      if (g === this.geracao) this.erro.set(mensagemDoErro(e));
+    } finally {
+      this.chamandoAtendente.set(false);
+    }
   }
 
   private async marcarLidas(): Promise<void> {
