@@ -59,6 +59,43 @@ describe('AgentController — canal de suporte remoto', () => {
     expect(r.devices).toEqual([]);
   });
 
+  it('pegarParaAgente que nunca responde: o poll devolve dispositivos e comandos em até o teto, suporte vazio', async () => {
+    jest.useFakeTimers();
+    try {
+      const { ctrl, pedidos, service } = montar();
+      service.getActiveDevices.mockResolvedValue([
+        { id: 11, id_condominio: 7, nome: 'F', tipo: 'facial', fabricante: 'intelbras', ip: '10.0.0.1', porta: 80, api_user: 'a', api_password: 'b', ultima_sincr: new Date() },
+      ]);
+      pedidos.pegarParaAgente.mockReturnValue(new Promise(() => undefined));
+      const promessa = ctrl.condoPoll('tok', 'suporte');
+      await jest.advanceTimersByTimeAsync(800);
+      const r: any = await promessa;
+      expect(r.devices).toHaveLength(1);
+      expect(r.suporte).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('os comandos dos dispositivos são lidos ANTES dos pedidos de suporte', async () => {
+    const { ctrl, pedidos, bridge, service } = montar();
+    service.getActiveDevices.mockResolvedValue([
+      { id: 11, id_condominio: 7, nome: 'F', tipo: 'facial', fabricante: 'intelbras', ip: '10.0.0.1', porta: 80, api_user: 'a', api_password: 'b', ultima_sincr: new Date() },
+    ]);
+    const ordem: string[] = [];
+    const orig = bridge.pollVarios.bind(bridge);
+    jest.spyOn(bridge, 'pollVarios').mockImplementation(async (ids: number[]) => {
+      ordem.push('pollVarios');
+      return orig(ids);
+    });
+    pedidos.pegarParaAgente.mockImplementation(async () => {
+      ordem.push('pegarParaAgente');
+      return pedidosDevolvidos;
+    });
+    await ctrl.condoPoll('tok', 'suporte');
+    expect(ordem).toEqual(['pollVarios', 'pegarParaAgente']);
+  });
+
   it('condomínio inativo: caminho inalterado, sem suporte', async () => {
     const { ctrl, pedidos, service } = montar({ agente: { condominioInativo: true } });
     const r: any = await ctrl.condoPoll('tok', 'suporte');

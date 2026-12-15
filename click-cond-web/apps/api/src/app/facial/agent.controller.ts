@@ -25,6 +25,9 @@ import { TokenAgente } from '../common/token-agente.decorator';
  *   - GET  /facial/agent/:token/poll    → heartbeat + comandos pendentes + config LAN
  *   - POST /facial/agent/:token/result  → devolve o resultado de um comando
  */
+/** Teto da leitura dos pedidos de suporte no poll (ms). */
+const PEDIDOS_SUPORTE_TETO_MS = 800;
+
 // Polling do agente é tráfego de máquina (a cada ~2s) e autenticado por token.
 // Fica fora do rate-limit global para não consumir o orçamento por IP que o
 // webhook de acesso e o app do porteiro compartilham (mesma IP do condomínio).
@@ -146,10 +149,6 @@ export class AgentController {
     await Promise.resolve()
       .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte))
       .catch(() => undefined);
-    const pedidosSuporte =
-      declaraSuporte && soDispositivo == null
-        ? await Promise.resolve(this.pedidos.pegarParaAgente(idCondominio)).catch(() => [])
-        : null;
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');
@@ -196,6 +195,10 @@ export class AgentController {
         commands,
       };
     });
+    // Depois dos comandos dos dispositivos e com teto de 800 ms: nada do canal de
+    // suporte pode atrasar a abertura do portão na mesma resposta.
+    const pedidosSuporte =
+      declaraSuporte && soDispositivo == null ? await this.pedidosDeSuporteComTeto(idCondominio) : null;
     return {
       devices: out,
       poll_interval_ms: this.bridge.pollIntervalMs,
@@ -214,6 +217,24 @@ export class AgentController {
       // Suporte remoto: pedidos para este agente executar (só quem declara `suporte`).
       ...(pedidosSuporte ? { suporte: pedidosSuporte } : {}),
     };
+  }
+
+  /** Pedidos de suporte do condomínio; vazio se falhar ou passar do teto. */
+  private async pedidosDeSuporteComTeto(idCondominio: number) {
+    let timer: NodeJS.Timeout | undefined;
+    const teto = new Promise<[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), PEDIDOS_SUPORTE_TETO_MS);
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve()
+          .then(() => this.pedidos.pegarParaAgente(idCondominio))
+          .catch(() => []),
+        teto,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**
