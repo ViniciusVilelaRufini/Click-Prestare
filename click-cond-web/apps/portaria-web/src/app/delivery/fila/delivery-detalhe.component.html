@@ -50,7 +50,7 @@
             <div class="min-w-0 space-y-0.5">
               <p class="text-sm font-medium text-white">{{ store.nomeEntregador(a) }}</p>
               @if (a.estabelecimento) { <p class="text-xs text-slate-400">{{ a.estabelecimento }}</p> }
-              <p class="text-xs text-slate-400">{{ a.origem === 'interfone' ? 'Liberado pelo interfone' : 'Atendido pelo interfone' }}{{ ei.portao ? ': ' + ei.portao : '' }}</p>
+              <p class="text-xs text-slate-400">{{ store.rotuloEntradaInterfone(a) }}{{ ei.portao ? ': ' + ei.portao : '' }}</p>
               @if (a.autorizado_em) { <p class="text-xs text-slate-400">Entrou às {{ a.autorizado_em | date: 'HH:mm' }}</p> }
             </div>
           </div>

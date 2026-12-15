@@ -55,7 +55,11 @@ describe('DeliveryHistoricoComponent', () => {
       terminado,
       {
         ...terminado, id: 5, estabelecimento: 'iFood', nome_entregador: 'João Garcia', origem: 'interfone',
-        entrada_interfone: { foto, portao: 'Portão social' },
+        entrada_interfone: { foto, portao: 'Portão social', liberada: true },
+      } as DeliveryAtendimento,
+      {
+        ...terminado, id: 6, estabelecimento: 'Rappi', nome_entregador: 'Pedro Lima', origem: 'portaria',
+        entrada_interfone: { foto: null, portao: 'Portão social', liberada: false },
       } as DeliveryAtendimento,
     ]));
     const fixture = TestBed.createComponent(DeliveryHistoricoComponent);
@@ -71,6 +75,13 @@ describe('DeliveryHistoricoComponent', () => {
     const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
     expect(painel.querySelector('img[alt="Foto do entregador"]')?.getAttribute('src')).toBe(foto);
     expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
+    // M3: só a chamada ligada (registrada pela portaria, não liberada pelo interfone).
+    (Array.from(fixture.nativeElement.querySelectorAll('section button')) as HTMLButtonElement[])
+      .find((l) => l.textContent?.includes('Pedro Lima'))!.click();
+    fixture.detectChanges();
+    const outro = fixture.nativeElement.querySelector('aside') as HTMLElement;
+    expect(outro.textContent).toContain('Atendido pelo interfone: Portão social');
+    expect(outro.textContent).not.toContain('Liberado pelo interfone');
   });
 
   it('autoatendimento: selo e miniatura na lista; selfie e portão no painel', () => {

@@ -282,7 +282,7 @@ describe('DeliveryFilaComponent', () => {
       ...ATENDIMENTOS[1], id: 8, status: 'AUTORIZADA' as const, origem: 'interfone' as const, modo_entrega: 'UNIDADE' as const,
       estabelecimento: 'iFood', nome_entregador: 'João Garcia', telefone_entregador: null, entregador: null, pedido_portao: null,
       autorizado_em: '2026-09-27T16:55:00.000Z',
-      entrada_interfone: { foto: FOTO, portao: 'Portão social' },
+      entrada_interfone: { foto: FOTO, portao: 'Portão social', liberada: true },
     };
 
     it('fila mostra o selo "Interfone" e a miniatura da foto da chamada', () => {
@@ -310,18 +310,27 @@ describe('DeliveryFilaComponent', () => {
       expect(botaoCom(painel, 'Entregador saiu')).toBeTruthy();
     });
 
-    it('origem da portaria com entrada_interfone diz "Atendido pelo interfone: <portão>"', () => {
+    it('M3: entrada_interfone não liberada (só a chamada ligada) diz "Atendido pelo interfone: <portão>"', () => {
       const fixture = montar();
-      store.selecionar({ ...doInterfone, origem: 'portaria' });
+      store.selecionar({ ...doInterfone, origem: 'portaria', entrada_interfone: { foto: FOTO, portao: 'Portão social', liberada: false } });
       fixture.detectChanges();
       const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
       expect(painel.textContent).toContain('Atendido pelo interfone: Portão social');
       expect(painel.textContent).not.toContain('Liberado pelo interfone');
     });
 
+    it('M3: registrada pela portaria e depois liberada pela chamada diz "Liberado pelo interfone"', () => {
+      const fixture = montar();
+      store.selecionar({ ...doInterfone, origem: 'portaria' });
+      fixture.detectChanges();
+      const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
+      expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
+      expect(painel.textContent).not.toContain('Atendido pelo interfone');
+    });
+
     it('sem foto (retenção): sem imagem, o resto aparece', () => {
       const fixture = montar();
-      store.selecionar({ ...doInterfone, entrada_interfone: { foto: null, portao: null } });
+      store.selecionar({ ...doInterfone, entrada_interfone: { foto: null, portao: null, liberada: true } });
       fixture.detectChanges();
       const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
       expect(painel.querySelector('img[alt="Foto do entregador"]')).toBeNull();

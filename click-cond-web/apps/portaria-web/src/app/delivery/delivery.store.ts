@@ -338,6 +338,12 @@ export class DeliveryStore {
     return a.origem === 'interfone' || !!a.entrada_interfone;
   }
 
+  /** Rótulo da entrada pela chamada: "Liberado pelo interfone" ou, só com a chamada ligada, "Atendido pelo interfone". */
+  rotuloEntradaInterfone(a: DeliveryAtendimento): string {
+    const liberada = a.entrada_interfone?.liberada ?? a.origem === 'interfone';
+    return liberada ? 'Liberado pelo interfone' : 'Atendido pelo interfone';
+  }
+
   /** Selfie do QR do portão; senão a foto da chamada do interfone; senão nenhuma. */
   fotoEntregador(a: DeliveryAtendimento): string | null {
     return a.pedido_portao?.foto || a.entrada_interfone?.foto || null;

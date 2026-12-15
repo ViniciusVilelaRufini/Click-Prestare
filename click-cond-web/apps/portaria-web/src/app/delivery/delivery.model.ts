@@ -61,6 +61,11 @@ export interface DeliveryEntradaInterfone {
   foto?: string | null;
   /** Nome do facial da chamada. */
   portao?: string | null;
+  /**
+   * Onda final (M3): o atendimento foi liberado pelo interfone (evento de liberação da chamada). false: só a chamada
+   * ligada (registrado pela portaria com a ligação ao facial). Ausente (API antiga): decide a origem.
+   */
+  liberada?: boolean;
 }
 
 /** Configuração do autoatendimento de entregas do condomínio. */
