@@ -41,6 +41,22 @@ describe('DeliveryStore — registro com autorização', () => {
     return c;
   }
 
+  it('duas chamadas seguidas antes do POST responder registram uma vez só', () => {
+    const resposta = new Subject<DeliveryAtendimento>();
+    api.registrarNaPortaria.mockReturnValue(resposta);
+    store.registrarEntrega();
+    store.registrarEntrega();
+    expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+  });
+
+  it('atualizarStatus com carregando() ligado não chama a API', () => {
+    store.selecionado.set(ATENDIMENTOS[0]);
+    store.carregando.set(true);
+    api.atualizarStatus.mockClear();
+    store.atualizarStatus('AGUARDANDO_AUTORIZACAO');
+    expect(api.atualizarStatus).not.toHaveBeenCalled();
+  });
+
   it('padrão pede autorização e o botão diz isso', () => {
     expect(store.registro.autorizacao).toBe('PEDIR');
     expect(store.statusSeguinteDoRegistro()).toBe('AGUARDANDO_AUTORIZACAO');

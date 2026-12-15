@@ -463,6 +463,8 @@ export class DeliveryStore {
   }
 
   registrarEntrega(): void {
+    // O [disabled] só vale depois do próximo render: o clique duplo passaria.
+    if (this.salvandoRegistro() || this.carregando()) return;
     const r = this.registro;
     if (!r.id_apartamento) {
       this.erroRegistro.set('Escolha a unidade da entrega.');
@@ -597,6 +599,7 @@ export class DeliveryStore {
   }
 
   atualizarStatus(status: DeliveryStatus): void {
+    if (this.carregando()) return;
     this.erro.set(null);
     this.aviso.set(null);
     const a = this.selecionado();

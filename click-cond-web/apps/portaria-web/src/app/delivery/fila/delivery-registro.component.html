@@ -27,6 +27,9 @@
               [class.bg-graphite-300]="i === destaque()">{{ u.apto | unidade: u.bloco }}</li>
           }
         </ul>
+        @if (ambigua()) {
+          <p class="mt-1 text-xs text-amber-400" role="status">Mais de uma unidade — escolha na lista</p>
+        }
       } @else if (store.buscaUnidade().trim()) {
         <p class="mt-1 text-xs text-slate-400">Nenhuma unidade encontrada.</p>
       }

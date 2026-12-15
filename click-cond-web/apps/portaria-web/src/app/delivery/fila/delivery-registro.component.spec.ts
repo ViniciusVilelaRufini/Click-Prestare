@@ -111,6 +111,45 @@ describe('DeliveryRegistroComponent', () => {
     expect(store.registro.id_apartamento).toBeNull();
   });
 
+  describe('mesmo número em vários blocos', () => {
+    beforeEach(() => {
+      store.unidadesRegistro.set([
+        { id: 21, bloco: 'Bloco B', apto: '102' },
+        { id: 22, bloco: 'Bloco C', apto: '102' },
+        { id: 23, bloco: 'Bloco D', apto: '102' },
+      ]);
+      fixture.detectChanges();
+    });
+
+    it('"102" + Enter não escolhe nada e avisa para escolher na lista', () => {
+      const input = digitar('102');
+      const ev = tecla(input, 'Enter');
+      expect(ev.defaultPrevented).toBe(true);
+      expect(store.registro.id_apartamento).toBeNull();
+      expect(el.textContent).toContain('Mais de uma unidade — escolha na lista');
+    });
+
+    it('o aviso some ao digitar de novo', () => {
+      const input = digitar('102');
+      tecla(input, 'Enter');
+      digitar('c102');
+      expect(el.textContent).not.toContain('Mais de uma unidade');
+    });
+
+    it('ArrowDown + Enter escolhe a primeira (B/102)', () => {
+      const input = digitar('102');
+      tecla(input, 'ArrowDown');
+      tecla(input, 'Enter');
+      expect(store.registro.id_apartamento).toBe(21);
+    });
+
+    it('"c102" + Enter escolhe C/102', () => {
+      const input = digitar('c102');
+      tecla(input, 'Enter');
+      expect(store.registro.id_apartamento).toBe(22);
+    });
+  });
+
   describe('Enter no entregador não envia o formulário', () => {
     const ATIVO = (id: number, nome: string) => ({ id, nome, status: 'ATIVO', veiculos: [] }) as any;
     const buscaEntregador = () => el.querySelector('input[name="registroBuscaEntregador"]') as HTMLInputElement;

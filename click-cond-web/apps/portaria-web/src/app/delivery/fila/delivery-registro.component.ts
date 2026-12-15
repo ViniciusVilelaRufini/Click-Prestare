@@ -18,6 +18,8 @@ export class DeliveryRegistroComponent {
   /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
   readonly destaque = signal(-1);
   /** "Outra" foi tocada: mostra o campo mesmo com o texto ainda vazio. */
+  /** Enter com o mesmo número em vários blocos: pede para escolher na lista. */
+  readonly ambigua = signal(false);
   readonly outraAberta = signal(false);
   readonly classeOpcao = 'ps-btn ps-btn-sec ps-btn-sm';
   readonly classeSelecionada = 'outline outline-2 [outline-color:var(--ink)]';
@@ -50,10 +52,12 @@ export class DeliveryRegistroComponent {
   digitarUnidade(texto: string): void {
     this.store.buscaUnidade.set(texto);
     this.destaque.set(-1);
+    this.ambigua.set(false);
   }
 
   escolherUnidade(id: number | null): void {
     this.destaque.set(-1);
+    this.ambigua.set(false);
     this.store.escolherUnidade(id);
   }
 
@@ -71,12 +75,15 @@ export class DeliveryRegistroComponent {
       if (!lista.length) return;
       ev.preventDefault();
       const passo = ev.key === 'ArrowDown' ? 1 : -1;
-      this.destaque.set((this.destaque() + passo + lista.length) % lista.length);
+      const atual = this.destaque();
+      const prox = atual < 0 ? (passo > 0 ? 0 : lista.length - 1) : (atual + passo + lista.length) % lista.length;
+      this.destaque.set(prox);
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
       const alvo = lista[this.destaque()]
         ?? (lista.length === 1 ? lista[0] : unidadeExata(this.store.buscaUnidade(), this.store.unidadesRegistro()));
       if (alvo) this.escolherUnidade(alvo.id);
+      else this.ambigua.set(lista.length > 1 && this.store.buscaUnidade().trim() !== '');
     }
   }
 
