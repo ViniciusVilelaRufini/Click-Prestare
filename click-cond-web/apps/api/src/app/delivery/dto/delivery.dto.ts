@@ -5,9 +5,17 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+
+/**
+ * CPF ou RG do entregador: letras, números, ponto, hífen, barra e espaço (a API grava sem a pontuação).
+ * `*` passa só para o mascarado que a tela reenvia (o service o ignora).
+ */
+const DOCUMENTO_ENTREGADOR = /^[0-9A-Za-z.\-/ *]*$/;
+const MSG_DOCUMENTO = 'Documento: use só letras, números, ponto, hífen ou barra.';
 
 const STATUS_DELIVERY = [
   'AGENDADA',
@@ -116,6 +124,8 @@ export class CriarEntregadorDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(50)
+  @Matches(DOCUMENTO_ENTREGADOR, { message: MSG_DOCUMENTO })
   documento?: string;
 
   @IsOptional()
@@ -143,6 +153,8 @@ export class AtualizarEntregadorDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(50)
+  @Matches(DOCUMENTO_ENTREGADOR, { message: MSG_DOCUMENTO })
   documento?: string;
 
   @IsOptional()

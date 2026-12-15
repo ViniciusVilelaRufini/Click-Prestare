@@ -198,11 +198,11 @@ describe('DeliveryRegistroComponent', () => {
       expect(store.registro.id_entregador).toBe(50);
     });
 
-    it('cadastro rápido: Enter no telefone e na placa também salva', () => {
+    it('cadastro rápido: Enter no telefone, na placa e no CPF ou RG também salva', () => {
       const api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;
       botao('Cadastrar novo entregador')!.click();
       fixture.detectChanges();
-      for (const nome of ['rapidoTelefone', 'rapidoPlaca']) {
+      for (const nome of ['rapidoTelefone', 'rapidoPlaca', 'rapidoDocumento']) {
         const ev = tecla(el.querySelector(`input[name="${nome}"]`) as HTMLInputElement, 'Enter');
         expect(ev.defaultPrevented).toBe(true);
       }
@@ -210,6 +210,19 @@ describe('DeliveryRegistroComponent', () => {
       expect(store.erroRegistro()).toBe('Informe o nome do entregador.');
       expect(api.registrarNaPortaria).not.toHaveBeenCalled();
     });
+  });
+
+  it('documento do entregador aparece mascarado na lista e no escolhido; a busca diz que acha por documento', () => {
+    store.entregadores.set([{ id: 7, nome: 'Zeca', status: 'ATIVO', veiculos: [], telefone: null, documento: '52998224725' }]);
+    fixture.detectChanges();
+    expect((el.querySelector('input[name="registroBuscaEntregador"]') as HTMLInputElement).placeholder).toBe('Nome, placa, telefone ou documento');
+    expect(el.textContent).toContain('***.***.*47-25');
+    expect(el.textContent).not.toContain('52998224725');
+    (Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('Zeca')) as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(store.registro.id_entregador).toBe(7);
+    expect(el.textContent).toContain('***.***.*47-25');
+    expect(el.textContent).not.toContain('529.982');
   });
 
   it('Trocar volta para a busca', () => {

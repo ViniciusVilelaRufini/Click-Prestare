@@ -4,8 +4,10 @@ import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
 import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
+import { documentoParaEnvio, maskDocument } from '../shared/mask-doc.pipe';
 import { chaveBloco, rotuloUnidade } from '../shared/bloco-label.util';
 import { normalizarBusca } from '../shared/busca-unidade';
+import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 import { Morador, MoradoresApi } from '../moradores/moradores.service';
 import {
   CriarEntregadorDelivery,
@@ -78,7 +80,7 @@ export class DeliveryStore {
   /** Mini cadastro do entregador dentro do painel. */
   readonly cadastrandoNoRegistro = signal(false);
   registro = this.registroVazio();
-  cadastroRapido = { nome: '', telefone: '', placa: '' };
+  cadastroRapido = this.cadastroRapidoVazio();
   /** Atendimento recém-registrado: abre no painel quando a fila recarregar. */
   private selecionarAoCarregar: number | null = null;
   /** Atendimento pedido pela URL: decidido na próxima carga da fila. */
@@ -86,13 +88,23 @@ export class DeliveryStore {
   /** Atendimento a abrir quando a aba Hoje carregar. */
   private abrirNoHoje: number | null = null;
 
-  /** Entregadores do painel de registro, filtrados por nome, placa ou telefone. */
+  /**
+   * O documento vem mascarado da API: com 3+ dígitos na busca do "Entregador chegou" o termo também vai ao
+   * servidor (que procura no documento inteiro) e os achados somam-se ao filtro local.
+   */
+  private readonly buscaDocumentoEntregador = new BuscaDocumentoNoServidor<DeliveryEntregador>(
+    () => this.buscaEntregadorRegistro(),
+    (t) => this.api.listEntregadores(t),
+  );
+
+  /** Entregadores do painel de registro, filtrados por nome, placa, telefone ou documento (servidor com 3+ dígitos). */
   readonly entregadoresParaRegistro = computed(() => {
     const busca = this.normalizar(this.buscaEntregadorRegistro());
     const lista = this.entregadores();
     if (!busca) return lista;
-    return lista.filter((e) =>
-      [e.nome, e.telefone, ...(e.veiculos ?? []).map((v) => v.placa)].some((v) => this.normalizar(v ?? '').includes(busca)),
+    const doServidor = new Set(this.buscaDocumentoEntregador.doTermoAtual().map((e) => e.id));
+    return lista.filter((e) => doServidor.has(e.id) ||
+      [e.nome, e.telefone, e.documento, ...(e.veiculos ?? []).map((v) => v.placa)].some((v) => this.normalizar(v ?? '').includes(busca)),
     );
   });
 
@@ -409,7 +421,7 @@ export class DeliveryStore {
     this.aviso.set(null);
     this.fecharPainel();
     this.registro = this.registroVazio();
-    this.cadastroRapido = { nome: '', telefone: '', placa: '' };
+    this.cadastroRapido = this.cadastroRapidoVazio();
     this.cadastrandoNoRegistro.set(false);
     this.buscaEntregadorRegistro.set('');
     this.buscaUnidade.set('');
@@ -460,7 +472,14 @@ export class DeliveryStore {
     return s === 'AUTORIZADA' ? 'Registrar e liberar subida' : 'Registrar e pedir autorização';
   }
 
+  /** O porteiro digitou na busca de entregador do registro. */
+  buscarEntregadorRegistro(texto: string): void {
+    this.buscaEntregadorRegistro.set(texto);
+    this.buscaDocumentoEntregador.agendar(texto);
+  }
+
   fecharRegistro(): void {
+    this.buscaDocumentoEntregador.cancelar();
     this.registrando.set(false);
     this.erroRegistro.set(null);
   }
@@ -485,13 +504,14 @@ export class DeliveryStore {
     this.api.criarEntregador({
       nome,
       telefone: this.cadastroRapido.telefone.trim() || undefined,
+      documento: this.cadastroRapido.documento.trim() || undefined,
       plataforma: this.registro.plataforma.trim() || undefined,
       ...(placa ? { veiculo: { placa } } : {}),
     }).subscribe({
       next: (resposta) => {
         const entregador: DeliveryEntregador = { ...resposta, veiculos: resposta.veiculos ?? [] };
         this.entregadores.update((lista) => [...lista.filter((e) => e.id !== entregador.id), entregador].sort((x, y) => x.nome.localeCompare(y.nome)));
-        this.cadastroRapido = { nome: '', telefone: '', placa: '' };
+        this.cadastroRapido = this.cadastroRapidoVazio();
         this.cadastrandoNoRegistro.set(false);
         this.buscaEntregadorRegistro.set('');
         this.escolherEntregadorRegistro(entregador.id);
@@ -764,7 +784,8 @@ export class DeliveryStore {
   editarEntregador(e: DeliveryEntregador): void {
     if (!this.podeEditarEntregador(e)) return;
     const veiculos = e.veiculos.length ? e.veiculos.map((v) => ({ ...v })) : [{ tipo: '', placa: '', modelo: '', cor: '' }];
-    this.entregadorEmEdicao.set({ ...e, veiculos });
+    // O documento entra mascarado (a tela nunca mostra o inteiro); sem mexer, não volta para a API.
+    this.entregadorEmEdicao.set({ ...e, documento: e.documento ? maskDocument(e.documento) : e.documento, veiculos });
     this.motivoBloqueio = e.motivo_bloqueio ?? '';
   }
 
@@ -795,7 +816,7 @@ export class DeliveryStore {
     this.api.atualizarEntregador(e.id, {
       nome: e.nome,
       telefone: e.telefone ?? undefined,
-      documento: e.documento ?? undefined,
+      documento: documentoParaEnvio(e.documento),
       plataforma: e.plataforma ?? undefined,
       // Bloquear/desbloquear é do síndico: a portaria só manda os dados.
       ...(gestor ? { status: e.status, motivo_bloqueio: e.status === 'BLOQUEADO' ? this.motivoBloqueio.trim() : undefined } : {}),
@@ -824,7 +845,11 @@ export class DeliveryStore {
   }
 
   private novoEntregadorVazio(): CriarEntregadorDelivery {
-    return { nome: '', telefone: '', plataforma: '', veiculo: { placa: '', tipo: '', modelo: '', cor: '' } };
+    return { nome: '', telefone: '', documento: '', plataforma: '', veiculo: { placa: '', tipo: '', modelo: '', cor: '' } };
+  }
+
+  private cadastroRapidoVazio(): { nome: string; telefone: string; placa: string; documento: string } {
+    return { nome: '', telefone: '', placa: '', documento: '' };
   }
 
   private normalizar(valor: string): string {

@@ -20,6 +20,8 @@ import { parseLocalTimeToUTCNullable } from '../visitantes/visitantes.service';
 import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { textoSimples } from '../interfone/unidade-falada';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { ehDocumentoMascarado, termosBuscaDocumento } from '../common/documento.util';
 import {
   AUTOR_DO_CANAL,
   EVENTO_LIBERADA_PELO_INTERFONE,
@@ -242,6 +244,16 @@ function papelDoAutor(e: any, a: any, temVinculo: boolean): 'sistema' | 'autoate
 
 type AutorEvento = JwtPayload | { sistema: string };
 
+/**
+ * Entregador como sai da API: documento mascarado (a mesma máscara das listas de visitantes e moradores).
+ * O cheio fica só no banco; a busca por CPF é feita no servidor (listarEntregadores).
+ */
+function entregadorMascarado<T>(e: T): T {
+  if (!e || typeof e !== 'object') return e;
+  const doc = (e as any).documento;
+  return { ...e, documento: doc ? mascararDocumento(String(doc)) : doc };
+}
+
 @Injectable()
 export class DeliveryService {
   private readonly logger = new Logger(DeliveryService.name);
@@ -430,6 +442,7 @@ export class DeliveryService {
       const semApp = await this.unidadesSemApp(linhas as any[]);
       return (await this.comPapelNosEventos(linhas as any[])).map(({ pedidosPortao, ...a }) => ({
         ...a,
+        ...(a.entregador && { entregador: entregadorMascarado(a.entregador) }),
         ...(semApp && a.status === 'AGUARDANDO_AUTORIZACAO' && { sem_app: semApp.has(Number(a.id_apartamento)) }),
         pedido_portao: pedidoNaLista(pedidosPortao),
         // Onda final (M3): `liberada` separa "Liberado pelo interfone" do "Atendido pelo interfone" (só a chamada ligada).
@@ -1377,20 +1390,27 @@ export class DeliveryService {
   async listarEntregadores(idCondominio: number, busca: string | undefined, user: JwtPayload) {
     this.assertOperador(user, 'listar entregadores');
     await this.tenant.assertCondominio(Number(idCondominio), user);
-    return (this.prisma as any).deliveryEntregadores.findMany({
+    const lista = await (this.prisma as any).deliveryEntregadores.findMany({
       where: {
         id_condominio: Number(idCondominio),
-        ...(busca?.trim() && { OR: [{ nome: { contains: busca.trim() } }, { telefone: { contains: busca.trim() } }, { veiculos: { some: { placa: { contains: this.normalizarPlaca(busca) } } } }] }),
+        ...(busca?.trim() && { OR: [
+          { nome: { contains: busca.trim() } }, { telefone: { contains: busca.trim() } }, { veiculos: { some: { placa: { contains: this.normalizarPlaca(busca) } } } },
+          // Documento (gravado sem pontuação; a lista sai mascarada, então o CPF só se acha aqui): a partir de 3 dígitos.
+          ...termosBuscaDocumento(busca).map((t) => ({ documento: { contains: t } })),
+        ] }),
       },
       include: { veiculos: true },
       orderBy: { nome: 'asc' },
     });
+    return (lista as any[]).map(entregadorMascarado);
   }
 
   async criarEntregador(dto: CriarEntregadorDto, user: JwtPayload) {
     // Pedido do dono (11/12): a portaria também cadastra (porteiro do console, ou funcionário do app
     // com "cadastrar visitante"). Bloquear/desbloquear continua só do síndico (atualizarEntregador).
     await this.assertCadastraEntregadores(Number(dto.id_condominio), user);
+    // Documento mascarado (o que a lista devolve) nunca é digitado: ignora, como na API de visitantes.
+    if (ehDocumentoMascarado(dto.documento)) dto = { ...dto, documento: undefined };
     if (!dto.nome?.trim()) throw new BadRequestException('Nome do entregador é obrigatório.');
     await this.tenant.assertCondominio(Number(dto.id_condominio), user);
     // Entregador novo não tem foto gravada: URL do bucket nunca é dele.
@@ -1399,17 +1419,19 @@ export class DeliveryService {
       const entregador = await tx.deliveryEntregadores.create({
         data: {
           id_condominio: Number(dto.id_condominio), nome: dto.nome.trim(), telefone: dto.telefone?.trim() || null,
-          documento: dto.documento?.trim() || null, plataforma: dto.plataforma?.trim() || null, foto: dto.foto || null,
+          documento: this.normalizarDocumento(dto.documento) || null, plataforma: dto.plataforma?.trim() || null, foto: dto.foto || null,
         },
       });
       const veiculo = dto.veiculo
         ? await this.criarVeiculo(tx, entregador.id, entregador.id_condominio, dto.veiculo)
         : null;
-      return { ...entregador, veiculos: veiculo ? [veiculo] : [] };
+      return entregadorMascarado({ ...entregador, veiculos: veiculo ? [veiculo] : [] });
     });
   }
 
   async atualizarEntregador(id: number, dto: AtualizarEntregadorDto, user: JwtPayload) {
+    // Documento mascarado = "não mudou" (a tela reenvia o que recebeu da lista).
+    if (ehDocumentoMascarado(dto.documento)) dto = { ...dto, documento: undefined };
     const gestor = this.ehGestorEntregadores(user);
     // Bloqueio é do síndico: a portaria não bloqueia, não desbloqueia nem mexe no motivo.
     if (!gestor && (dto.status !== undefined || dto.motivo_bloqueio !== undefined)) {
@@ -1438,7 +1460,7 @@ export class DeliveryService {
           where: { id: Number(id) },
           data: {
             ...(dto.nome !== undefined && { nome: dto.nome.trim() }), ...(dto.telefone !== undefined && { telefone: dto.telefone.trim() || null }),
-            ...(dto.documento !== undefined && { documento: dto.documento.trim() || null }), ...(dto.plataforma !== undefined && { plataforma: dto.plataforma.trim() || null }),
+            ...(dto.documento !== undefined && { documento: this.normalizarDocumento(dto.documento) || null }), ...(dto.plataforma !== undefined && { plataforma: dto.plataforma.trim() || null }),
             ...(dto.foto !== undefined && { foto: dto.foto || null }), ...(dto.status !== undefined && { status: dto.status }),
             ...(dto.status === 'BLOQUEADO' && { motivo_bloqueio: dto.motivo_bloqueio!.trim() }), ...(dto.status === 'ATIVO' && { motivo_bloqueio: null }),
           },
@@ -1463,10 +1485,10 @@ export class DeliveryService {
           }
         }
 
-        return tx.deliveryEntregadores.findUnique({
+        return entregadorMascarado(await tx.deliveryEntregadores.findUnique({
           where: { id: Number(id) },
           include: { veiculos: true },
-        });
+        }));
       });
     } catch (erro: any) {
       if (erro instanceof ConflictException) throw erro;
@@ -1917,6 +1939,8 @@ export class DeliveryService {
   }
 
   private normalizarPlaca(placa: string) { return placa.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  /** CPF/RG do entregador sem pontuação nem espaço ("529.982.247-25" → "52998224725"): a busca acha por dígitos. */
+  private normalizarDocumento(doc: string | null | undefined) { return (doc ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
   private paraMorador(atendimento: any) {
     const {
       id_condominio: _idCondominio,

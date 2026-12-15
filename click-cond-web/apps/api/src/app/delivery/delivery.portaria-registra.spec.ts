@@ -144,6 +144,63 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
       await expect(service.atualizarEntregador(8, { nome: 'Outro nome' }, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
     });
 
+    it('documento (CPF ou RG): grava sem pontuação nem espaço, em maiúsculas; vazio vira null', async () => {
+      const { service, entregadores } = montar();
+      const criado: any = await service.criarEntregador({ id_condominio: 1, nome: 'Doc', documento: ' 529.982.247-25 ' }, porteiro);
+      expect(entregadores.find((e) => e.id === criado.id).documento).toBe('52998224725');
+      await service.atualizarEntregador(7, { documento: '12.345.678-x' }, porteiro);
+      expect(entregadores.find((e) => e.id === 7).documento).toBe('12345678X');
+      await service.atualizarEntregador(7, { documento: '  ' }, porteiro);
+      expect(entregadores.find((e) => e.id === 7).documento).toBeNull();
+    });
+
+    it('busca da lista também acha pelo documento (com ou sem pontuação)', async () => {
+      const { service, prisma } = montar();
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => []);
+      await service.listarEntregadores(1, '529.982', porteiro);
+      const or = prisma.deliveryEntregadores.findMany.mock.calls[0][0].where.OR;
+      expect(or).toEqual(expect.arrayContaining([{ documento: { contains: '529.982' } }, { documento: { contains: '529982' } }]));
+    });
+
+    it('documento sai mascarado da API: lista, cadastro e edição', async () => {
+      const { service, prisma, entregadores } = montar();
+      const criado: any = await service.criarEntregador({ id_condominio: 1, nome: 'Doc', documento: '529.982.247-25' }, porteiro);
+      expect(criado.documento).toBe('***.***.*47-25');
+      prisma.deliveryEntregadores.findUnique = jest.fn(async ({ where }: any) => entregadores.find((e) => e.id === where.id) ?? null);
+      const editado: any = await service.atualizarEntregador(7, { documento: '111.444.777-35' }, porteiro);
+      expect(editado.documento).toBe('***.***.*77-35');
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => entregadores.filter((e) => e.id_condominio === 1));
+      const lista: any[] = await service.listarEntregadores(1, undefined, porteiro);
+      expect(lista.find((e) => e.id === 7).documento).toBe('***.***.*77-35');
+      expect(JSON.stringify(lista)).not.toContain('11144477735');
+      expect(lista.find((e) => e.id === 8).documento ?? null).toBeNull();
+    });
+
+    it('busca pelos 11 dígitos do CPF ainda acha (no servidor, pelo gravado sem pontuação)', async () => {
+      const { service, prisma } = montar();
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => []);
+      await service.listarEntregadores(1, '529.982.247-25', porteiro);
+      const or = prisma.deliveryEntregadores.findMany.mock.calls[0][0].where.OR;
+      expect(or).toContainEqual({ documento: { contains: '52998224725' } });
+    });
+
+    it('documento mascarado (o que a tela recebeu) é ignorado no cadastro e na edição, sem erro', async () => {
+      const { service, entregadores } = montar();
+      entregadores.find((e) => e.id === 7).documento = '52998224725';
+      await service.atualizarEntregador(7, { nome: 'Motoboy', documento: '***.***.*47-25' }, porteiro);
+      expect(entregadores.find((e) => e.id === 7).documento).toBe('52998224725');
+      const criado: any = await service.criarEntregador({ id_condominio: 1, nome: 'Novo', documento: '***.***.*47-25' }, porteiro);
+      expect(entregadores.find((e) => e.id === criado.id).documento).toBeNull();
+    });
+
+    it('busca sem letra nem número não filtra por documento vazio', async () => {
+      const { service, prisma } = montar();
+      prisma.deliveryEntregadores.findMany = jest.fn(async () => []);
+      await service.listarEntregadores(1, 'é', porteiro);
+      const or = prisma.deliveryEntregadores.findMany.mock.calls[0][0].where.OR;
+      expect(or).not.toContainEqual({ documento: { contains: '' } });
+    });
+
     it('síndico continua bloqueando', async () => {
       const { service } = montar();
       await expect(service.atualizarEntregador(7, { status: 'BLOQUEADO', motivo_bloqueio: 'Briga' }, sindico))

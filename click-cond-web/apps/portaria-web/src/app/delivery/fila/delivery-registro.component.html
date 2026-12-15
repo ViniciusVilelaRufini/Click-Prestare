@@ -88,7 +88,7 @@
           <div class="flex items-center justify-between gap-2">
             <span class="min-w-0">
               <span class="block truncate text-sm font-medium text-white">{{ e.nome }}</span>
-              <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+              <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}{{ e.documento ? ' · ' + (e.documento | maskDoc) : '' }}</span>
             </span>
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="store.escolherEntregadorRegistro(null)">Trocar</button>
           </div>
@@ -96,13 +96,14 @@
           <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23" (keydown.enter)="enterCadastroRapido($event)"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">CPF ou RG</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.documento" name="rapidoDocumento" maxlength="50" autocomplete="off" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <div class="flex gap-2">
             <button type="button" class="ps-btn ps-btn-sm" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(false)">Voltar à lista</button>
           </div>
         } @else {
           <span class="ps-field">
-            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa ou telefone"
+            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscarEntregadorRegistro($event)" name="registroBuscaEntregador" placeholder="Nome, placa, telefone ou documento"
               aria-label="Buscar entregador" (keydown.enter)="enterEntregador($event)">
           </span>
           <div class="max-h-48 overflow-y-auto border border-slate-200">
@@ -111,7 +112,7 @@
                 class="flex w-full items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-left last:border-b-0 hover:bg-graphite-300 disabled:cursor-not-allowed disabled:opacity-60">
                 <span class="min-w-0">
                   <span class="block truncate text-sm text-white">{{ e.nome }}</span>
-                  <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+                  <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}{{ e.documento ? ' · ' + (e.documento | maskDoc) : '' }}</span>
                 </span>
                 @if (e.status === 'BLOQUEADO') { <span class="ps-tag shrink-0 text-red-700 dark:text-red-300">Bloqueado</span> }
               </button>
