@@ -254,7 +254,7 @@ describe('SuportePedidosService', () => {
       });
       expect(tabela.updateMany).toHaveBeenCalledWith({
         where: {
-          acao: 'agente.registros',
+          acao: { in: ['agente.registros', 'conferencia.ver', 'conferencia.corrigir'] },
           criado_em: { lt: new Date(AGORA.getTime() - 7 * 86_400_000) },
           resultado: { not: null },
         },

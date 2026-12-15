@@ -258,9 +258,9 @@ export class SuportePedidosService implements OnModuleInit {
 
   async limpar(agora = new Date()): Promise<void> {
     await this.prisma.suporte_Pedidos.deleteMany({ where: { criado_em: { lt: new Date(agora.getTime() - 90 * DIA_MS) } } });
-    // Registros do agente podem conter dados sensíveis: o conteúdo não fica além de 7 dias.
+    // Registros do agente e conferências (nomes de moradores) podem conter dados sensíveis: o conteúdo não fica além de 7 dias.
     await this.prisma.suporte_Pedidos.updateMany({
-      where: { acao: 'agente.registros', criado_em: { lt: new Date(agora.getTime() - 7 * DIA_MS) }, resultado: { not: null } },
+      where: { acao: { in: ['agente.registros', 'conferencia.ver', 'conferencia.corrigir'] }, criado_em: { lt: new Date(agora.getTime() - 7 * DIA_MS) }, resultado: { not: null } },
       data: { resultado: null, erro: 'descartado' },
     });
   }

@@ -31,7 +31,7 @@ function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: bool
   const bridge: any = {
     getTelemetria: jest.fn(async () => ({ recebido_em: new Date().toISOString(), versao: o.versao ?? '1', so: 'win', iniciado_em: 'x', eventos_pendentes: 0, dispositivos: [{ id: 20, ouvinte_ativo: true, ultimo_erro: 'e', relogio_desvio_s: 3 }] })),
     agenteFalaSuporte: jest.fn(async () => (o.fala === undefined ? true : o.fala)),
-    isDeviceOnline: jest.fn(() => true),
+    isDeviceOnline: jest.fn(() => o.deviceOnline ?? true),
     isOnline: jest.fn(() => true),
     pedirVerificacaoDeAtualizacao: jest.fn(async () => undefined),
     enqueue: jest.fn(async () => o.enqueue ?? { ok: true, dados: { reiniciando: true } }),
@@ -331,6 +331,12 @@ describe('SuporteService', () => {
       await solta();
       expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'sem resposta — o aparelho pode estar reiniciando; confira em 1 minuto' });
     });
+    it('reiniciar: aparelho já offline na hora do pedido → falha simples, sem "pode estar reiniciando"', async () => {
+      const { svc, pedidos } = montar({ versao: VERSAO_OK, deviceOnline: false, enqueue: { ok: false, error: 'Tempo esgotado: o agente local não respondeu.' } });
+      await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'Tempo esgotado: o agente local não respondeu.' });
+    });
     it('reiniciar: naoEntregue ou agente desconectado mantém a falha normal', async () => {
       const a = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'Tempo esgotado', naoEntregue: true } });
       await a.svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
@@ -379,6 +385,10 @@ describe('SuporteService', () => {
       expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'conferência em andamento neste aparelho', dados: r });
     });
 
+    it('conferência: marca fora de dahua (control_id) → marca não validada', async () => {
+      const { svc } = montar({ device: { id: 20, ativo: 1, nome: 'C', tipo: 'facial', fabricante: 'control_id' } });
+      await expect(svc.pedir(1, { acao: 'conferencia.ver', idDevice: 20 }, op)).rejects.toThrow('marca não validada');
+    });
     it.each([
       ['não facial', { tipo: 'guarita', fabricante: 'intelbras' }],
       ['marca sem listagem', { tipo: 'facial', fabricante: 'generico' }],

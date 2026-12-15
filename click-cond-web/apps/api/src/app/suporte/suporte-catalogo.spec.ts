@@ -14,6 +14,9 @@ describe('CATALOGO_SUPORTE', () => {
     expect(acaoDoCatalogo('aparelho.relogio_acertar')!.confirmacao).toBe('simples');
     expect(acaoDoCatalogo('aparelho.info')!.natureza).toBe('le');
   });
+  it('conferência: só dahua (face_id do Control iD é interno do aparelho)', () => {
+    for (const id of ['conferencia.ver', 'conferencia.corrigir']) expect(acaoDoCatalogo(id)!.marcas).toEqual(['dahua']);
+  });
   it('auditoria das ações da fase 2', () => {
     expect(descricaoAuditoria('aparelho.reiniciar', 'concluido', 'Portão')).toBe('Suporte Prestare reiniciou o aparelho Portão');
     expect(descricaoAuditoria('aparelho.relogio_acertar', 'concluido', 'Portão')).toBe('Suporte Prestare acertou o relógio do aparelho Portão');

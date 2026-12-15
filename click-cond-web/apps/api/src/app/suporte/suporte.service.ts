@@ -183,8 +183,8 @@ export class SuporteService {
       if (!d) throw new NotFoundException('aparelho não encontrado');
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
       if (acao.id === 'aparelho.foto' && (d as any).tipo !== 'facial') throw new BadRequestException('aparelho sem câmera');
-      if (!this.marcaLiberada(acao, (d as any).fabricante)) throw new BadRequestException('marca não validada');
       if (acao.id.startsWith('conferencia.') && !conferivel(d as any)) throw new BadRequestException('aparelho sem listagem');
+      if (!this.marcaLiberada(acao, (d as any).fabricante)) throw new BadRequestException('marca não validada');
       idDevice = d.id;
       nomeAparelho = (d as any).nome ?? null;
     }
@@ -308,9 +308,10 @@ export class SuporteService {
 
   /** Comando de suporte na fila do aparelho: devolve os `dados` do agente ou o motivo da falha. */
   private async comandoAparelho(idDevice: number, type: AgentCommandType): Promise<ResultadoPedido> {
+    const estavaOnline = this.bridge.isDeviceOnline(idDevice) !== false;
     const r = await this.bridge.enqueue(idDevice, { type });
     // Reiniciar: prazo vencido DEPOIS de entregue (o bridge só marca naoEntregue quando tem certeza) — o aparelho provavelmente está reiniciando.
-    if (!r.ok && type === 'reiniciar' && r.naoEntregue !== true && /^Tempo esgotado/.test(r.error ?? '')) {
+    if (!r.ok && type === 'reiniciar' && estavaOnline && r.naoEntregue !== true && /^Tempo esgotado/.test(r.error ?? '')) {
       return { ok: false, erro: 'sem resposta — o aparelho pode estar reiniciando; confira em 1 minuto' };
     }
     if (!r.ok) return { ok: false, erro: r.error ?? r.motivo ?? 'o aparelho não respondeu' };
