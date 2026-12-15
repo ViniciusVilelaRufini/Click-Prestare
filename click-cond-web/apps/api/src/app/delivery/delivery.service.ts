@@ -20,7 +20,14 @@ import { parseLocalTimeToUTCNullable } from '../visitantes/visitantes.service';
 import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { textoSimples } from '../interfone/unidade-falada';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
-import { AUTOR_DO_CANAL, MSG_LIBERADA, MSG_NA_PORTARIA, compatibilidadeComAviso } from './entrega-interfone';
+import {
+  AUTOR_DO_CANAL,
+  EVENTO_LIBERADA_PELO_INTERFONE,
+  MSG_LIBERADA,
+  MSG_NA_PORTARIA,
+  compatibilidadeComAviso,
+  liberadaPeloInterfone,
+} from './entrega-interfone';
 import {
   AtualizarEntregadorDto,
   AtualizarStatusDeliveryDto,
@@ -139,6 +146,8 @@ const DESTINO_AUTORIZADA_RETIRAR = { status: 'CANCELADA' as DeliveryStatus, mens
 export const CONCLUI_ENTREGA_INTERFONE_MS = 30 * 60_000;
 export const MSG_CONCLUIDA_APOS_ENTRADA = 'Concluído automaticamente após a entrada';
 const ORIGEM_INTERFONE = 'interfone';
+/** 400 do `id_chamada_interfone` recusado (o console reconhece a frase e reenvia sem a chamada). */
+const MSG_CHAMADA_INVALIDA = 'Chamada do interfone inválida para esta entrega.';
 
 /** Chamadas do facial a que a entrega registrada pela portaria pode ser ligada (o porteiro ligou ou o facial chamou). */
 const TIPOS_CHAMADA_FACIAL: readonly string[] = ['portaria_facial', 'facial_portaria', 'facial_unidade'];
@@ -423,7 +432,10 @@ export class DeliveryService {
         ...a,
         ...(semApp && a.status === 'AGUARDANDO_AUTORIZACAO' && { sem_app: semApp.has(Number(a.id_apartamento)) }),
         pedido_portao: pedidoNaLista(pedidosPortao),
-        entrada_interfone: a.id_chamada_interfone ? (chamadas.get(Number(a.id_chamada_interfone)) ?? { foto: null, portao: null }) : null,
+        // Onda final (M3): `liberada` separa "Liberado pelo interfone" do "Atendido pelo interfone" (só a chamada ligada).
+        entrada_interfone: a.id_chamada_interfone
+          ? { ...(chamadas.get(Number(a.id_chamada_interfone)) ?? { foto: null, portao: null }), liberada: liberadaPeloInterfone(a.eventos) }
+          : null,
       }));
     }
     const lista = await (this.prisma as any).deliveryAtendimentos.findMany({
@@ -870,13 +882,21 @@ export class DeliveryService {
       return a ? { id: Number(a.id), criado: false } : null;
     };
     const unico = (e: any) => e?.code === 'P2002';
-    const existente = await jaRegistrada();
-    if (existente) return existente;
-
     const nome = (d.nomeEntregador ?? '').trim().slice(0, 255) || null;
     const empresa = (d.empresa ?? '').trim().slice(0, 255) || empresaDeEntregaNoTexto(nome) || null;
     const agoraMs = this.agora();
     const agora = new Date(agoraMs);
+
+    const existente = await db.findFirst({ where: { id_chamada_interfone: d.idChamada } });
+    if (existente) {
+      // Onda final (M9): registrada pela portaria com esta chamada ligada e ainda esperando (CHEGOU/AGUARDANDO); a
+      // chamada abriu o portão ("Cadastrar e abrir portão") → AUTORIZADA pelo mesmo caminho e evento de sempre. Só a
+      // primeira vez muda (o status no where): a mesma chamada de novo não duplica nada.
+      if (EM_ATENDIMENTO.includes(existente.status) && !existente.id_pedido_portao) {
+        await this.autorizarPeloInterfone(existente, d.idChamada, d, nome, empresa, agora);
+      }
+      return { id: Number(existente.id), criado: false };
+    }
 
     // Corrida com a portaria/morador mudando o mesmo atendimento: relê e tenta de novo.
     for (let tentativa = 0; tentativa < 3; tentativa++) {
@@ -910,40 +930,14 @@ export class DeliveryService {
         .filter((x) => x.nota > 0)
         .sort((x, y) => y.nota - x.nota || Number(EM_ATENDIMENTO.includes(y.a.status)) - Number(EM_ATENDIMENTO.includes(x.a.status)))[0]?.a;
       if (!escolhido) break;
-      const atual = escolhido.status as DeliveryStatus;
       let gravou: boolean;
       try {
-        gravou = await (this.prisma as any).$transaction(async (tx: any) => {
-          const r = await tx.deliveryAtendimentos.updateMany({
-            where: { id: escolhido.id, status: atual, id_chamada_interfone: null, id_pedido_portao: null },
-            data: {
-              status: 'AUTORIZADA',
-              id_chamada_interfone: d.idChamada,
-              chegou_em: escolhido.chegou_em ?? agora,
-              autorizado_em: agora,
-              // A instrução do aviso ("deixe na portaria") fica: abrir o portão não a reescreve (dono, 01/12).
-              // Só a resposta do morador a ESTA entrega pedindo a portaria muda para lá.
-              ...(d.instrucao === 'portaria' ? { modo_entrega: 'PORTARIA' } : {}),
-              ...(!escolhido.nome_entregador && nome ? { nome_entregador: nome } : {}),
-              ...(!escolhido.estabelecimento && empresa ? { estabelecimento: empresa } : {}),
-            },
-          });
-          if (r.count !== 1) return false;
-          const naPortaria = d.instrucao === 'portaria' || escolhido.modo_entrega === 'PORTARIA';
-          await this.gravarEventosDaEntregaInterfone(tx, escolhido.id, atual, d, nome, empresa, naPortaria);
-          return true;
-        });
+        gravou = await this.autorizarPeloInterfone(escolhido, null, d, nome, empresa, agora);
       } catch (e: any) {
         if (unico(e)) return jaRegistrada();
         throw e;
       }
       if (!gravou) continue;
-      // A portaria já atendia (o card do morador pode estar aberto pedindo a resposta): fecha.
-      if (EM_ATENDIMENTO.includes(atual) && this.cardAoVivo) {
-        this.cardAoVivo
-          .encerrarDeOutros('delivery', escolhido.id, 0)
-          .catch((e: any) => this.logger.warn(`Card ao vivo do delivery ${escolhido.id} (interfone): ${e?.message ?? e}`));
-      }
       return { id: Number(escolhido.id), criado: false };
     }
 
@@ -974,6 +968,50 @@ export class DeliveryService {
       if (unico(e)) return jaRegistrada();
       throw e;
     }
+  }
+
+  /**
+   * O atendimento `escolhido` (lido com o status atual) vira AUTORIZADA pela chamada `d.idChamada`, com a linha do
+   * tempo da entrega do interfone. `chamadaAtual`: a chamada que ele já tem (null no aviso/atendimento sem chamada;
+   * a própria chamada no registrado pela portaria com a ligação). false: outro mudou o atendimento antes. Se a
+   * portaria já atendia, o card aberto do morador fecha.
+   */
+  private async autorizarPeloInterfone(
+    escolhido: any,
+    chamadaAtual: number | null,
+    d: EntregaDoInterfone,
+    nome: string | null,
+    empresa: string | null,
+    agora: Date,
+  ): Promise<boolean> {
+    const atual = escolhido.status as DeliveryStatus;
+    const gravou = await (this.prisma as any).$transaction(async (tx: any) => {
+      const r = await tx.deliveryAtendimentos.updateMany({
+        where: { id: escolhido.id, status: atual, id_chamada_interfone: chamadaAtual, id_pedido_portao: null },
+        data: {
+          status: 'AUTORIZADA',
+          id_chamada_interfone: d.idChamada,
+          chegou_em: escolhido.chegou_em ?? agora,
+          autorizado_em: agora,
+          // A instrução do aviso ("deixe na portaria") fica: abrir o portão não a reescreve (dono, 01/12).
+          // Só a resposta do morador a ESTA entrega pedindo a portaria muda para lá.
+          ...(d.instrucao === 'portaria' ? { modo_entrega: 'PORTARIA' } : {}),
+          ...(!escolhido.nome_entregador && nome ? { nome_entregador: nome } : {}),
+          ...(!escolhido.estabelecimento && empresa ? { estabelecimento: empresa } : {}),
+        },
+      });
+      if (r.count !== 1) return false;
+      const naPortaria = d.instrucao === 'portaria' || escolhido.modo_entrega === 'PORTARIA';
+      await this.gravarEventosDaEntregaInterfone(tx, escolhido.id, atual, d, nome, empresa, naPortaria);
+      return true;
+    });
+    // A portaria já atendia (o card do morador pode estar aberto pedindo a resposta): fecha.
+    if (gravou && EM_ATENDIMENTO.includes(atual) && this.cardAoVivo) {
+      this.cardAoVivo
+        .encerrarDeOutros('delivery', escolhido.id, 0)
+        .catch((e: any) => this.logger.warn(`Card ao vivo do delivery ${escolhido.id} (interfone): ${e?.message ?? e}`));
+    }
+    return gravou;
   }
 
   /**
@@ -1025,7 +1063,14 @@ export class DeliveryService {
     const corte = new Date(this.agora() - CONCLUI_ENTREGA_INTERFONE_MS);
     const lista = (await (this.prisma as any).deliveryAtendimentos.findMany({
       // Deixada na portaria espera a retirada (a rotina das 24 h encerra a que ninguém retirou).
-      where: { status: 'AUTORIZADA', id_chamada_interfone: { not: null }, modo_entrega: { not: 'PORTARIA' }, autorizado_em: { lte: corte } },
+      // Onda final (M6): só a liberada pelo interfone. A registrada pela portaria com a chamada ligada segue o fluxo comum.
+      where: {
+        status: 'AUTORIZADA',
+        id_chamada_interfone: { not: null },
+        modo_entrega: { not: 'PORTARIA' },
+        autorizado_em: { lte: corte },
+        eventos: { some: EVENTO_LIBERADA_PELO_INTERFONE },
+      },
       select: { id: true },
       orderBy: { id: 'asc' },
       take: LOTE_SEM_CHEGADA,
@@ -1459,7 +1504,13 @@ export class DeliveryService {
 
     // Dono (12/12): o aviso que o morador já abriu para a unidade não é duplicado — a chegada
     // registrada pela portaria entra nele, com as mesmas janelas do QR do portão e do interfone.
-    const juntado = await this.juntarNoAvisoDoMorador(idCondominio, idApartamento, entregador, plataforma, observacao, user, idChamada);
+    // Onda final (M8): outro registro ligou a mesma chamada entre a conferência e a gravação (índice único) →
+    // o mesmo 400 da chamada inválida (o console reenvia sem a chamada).
+    const corridaNaChamada = (e: any): never => {
+      if (idChamada && e?.code === 'P2002') throw new BadRequestException(MSG_CHAMADA_INVALIDA);
+      throw e;
+    };
+    const juntado = await this.juntarNoAvisoDoMorador(idCondominio, idApartamento, entregador, plataforma, observacao, user, idChamada).catch(corridaNaChamada);
     if (juntado) {
       return { ...(await this.respostaComEventos(juntado)), juntado_ao_aviso: true };
     }
@@ -1484,7 +1535,7 @@ export class DeliveryService {
       const mensagem = observacao ? `${MSG_REGISTRADA_NA_PORTARIA}: ${observacao}` : MSG_REGISTRADA_NA_PORTARIA;
       await this.registrarEvento(tx, a.id, null, 'CHEGOU', user, mensagem);
       return a;
-    });
+    }).catch(corridaNaChamada);
     const aviso = this.avisarMorador(atendimento, 'CHEGOU', false, false).catch((e: any) =>
       this.logger.warn(`Aviso do delivery ${atendimento.id} (registrado na portaria): ${e?.message ?? e}`),
     );
@@ -1497,7 +1548,7 @@ export class DeliveryService {
    * facial, tem até 2 h e nenhum atendimento do Delivery já a usa. Senão 400, sem gravar nada.
    */
   private async assertChamadaDoFacialLivre(idChamada: number, idCondominio: number): Promise<void> {
-    const invalida = () => new BadRequestException('Chamada do interfone inválida para esta entrega.');
+    const invalida = () => new BadRequestException(MSG_CHAMADA_INVALIDA);
     const c: any = await (this.prisma as any).interfone_Chamadas.findUnique({
       where: { id: idChamada },
       select: { id: true, id_condominio: true, tipo: true, created_at: true },

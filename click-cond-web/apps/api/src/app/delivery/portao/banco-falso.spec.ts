@@ -136,6 +136,8 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
           return valor != null && v >= y;
         case 'contains':
           return typeof valor === 'string' && valor.includes(x);
+        case 'startsWith':
+          return typeof valor === 'string' && valor.startsWith(x);
         default:
           throw new Error(`banco falso: operador ${op} não suportado`);
       }

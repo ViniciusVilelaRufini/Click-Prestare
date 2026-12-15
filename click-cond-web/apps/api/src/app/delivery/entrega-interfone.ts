@@ -48,3 +48,20 @@ export const MSG_LIBERADA: Record<CanalEntregaInterfone, string> = {
   chamada_morador: 'Entrega liberada pelo morador na chamada do interfone.',
   chamada_portaria: 'Entrega liberada pela portaria na chamada do interfone.',
 };
+
+/**
+ * Onda final 15/12: o atendimento foi liberado pelo interfone (o evento AUTORIZADA de uma das mensagens acima).
+ * Um atendimento registrado pela portaria com a ligação ao facial só tem a chamada ligada: não conta. Filtro do
+ * Prisma (relação `eventos`) e a mesma regra em memória.
+ */
+export const EVENTO_LIBERADA_PELO_INTERFONE = {
+  status_novo: 'AUTORIZADA',
+  OR: Object.values(MSG_LIBERADA).map((m) => ({ mensagem: { startsWith: m } })),
+};
+
+export function liberadaPeloInterfone(eventos: readonly { status_novo?: unknown; mensagem?: unknown }[] | null | undefined): boolean {
+  const msgs = Object.values(MSG_LIBERADA);
+  return (eventos ?? []).some(
+    (e) => e?.status_novo === 'AUTORIZADA' && typeof e.mensagem === 'string' && msgs.some((m) => (e.mensagem as string).startsWith(m)),
+  );
+}

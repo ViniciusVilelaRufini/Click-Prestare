@@ -236,6 +236,29 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
         expect(atendimentos).toHaveLength(0);
       });
 
+      it('M8: corrida no índice único (P2002 no create) → o mesmo 400', async () => {
+        const { service, prisma } = montar({ chamada: chamada() });
+        prisma.deliveryAtendimentos.create.mockRejectedValueOnce(Object.assign(new Error('Unique constraint'), { code: 'P2002' }));
+        const p = service.registrarNaPortaria(comChamada as any, porteiro);
+        await expect(p).rejects.toBeInstanceOf(BadRequestException);
+        await expect(p).rejects.toThrow('Chamada do interfone inválida para esta entrega.');
+      });
+
+      it('M8: corrida no índice único ao juntar no aviso (P2002 no updateMany) → o mesmo 400', async () => {
+        const aviso = { id: 50, id_condominio: 1, id_apartamento: 101, status: 'AGENDADA', estabelecimento: null, id_pedido_portao: null, id_chamada_interfone: null, created_at: new Date() };
+        const { service, prisma } = montar({ chamada: chamada(), avisos: [aviso] });
+        prisma.deliveryAtendimentos.updateMany.mockRejectedValueOnce(Object.assign(new Error('Unique constraint'), { code: 'P2002' }));
+        const p = service.registrarNaPortaria(comChamada as any, porteiro);
+        await expect(p).rejects.toBeInstanceOf(BadRequestException);
+        await expect(p).rejects.toThrow('Chamada do interfone inválida para esta entrega.');
+      });
+
+      it('P2002 sem chamada no registro não vira o 400 da chamada', async () => {
+        const { service, prisma } = montar();
+        prisma.deliveryAtendimentos.create.mockRejectedValueOnce(Object.assign(new Error('Unique constraint'), { code: 'P2002' }));
+        await expect(service.registrarNaPortaria(dto as any, porteiro)).rejects.not.toBeInstanceOf(BadRequestException);
+      });
+
       it('id já usado por outro atendimento → 400 sem criar', async () => {
         const { service, atendimentos, prisma } = montar({ chamada: chamada(), avisos: [{ id: 60, id_condominio: 1, id_apartamento: 5, status: 'CONCLUIDA', id_chamada_interfone: 77 }] });
         await expect(service.registrarNaPortaria(comChamada as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);

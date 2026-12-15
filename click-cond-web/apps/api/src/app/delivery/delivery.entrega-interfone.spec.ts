@@ -245,11 +245,11 @@ describe('delivery — entrega liberada pelo interfone', () => {
     k.tabela('interfone_Chamadas').push({ id: 500, id_condominio: 1, id_facial: 30, foto: 'https://bucket.s3.amazonaws.com/interfone/500.jpg' });
     await k.delivery.registrarEntregaDoInterfone(pelaIa());
     const [a] = await k.delivery.listarAtendimentos(1, undefined, operador, { escopo: 'ativos' });
-    expect(a.entrada_interfone).toEqual({ foto: 'https://bucket.s3.amazonaws.com/interfone/500.jpg', portao: 'Portão social' });
+    expect(a.entrada_interfone).toEqual({ foto: 'https://bucket.s3.amazonaws.com/interfone/500.jpg', portao: 'Portão social', liberada: true });
     // Retenção apagou a foto (ou a chamada): a lista segue sem ela.
     k.tabela('interfone_Chamadas').length = 0;
     const [b] = await k.delivery.listarAtendimentos(1, undefined, operador, { escopo: 'ativos' });
-    expect(b.entrada_interfone).toEqual({ foto: null, portao: null });
+    expect(b.entrada_interfone).toEqual({ foto: null, portao: null, liberada: true });
   });
 
   it('atendimento comum segue sem entrada_interfone (null)', async () => {
@@ -286,6 +286,96 @@ describe('delivery — entrega liberada pelo interfone', () => {
       await k.svc.tick();
       expect(k.tabela('deliveryAtendimentos')[0].status).toBe('CONCLUIDA');
     });
+  });
+});
+
+describe('delivery — entrega do interfone x entrega registrada pela portaria com a chamada (onda final)', () => {
+  const H = 3_600_000;
+  const MIN = 60_000;
+  const em = (ms: number) => new Date(T0 + ms);
+  const operador: any = { id_condominio: 1, typeAccess: 'Funcionario', tipo_sub: 'funcionario_portaria', sub: 3, nome: 'Carlos' };
+  const pelaPortaria = (extra: Partial<EntregaDoInterfone> = {}): EntregaDoInterfone => ({
+    idChamada: 500,
+    idCondominio: 1,
+    idApartamento: 101,
+    empresa: null,
+    nomeEntregador: 'João',
+    canal: 'chamada_portaria',
+    liberadoPor: { tipo: 'portaria', nome: 'Carlos' },
+    ...extra,
+  });
+  /** Registrada no "Entregador chegou" com a ligação ao facial (só a chamada ligada, nada liberado). */
+  const registrada = (id: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    id_condominio: 1,
+    id_apartamento: 101,
+    origem: 'portaria',
+    status: 'CHEGOU',
+    modo_entrega: 'UNIDADE',
+    id_pedido_portao: null,
+    id_chamada_interfone: 500,
+    nome_entregador: 'João Garcia',
+    estabelecimento: 'iFood',
+    chegou_em: em(-3 * MIN),
+    created_at: em(-3 * MIN),
+    updated_at: em(-3 * MIN),
+    ...extra,
+  });
+
+  it('M3: entrada_interfone.liberada — true na liberada pelo interfone, false na só ligada à chamada', async () => {
+    const k = montarPortao({ atendimentos: [registrada(1)] });
+    await k.delivery.registrarEntregaDoInterfone(pelaPortaria({ idChamada: 501, idApartamento: 102 }));
+    const lista = await k.delivery.listarAtendimentos(1, undefined, operador, { escopo: 'ativos' });
+    const porId = new Map(lista.map((a: any) => [a.id, a.entrada_interfone]));
+    expect(porId.get(1)).toMatchObject({ liberada: false });
+    expect(porId.get(2)).toMatchObject({ liberada: true });
+  });
+
+  it('M6: a conclusão automática não pega a registrada pela portaria que só tem a chamada ligada', async () => {
+    const k = montarPortao({ atendimentos: [registrada(1, { status: 'AUTORIZADA', autorizado_em: em(-2 * H) })] });
+    k.tabela('deliveryEventos').push(
+      { id: 1, id_atendimento: 1, status_anterior: null, status_novo: 'CHEGOU', autor_nome: 'Carlos', mensagem: 'Registrada na portaria', created_at: em(-3 * H) },
+      { id: 2, id_atendimento: 1, status_anterior: 'CHEGOU', status_novo: 'AUTORIZADA', autor_nome: 'Carlos', mensagem: null, created_at: em(-2 * H) },
+    );
+    await k.delivery.registrarEntregaDoInterfone(pelaPortaria({ idChamada: 501, idApartamento: 102 }));
+    k.avancar(31 * MIN);
+    expect(await k.delivery.concluirEntregasDoInterfone()).toBe(1);
+    expect(k.tabela('deliveryAtendimentos').map((a: any) => [a.id, a.status])).toEqual([
+      [1, 'AUTORIZADA'],
+      [2, 'CONCLUIDA'],
+    ]);
+  });
+
+  it.each(['CHEGOU', 'AGUARDANDO_AUTORIZACAO'])(
+    'M9: já ligada à chamada em %s e a chamada abriu o portão → AUTORIZADA pelo mesmo evento, sem duplicar',
+    async (status) => {
+      const k = montarPortao({ atendimentos: [registrada(1, { status })] });
+      const r = await k.delivery.registrarEntregaDoInterfone(pelaPortaria());
+      expect(r).toEqual({ id: 1, criado: false });
+      expect(k.tabela('deliveryAtendimentos')).toHaveLength(1);
+      const [a] = k.tabela('deliveryAtendimentos');
+      expect(a).toMatchObject({ status: 'AUTORIZADA', id_chamada_interfone: 500, nome_entregador: 'João Garcia', estabelecimento: 'iFood' });
+      expect(a.autorizado_em).toEqual(em(0));
+      expect(a.chegou_em).toEqual(em(-3 * MIN));
+      const ev = k.tabela('deliveryEventos');
+      expect(ev.map((e: any) => [e.status_anterior, e.status_novo, e.autor_nome, e.mensagem])).toEqual([
+        [status, 'AUTORIZADA', 'Carlos', 'Entrega liberada pela portaria na chamada do interfone.'],
+      ]);
+      await new Promise((r) => setImmediate(r));
+      expect(k.card.encerrarDeOutros).toHaveBeenCalledWith('delivery', 1, 0);
+      // De novo (a mesma chamada): nada muda.
+      await k.delivery.registrarEntregaDoInterfone(pelaPortaria());
+      expect(k.tabela('deliveryEventos')).toHaveLength(1);
+      const [b] = await k.delivery.listarAtendimentos(1, undefined, operador, { escopo: 'ativos' });
+      expect(b.entrada_interfone).toMatchObject({ liberada: true });
+    },
+  );
+
+  it('M9: já ligada à chamada mas em outro status (recusada, concluída) fica como está', async () => {
+    const k = montarPortao({ atendimentos: [registrada(1, { status: 'RECUSADA' })] });
+    expect(await k.delivery.registrarEntregaDoInterfone(pelaPortaria())).toEqual({ id: 1, criado: false });
+    expect(k.tabela('deliveryAtendimentos')[0].status).toBe('RECUSADA');
+    expect(k.tabela('deliveryEventos')).toHaveLength(0);
   });
 });
 
