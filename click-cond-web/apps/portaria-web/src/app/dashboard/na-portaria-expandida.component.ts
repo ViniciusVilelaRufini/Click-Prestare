@@ -1,10 +1,12 @@
-import { Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { Component, ElementRef, Injector, OnDestroy, OnInit, afterNextRender, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { VisitantesService, Pessoa } from '../visitantes/visitantes.service';
 import { InterfoneStore } from '../interfone/interfone.store';
 import { NetworkStatusService } from '../core/network-status.service';
 import { dataHoraSaoPaulo, diaSaoPaulo, horaSaoPaulo } from '../core/sao-paulo-time';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { MaskDocPipe } from '../shared/mask-doc.pipe';
+import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 import { LinhaNaPortaria, TipoNaPortaria, duracaoCurta, filtrarNaPortaria, linhasNaPortaria, pessoaParaFicha } from './portaria-agora.util';
 
 /** Recarga da lista com o painel aberto (a mesma cadência do card do dashboard). */
@@ -15,21 +17,29 @@ const RECARGA_MS = 30_000;
  * de entrada, tempo dentro e validade; destaque para quem passou do horário. Ações por pessoa (dar
  * baixa, ver ficha, ligar para a unidade) e "Dar baixa nos atrasados" em lote, com confirmação.
  * Sem zone.js: tudo que chega por callback grava em signal.
+ *
+ * Modo `baixa` (15/12): a gaveta "Dar baixa" do dashboard é este mesmo painel, aberto para registrar uma
+ * saída — título "Registrar saída", foco na busca, Enter com um resultado pede a confirmação, ordem por
+ * entrada mais recente, documento mascarado na linha e busca do documento no servidor (a lista vem com o
+ * CPF mascarado). O modo `painel` (padrão) segue como era.
  */
 @Component({
   selector: 'app-na-portaria-expandida',
   standalone: true,
-  imports: [SlideIndicatorDirective],
+  imports: [SlideIndicatorDirective, MaskDocPipe],
   template: `
     <div class="ps-scrim on z-[80]" (click)="fechar.emit()">
-      <aside class="ps-drawer on !w-[min(880px,100%)]" role="dialog" aria-modal="true" aria-labelledby="titulo-na-portaria-exp"
-             (click)="$event.stopPropagation()">
+      <aside class="ps-drawer on !w-[min(880px,100%)]" role="dialog" aria-modal="true" [attr.aria-labelledby]="idTitulo()"
+             (click)="$event.stopPropagation()" (keydown.escape)="aoEsc($event)">
         <div class="ps-drawer-head !px-5 !py-4 gap-3">
           <div class="min-w-0">
-            <h2 id="titulo-na-portaria-exp" class="ps-h2">Na portaria agora</h2>
+            <h2 [id]="idTitulo()" class="ps-h2">{{ baixa() ? 'Registrar saída' : 'Na portaria agora' }}</h2>
             <p class="ps-cap mt-1">
+              @if (baixa()) { Selecione quem está saindo · }
               {{ linhas().length }} no local
-              @if (atrasados().length) { · <span class="text-[var(--signal-danger)]">{{ atrasados().length }} passaram do horário</span> }
+              @if (atrasados().length) {
+                · <span class="text-[var(--signal-danger)]">{{ atrasados().length }} {{ atrasados().length === 1 ? 'passou' : 'passaram' }} do horário</span>
+              }
             </p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
@@ -44,8 +54,8 @@ const RECARGA_MS = 30_000;
         <div class="px-5 py-3 border-b border-[var(--line-100)] flex flex-wrap items-center gap-2">
           <label class="ps-field flex-1 min-w-[200px] !h-[36px]">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-            <input type="search" placeholder="Nome, documento ou unidade" aria-label="Buscar quem está no local"
-                   [value]="busca()" (input)="busca.set($any($event.target).value)" />
+            <input #campoBusca type="search" placeholder="Nome, documento ou unidade" aria-label="Buscar quem está no local"
+                   [value]="busca()" (input)="aoDigitar($any($event.target).value)" (keydown.enter)="aoEnter($event)" />
           </label>
           <div class="ps-seg" role="group" aria-label="Tipo" [psSlideIndicator]="'x'" psSlideInd=".ps-seg-pill">
             <span class="ps-seg-pill" aria-hidden="true"></span>
@@ -107,7 +117,9 @@ const RECARGA_MS = 30_000;
           } @else if (!linhas().length) {
             <div class="ps-empty"><p class="text-sm font-medium">Ninguém está no condomínio agora.</p></div>
           } @else if (!filtradas().length) {
-            <div class="ps-empty"><p class="text-sm">Ninguém encontrado com estes filtros.</p></div>
+            <div class="ps-empty">
+              <p class="text-sm">{{ baixa() && busca().trim() ? 'Nenhum resultado para "' + busca().trim() + '".' : 'Ninguém encontrado com estes filtros.' }}</p>
+            </div>
           } @else {
             <ul>
               @for (l of filtradas(); track l.pessoa.id) {
@@ -135,13 +147,14 @@ const RECARGA_MS = 30_000;
                       · entrou {{ l.entrouEm ? horaOuData(l.entrouEm) : '—' }}
                       · há {{ duracao(l.dentroMs) }}
                       · {{ l.validadeAte ? 'liberado até ' + horaOuData(l.validadeAte) : 'sem horário de saída' }}
+                      @if (baixa() && l.pessoa.doc_identificacao) { · <span class="font-mono">{{ l.pessoa.doc_identificacao | maskDoc }}</span> }
                     </p>
                   </div>
                   <div class="flex items-center gap-1.5 flex-wrap justify-end ml-auto">
                     @if (confirmandoBaixa() === l.pessoa.id) {
                       <span class="ps-cap">Registrar a saída?</span>
                       <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="confirmandoBaixa.set(null)" [disabled]="processando() !== null">Cancelar</button>
-                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="confirmarBaixa(l)" [disabled]="processando() !== null">
+                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa (click)="confirmarBaixa(l)" [disabled]="processando() !== null">
                         {{ processando() === l.pessoa.id ? 'Registrando…' : 'Confirmar' }}
                       </button>
                     } @else {
@@ -149,7 +162,7 @@ const RECARGA_MS = 30_000;
                       @if (podeLigar(l)) {
                         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ligar(l)" [attr.aria-label]="'Ligar para ' + l.unidade">Ligar</button>
                       }
-                      <button type="button" class="ps-btn ps-btn-sm" (click)="pedirBaixa(l)" [disabled]="processando() !== null || l.pessoa.id == null"
+                      <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-danger]="baixa()" (click)="pedirBaixa(l)" [disabled]="processando() !== null || l.pessoa.id == null"
                               [attr.aria-label]="'Dar baixa de ' + l.pessoa.nome">Dar baixa</button>
                     }
                   </div>
@@ -161,7 +174,9 @@ const RECARGA_MS = 30_000;
 
         <div class="ps-drawer-foot !justify-between !py-3 ps-cap">
           <span>{{ filtradas().length }} de {{ linhas().length }}</span>
-          <span class="hidden sm:inline">Esc ou clique fora para fechar</span>
+          <span class="hidden sm:inline">
+            {{ baixa() ? 'Enter na busca com 1 resultado pede a confirmação · Esc ou clique fora para fechar' : 'Esc ou clique fora para fechar' }}
+          </span>
         </div>
       </aside>
     </div>
@@ -171,9 +186,16 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
   private readonly visitantes = inject(VisitantesService);
   private readonly interfone = inject(InterfoneStore);
   private readonly network = inject(NetworkStatusService, { optional: true });
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly campoBusca = viewChild<ElementRef<HTMLInputElement>>('campoBusca');
 
   /** Hora do servidor (o relógio do dashboard). */
   readonly agora = input.required<Date>();
+  /** `painel`: o cartão expandido; `baixa`: a gaveta "Dar baixa" (registrar uma saída). */
+  readonly modo = input<'painel' | 'baixa'>('painel');
+  /** Busca ao abrir (o botão "Baixa" do cartão abre com o nome da pessoa). */
+  readonly buscaInicial = input('');
   readonly fechar = output<void>();
   /** Evento no formato da ficha do dashboard (a mesma gaveta de "Últimos eventos"). */
   readonly abrirFicha = output<any>();
@@ -198,19 +220,44 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     { valor: 'prestador', rotulo: 'Prestadores' },
   ];
 
-  readonly linhas = computed<LinhaNaPortaria[]>(() => linhasNaPortaria(this.pessoas(), this.agora().getTime()));
+  readonly baixa = computed(() => this.modo() === 'baixa');
+  readonly idTitulo = computed(() => (this.baixa() ? 'titulo-dar-baixa' : 'titulo-na-portaria-exp'));
+
+  /** O documento vem mascarado: com 3+ dígitos a busca do modo baixa também vai ao servidor. */
+  private readonly buscaServidor = new BuscaDocumentoNoServidor<Pessoa>(
+    () => this.busca(),
+    (t) => this.visitantes.listarPessoas(t),
+  );
+
+  readonly linhas = computed<LinhaNaPortaria[]>(() =>
+    linhasNaPortaria(this.pessoas(), this.agora().getTime(), this.baixa() ? 'recentes' : 'antigos'),
+  );
   readonly atrasados = computed(() => this.linhas().filter((l) => l.atrasado && l.pessoa.id != null));
   readonly unidades = computed(() =>
     [...new Set(this.linhas().map((l) => l.unidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt', { numeric: true })),
   );
   readonly filtradas = computed(() =>
-    filtrarNaPortaria(this.linhas(), { busca: this.busca(), tipo: this.tipo(), unidade: this.unidade(), soAtrasados: this.soAtrasados() }),
+    filtrarNaPortaria(this.linhas(), {
+      busca: this.busca(),
+      tipo: this.tipo(),
+      unidade: this.unidade(),
+      soAtrasados: this.soAtrasados(),
+      idsDoServidor: this.baixa() ? this.idsAchadosNoServidor() : undefined,
+    }),
   );
+
+  private idsAchadosNoServidor(): Set<number> {
+    const ids = new Set<number>();
+    for (const p of this.buscaServidor.doTermoAtual()) if (p.id != null) ids.add(p.id);
+    return ids;
+  }
 
   private recarga?: ReturnType<typeof setInterval>;
   private timerMensagem?: ReturnType<typeof setTimeout>;
 
   ngOnInit(): void {
+    if (this.buscaInicial()) this.aoDigitar(this.buscaInicial());
+    if (this.baixa()) this.focarBusca();
     this.carregar();
     this.recarga = setInterval(() => {
       if (this.processando() === null) this.carregar();
@@ -220,6 +267,39 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     if (this.recarga) clearInterval(this.recarga);
     if (this.timerMensagem) clearTimeout(this.timerMensagem);
+    this.buscaServidor.cancelar();
+  }
+
+  aoDigitar(termo: string): void {
+    this.busca.set(termo);
+    if (this.baixa()) this.buscaServidor.agendar(termo);
+  }
+
+  /** Modo baixa: Enter na busca com exatamente um resultado pede a confirmação dessa pessoa (não registra direto). */
+  aoEnter(ev: Event): void {
+    if (!this.baixa()) return;
+    const achados = this.filtradas();
+    if (achados.length !== 1 || this.processando() !== null || achados[0].pessoa.id == null) return;
+    ev.preventDefault();
+    this.pedirBaixa(achados[0]);
+    this.focar(() => this.host.nativeElement.querySelector<HTMLElement>('[data-confirmar-baixa]'));
+  }
+
+  /** Modo baixa: Esc com uma confirmação aberta cancela só ela; o dashboard ignora o Esc já tratado. */
+  aoEsc(ev: Event): void {
+    if (!this.baixa() || (this.confirmandoBaixa() === null && !this.confirmandoLote())) return;
+    ev.preventDefault();
+    this.confirmandoBaixa.set(null);
+    this.confirmandoLote.set(false);
+    this.focarBusca();
+  }
+
+  private focarBusca(): void {
+    this.focar(() => this.campoBusca()?.nativeElement ?? null);
+  }
+
+  private focar(alvo: () => HTMLElement | null): void {
+    afterNextRender(() => alvo()?.focus(), { injector: this.injector });
   }
 
   carregar(): void {
@@ -285,6 +365,12 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
         this.pessoas.update((lista) => lista.filter((p) => p.id !== id));
         this.avisar('ok', `Saída de ${l.pessoa.nome} registrada.`);
         this.alterou.emit();
+        if (this.baixa()) {
+          // Próxima saída: busca limpa e com o foco.
+          this.buscaServidor.cancelar();
+          this.busca.set('');
+          this.focarBusca();
+        }
       },
       error: (e) => {
         this.processando.set(null);
