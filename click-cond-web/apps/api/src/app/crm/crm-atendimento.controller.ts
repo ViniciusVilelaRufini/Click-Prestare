@@ -104,6 +104,8 @@ export class CrmAtendimentoController {
         detalhes: { conversa: conversa.id, causa: conversa.causa ?? body?.causa },
       })
       .catch(() => undefined);
+    // O console relê /atual com o evento e mostra "Atendimento encerrado".
+    this.servico.avisarConsole(conversa);
     return conversa;
   }
 }

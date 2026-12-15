@@ -84,6 +84,7 @@ describe('CrmAtendimentoController', () => {
     });
     expect(JSON.stringify(a)).not.toContain('Reiniciei');
     expect(JSON.stringify(a)).not.toContain('oi');
+    expect(servico.avisarConsole).toHaveBeenCalledWith({ ...CONVERSA, status: 'resolvida' });
   });
 
   it('resolver que falha não audita', async () => {
@@ -91,5 +92,6 @@ describe('CrmAtendimentoController', () => {
     servico.resolver.mockRejectedValue(new Error('x'));
     await expect(ctl.resolver(5, { causa: 'outro', como_resolveu: 'abcde' }, ADMIN)).rejects.toThrow('x');
     expect(auditoria.registrar).not.toHaveBeenCalled();
+    expect(servico.avisarConsole).not.toHaveBeenCalled();
   });
 });

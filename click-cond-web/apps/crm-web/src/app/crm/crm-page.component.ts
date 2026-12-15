@@ -161,7 +161,7 @@ export class CrmPageComponent implements OnInit, OnDestroy {
   private waTimer?: ReturnType<typeof setInterval>;
 
   private crmApi = inject(CrmApi);
-  /** Conversas de suporte abertas (selo do menu "Atendimento"). */
+  /** Selo do menu "Atendimento": não lidas se houver, senão conversas abertas. */
   atendimentosAbertos = signal(0);
   private atendTimer?: ReturnType<typeof setInterval>;
 
@@ -175,7 +175,7 @@ export class CrmPageComponent implements OnInit, OnDestroy {
   }
 
   private atualizarAtendimentos(): void {
-    this.crmApi.atendimentoContagem().subscribe({ next: (r) => this.atendimentosAbertos.set(r.abertas), error: () => undefined });
+    this.crmApi.atendimentoContagem().subscribe({ next: (r) => this.atendimentosAbertos.set(r.nao_lidas > 0 ? r.nao_lidas : r.abertas), error: () => undefined });
   }
 
   private atualizarNaoLidasWa(): void {
