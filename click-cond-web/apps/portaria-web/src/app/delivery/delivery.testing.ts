@@ -47,6 +47,8 @@ export function interfoneFalso(ativo = false) {
     inicioConversa: signal<number | null>(null),
     fotografando: signal(false),
     nomeOuvidoHospedado: signal<string | null>(null),
+    sugestaoHospedada: signal<{ nome?: string; cpf?: string; empresa?: string; unidade?: { id_apartamento: number; rotulo: string } } | null>(null),
+    escutaHospedada: signal<'ouvindo' | 'indisponivel' | 'encerrada' | null>(null),
     idChamadaHospedadaParaVinculo: signal<number | null>(null),
     estado: signal('em_chamada'),
     mudo: signal(false),

@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnDestroy, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnDestroy, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { InterfoneApi, FacialParaLigar } from '../../interfone/interfone.api';
 import { InterfoneStore } from '../../interfone/interfone.store';
@@ -11,6 +11,11 @@ import { textoEstadoLigacao } from '../../interfone/estado-ligacao';
 const ESPERA_FOTO_MS = 3_000;
 
 /** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
+/** Chave para comparar empresas sem acento, caixa ou espaços ("Mercado Livre" = "mercadolivre"). */
+function chaveEmpresa(t: string): string {
+  return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 @Component({
   selector: 'app-delivery-registro',
   standalone: true,
@@ -22,11 +27,15 @@ export class DeliveryRegistroComponent implements OnDestroy {
   readonly store = inject(DeliveryStore);
   readonly interfone = inject(InterfoneStore);
   private readonly interfoneApi = inject(InterfoneApi);
+  private readonly cdr = inject(ChangeDetectorRef);
   /** Faciais que o console pode chamar (só com o interfone ativo). */
   readonly faciais = signal<FacialParaLigar[]>([]);
   private ultimoNomeIA: string | null = null;
   /** Último nome que esta tela escreveu no "Nome" do cadastro rápido (M5). */
   private ultimoNomeRapidoIA: string | null = null;
+  /** Última unidade / plataforma que a IA preencheu (só estas a IA pode trocar depois). */
+  private ultimaUnidadeIA: number | null = null;
+  private ultimaPlataformaIA: string | null = null;
   /** Chamada cujo vínculo a API recusou: o próximo envio vai sem `id_chamada_interfone`. */
   private chamadaRejeitada: number | null = null;
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
@@ -90,6 +99,32 @@ export class DeliveryRegistroComponent implements OnDestroy {
         }
       });
     });
+    // A IA ouviu a unidade: escolhe se o porteiro não escolheu; troca só o que ela mesma escolheu.
+    effect(() => {
+      const idUnidade = this.interfone.sugestaoHospedada()?.unidade?.id_apartamento ?? null;
+      untracked(() => this.aplicarFora(() => {
+        if (idUnidade === null) return;
+        const atual = this.store.registro.id_apartamento;
+        if (atual === idUnidade) return;
+        if (atual == null || atual === this.ultimaUnidadeIA) {
+          this.ultimaUnidadeIA = idUnidade;
+          this.escolherUnidade(idUnidade);
+        }
+      }));
+    });
+    // A IA ouviu a empresa: marca o botão (ou "Outra" com o nome), com a mesma regra de não sobrescrever.
+    effect(() => {
+      const empresa = this.interfone.sugestaoHospedada()?.empresa?.trim() ?? '';
+      untracked(() => this.aplicarFora(() => {
+        if (!empresa) return;
+        const atual = this.store.registro.plataforma;
+        if (atual !== '' && atual !== this.ultimaPlataformaIA) return;
+        const chip = this.plataformas.find((p) => chaveEmpresa(p) === chaveEmpresa(empresa));
+        this.ultimaPlataformaIA = chip ?? empresa;
+        this.outraAberta.set(!chip);
+        this.store.registro.plataforma = chip ?? empresa;
+      }));
+    });
     effect(() => {
       const ativo = this.interfone.ativo();
       untracked(() => this.carregarFaciais(ativo));
@@ -98,6 +133,18 @@ export class DeliveryRegistroComponent implements OnDestroy {
       if (!this.ligacaoNoFormulario()) return;
       const t = setInterval(() => this.agora.set(Date.now()), 1000);
       onCleanup(() => clearInterval(t));
+    });
+  }
+
+  /**
+   * `store.registro` é um objeto simples (não signal): escrever nele dentro do efeito, em plena detecção de mudanças,
+   * deixa a tela velha. Roda logo depois (microtask) e pede nova checagem.
+   */
+  private aplicarFora(fn: () => void): void {
+    queueMicrotask(() => {
+      if (this.destruido) return;
+      fn();
+      this.cdr.markForCheck();
     });
   }
 
@@ -218,6 +265,12 @@ export class DeliveryRegistroComponent implements OnDestroy {
       aoVinculoRejeitado: () => (this.chamadaRejeitada = id),
       aoRegistrar: () => this.interfone.concluirHospedagemDelivery(),
     });
+  }
+
+  /** Selo da escuta da IA (null: sem estado ou já encerrada). */
+  textoEscuta(): string | null {
+    const e = this.interfone.escutaHospedada();
+    return e === 'ouvindo' ? 'IA ouvindo' : e === 'indisponivel' ? 'IA indisponível' : null;
   }
 
   /** "Outra" fica marcada quando o valor não é nenhum dos botões. */

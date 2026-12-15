@@ -1,3 +1,4 @@
+import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
@@ -405,5 +406,107 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     expect(store.registrando()).toBe(false);
     fixture.destroy();
     expect(itf.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
+  });
+
+  describe('IA preenche unidade, plataforma e selo', () => {
+    const unid = (id: number) => ({ id_apartamento: id, rotulo: `Apto ${id}` });
+
+    it('selo: "IA ouvindo", "IA indisponível" e nada com encerrada/null', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      itf.chamadaHospedada.set({ id: 9, portao: 'p' });
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')).toBeNull();
+      itf.escutaHospedada.set('ouvindo');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')?.textContent?.trim()).toBe('IA ouvindo');
+      itf.escutaHospedada.set('indisponivel');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')?.textContent?.trim()).toBe('IA indisponível');
+      itf.escutaHospedada.set('encerrada');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')).toBeNull();
+    });
+
+    it('unidade: preenche quando vazia; não toca na que o porteiro escolheu', async () => {
+      montar();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+    });
+
+    it('unidade escolhida pelo porteiro nunca é trocada', async () => {
+      montar();
+      store.escolherUnidade(1);
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+    });
+
+    it('unidade: a IA troca a própria; depois que o porteiro mexe, não troca mais', async () => {
+      montar();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(2);
+      store.escolherUnidade(3);
+      itf.sugestaoHospedada.set({ unidade: unid(4) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(3);
+    });
+
+    it('plataforma: "ifood" marca o chip iFood; "Mercado Livre" sem acento/caixa também', async () => {
+      montar();
+      itf.sugestaoHospedada.set({ empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('iFood');
+      expect(component_ehOutra()).toBe(false);
+      itf.sugestaoHospedada.set({ empresa: 'MERCADO livre' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Mercado Livre');
+    });
+
+    it('plataforma: empresa fora dos botões vira "Outra" com o texto', async () => {
+      montar();
+      itf.sugestaoHospedada.set({ empresa: 'Lalamove' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Lalamove');
+      expect(component_ehOutra()).toBe(true);
+      itf.sugestaoHospedada.set({ empresa: 'Rappi' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Rappi');
+      expect(component_ehOutra()).toBe(false);
+    });
+
+    it('plataforma escolhida ou digitada pelo porteiro nunca é trocada', async () => {
+      montar();
+      store.registro.plataforma = 'Shopee';
+      await assentar();
+      itf.sugestaoHospedada.set({ empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Shopee');
+      store.registro.plataforma = '';
+      await assentar();
+      itf.sugestaoHospedada.set({ empresa: 'Amazon' });
+      await assentar();
+      store.registro.plataforma = 'Meu texto';
+      await assentar();
+      itf.sugestaoHospedada.set({ empresa: 'Rappi' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Meu texto');
+    });
+
+    async function assentar() {
+      fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+    }
+
+    function component_ehOutra(): boolean {
+      return fixture.componentInstance.ehOutra();
+    }
   });
 });
