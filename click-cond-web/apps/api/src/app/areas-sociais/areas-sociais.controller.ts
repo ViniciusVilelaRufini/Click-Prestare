@@ -78,6 +78,12 @@ export class AreasSociaisController {
     return this.service.getAllAgendamentos(Number(idCondominio), payload);
   }
 
+  /** Painel de detalhe da reserva no console: operador do condomínio da reserva (o service confere). */
+  @Get('agendamento/detalhe')
+  getAgendamentoDetalhe(@Query('id') id: string, @ReqUser() payload: JwtPayload) {
+    return this.service.getAgendamentoDetalhe(Number(id), payload);
+  }
+
   @Get('meus-agendamentos/get-all')
   getAllMeusAgendamentos(
     @Query('id_condominio') idCondominio: string,

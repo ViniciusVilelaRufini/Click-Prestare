@@ -16,6 +16,8 @@ import { assertOperador, assertStaff, isOperador } from '../auth/tenant.util';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { fimEmMinutos } from './fim-reserva.util';
+import { chaveUnidade } from '../common/rotulo-bloco.util';
+import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.util';
 
 /** Lock `area:<id>:<dia>` da criação e da aprovação de reserva (D2). */
 const ESPERA_LOCK_DIA_AREA_S = 10;
@@ -99,6 +101,36 @@ function dataHoraBr(d: Date): string {
   const dia = d.toLocaleDateString('pt-BR', { timeZone: TIMEZONE_CONDOMINIO });
   const hora = d.toLocaleTimeString('pt-BR', { timeZone: TIMEZONE_CONDOMINIO, hour: '2-digit', minute: '2-digit' });
   return `${dia} às ${hora}`;
+}
+
+/**
+ * Item da fila de reservas do console (lista e detalhe usam o mesmo, para não
+ * divergirem). `ag` vem com `area { nome, exige_confirmacao }` e
+ * `apartamento { bloco, apto }`.
+ */
+function itemDaFilaConsole(ag: any) {
+  return {
+    id: ag.id,
+    nomeArea: ag.area?.nome ?? '',
+    status: ag.status,
+    bloco: ag.apartamento?.bloco ?? '',
+    apto: ag.apartamento?.apto ?? '',
+    data_criacao: dataHoraBr(ag.created_at),
+    data: ag.data ? ag.data.toLocaleDateString('pt-BR') : '',
+    horaDe: ag.hora_de ? ag.hora_de.toTimeString().substring(0, 5) : '',
+    horaAte: ag.hora_ate ? ag.hora_ate.toTimeString().substring(0, 5) : '',
+    convidados: ag.convidados ?? null,
+    confirmada_em: ag.confirmada_em ?? null,
+    // `aprovado_por` segue como o app publicado lê (com o "Síndico" genérico).
+    aprovado_por: ag.aprovado_por_nome ?? (ag.status === 'aprovado' ? 'Síndico' : null),
+    aprovado_em: ag.aprovado_em ? dataHoraBr(ag.aprovado_em) : null,
+    // Campos novos (o app ignora): quem agendou e quem de fato decidiu.
+    criado_por: ag.criado_por_nome ?? null,
+    aprovado_por_nome: ag.aprovado_por_nome ?? null,
+    motivo_recusa: ag.motivo_recusa ?? null,
+    // A fila do console oferece "Confirmar presença" só onde a área exige.
+    exige_confirmacao: ag.area?.exige_confirmacao === 1,
+  };
 }
 
 /**
@@ -1435,28 +1467,128 @@ export class AreasSociaisService {
       orderBy: { data: 'desc' },
     });
 
-    return list.map(ag => ({
-      id: ag.id,
-      nomeArea: ag.area?.nome ?? '',
-      status: ag.status,
-      bloco: ag.apartamento?.bloco ?? '',
-      apto: ag.apartamento?.apto ?? '',
-      data_criacao: dataHoraBr(ag.created_at),
-      data: ag.data ? ag.data.toLocaleDateString('pt-BR') : '',
-      horaDe: ag.hora_de ? ag.hora_de.toTimeString().substring(0, 5) : '',
-      horaAte: ag.hora_ate ? ag.hora_ate.toTimeString().substring(0, 5) : '',
-      convidados: ag.convidados ?? null,
-      confirmada_em: ag.confirmada_em ?? null,
-      // `aprovado_por` segue como o app publicado lê (com o "Síndico" genérico).
-      aprovado_por: ag.aprovado_por_nome ?? (ag.status === 'aprovado' ? 'Síndico' : null),
-      aprovado_em: ag.aprovado_em ? dataHoraBr(ag.aprovado_em) : null,
-      // Campos novos (o app ignora): quem agendou e quem de fato decidiu.
-      criado_por: ag.criado_por_nome ?? null,
-      aprovado_por_nome: ag.aprovado_por_nome ?? null,
-      motivo_recusa: ag.motivo_recusa ?? null,
-      // A fila do console oferece "Confirmar presença" só onde a área exige.
-      exige_confirmacao: ag.area?.exige_confirmacao === 1,
-    }));
+    return list.map(itemDaFilaConsole);
+  }
+
+  /**
+   * Detalhe de UMA reserva para o painel do console (clique no card da fila):
+   * o item da fila + quando foi atualizada/lembrada/confirmada, as regras do
+   * espaço que valem para ela, o titular e os outros moradores da unidade.
+   *
+   * Mesmas travas da fila (operador + tenant da área). O titular sai do
+   * cadastro de Moradores DESTE condomínio — nada além do que a tela Moradores
+   * já mostra ao operador, e sem CPF/nascimento/credenciais. Users é global:
+   * contato e foto da conta só completam o cadastro se ela não for também de
+   * outro condomínio (mesma regra de MoradoresService.findAll/findOne).
+   */
+  async getAgendamentoDetalhe(id: number, user?: JwtPayload) {
+    assertOperador(user, 'ver o detalhe de uma reserva');
+    if (!Number.isInteger(id) || id <= 0) throw new BadRequestException('Reserva inválida.');
+    if (!this.prisma.isConnected) throw new NotFoundException('Reserva não encontrada.');
+
+    const ag = await this.prisma.areas_Sociais_Agendamentos.findUnique({
+      where: { id },
+      include: {
+        area: {
+          select: {
+            id: true, nome: true, id_condominio: true, capacidade: true, precisa_autorizacao: true,
+            precisa_pagamento: true, exige_confirmacao: true, controle_acesso_facial: true,
+            limite_mensal_apto: true, regras: true,
+          },
+        },
+        apartamento: { select: { id: true, bloco: true, apto: true } },
+        user: { select: { id: true, name: true, email: true, phone: true, photo: true } },
+      },
+    });
+    if (!ag || !ag.area) throw new NotFoundException('Reserva não encontrada.');
+    await this.tenant.assertEntidade(ag.area.id_condominio, user, 'reserva');
+    const idCond = ag.area.id_condominio;
+    const unidade = chaveUnidade(ag.apartamento?.bloco, ag.apartamento?.apto);
+
+    // Uma linha de Moradores por unidade: a desta unidade, senão a do condomínio.
+    const cadastroDaqui = <T extends { bloco?: string | null; apartamento?: string | null }>(linhas: T[]): T | undefined =>
+      linhas.find((m) => chaveUnidade(m.bloco, m.apartamento) === unidade) ?? linhas[0];
+
+    const vinculos = await this.prisma.apartamentos_Users.findMany({
+      where: { id_apto: ag.id_apartamento },
+      select: {
+        id_user: true,
+        tipo: true,
+        user: {
+          select: {
+            moradores: {
+              where: { id_condominio: idCond },
+              select: { id: true, nome: true, tipo: true, bloco: true, apartamento: true },
+            },
+          },
+        },
+      },
+      orderBy: { id: 'asc' },
+    });
+
+    let titular: {
+      id_morador: number | null; nome: string; tipo: string | null; telefone: string | null;
+      email: string | null; foto_pessoa: string | null; vinculado_a_unidade: boolean;
+    } | null = null;
+    if (ag.id_user != null) {
+      const linhas = await this.prisma.moradores.findMany({
+        where: { id_user: ag.id_user, id_condominio: idCond },
+        select: { id: true, nome: true, tipo: true, bloco: true, apartamento: true, telefone: true, email: true, foto_pessoa: true },
+        orderBy: { id: 'asc' },
+      });
+      const m = cadastroDaqui(linhas);
+      const vinculo = vinculos.find((v) => v.id_user === ag.id_user);
+      const conta = ag.user;
+      // A conta só completa o cadastro daqui (sem cadastro aqui, só o nome).
+      const precisaDaConta = !!m && !!conta && !!((!m.telefone && conta.phone) || (!m.email && conta.email) || (!m.foto_pessoa && conta.photo));
+      const contaUsavel = precisaDaConta && !(await usuarioTemVinculoEmOutroCondominio(this.prisma as any, ag.id_user, idCond));
+      titular = {
+        id_morador: m?.id ?? null,
+        nome: m?.nome ?? conta?.name ?? '',
+        tipo: vinculo?.tipo ?? m?.tipo ?? null,
+        telefone: m?.telefone ?? (contaUsavel ? conta?.phone ?? null : null),
+        email: m?.email ?? (contaUsavel ? conta?.email ?? null : null),
+        foto_pessoa: m?.foto_pessoa ?? (contaUsavel ? conta?.photo ?? null : null),
+        vinculado_a_unidade: !!vinculo,
+      };
+    }
+
+    // Os outros da unidade: só nome e vínculo. Vínculo sem cadastro aqui é resíduo (fica de fora, como na lista de moradores).
+    const outros_moradores = vinculos
+      .filter((v) => v.id_user !== ag.id_user)
+      .map((v) => {
+        const m = cadastroDaqui(v.user?.moradores ?? []);
+        return m ? { nome: m.nome, tipo: v.tipo ?? m.tipo ?? null } : null;
+      })
+      .filter((v): v is { nome: string; tipo: string | null } => !!v);
+
+    // Agendada por outra pessoa (portaria, síndico) em nome da unidade: o titular é o morador mais antigo dela.
+    const quemAgendou = (ag.criado_por_nome ?? '').trim().toLowerCase();
+    const nomesDoTitular = [titular?.nome, ag.user?.name].map((n) => (n ?? '').trim().toLowerCase()).filter(Boolean);
+    const em_nome_da_unidade = !!quemAgendou && !nomesDoTitular.includes(quemAgendou);
+
+    const a = ag.area;
+    return {
+      ...itemDaFilaConsole(ag),
+      atualizado_em: ag.updated_at ? dataHoraBr(ag.updated_at) : null,
+      confirmada_em_texto: ag.confirmada_em ? dataHoraBr(ag.confirmada_em) : null,
+      lembrete_enviado_em: ag.lembrete_enviado_em ? dataHoraBr(ag.lembrete_enviado_em) : null,
+      area: {
+        id: a.id,
+        nome: a.nome,
+        capacidade: a.capacidade ?? null,
+        precisa_autorizacao: a.precisa_autorizacao === 1,
+        precisa_pagamento: a.precisa_pagamento === 1,
+        exige_confirmacao: a.exige_confirmacao === 1,
+        // O terminal do espaço deixa entrar os moradores da unidade só na janela da reserva aprovada.
+        facial_por_reserva: a.controle_acesso_facial === 1,
+        limite_mensal_apto: a.limite_mensal_apto ?? null,
+        regras: a.regras ?? null,
+      },
+      titular,
+      outros_moradores,
+      em_nome_da_unidade,
+    };
   }
 
   async getAllMeusAgendamentos(idCondominio: number, userId: number, idAptoQuery?: number, user?: JwtPayload) {
