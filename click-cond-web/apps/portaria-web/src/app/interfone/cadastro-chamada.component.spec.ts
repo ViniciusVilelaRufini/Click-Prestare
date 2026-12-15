@@ -251,9 +251,74 @@ describe('CadastroChamadaComponent', () => {
     expect(q('consentimento')).toBeNull();
     expect(botao('Cadastrar')!.disabled).toBe(true);
     await digitar('campo-nome', 'iFood');
+    botao('Encomenda (pacote)')!.click();
+    await estavel();
     botao('Cadastrar e abrir portão')!.click();
     await estavel();
     expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ tipo: 'entrega', abrir: true, consentimento_rosto: false });
+  });
+
+  describe('entrega: Delivery ou Encomenda', () => {
+    it('com Entrega aparecem os dois botões, nenhum marcado, e o texto de ajuda', async () => {
+      const { el, botao, estavel } = await render();
+      expect(botao('Delivery (comida)')).toBeNull();
+      botao('Entrega')!.click();
+      await estavel();
+      expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('false');
+      expect(botao('Encomenda (pacote)')!.getAttribute('aria-pressed')).toBe('false');
+      expect(el.textContent).toContain('Delivery: o morador vê a entrega no app e avisa quando chega. Encomenda: o pacote fica registrado para retirada.');
+    });
+
+    it('sem escolha: mostra "Escolha Delivery ou Encomenda." e não cadastra', async () => {
+      const { el, botao, digitar, estavel } = await render();
+      botao('Entrega')!.click();
+      await digitar('campo-nome', 'iFood');
+      botao('Cadastrar e abrir portão')!.click();
+      await estavel();
+      expect(el.textContent).toContain('Escolha Delivery ou Encomenda.');
+      expect(api.cadastrar).not.toHaveBeenCalled();
+    });
+
+    it('escolhendo Encomenda, o payload leva destino_entrega "encomenda"; Delivery marca só ele', async () => {
+      const { botao, digitar, estavel } = await render();
+      botao('Entrega')!.click();
+      await digitar('campo-nome', 'Correios');
+      botao('Delivery (comida)')!.click();
+      await estavel();
+      expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('true');
+      botao('Encomenda (pacote)')!.click();
+      await estavel();
+      expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('false');
+      botao('Cadastrar e abrir portão')!.click();
+      await estavel();
+      expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ tipo: 'entrega', abrir: true, destino_entrega: 'encomenda' });
+    });
+
+    it('trocar para Visita esconde a escolha e não manda destino_entrega', async () => {
+      const { botao, digitar, estavel } = await render();
+      botao('Entrega')!.click();
+      await estavel();
+      botao('Delivery (comida)')!.click();
+      await estavel();
+      botao('Visita')!.click();
+      await digitar('campo-nome', 'Maria');
+      expect(botao('Delivery (comida)')).toBeNull();
+      botao('Cadastrar')!.click();
+      await estavel();
+      expect(api.cadastrar.mock.calls[0][1]).not.toHaveProperty('destino_entrega');
+    });
+
+    it('outra chamada zera a escolha', async () => {
+      const { fixture, botao, estavel } = await render();
+      botao('Entrega')!.click();
+      await estavel();
+      botao('Delivery (comida)')!.click();
+      await estavel();
+      (fixture.componentInstance as unknown as { zerar(id: number): void }).zerar(999);
+      botao('Entrega')!.click();
+      await estavel();
+      expect(botao('Delivery (comida)')!.getAttribute('aria-pressed')).toBe('false');
+    });
   });
 
   it('Prestador vai como tipo servico', async () => {

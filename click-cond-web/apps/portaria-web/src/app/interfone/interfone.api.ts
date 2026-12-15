@@ -332,6 +332,8 @@ export interface CorpoCadastro {
    * Só vai quando há escolha (com ela, `cpf` vai null: o mascarado nunca é enviado).
    */
   id_pessoa?: number;
+  /** Só com `tipo: 'entrega'` e `abrir`: Delivery (comida) ou Encomenda (pacote). */
+  destino_entrega?: 'delivery' | 'encomenda';
 }
 
 /** Resposta do cadastro (= `RespostaCadastroPortaria` da API). */

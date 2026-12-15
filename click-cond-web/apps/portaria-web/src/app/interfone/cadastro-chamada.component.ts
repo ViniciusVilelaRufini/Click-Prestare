@@ -332,7 +332,21 @@ export function mascaraCpf(valor: string): string {
           <p class="ps-cap" data-teste="prazo">A chamada terminou. Dá para cadastrar até 5 min depois do fim, sem abrir o portão.</p>
         }
         @if (tipo() === 'entrega') {
-          <p class="ps-cap">Entrega não é cadastrada: use "Cadastrar e abrir portão".</p>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex gap-1.5" role="group" aria-label="Destino da entrega">
+              @for (d of destinos; track d.valor) {
+                <button
+                  type="button"
+                  class="ps-btn flex-1 !py-1.5 !px-2 text-xs"
+                  [class.ps-btn-sec]="destinoEntrega() !== d.valor"
+                  [attr.aria-pressed]="destinoEntrega() === d.valor"
+                  (click)="destinoEntrega.set(d.valor); erroLocal.set(null)"
+                >{{ d.rotulo }}</button>
+              }
+            </div>
+            <p class="ps-cap">Delivery: o morador vê a entrega no app e avisa quando chega. Encomenda: o pacote fica registrado para retirada.</p>
+            <p class="ps-cap">Entrega não é cadastrada: use "Cadastrar e abrir portão".</p>
+          </div>
         }
 
         <div class="flex flex-wrap gap-2">
@@ -365,6 +379,11 @@ export class CadastroChamadaComponent {
   /** CPF como aparece no campo (com a máscara). */
   readonly cpf = signal('');
   readonly tipo = signal<TipoVisitante>('visita');
+  readonly destinoEntrega = signal<'delivery' | 'encomenda' | null>(null);
+  readonly destinos = [
+    { valor: 'delivery' as const, rotulo: 'Delivery (comida)' },
+    { valor: 'encomenda' as const, rotulo: 'Encomenda (pacote)' },
+  ];
   readonly consentimento = signal(false);
   readonly marcaNome = signal(false);
   readonly marcaCpf = signal(false);
@@ -802,6 +821,8 @@ export class CadastroChamadaComponent {
     if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega') return;
     this.erroLocal.set(null);
     this.cpfDeOutra.set(null);
+    const destino = tipo === 'entrega' ? this.destinoEntrega() : null;
+    if (tipo === 'entrega' && !destino) return this.erroLocal.set('Escolha Delivery ou Encomenda.');
 
     const nome = this.nome().trim();
     if (nome.length < 2) return this.erroLocal.set('Informe o nome do visitante.');
@@ -830,6 +851,7 @@ export class CadastroChamadaComponent {
       // Produção 01/12 (chamada 185): também o "É a mesma pessoa" do CPF de outra Pessoa (só por clique).
       confirmou_mesma_pessoa: tipo !== 'entrega' && (confirmouCpf || (this.pedeConfirmacao() && this.confirmouMesma())),
       ...(escolhida ? { id_pessoa: escolhida.id } : {}),
+      ...(destino ? { destino_entrega: destino } : {}),
     });
     if (r && !r.ok && r.motivo === 'cpf_de_outra_pessoa' && this.store.cadastro()?.chamada.id === cad.chamada.id) {
       this.cpfDeOutra.set({ dica: typeof r.dica_nome === 'string' ? r.dica_nome : '', abrir });
@@ -871,6 +893,7 @@ export class CadastroChamadaComponent {
     this.nome.set('');
     this.cpf.set('');
     this.tipo.set('visita');
+    this.destinoEntrega.set(null);
     this.consentimento.set(false);
     this.marcaNome.set(false);
     this.marcaCpf.set(false);
