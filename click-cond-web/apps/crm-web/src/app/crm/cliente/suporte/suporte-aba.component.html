@@ -1,0 +1,180 @@
+<div class="animate-fade-in space-y-4">
+  <div class="card-inset p-4 space-y-3">
+    <h3 class="text-sm font-semibold text-ink">Suporte — {{ nomeCondominio }}</h3>
+
+    @if (carregando()) {
+      <p class="text-sm text-ink-muted">Carregando…</p>
+    } @else if (erroEstado()) {
+      <p class="text-sm text-red-600">{{ erroEstado() }}</p>
+    } @else if (estado(); as e) {
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="agente-estado">
+        <span class="font-medium text-ink">Agente</span>
+        <span [class]="e.agente.online ? 'text-emerald-600' : 'text-ink-muted'">
+          {{ e.agente.online ? '● online' : '○ offline' }}
+        </span>
+        @if (e.agente.versao) { <span class="text-ink-muted">v{{ e.agente.versao }}</span> }
+        @if (e.agente.iniciadoEm) {
+          <span class="text-ink-muted">ligado desde {{ e.agente.iniciadoEm | date: 'dd/MM HH:mm' }}</span>
+        }
+        @if (e.agente.eventosPendentes !== null) {
+          <span class="text-ink-muted">fila offline: {{ e.agente.eventosPendentes }}</span>
+        }
+        @if (e.agente.ultimoPollEm) {
+          <span class="text-ink-muted">último contato {{ e.agente.ultimoPollEm | date: 'dd/MM HH:mm:ss' }}</span>
+        }
+      </div>
+
+      @if (!e.condominioAtivo) {
+        <p class="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700" data-testid="condominio-inativo">
+          Condomínio desativado: nenhuma ação é enviada ao condomínio. Só o estado do agente é exibido.
+        </p>
+      } @else {
+        <div class="flex flex-wrap gap-2">
+          @for (a of acoesAgente(); track a.id) {
+            <div class="flex flex-col items-start gap-1">
+              <button type="button" class="btn-ghost press"
+                [disabled]="!a.disponivel || ocupado(a.id)"
+                [attr.title]="a.motivo || null"
+                (click)="pedir(a)">
+                {{ ocupado(a.id) ? 'Aguardando…' : rotulo(a.id) }}
+              </button>
+              @if (!a.disponivel && a.motivo) {
+                <span class="max-w-[16rem] text-xs text-ink-muted">{{ a.motivo }}</span>
+              }
+            </div>
+          }
+        </div>
+      }
+    }
+  </div>
+
+  @if (estado(); as e) {
+    @if (e.condominioAtivo) {
+      <div class="card-inset p-4 space-y-3">
+        <h3 class="text-sm font-semibold text-ink">Aparelhos</h3>
+        @if (!e.aparelhos.length) {
+          <p class="text-sm text-ink-muted">Nenhum aparelho cadastrado.</p>
+        }
+        @for (ap of e.aparelhos; track ap.id) {
+          <div class="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <span class="font-medium text-ink">{{ ap.nome }}</span>
+              <span class="text-ink-muted">{{ ap.fabricante }} {{ ap.modelo }}</span>
+              <span [class]="ap.online ? 'text-emerald-600' : 'text-ink-muted'">{{ ap.online ? '● online' : '○ offline' }}</span>
+              @if (ap.relogioDesvioS !== null) {
+                <span class="text-ink-muted">relógio {{ ap.relogioDesvioS > 0 ? '+' : '' }}{{ ap.relogioDesvioS }} s</span>
+              }
+              @if (!ap.online && ap.ultimoErro) {
+                <span class="text-ink-muted">({{ ap.ultimoErro }})</span>
+              }
+            </div>
+            <div class="flex flex-wrap gap-2">
+              @for (a of ap.acoes; track a.id) {
+                <div class="flex flex-col items-start gap-1">
+                  <button type="button" class="btn-ghost press"
+                    [disabled]="!a.disponivel || ocupado(a.id, ap.id)"
+                    [attr.title]="a.motivo || null"
+                    (click)="pedir(a, ap)">
+                    {{ ocupado(a.id, ap.id) ? 'Aguardando…' : rotulo(a.id) }}
+                  </button>
+                  @if (!a.disponivel && a.motivo) {
+                    <span class="max-w-[16rem] text-xs text-ink-muted">{{ a.motivo }}</span>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    }
+  }
+
+  @for (r of resultadosLista(); track r.chave) {
+    <div class="card-inset p-4 space-y-2" data-testid="resultado">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-semibold text-ink">
+          {{ rotulo(r.pedido.acao) }}@if (r.pedido.id_device !== null) { — {{ nomeAparelho(r.pedido.id_device) }} }
+          : {{ statusTexto(r.pedido) }}
+        </span>
+        <button type="button" class="btn-ghost press" (click)="fecharResultado(r.chave)">Fechar</button>
+      </div>
+
+      @if (r.pedido.status !== 'concluido') {
+        <p class="text-sm text-red-600">{{ r.pedido.erro || statusTexto(r.pedido) }}</p>
+      } @else {
+        @switch (r.pedido.acao) {
+          @case ('aparelho.foto') {
+            @if (fotoSrc(r.pedido); as src) {
+              <img [src]="src" alt="Foto da câmera do aparelho" class="max-h-80 rounded-xl" />
+            } @else {
+              <p class="text-sm text-ink-muted">O aparelho não devolveu imagem.</p>
+            }
+          }
+          @case ('aparelho.ping') {
+            <p class="text-sm">
+              {{ r.pedido.resultado?.online ? 'Aparelho respondeu.' : 'Aparelho não respondeu.' }}
+              {{ r.pedido.resultado?.mensagem || r.pedido.resultado?.motivo }}
+            </p>
+          }
+          @case ('aparelho.abrir_porta_teste') {
+            <p class="text-sm">
+              {{ r.pedido.resultado?.incerto ? 'Comando enviado, mas não foi possível confirmar a abertura.' : 'Porta aberta.' }}
+            </p>
+          }
+          @case ('agente.reiniciar') {
+            <p class="text-sm">O agente está reiniciando e volta sozinho em instantes.</p>
+          }
+          @case ('agente.fila_ver') {
+            <p class="text-sm">
+              Pendentes: {{ r.pedido.resultado?.pendentes }}
+              @if (r.pedido.resultado?.ultimo_erro) { · último erro: {{ r.pedido.resultado.ultimo_erro }} }
+            </p>
+          }
+          @default {
+            <pre class="max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">{{ resultadoJson(r.pedido) }}</pre>
+          }
+        }
+      }
+    </div>
+  }
+
+  <div class="card-inset p-4 space-y-2">
+    <h3 class="text-sm font-semibold text-ink">Histórico</h3>
+    @if (!historico().length) {
+      <p class="text-sm text-ink-muted">Nenhum pedido ainda.</p>
+    }
+    @for (h of historico(); track h.id) {
+      <div class="flex flex-wrap items-center gap-x-3 text-sm">
+        <span class="text-ink-muted">{{ h.criado_em | date: 'dd/MM HH:mm' }}</span>
+        <span class="text-ink">{{ h.solicitante_nome }}</span>
+        <span>{{ rotulo(h.acao) }}@if (h.id_device !== null) { {{ nomeAparelho(h.id_device) }} }</span>
+        <span [class]="h.status === 'concluido' ? 'text-emerald-600' : h.status === 'falhou' || h.status === 'expirado' ? 'text-red-600' : 'text-ink-muted'">
+          {{ h.status === 'concluido' ? '✔' : statusTexto(h) }}
+        </span>
+      </div>
+    }
+  </div>
+</div>
+
+@if (confirmando(); as c) {
+  <app-modal-shell maxWidth="max-w-md" ariaLabel="Confirmar ação" (fechar)="cancelar()">
+    <div class="space-y-4 p-5">
+      @if (c.tipo === 'simples') {
+        <p class="text-sm text-ink" data-testid="texto-confirmacao">Confirmar: {{ c.titulo }}?</p>
+      } @else {
+        <p class="text-sm text-ink" data-testid="texto-confirmacao">
+          Para confirmar, digite o nome do aparelho: <strong>{{ c.aparelho?.nome }}</strong>
+        </p>
+        <input class="input block w-full" name="confirmaNome" [(ngModel)]="textoConfirmacao" autocomplete="off" />
+      }
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn-ghost press" (click)="cancelar()">Cancelar</button>
+        <button type="button" class="btn-primary press" data-testid="confirmar" [disabled]="!podeConfirmar()" (click)="confirmar()">Confirmar</button>
+      </div>
+    </div>
+  </app-modal-shell>
+}
+
+@if (registrosAberto()) {
+  <crm-suporte-registros [idCondominio]="idCondominio" (fechar)="registrosAberto.set(false)" />
+}

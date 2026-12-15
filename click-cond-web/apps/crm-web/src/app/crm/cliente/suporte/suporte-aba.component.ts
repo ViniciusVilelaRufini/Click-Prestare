@@ -1,0 +1,228 @@
+import { Component, Input, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { CrmApi } from '../../crm.service';
+import { ToastService } from '../../../shared/toast.service';
+import { ModalShellComponent } from '../../../shared/ui/modal-shell.component';
+import type {
+  AcaoCatalogoSuporte, AparelhoSuporte, DisponibilidadeAcaoSuporte, EstadoSuporte, PedidoSuporte,
+} from '../../crm.models';
+import { acompanharPedido, pedidoFinalizado } from './suporte-acompanhar';
+import { SuporteRegistrosComponent } from './suporte-registros.component';
+
+const ROTULOS: Record<string, string> = {
+  'agente.registros': 'Ver registros',
+  'agente.reiniciar': 'Reiniciar agente',
+  'agente.atualizar': 'Atualizar',
+  'agente.fila_ver': 'Ver fila',
+  'rede.procurar': 'Procurar aparelhos na rede',
+  'aparelho.ping': 'Ping',
+  'aparelho.foto': 'Foto',
+  'aparelho.abrir_porta_teste': 'Abrir porta',
+};
+
+interface Confirmacao {
+  acao: string;
+  titulo: string;
+  tipo: 'simples' | 'digitar_nome';
+  aparelho: AparelhoSuporte | null;
+}
+
+/** Aba Suporte do drawer do condomínio: estado do agente e dos aparelhos, ações remotas e histórico. */
+@Component({
+  selector: 'crm-suporte-aba',
+  standalone: true,
+  imports: [DatePipe, FormsModule, ModalShellComponent, SuporteRegistrosComponent],
+  templateUrl: './suporte-aba.component.html',
+})
+export class SuporteAbaComponent implements OnInit, OnDestroy {
+  private api = inject(CrmApi);
+  private toast = inject(ToastService);
+
+  @Input({ required: true }) idCondominio!: number;
+  @Input() nomeCondominio = '';
+
+  readonly estado = signal<EstadoSuporte | null>(null);
+  readonly carregando = signal(true);
+  readonly erroEstado = signal('');
+  readonly catalogo = signal<AcaoCatalogoSuporte[]>([]);
+  readonly historico = signal<PedidoSuporte[]>([]);
+  /** Pedidos em curso por chave `acao|device`. */
+  readonly emCurso = signal<Record<string, boolean>>({});
+  /** Último resultado por chave `acao|device`. */
+  readonly resultados = signal<Record<string, PedidoSuporte>>({});
+  readonly confirmando = signal<Confirmacao | null>(null);
+  readonly registrosAberto = signal(false);
+  textoConfirmacao = '';
+
+  readonly acoesAgente = computed(() =>
+    (this.estado()?.acoesAgente ?? []).filter((a) => a.id !== 'agente.estado'),
+  );
+  readonly resultadosLista = computed(() => Object.entries(this.resultados()).map(([chave, pedido]) => ({ chave, pedido })));
+
+  private paradores = new Set<() => void>();
+
+  ngOnInit(): void {
+    this.api.suporteCatalogo().subscribe({ next: (c) => this.catalogo.set(c), error: () => undefined });
+    this.carregarEstado();
+    this.carregarHistorico();
+  }
+
+  carregarEstado(): void {
+    this.api.suporteEstado(this.idCondominio).subscribe({
+      next: (e) => {
+        this.estado.set(e);
+        this.erroEstado.set('');
+        this.carregando.set(false);
+      },
+      error: (e) => {
+        this.erroEstado.set(e?.error?.message || 'Não foi possível carregar o estado do suporte.');
+        this.carregando.set(false);
+      },
+    });
+  }
+
+  carregarHistorico(): void {
+    this.api.suporteHistorico(this.idCondominio, 50).subscribe({
+      next: (h) => this.historico.set(h),
+      error: () => undefined,
+    });
+  }
+
+  rotulo(id: string): string {
+    return ROTULOS[id] ?? this.itemCatalogo(id)?.titulo ?? id;
+  }
+
+  itemCatalogo(id: string): AcaoCatalogoSuporte | undefined {
+    return this.catalogo().find((a) => a.id === id);
+  }
+
+  chave(acao: string, device?: number | null): string {
+    return `${acao}|${device ?? ''}`;
+  }
+
+  ocupado(acao: string, device?: number | null): boolean {
+    return !!this.emCurso()[this.chave(acao, device)];
+  }
+
+  /** Clique num botão de ação: confirma antes quando o catálogo pede. */
+  pedir(a: DisponibilidadeAcaoSuporte, aparelho: AparelhoSuporte | null = null): void {
+    if (!a.disponivel || this.ocupado(a.id, aparelho?.id)) return;
+    if (a.id === 'agente.registros') {
+      this.registrosAberto.set(true);
+      return;
+    }
+    const conf = this.itemCatalogo(a.id)?.confirmacao ?? 'nenhuma';
+    if (conf === 'nenhuma') {
+      this.executar(a.id, aparelho, false);
+      return;
+    }
+    this.textoConfirmacao = '';
+    this.confirmando.set({ acao: a.id, titulo: this.itemCatalogo(a.id)?.titulo ?? this.rotulo(a.id), tipo: conf, aparelho });
+  }
+
+  podeConfirmar(): boolean {
+    const c = this.confirmando();
+    if (!c) return false;
+    if (c.tipo === 'simples') return true;
+    return !!c.aparelho && this.textoConfirmacao.trim() === c.aparelho.nome;
+  }
+
+  confirmar(): void {
+    const c = this.confirmando();
+    if (!c || !this.podeConfirmar()) return;
+    this.confirmando.set(null);
+    this.executar(c.acao, c.aparelho, true);
+  }
+
+  cancelar(): void {
+    this.confirmando.set(null);
+  }
+
+  private executar(acao: string, aparelho: AparelhoSuporte | null, confirmado: boolean): void {
+    const chave = this.chave(acao, aparelho?.id);
+    this.emCurso.update((m) => ({ ...m, [chave]: true }));
+    const corpo: { acao: string; id_device?: number; confirmado?: boolean } = { acao };
+    if (aparelho) corpo.id_device = aparelho.id;
+    if (confirmado) corpo.confirmado = true;
+    this.api.suportePedir(this.idCondominio, corpo).subscribe({
+      next: (p) => this.acompanhar(chave, p),
+      error: (e) => {
+        this.liberar(chave);
+        this.toast.trigger(e?.error?.message || 'Não foi possível enviar o pedido.', 'error');
+      },
+    });
+  }
+
+  private acompanhar(chave: string, p: PedidoSuporte): void {
+    if (pedidoFinalizado(p)) {
+      this.finalizar(chave, p);
+      return;
+    }
+    const parar = acompanharPedido(
+      () => this.api.suportePedido(this.idCondominio, p.id),
+      (n) => {
+        if (pedidoFinalizado(n)) {
+          this.paradores.delete(parar);
+          this.finalizar(chave, n);
+        }
+      },
+    );
+    this.paradores.add(parar);
+  }
+
+  private finalizar(chave: string, p: PedidoSuporte): void {
+    this.liberar(chave);
+    this.resultados.update((m) => ({ ...m, [chave]: p }));
+    this.carregarHistorico();
+    if (p.status === 'concluido') this.carregarEstado();
+  }
+
+  private liberar(chave: string): void {
+    this.emCurso.update((m) => {
+      const { [chave]: _, ...resto } = m;
+      return resto;
+    });
+  }
+
+  fecharResultado(chave: string): void {
+    this.resultados.update((m) => {
+      const { [chave]: _, ...resto } = m;
+      return resto;
+    });
+  }
+
+  fotoSrc(p: PedidoSuporte): string | null {
+    const b64 = p.resultado?.imagemBase64;
+    return typeof b64 === 'string' && b64 ? `data:image/jpeg;base64,${b64}` : null;
+  }
+
+  /** Aparelho de um pedido (para o título do resultado e do histórico). */
+  nomeAparelho(idDevice: number | null): string {
+    if (idDevice == null) return '';
+    return this.estado()?.aparelhos.find((a) => a.id === idDevice)?.nome ?? `aparelho ${idDevice}`;
+  }
+
+  statusTexto(p: PedidoSuporte): string {
+    switch (p.status) {
+      case 'concluido': return 'Concluído';
+      case 'falhou': return 'Falhou';
+      case 'expirado': return 'Expirou sem resposta';
+      case 'entregue': return 'Em execução';
+      default: return 'Aguardando o agente';
+    }
+  }
+
+  resultadoJson(p: PedidoSuporte): string {
+    try {
+      return JSON.stringify(p.resultado, null, 2);
+    } catch {
+      return String(p.resultado);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.paradores.forEach((p) => p());
+    this.paradores.clear();
+  }
+}

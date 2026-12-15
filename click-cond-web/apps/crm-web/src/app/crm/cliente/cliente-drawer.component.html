@@ -77,6 +77,13 @@
               [class.is-active]="abaSelecionada() === 'portaria'">
               Hardware &amp; Acessos
             </button>
+            <button (click)="selecionarAba('suporte')"
+              [attr.aria-selected]="abaSelecionada() === 'suporte'"
+              role="tab"
+              class="seg-item press shrink-0"
+              [class.is-active]="abaSelecionada() === 'suporte'">
+              Suporte
+            </button>
             <button (click)="selecionarAba('servicos')"
               [attr.aria-selected]="abaSelecionada() === 'servicos'"
               role="tab"
@@ -419,6 +426,11 @@
               </div>
             </div>
           }
+        }
+
+        <!-- Drawer Tab: Suporte remoto -->
+        @if (abaSelecionada() === 'suporte') {
+          <crm-suporte-aba [idCondominio]="c.id" [nomeCondominio]="c.nome" />
         }
 
         <!-- Drawer Tab Content 2: Portaria & Hardware -->

@@ -2,7 +2,9 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
-import type { Apartamento, Morador } from './crm.models';
+import type {
+  AcaoCatalogoSuporte, Apartamento, CorpoPedidoSuporte, EstadoSuporte, Morador, PedidoSuporte,
+} from './crm.models';
 
 export type EstagioCrm = 'pendente' | 'lead' | 'trial' | 'ativo' | 'em_atraso' | 'churn';
 export type StatusPagamento = 'em_dia' | 'vencendo' | 'atrasado' | 'sem_cobranca';
@@ -280,6 +282,27 @@ export class CrmApi {
       `${this.base}/clientes/${idCondominio}/apartamentos/lote`,
       cfg,
     );
+  }
+
+  // ── Suporte remoto ──
+  suporteCatalogo(): Observable<AcaoCatalogoSuporte[]> {
+    return this.http.get<AcaoCatalogoSuporte[]>(`${this.base}/suporte/catalogo`);
+  }
+
+  suporteEstado(idCondominio: number): Observable<EstadoSuporte> {
+    return this.http.get<EstadoSuporte>(`${this.base}/clientes/${idCondominio}/suporte/estado`);
+  }
+
+  suportePedir(idCondominio: number, corpo: CorpoPedidoSuporte): Observable<PedidoSuporte> {
+    return this.http.post<PedidoSuporte>(`${this.base}/clientes/${idCondominio}/suporte/pedidos`, corpo);
+  }
+
+  suportePedido(idCondominio: number, pid: string): Observable<PedidoSuporte> {
+    return this.http.get<PedidoSuporte>(`${this.base}/clientes/${idCondominio}/suporte/pedidos/${encodeURIComponent(pid)}`);
+  }
+
+  suporteHistorico(idCondominio: number, limite = 50): Observable<PedidoSuporte[]> {
+    return this.http.get<PedidoSuporte[]>(`${this.base}/clientes/${idCondominio}/suporte/pedidos?limite=${limite}`);
   }
 
   /** Terminais faciais do condomínio com online/offline por terminal. */
