@@ -208,6 +208,18 @@ describe('AreasSociaisPageComponent — detalhe da reserva', () => {
     expect(botaoEm(painel(el)!, 'Cancelar reserva')).toBeTruthy();
   });
 
+  it('ação recusada pela API dentro do painel: a mensagem aparece no próprio painel (o aviso da página fica atrás do fundo escuro)', () => {
+    const { f, el } = build({
+      api: { updateStatus: jest.fn(() => throwError(() => ({ error: { message: 'Esta reserva já foi cancelada.' }, status: 409 }))) },
+    });
+    abrir(el);
+    f.detectChanges();
+    botaoEm(painel(el)!, 'Aprovar')!.click();
+    f.detectChanges();
+    const alerta = painel(el)!.querySelector('[role="alert"]');
+    expect(alerta?.textContent).toContain('Esta reserva já foi cancelada.');
+  });
+
   it('Recusar dentro do painel abre o motivo por cima; Esc fecha só o motivo', () => {
     const { f, el } = build();
     abrir(el);
