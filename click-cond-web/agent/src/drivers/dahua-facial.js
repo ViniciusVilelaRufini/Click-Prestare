@@ -93,13 +93,13 @@ function lanRequest(device, method, pathname, opts) {
 // que prova credencial SEM abrir sessão — ver `testar`); mantido porque é o
 // caminho de autenticação "oficial" do protocolo Dahua/RPC2 e pode ser
 // necessário para chamadas RPC2 futuras que exijam sessão.
-async function dahuaLogin(device) {
+async function dahuaLogin(device, timeoutMs = lanTimeoutMs) {
   const base = `http://${device.ip}:${device.porta}`;
   const user = device.api_user || 'admin';
   const pass = device.api_password || 'admin';
   const s1 = await request(`${base}/RPC2_Login`, {
     method: 'POST',
-    timeout: lanTimeoutMs,
+    timeout: timeoutMs,
     json: {
       method: 'global.login',
       params: { userName: user, password: '', clientType: 'Web3.0', loginType: 'Direct' },
@@ -118,7 +118,7 @@ async function dahuaLogin(device) {
   const loginHash = md5(`${user}:${p.random}:${ha}`).toUpperCase();
   const s2 = await request(`${base}/RPC2_Login`, {
     method: 'POST',
-    timeout: lanTimeoutMs,
+    timeout: timeoutMs,
     headers: { Cookie: `DWebClientSessionID=${session}` },
     json: {
       method: 'global.login',
@@ -194,6 +194,9 @@ async function executar(device, cmd) {
       return acertarRelogioPeloSuporte(device);
     case 'reiniciar':
       return reiniciarAparelho(device);
+    // Diagnóstico só leitura: 3 formas de listar os usuários do aparelho.
+    case 'diag_listagem':
+      return diagListagem(device);
     default:
       return { ok: false, error: `comando desconhecido: ${cmd.type}` };
   }
@@ -1886,6 +1889,136 @@ async function reiniciarAparelho(device) {
     // CGI responde 200 com "Error" no corpo quando recusa.
     return ok2xxCgi(res) ? res : { status: res.status >= 400 ? res.status : 500, raw: res.raw };
   });
+}
+
+// ---------- Suporte remoto: diag_listagem (só leitura) ----------
+//
+// No SS 3530 MF FACE W (fw 2.000.00IB009.0.R) o `list_users` (RPC2 sem sessão)
+// sempre cai em "socket hang up". Este diagnóstico testa, no aparelho real, 3
+// formas de listar os usuários e devolve, para cada uma, se funcionou, o total
+// e os 5 primeiros UserIDs. NUNCA grava nem remove nada. Cada forma é isolada
+// (uma falha não derruba as outras) e o conjunto respeita um orçamento menor
+// que o prazo do comando (20 s no agente / 25 s na nuvem).
+
+const ORCAMENTO_DIAG_LISTAGEM_MS = 17000;
+const AMOSTRA_LISTAGEM = 5;
+const PAGINA_LISTAGEM = 100;
+const ID_SEM_USUARIO = 'FFFFFF';
+
+async function diagListagem(device) {
+  const fim = Date.now() + ORCAMENTO_DIAG_LISTAGEM_MS;
+  const pedir = (method, caminho, opts = {}) => {
+    const timeout = Math.min(lanTimeoutMs, fim - Date.now());
+    if (timeout < 500) throw new Error('sem tempo restante no diagnóstico');
+    return lanRequest(device, method, caminho, { ...opts, timeout });
+  };
+  const forma = async (fn) => {
+    try {
+      const { total, ids } = await fn();
+      return {
+        ok: true,
+        total,
+        amostra: ids.filter((id) => id && id !== ID_SEM_USUARIO).slice(0, AMOSTRA_LISTAGEM),
+        erro: null,
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        total: null,
+        amostra: [],
+        erro: mascararTexto(String((e && e.message) || e)).slice(0, 200),
+      };
+    }
+  };
+  const dados = {};
+  dados.rpc2_sessao = await forma(() => listagemRpc2ComSessao(device, pedir, fim));
+  dados.cgi_startfind = await forma(() => listagemCgiStartFind(device, pedir));
+  dados.recordfinder = await forma(() => listagemRecordFinder(pedir));
+  return { ok: true, dados };
+}
+
+function falhaListagem(prefixo, res) {
+  return new Error(`${prefixo}: HTTP ${res.status} ${trecho(res)}`);
+}
+
+/** (a) RPC2 com sessão: login em duas etapas, getCount/getMulti e `global.logout` SEMPRE no fim. */
+async function listagemRpc2ComSessao(device, pedir, fim) {
+  const session = await dahuaLogin(device, Math.max(500, Math.min(lanTimeoutMs, fim - Date.now())));
+  try {
+    const chamar = async (corpo, prefixo) => {
+      const res = await pedir('POST', '/RPC2', {
+        headers: { Cookie: `DWebClientSessionID=${session}` },
+        json: { ...corpo, session },
+      });
+      const d = parseJson(res);
+      if (res.status !== 200 || d.result === false) {
+        throw new Error(`${prefixo}: HTTP ${res.status}${erroRpc2(d)}`);
+      }
+      return { res, d };
+    };
+    const c = await chamar({ method: 'UserInfo.getCount', params: { Conditions: {} }, id: 3 }, 'UserInfo.getCount');
+    const total = c.d.params && c.d.params.Count;
+    if (!Number.isInteger(total) || total < 0) {
+      throw new Error(`UserInfo.getCount não interpretável: ${trecho(c.res)}`);
+    }
+    if (total === 0) return { total, ids: [] };
+    const m = await chamar(
+      { method: 'UserInfo.getMulti', params: { Conditions: {}, StartNo: 0, Count: PAGINA_LISTAGEM }, id: 4 },
+      'UserInfo.getMulti',
+    );
+    const lista = m.d.params && m.d.params.UserList;
+    if (!Array.isArray(lista)) throw new Error(`UserInfo.getMulti não interpretável: ${trecho(m.res)}`);
+    return { total, ids: lista.map((u) => u && u.UserID) };
+  } finally {
+    // Sessão aberta e esquecida estoura o limite de conexões do aparelho. Fora
+    // do orçamento (curto) e sem mudar o resultado se falhar.
+    try {
+      await lanRequest(device, 'POST', '/RPC2', {
+        timeout: 3000,
+        headers: { Cookie: `DWebClientSessionID=${session}` },
+        json: { method: 'global.logout', params: null, id: 5, session },
+      });
+    } catch (e) {
+      console.log(`[agente] ${device.nome}: diag_listagem não encerrou a sessão RPC2 (${(e && e.message) || e})`);
+    }
+  }
+}
+
+/** (b) AccessUser.cgi startFind → doFind (Token/Offset/Count) → stopFind. */
+async function listagemCgiStartFind(device, pedir) {
+  const inicio = await pedir('GET', '/cgi-bin/AccessUser.cgi?action=startFind');
+  if (!ok2xxCgi(inicio)) throw falhaListagem('startFind', inicio);
+  const kv = suporte.lerChaves(inicio.raw);
+  const token = kv.get('token');
+  if (!token) throw new Error(`startFind sem Token: ${trecho(inicio)}`);
+  const totalLido = Number(kv.get('total'));
+  try {
+    const pagina = await pedir(
+      'GET',
+      `/cgi-bin/AccessUser.cgi?action=doFind&Token=${encodeURIComponent(token)}&Offset=0&Count=${PAGINA_LISTAGEM}`,
+    );
+    if (!ok2xxCgi(pagina)) throw falhaListagem('doFind', pagina);
+    const ids = [...String(pagina.raw || '').matchAll(/\bUserID=([^\r\n&]+)/g)].map((m) => m[1].trim());
+    return { total: Number.isInteger(totalLido) && totalLido >= 0 ? totalLido : ids.length, ids };
+  } finally {
+    // Fecha o cursor de busca (não altera dado nenhum); falha aqui não muda o resultado.
+    try {
+      await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=stopFind&Token=${encodeURIComponent(token)}`, { timeout: 3000 });
+    } catch {
+      /* cursor expira sozinho */
+    }
+  }
+}
+
+/** (c) recordFinder.cgi name=AccessUserInfo (se o firmware não aceitar, o erro volta no resultado). */
+async function listagemRecordFinder(pedir) {
+  const res = await pedir('GET', `/cgi-bin/recordFinder.cgi?action=find&name=AccessUserInfo&count=${PAGINA_LISTAGEM}`);
+  if (!ok2xxCgi(res)) throw falhaListagem('recordFinder', res);
+  const raw = String(res.raw || '');
+  const regs = parseDahuaINI(raw);
+  const achou = raw.match(/^\s*(?:found|totalCount)=(\d+)\s*$/im);
+  if (!achou && regs.length === 0) throw new Error(`recordFinder não interpretável: ${trecho(res)}`);
+  return { total: achou ? Number(achou[1]) : regs.length, ids: regs.map((r) => r.UserID) };
 }
 
 // PIN/QR no facial: Dahua/Intelbras grava ID + senha (o visitante digita o

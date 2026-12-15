@@ -75,6 +75,8 @@ export const VERSAO_AGENTE_COM_INTERFONE_CONFIG = '2026.11.28';
 export const VERSAO_AGENTE_COM_INTERFONE_COPIA = '2026.12.02';
 /** Primeira versão do agente com `info`, `relogio_acertar` e `reiniciar` (suporte remoto, fase 2). */
 export const VERSAO_AGENTE_COM_SUPORTE_APARELHO = '2026.12.15.1';
+/** Primeira versão do agente com `diag_listagem` (diagnóstico só leitura da listagem de usuários do Dahua). */
+export const VERSAO_AGENTE_COM_DIAG_LISTAGEM = '2026.12.15.2';
 /**
  * Folga descontada do `ttl_ms` entregue ao agente: o trajeto do poll até o
  * agente e do resultado de volta. Sem ela o agente poderia executar um
@@ -923,7 +925,9 @@ export type AgentCommandType =
   // Suporte remoto (fase 2): informações, acerto do relógio e reinício do aparelho.
   | 'info'
   | 'relogio_acertar'
-  | 'reiniciar';
+  | 'reiniciar'
+  // Diagnóstico só leitura: 3 formas de listar os usuários do facial Dahua (orçamento de 17 s no agente).
+  | 'diag_listagem';
 
 /**
  * Fator sobre a base (AGENT_COMMAND_TIMEOUT_MS) por tipo de comando.
@@ -937,6 +941,7 @@ export type AgentCommandType =
  *     de update do rosto) — até 4 chamadas no Dahua, 2–3 no Hikvision/Control iD;
  *   - list_users: contagem + uma chamada por página de usuários;
  *   - remove_users: uma chamada por lote, ou por pessoa (Hikvision/Control iD);
+ *   - diag_listagem: login RPC2 + contagem + página + logout, startFind/doFind/stopFind e recordFinder;
  *   - interfone_config: lê e grava a conta SIP, lê a lista telefônica e grava
  *     só os contatos que mudaram (uma chamada por contato).
  * Com 15 s a nuvem desistia de um cadastro que o agente ainda estava
@@ -966,6 +971,7 @@ const FATOR_TIMEOUT_POR_TIPO: Record<AgentCommandType, number> = {
   info: 1,
   relogio_acertar: 1,
   reiniciar: 1,
+  diag_listagem: 5 / 3,
 };
 
 /** Contato da lista telefônica do facial (comando `interfone_config`). */

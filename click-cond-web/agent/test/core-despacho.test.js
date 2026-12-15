@@ -714,3 +714,8 @@ test('prazoDoComando: info, relogio_acertar e reiniciar têm o prazo curto (10 s
     assert.equal(prazoDoComando({ type }), 10000, type);
   }
 });
+
+test('prazoDoComando: diag_listagem tem o prazo longo (20 s)', () => {
+  const { prazoDoComando } = require('../src/core/despacho');
+  assert.equal(prazoDoComando({ type: 'diag_listagem' }), 20000);
+});

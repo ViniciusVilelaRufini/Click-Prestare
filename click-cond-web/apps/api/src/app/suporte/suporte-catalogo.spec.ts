@@ -2,10 +2,10 @@ import { CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, PRAZO_EXECUCAO_MS
 
 describe('CATALOGO_SUPORTE', () => {
   it('ids únicos', () => expect(new Set(CATALOGO_SUPORTE.map(a => a.id)).size).toBe(CATALOGO_SUPORTE.length));
-  it('tem exatamente estas 14 ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
+  it('tem exatamente estas 15 ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
     'agente.atualizar','agente.estado','agente.fila_ver','agente.registros','agente.reiniciar',
     'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar',
-    'aparelho.info','aparelho.relogio_acertar','aparelho.reiniciar','conferencia.corrigir','conferencia.ver'].sort()));
+    'aparelho.info','aparelho.relogio_acertar','aparelho.reiniciar','aparelho.diagnostico_listagem','conferencia.corrigir','conferencia.ver'].sort()));
   it('ações de aparelho da fase 2: só dahua, versão mínima, fila do aparelho', () => {
     for (const id of ['aparelho.info', 'aparelho.relogio_acertar', 'aparelho.reiniciar']) {
       expect(acaoDoCatalogo(id)).toMatchObject({ alvo: 'aparelho', marcas: ['dahua'], versaoMinimaAgente: '2026.12.15.1', executor: 'fila_aparelho' });
@@ -13,6 +13,13 @@ describe('CATALOGO_SUPORTE', () => {
     expect(acaoDoCatalogo('aparelho.reiniciar')!.confirmacao).toBe('digitar_nome');
     expect(acaoDoCatalogo('aparelho.relogio_acertar')!.confirmacao).toBe('simples');
     expect(acaoDoCatalogo('aparelho.info')!.natureza).toBe('le');
+  });
+  it('diagnóstico de listagem: só leitura, dahua, agente 2026.12.15.2, sem confirmação, fila do aparelho', () => {
+    expect(acaoDoCatalogo('aparelho.diagnostico_listagem')).toMatchObject({
+      alvo: 'aparelho', natureza: 'le', quemPode: ['operadora'], confirmacao: 'nenhuma',
+      marcas: ['dahua'], versaoMinimaAgente: '2026.12.15.2', executor: 'fila_aparelho',
+    });
+    expect(descricaoAuditoria('aparelho.diagnostico_listagem', 'concluido', 'Portão')).toBe('Suporte Prestare testou a listagem do aparelho Portão');
   });
   it('marcas só nas ações de aparelho (agente e condomínio não têm marcas)', () =>
     CATALOGO_SUPORTE.filter(a => a.alvo !== 'aparelho').forEach(a => expect(a.marcas).toBeUndefined()));

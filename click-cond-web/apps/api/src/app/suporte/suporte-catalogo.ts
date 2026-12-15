@@ -5,7 +5,7 @@
  * ferramenta para a IA.
  */
 
-import { VERSAO_AGENTE_COM_SUPORTE_APARELHO } from '../facial/agent-bridge.service';
+import { VERSAO_AGENTE_COM_DIAG_LISTAGEM, VERSAO_AGENTE_COM_SUPORTE_APARELHO } from '../facial/agent-bridge.service';
 
 export type ExecutorSuporte = 'agente' | 'fila_aparelho' | 'nuvem';
 
@@ -171,6 +171,18 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     marcas: ['dahua'],
     executor: 'fila_aparelho',
   },
+  {
+    id: 'aparelho.diagnostico_listagem',
+    titulo: 'Diagnóstico de listagem',
+    descricao: 'Testa, só lendo, três formas de listar os cadastros gravados no aparelho e mostra qual funciona (total e os 5 primeiros IDs).',
+    alvo: 'aparelho',
+    natureza: 'le',
+    quemPode: ['operadora'],
+    confirmacao: 'nenhuma',
+    versaoMinimaAgente: VERSAO_AGENTE_COM_DIAG_LISTAGEM,
+    marcas: ['dahua'],
+    executor: 'fila_aparelho',
+  },
   // Fase 3: conferência facial × nuvem (spec da etapa 2). Só facial de marca com listagem.
   {
     id: 'conferencia.ver',
@@ -228,6 +240,7 @@ const FRASES: Record<string, { pedido: string; concluido: string }> = {
   'aparelho.info': { pedido: 'pediu as informações do aparelho', concluido: 'consultou as informações do aparelho' },
   'aparelho.relogio_acertar': { pedido: 'pediu o acerto do relógio do aparelho', concluido: 'acertou o relógio do aparelho' },
   'aparelho.reiniciar': { pedido: 'pediu o reinício do aparelho', concluido: 'reiniciou o aparelho' },
+  'aparelho.diagnostico_listagem': { pedido: 'pediu o teste da listagem do aparelho', concluido: 'testou a listagem do aparelho' },
   'conferencia.ver': { pedido: 'pediu a conferência dos cadastros do aparelho', concluido: 'conferiu os cadastros do aparelho' },
   'conferencia.corrigir': { pedido: 'pediu a correção dos cadastros do aparelho', concluido: 'corrigiu os cadastros do aparelho' },
 };

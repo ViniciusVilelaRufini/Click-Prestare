@@ -53,4 +53,40 @@ describe('SuporteRegistrosComponent', () => {
     fixture.destroy();
     http.verify();
   });
+
+  it('o botão Fechar fica no cabeçalho fixo, fora da área rolável e do <pre>, acima do conteúdo, e fecha', () => {
+    TestBed.configureTestingModule({
+      imports: [SuporteRegistrosComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: ToastService, useValue: { trigger: jest.fn() } }],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(SuporteRegistrosComponent);
+    fixture.componentRef.setInput('idCondominio', 1);
+    const fechou = jest.fn();
+    fixture.componentInstance.fechar.subscribe(fechou);
+    fixture.detectChanges();
+    http.expectOne((r) => r.method === 'POST').flush({ id: 'r1', status: 'pendente' });
+    jest.advanceTimersByTime(2000);
+    http.expectOne('/api/crm/clientes/1/suporte/pedidos/r1').flush({
+      id: 'r1', status: 'concluido', resultado: { linhas: ['linha longa '.repeat(200)], fonte: 'arquivo', cortado: false },
+    });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const botao = el.querySelector<HTMLButtonElement>('[data-testid="registros-fechar"]')!;
+    const cabecalho = el.querySelector<HTMLElement>('[data-testid="registros-cabecalho"]')!;
+    const rolagem = el.querySelector<HTMLElement>('[data-testid="registros-rolagem"]')!;
+    expect(botao).not.toBeNull();
+    expect(el.querySelector('pre')!.contains(botao)).toBe(false);
+    expect(rolagem.contains(botao)).toBe(false);
+    expect(cabecalho.contains(botao)).toBe(true);
+    expect(rolagem.contains(el.querySelector('pre'))).toBe(true);
+    // O cabeçalho vem antes da área rolável e empilha acima dela (o log não cobre o botão).
+    expect(cabecalho.compareDocumentPosition(rolagem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cabecalho.className).toContain('relative');
+    expect(cabecalho.className).toContain('z-10');
+    botao.click();
+    expect(fechou).toHaveBeenCalledTimes(1);
+    fixture.destroy();
+    http.verify();
+  });
 });

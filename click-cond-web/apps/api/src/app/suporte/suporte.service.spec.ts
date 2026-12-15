@@ -325,6 +325,16 @@ describe('SuporteService', () => {
       await solta();
       expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'relogio_acertar' });
     });
+    it('diagnóstico de listagem: exige agente 2026.12.15.2 e enfileira {type:diag_listagem} devolvendo os dados', async () => {
+      const velho = montar({ versao: VERSAO_OK });
+      await expect(velho.svc.pedir(1, { acao: 'aparelho.diagnostico_listagem', idDevice: 20 }, op)).rejects.toThrow('atualize o agente');
+      const dados = { rpc2_sessao: { ok: false, total: null, amostra: [], erro: 'socket hang up' }, cgi_startfind: { ok: true, total: 3, amostra: ['a'], erro: null }, recordfinder: { ok: true, total: 3, amostra: ['a'], erro: null } };
+      const { svc, bridge, pedidos } = montar({ versao: '2026.12.15.2', enqueue: { ok: true, dados } });
+      await svc.pedir(1, { acao: 'aparelho.diagnostico_listagem', idDevice: 20 }, op);
+      await solta();
+      expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'diag_listagem' });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados });
+    });
     it('reiniciar: prazo vencido após entrega → falha honesta "pode estar reiniciando"', async () => {
       const { svc, pedidos } = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'Tempo esgotado: o agente local não respondeu.' } });
       await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);

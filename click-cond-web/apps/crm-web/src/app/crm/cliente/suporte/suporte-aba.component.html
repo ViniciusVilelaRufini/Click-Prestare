@@ -135,6 +135,19 @@
           @case ('aparelho.reiniciar') {
             <p class="text-sm" data-testid="resultado-reiniciar">{{ textoReiniciar(r.pedido) }}</p>
           }
+          @case ('aparelho.diagnostico_listagem') {
+            <div class="space-y-1 text-sm" data-testid="resultado-listagem">
+              @for (f of formasListagem(r.pedido); track f.nome) {
+                <p data-testid="forma-listagem">
+                  <span [class]="f.ok ? 'text-emerald-600' : 'text-red-600'">{{ f.ok ? '✓' : '✗' }}</span>
+                  <span class="font-medium text-ink"> {{ f.nome }}:</span>
+                  <span class="text-ink-muted"> {{ f.texto }}</span>
+                </p>
+              } @empty {
+                <p class="text-ink-muted">O aparelho não devolveu o diagnóstico.</p>
+              }
+            </div>
+          }
           @case ('agente.reiniciar') {
             <p class="text-sm">O agente está reiniciando e volta sozinho em instantes.</p>
           }

@@ -39,6 +39,12 @@ test.beforeEach(() => {
   estado.dahua.relogioDesvioS = 0;
   estado.dahua.reboots = 0;
   estado.dahua.horasGravadas.length = 0;
+  estado.dahua.rpc2ExigeSessao = false;
+  estado.dahua.semStartFind = false;
+  estado.dahua.semRecordFinderUsuarios = false;
+  estado.dahua.sessoesAbertas = 0;
+  estado.dahua.logouts = 0;
+  estado.dahua.usuarios.clear();
   estado.hik.reboots = 0;
   estado.hik.horasGravadas.length = 0;
   estado.cid.reboots = 0;
@@ -101,6 +107,88 @@ test('dahua: aparelho sem resposta (porta fechada) → ok:false com motivo recus
   const r = await dahua.executar(morto, { type: 'reiniciar' });
   assert.equal(r.ok, false);
   assert.ok(['recusado', 'sem_resposta'].includes(r.motivo), r.motivo);
+});
+
+// ---------- Dahua: diag_listagem (só leitura) ----------
+
+const FORMAS = ['rpc2_sessao', 'cgi_startfind', 'recordfinder'];
+const cadastrar = (n) => {
+  for (let i = 1; i <= n; i++) estado.dahua.usuarios.set(`morador_${i}`, { UserID: `morador_${i}` });
+};
+
+test('dahua diag_listagem: as 3 formas funcionam, total e amostra de até 5 IDs, sessão encerrada', async () => {
+  cadastrar(7);
+  estado.dahua.rpc2ExigeSessao = true;
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.dados), FORMAS);
+  for (const f of FORMAS) {
+    assert.equal(r.dados[f].ok, true, `${f}: ${r.dados[f].erro}`);
+    assert.equal(r.dados[f].total, 7, f);
+    assert.equal(r.dados[f].amostra.length, 5, f);
+    assert.equal(r.dados[f].amostra[0], 'morador_1', f);
+    assert.equal(r.dados[f].erro, null, f);
+  }
+  // Não deixa sessão aberta no aparelho (estoura o limite de conexões).
+  assert.equal(estado.dahua.logouts, 1);
+  assert.equal(estado.dahua.sessoesAbertas, 0);
+});
+
+test('dahua diag_listagem: é só leitura (nenhuma gravação/remoção no aparelho)', async () => {
+  cadastrar(2);
+  estado.dahua.requisicoes.length = 0;
+  await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(estado.dahua.usuarios.size, 2);
+  assert.equal(estado.dahua.reboots, 0);
+  assert.equal(estado.dahua.horasGravadas.length, 0);
+  const escrita = estado.dahua.requisicoes.filter((q) => /removeMulti|insertMulti|updateMulti|setConfig|setCurrentTime|reboot|openDoor/.test(q));
+  assert.deepEqual(escrita, []);
+});
+
+test('dahua diag_listagem: forma que falha vira erro só dela; as outras seguem', async () => {
+  cadastrar(3);
+  estado.dahua.semStartFind = true;
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(r.ok, true);
+  assert.equal(r.dados.cgi_startfind.ok, false);
+  assert.equal(r.dados.cgi_startfind.total, null);
+  assert.deepEqual(r.dados.cgi_startfind.amostra, []);
+  assert.match(r.dados.cgi_startfind.erro, /400/);
+  assert.equal(r.dados.rpc2_sessao.ok, true);
+  assert.equal(r.dados.recordfinder.ok, true);
+});
+
+test('dahua diag_listagem: recordFinder recusado pelo firmware → erro reportado', async () => {
+  estado.dahua.semRecordFinderUsuarios = true;
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(r.dados.recordfinder.ok, false);
+  assert.ok(r.dados.recordfinder.erro);
+  assert.equal(r.dados.rpc2_sessao.ok, true);
+});
+
+test('dahua diag_listagem: login RPC2 recusado (senha errada) → forma com erro, sem lançar', async () => {
+  const ruim = { ...dDahua, api_password: 'errada' };
+  const r = await dahua.executar(ruim, { type: 'diag_listagem' });
+  assert.equal(r.ok, true);
+  assert.equal(r.dados.rpc2_sessao.ok, false);
+  assert.ok(r.dados.rpc2_sessao.erro);
+  assert.equal(estado.dahua.sessoesAbertas, 0);
+});
+
+test('dahua diag_listagem: aparelho vazio → ok com total 0 e amostra vazia', async () => {
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  for (const f of FORMAS) {
+    assert.equal(r.dados[f].ok, true, f);
+    assert.equal(r.dados[f].total, 0, f);
+    assert.deepEqual(r.dados[f].amostra, [], f);
+  }
+});
+
+test('dahua listarUsuarios (sem sessão) segue como era: o mock exigindo sessão derruba o socket → ok:false (motivo do diagnóstico)', async () => {
+  cadastrar(1);
+  estado.dahua.rpc2ExigeSessao = true;
+  const r = await dahua.executar(dDahua, { type: 'list_users' }).catch((e) => ({ ok: false, lancou: e.message }));
+  assert.equal(r.ok, false);
 });
 
 // ---------- Hikvision ----------

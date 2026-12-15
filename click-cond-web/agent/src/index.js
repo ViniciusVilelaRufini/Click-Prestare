@@ -873,7 +873,8 @@ async function executeOnDevice(device, cmd) {
       case 'info':
       case 'relogio_acertar':
       case 'reiniciar':
-        // Suporte remoto só existe nos drivers das três marcas.
+      case 'diag_listagem':
+        // Suporte remoto só existe nos drivers das três marcas (diag_listagem: só Dahua).
         return { ok: false, error: 'não suportado por este aparelho' };
       case 'open_door':
         return await doOpenDoor(device);
@@ -898,7 +899,7 @@ async function executeOnDevice(device, cmd) {
 
 // Comandos cuja falha leva o `motivo` (ping e os de suporte remoto: o CRM
 // mostra "credencial", "sem resposta"...).
-const TIPOS_COM_MOTIVO = new Set(['ping', 'info', 'relogio_acertar', 'reiniciar']);
+const TIPOS_COM_MOTIVO = new Set(['ping', 'info', 'relogio_acertar', 'reiniciar', 'diag_listagem']);
 
 /**
  * Resultado `ok:false` de um comando que LANÇOU. No `ping` vai junto o

@@ -22,6 +22,7 @@ const ROTULOS: Record<string, string> = {
   'aparelho.info': 'Informações',
   'aparelho.relogio_acertar': 'Acertar relógio',
   'aparelho.reiniciar': 'Reiniciar',
+  'aparelho.diagnostico_listagem': 'Diagnóstico de listagem',
   'conferencia.ver': 'Conferir cadastros',
   'conferencia.corrigir': 'Corrigir',
 };
@@ -277,6 +278,27 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
 
   textoReiniciar(p: PedidoSuporte): string {
     return `Reiniciando — o aparelho volta em cerca de 1 minuto${p.resultado?.provavel ? ' (o aparelho derrubou a conexão ao reiniciar)' : ''}`;
+  }
+
+  /** `aparelho.diagnostico_listagem`: uma linha legível por forma testada (✓/✗, total, amostra, erro). */
+  formasListagem(p: PedidoSuporte): Array<{ nome: string; ok: boolean; texto: string }> {
+    const r = p.resultado;
+    if (!r || typeof r !== 'object') return [];
+    const formas: Array<[string, string]> = [
+      ['rpc2_sessao', 'RPC2 com sessão (UserInfo.getMulti)'],
+      ['cgi_startfind', 'AccessUser.cgi startFind/doFind'],
+      ['recordfinder', 'recordFinder AccessUserInfo'],
+    ];
+    return formas
+      .filter(([k]) => r[k] && typeof r[k] === 'object')
+      .map(([k, nome]) => {
+        const f = r[k];
+        const ok = f.ok === true;
+        if (!ok) return { nome, ok, texto: this.texto(f.erro) === '—' ? 'falhou' : String(f.erro) };
+        const total = typeof f.total === 'number' ? `${f.total} cadastros` : 'total não informado';
+        const amostra = Array.isArray(f.amostra) && f.amostra.length ? ` · amostra: ${f.amostra.map(String).join(', ')}` : '';
+        return { nome, ok, texto: `${total}${amostra}` };
+      });
   }
 
   resultadoJson(p: PedidoSuporte): string {

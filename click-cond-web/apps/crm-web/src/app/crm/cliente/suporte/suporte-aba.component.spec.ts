@@ -11,6 +11,7 @@ const CATALOGO = [
   { id: 'aparelho.info', titulo: 'Informações do aparelho', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
   { id: 'aparelho.relogio_acertar', titulo: 'Acertar o relógio do aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'simples' },
   { id: 'aparelho.reiniciar', titulo: 'Reiniciar o aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
+  { id: 'aparelho.diagnostico_listagem', titulo: 'Diagnóstico de listagem', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
   { id: 'aparelho.abrir_porta_teste', titulo: 'Abrir a porta (teste)', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
   { id: 'conferencia.ver', titulo: 'Conferir os cadastros do facial', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
   { id: 'conferencia.corrigir', titulo: 'Corrigir os cadastros do facial', alvo: 'aparelho', natureza: 'age', confirmacao: 'simples' },
@@ -251,6 +252,32 @@ describe('SuporteAbaComponent', () => {
       expect(t).toContain('Firmware: —');
       expect(t).toContain('Nº de série: SN1');
       expect(t).toContain('Hora do aparelho: 12:00:05 (+5 s)');
+    });
+
+    it('diagnóstico de listagem: uma linha por forma com ✓/✗, total, amostra e erro', () => {
+      mostrar('aparelho.diagnostico_listagem', {
+        rpc2_sessao: { ok: false, total: null, amostra: [], erro: 'socket hang up' },
+        cgi_startfind: { ok: true, total: 12, amostra: ['morador_1', 'morador_2'], erro: null },
+        recordfinder: { ok: false, total: null, amostra: [], erro: 'recordFinder: HTTP 400' },
+      }, 7);
+      const linhas = Array.from(el().querySelectorAll('[data-testid="forma-listagem"]')).map((l) => l.textContent!.replace(/\s+/g, ' ').trim());
+      expect(linhas.length).toBe(3);
+      expect(linhas[0]).toContain('✗');
+      expect(linhas[0]).toContain('RPC2 com sessão');
+      expect(linhas[0]).toContain('socket hang up');
+      expect(linhas[1]).toContain('✓');
+      expect(linhas[1]).toContain('startFind');
+      expect(linhas[1]).toContain('12 cadastros');
+      expect(linhas[1]).toContain('morador_1, morador_2');
+      expect(linhas[2]).toContain('✗');
+      expect(linhas[2]).toContain('HTTP 400');
+      expect(el().querySelector('pre')).toBeNull();
+      expect(el().textContent).not.toContain('null');
+    });
+
+    it('diagnóstico de listagem: resultado sem formas não quebra', () => {
+      mostrar('aparelho.diagnostico_listagem', null, 7);
+      expect(el().querySelectorAll('[data-testid="forma-listagem"]').length).toBe(0);
     });
 
     it('relógio acertado mostra a hora de São Paulo e quanto estava fora', () => {

@@ -63,6 +63,8 @@ const PRAZO_POR_TIPO = {
   info: PRAZO_CURTO_MS,
   relogio_acertar: PRAZO_CURTO_MS,
   reiniciar: PRAZO_CURTO_MS,
+  // Diagnóstico de listagem: 3 formas em sequência (orçamento interno de 17 s).
+  diag_listagem: PRAZO_LONGO_MS,
 };
 // Abrir porta fora de hora é o pior caso: nem a nuvem consegue esticar isto.
 const TETO_OPEN_DOOR_MS = PRAZO_CURTO_MS;

@@ -483,6 +483,14 @@ estado.dahua = {
   horasGravadas: [], // setCurrentTime recebidos (texto `time`)
   semVersao: false, // getSoftwareVersion/getSerialNo em formato inesperado (sem as chaves)
   relogioDesvioS: 0, // quanto o relógio do aparelho está adiantado em relação a este PC
+  // Listagem de usuários (diag_listagem). Como o SS 3530 IB009 real: /RPC2 sem
+  // sessão derruba o socket ("socket hang up"). `false` aqui só serve a testes
+  // legados que chamam o RPC2 sem login.
+  rpc2ExigeSessao: false,
+  sessoesAbertas: 0, // logins RPC2 sem o `global.logout` correspondente
+  logouts: 0,
+  semStartFind: false, // AccessUser.cgi startFind recusa (400)
+  semRecordFinderUsuarios: false, // recordFinder name=AccessUserInfo recusa (400)
   requisicoes: [],
 };
 
@@ -784,6 +792,7 @@ function servidorDahua(porta, onStream) {
           if (p.params.password !== esperado) {
             return json({ result: false, error: { message: 'senha invalida' } });
           }
+          estado.dahua.sessoesAbertas++;
           return json({ result: true, session: 'sess-teste' });
         }
 
@@ -855,6 +864,12 @@ function servidorDahua(porta, onStream) {
           }
           return texto('Error: acao', 400);
         }
+        if (caminho === '/cgi-bin/recordFinder.cgi' && url.searchParams.get('name') === 'AccessUserInfo') {
+          if (estado.dahua.semRecordFinderUsuarios) return texto('Error\r\nBad Request!\r\n', 400);
+          const ids = [...estado.dahua.usuarios.keys()];
+          const n = Number(url.searchParams.get('count') || 0) || ids.length;
+          return texto(registrosParaIni(ids.slice(0, n).map((UserID, i) => ({ RecNo: i + 1, UserID }))));
+        }
         if (caminho === '/cgi-bin/recordFinder.cgi') {
           // Igual ao SS 3530 MF real (confirmado em campo, 24/09): filtra por
           // StartTime/EndTime (epoch s, sobre CreateTime) quando vierem, devolve
@@ -873,6 +888,19 @@ function servidorDahua(porta, onStream) {
           return texto(registrosParaIni(lista));
         }
         if (caminho === '/cgi-bin/AccessUser.cgi') {
+          if (acao === 'startFind' || acao === 'doFind' || acao === 'stopFind') {
+            if (estado.dahua.semStartFind) return texto('Error\r\nBad Request!\r\n', 400);
+            const ids = [...estado.dahua.usuarios.keys()];
+            if (acao === 'startFind') return texto(`Token=4242\r\nTotal=${ids.length}\r\n`);
+            if (acao === 'stopFind') return texto('OK\r\n');
+            if (url.searchParams.get('Token') !== '4242') return texto('Error\r\nBad Request!\r\n', 400);
+            const off = Number(url.searchParams.get('Offset') || 0);
+            const qtd = Number(url.searchParams.get('Count') || 100);
+            const fatia = ids.slice(off, off + qtd);
+            const linhas = [`Found=${fatia.length}`];
+            fatia.forEach((UserID, i) => linhas.push(`Info[${i}].UserID=${UserID}`));
+            return texto(linhas.join('\r\n') + '\r\n');
+          }
           if (acao === 'removeMulti') {
             for (const [k, v] of url.searchParams) {
               if (k.startsWith('UserIDList')) {
@@ -910,6 +938,14 @@ function servidorDahua(porta, onStream) {
         if (caminho === '/RPC2') {
           const p = parse();
           const ids = [...estado.dahua.usuarios.keys()];
+          if (p.method === 'global.logout') {
+            if (p.session !== 'sess-teste') return json({ result: false });
+            estado.dahua.sessoesAbertas = Math.max(0, estado.dahua.sessoesAbertas - 1);
+            estado.dahua.logouts++;
+            return json({ result: true });
+          }
+          // Firmware IB009: UserInfo.* sem sessão derruba o socket.
+          if (estado.dahua.rpc2ExigeSessao && p.session !== 'sess-teste') return req.socket.destroy();
           if (p.method === 'UserInfo.getCount') {
             return json({ result: true, params: { Count: ids.length } });
           }

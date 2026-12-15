@@ -294,6 +294,8 @@ export class SuporteService {
         return this.comandoAparelho(pedido.id_device as number, 'relogio_acertar');
       case 'aparelho.reiniciar':
         return this.comandoAparelho(pedido.id_device as number, 'reiniciar');
+      case 'aparelho.diagnostico_listagem':
+        return this.comandoAparelho(pedido.id_device as number, 'diag_listagem');
       case 'conferencia.ver':
       case 'conferencia.corrigir': {
         // Lista e cruza pode levar minutos (milhares de pessoas): 'entregue' estende o prazo para 5 min.

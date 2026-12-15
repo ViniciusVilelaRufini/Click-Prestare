@@ -13,12 +13,17 @@ import { acompanharPedido, pedidoFinalizado } from './suporte-acompanhar';
   imports: [FormsModule, ModalShellComponent],
   template: `
     <app-modal-shell maxWidth="max-w-4xl" ariaLabel="Registros do agente" (fechar)="fechar.emit()">
-      <div class="space-y-3 p-5">
-        <div class="flex items-center justify-between gap-3">
+      <div class="flex max-h-[85vh] flex-col">
+        <!-- Cabeçalho fixo: fora da área rolável e empilhado acima dela, para o log nunca cobrir o Fechar. -->
+        <div
+          class="relative z-10 flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-raised px-5 py-3"
+          data-testid="registros-cabecalho"
+        >
           <h3 class="text-base font-semibold text-ink">Registros do agente</h3>
-          <button type="button" class="btn-ghost press" (click)="fechar.emit()">Fechar</button>
+          <button type="button" class="btn-ghost press" data-testid="registros-fechar" (click)="fechar.emit()">Fechar</button>
         </div>
 
+        <div class="relative z-0 min-h-0 flex-1 space-y-3 overflow-y-auto p-5" data-testid="registros-rolagem">
         <div class="flex flex-wrap items-end gap-2">
           <label class="text-xs text-ink-muted">Texto
             <input class="input mt-1 block" name="texto" [(ngModel)]="texto" placeholder="filtrar por texto" />
@@ -46,6 +51,7 @@ import { acompanharPedido, pedidoFinalizado } from './suporte-acompanhar';
           <p class="text-xs text-ink-muted">Fonte: {{ fonte() }}</p>
         }
         <pre class="max-h-[50vh] overflow-auto rounded-xl bg-surface-inset p-3 text-xs leading-relaxed">@for (l of linhas(); track $index) {<span class="block whitespace-pre-wrap break-all">{{ l }}</span>}</pre>
+        </div>
       </div>
     </app-modal-shell>
   `,
