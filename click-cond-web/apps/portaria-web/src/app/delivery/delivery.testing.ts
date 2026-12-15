@@ -21,6 +21,7 @@ export const ATENDIMENTOS: DeliveryAtendimento[] = [
 
 export class DeliveryApiStub {
   listAtivos = jest.fn(() => of(ATENDIMENTOS));
+  listHoje = jest.fn(() => of([] as DeliveryAtendimento[]));
   listHistorico = jest.fn(() => of([] as DeliveryAtendimento[]));
   resumo = jest.fn();
   listEntregadores = jest.fn(() => of([] as DeliveryEntregador[]));

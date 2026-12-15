@@ -39,6 +39,12 @@ export class DeliveryApi {
     return this.http.get<DeliveryAtendimento[]>(`${API_BASE}/delivery`, { params });
   }
 
+  /** Encerradas de hoje (aba Hoje). */
+  listHoje(): Observable<DeliveryAtendimento[]> {
+    const params = new HttpParams().set('id_condominio', this.idCondominio).set('escopo', 'hoje');
+    return this.http.get<DeliveryAtendimento[]>(`${API_BASE}/delivery`, { params });
+  }
+
   listHistorico(de: string, ate: string): Observable<DeliveryAtendimento[]> {
     const params = new HttpParams()
       .set('id_condominio', this.idCondominio).set('escopo', 'historico').set('de', de).set('ate', ate);

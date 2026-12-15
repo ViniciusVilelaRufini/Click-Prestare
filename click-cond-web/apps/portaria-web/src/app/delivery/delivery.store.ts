@@ -12,10 +12,14 @@ import {
   DeliveryStatus,
   UnidadeDelivery,
 } from './delivery.model';
+import { DeliveryAlertasService } from './delivery-alertas.service';
 import { DeliveryApi } from './delivery.service';
 import { PROXIMOS_STATUS, ehTerminal } from './shared/delivery-status';
+import { buscarUnidades } from './shared/unidade-busca';
 
-export type AbaDelivery = 'fila' | 'entregadores' | 'historico';
+export type AbaDelivery = 'fila' | 'hoje' | 'entregadores' | 'historico';
+
+const PREFIXO_OBSERVACAO_PORTARIA = 'Registrada na portaria (sem aviso do morador): ';
 
 /** Estado da página de delivery; provido em `DeliveryPageComponent.providers`. */
 @Injectable()
@@ -23,9 +27,12 @@ export class DeliveryStore {
   private readonly api = inject(DeliveryApi);
   private readonly auth = inject(AuthService);
   private readonly relogio = inject(ServerClockService);
+  private readonly alertas = inject(DeliveryAlertasService);
 
   readonly aba = signal<AbaDelivery>('fila');
   readonly ativos = signal<DeliveryAtendimento[]>([]);
+  /** Encerradas de hoje (aba Hoje). */
+  readonly hoje = signal<DeliveryAtendimento[]>([]);
   readonly entregadores = signal<DeliveryEntregador[]>([]);
   /** Resultado da pesquisa na aba Entregadores; separado para não encolher a lista usada na Fila. */
   readonly entregadoresBusca = signal<DeliveryEntregador[] | null>(null);
@@ -52,6 +59,9 @@ export class DeliveryStore {
   readonly registrando = signal(false);
   readonly unidadesRegistro = signal<UnidadeDelivery[]>([]);
   readonly buscaEntregadorRegistro = signal('');
+  /** Texto digitado na busca de unidade do registro. */
+  readonly buscaUnidade = signal('');
+  readonly sugestoesUnidade = computed(() => buscarUnidades(this.buscaUnidade(), this.unidadesRegistro()));
   readonly erroRegistro = signal<string | null>(null);
   readonly salvandoRegistro = signal(false);
   /** Mini cadastro do entregador dentro do painel. */
@@ -88,6 +98,11 @@ export class DeliveryStore {
     return [...lista.filter((a) => !ehTerminal(a.status)), ...lista.filter((a) => ehTerminal(a.status))];
   });
 
+  /** O que ainda pede ação, na ordem da fila. */
+  readonly filaAtiva = computed(() => this.fila().filter((a) => !ehTerminal(a.status)));
+  /** Recusadas/canceladas há pouco: ficam visíveis, mas já não pedem nada. */
+  readonly encerradasRecentes = computed(() => this.fila().filter((a) => ehTerminal(a.status)));
+
   readonly entregadoresVisiveis = computed(() => this.entregadoresBusca() ?? this.entregadores());
 
   readonly contadores = computed(() => {
@@ -110,6 +125,21 @@ export class DeliveryStore {
     if (aba === 'fila') this.cadastroDoAtendimento = false;
     this.limparBuscaEntregadores();
     if (aba === 'fila') this.carregarFila({ silencioso: true });
+    if (aba === 'hoje') this.carregarHoje();
+  }
+
+  carregarHoje(): void {
+    this.api.listHoje().subscribe({
+      next: (lista) => this.hoje.set(lista),
+      error: (error) => this.definirErro(error, 'Não foi possível carregar as entregas de hoje.'),
+    });
+  }
+
+  /** Texto que a portaria deixou ao registrar a chegada (sem o prefixo automático). */
+  observacaoPortaria(a: DeliveryAtendimento): string | null {
+    const ev = a.eventos?.find((e) => e.status_novo === 'CHEGOU' && e.autor_papel === 'portaria');
+    const m = ev?.mensagem ?? '';
+    return m.startsWith(PREFIXO_OBSERVACAO_PORTARIA) ? m.slice(PREFIXO_OBSERVACAO_PORTARIA.length) : null;
   }
 
   alternarFiltro(status: DeliveryStatus): void {
@@ -325,6 +355,33 @@ export class DeliveryStore {
     if (!this.entregadores().length) this.carregarEntregadores();
   }
 
+  /** A página abre o painel quando a URL traz `registrar=1`. */
+  abrirRegistroPorLink(): void {
+    this.abrirRegistro();
+  }
+
+  escolherUnidade(id: number | null): void {
+    this.registro.id_apartamento = id;
+    this.erroRegistro.set(null);
+  }
+
+  unidadeDoRegistro(): UnidadeDelivery | null {
+    const id = this.registro.id_apartamento;
+    return id == null ? null : this.unidadesRegistro().find((u) => u.id === Number(id)) ?? null;
+  }
+
+  /** Para onde o atendimento vai logo depois de registrado. */
+  statusSeguinteDoRegistro(): 'AGUARDANDO_AUTORIZACAO' | 'AUTORIZADA' | 'RETIRADA_NA_PORTARIA' {
+    if (this.registro.modo_entrega === 'PORTARIA') return 'RETIRADA_NA_PORTARIA';
+    return this.registro.autorizacao === 'JA_AUTORIZOU' ? 'AUTORIZADA' : 'AGUARDANDO_AUTORIZACAO';
+  }
+
+  textoBotaoRegistro(): string {
+    const s = this.statusSeguinteDoRegistro();
+    if (s === 'RETIRADA_NA_PORTARIA') return 'Registrar e deixar na portaria';
+    return s === 'AUTORIZADA' ? 'Registrar e liberar subida' : 'Registrar e pedir autorização';
+  }
+
   fecharRegistro(): void {
     this.registrando.set(false);
     this.erroRegistro.set(null);
@@ -381,6 +438,8 @@ export class DeliveryStore {
     }
     this.erroRegistro.set(null);
     this.salvandoRegistro.set(true);
+    this.alertas.marcarAcaoLocal();
+    const statusSeguinte = this.statusSeguinteDoRegistro();
     this.api.registrarNaPortaria({
       id_apartamento: Number(r.id_apartamento),
       id_entregador: r.id_entregador,
@@ -393,12 +452,16 @@ export class DeliveryStore {
         this.registrando.set(false);
         const u = this.unidadesRegistro().find((x) => x.id === Number(r.id_apartamento));
         const para = u ? ` para ${rotuloUnidade(u.bloco, u.apto)}` : '';
+        this.selecionarAoCarregar = criado?.id ?? null;
+        if (criado && PROXIMOS_STATUS[criado.status]?.includes(statusSeguinte)) {
+          this.avancarRegistro(criado, statusSeguinte, para, r.id_entregador);
+          return;
+        }
         this.aviso.set(
           criado?.juntado_ao_aviso
             ? `Chegada registrada${para} no aviso que o morador já tinha aberto. Siga por ele.`
-            : `Entrega registrada${para}. Peça a autorização do morador.`,
+            : `Entrega registrada${para}.`,
         );
-        this.selecionarAoCarregar = criado?.id ?? null;
         this.carregarFila({ silencioso: true });
       },
       error: (error) => {
@@ -408,6 +471,47 @@ export class DeliveryStore {
     });
   }
 
+  /** Segundo passo do registro: pede a autorização, libera a subida ou deixa na portaria. */
+  private avancarRegistro(criado: DeliveryAtendimento, status: DeliveryStatus, para: string, idEntregador: number | null): void {
+    const [ok, falha] = {
+      AGUARDANDO_AUTORIZACAO: ['e pedido enviado ao morador.', 'pedir a autorização'],
+      AUTORIZADA: ['e subida liberada.', 'liberar a subida'],
+      RETIRADA_NA_PORTARIA: ['e deixada na portaria.', 'deixar na portaria'],
+    }[status as 'AGUARDANDO_AUTORIZACAO' | 'AUTORIZADA' | 'RETIRADA_NA_PORTARIA'];
+    this.alertas.marcarAcaoLocal();
+    this.api.atualizarStatus(criado.id, status, this.corpoDoStatus(criado, status, idEntregador ?? undefined, '')).subscribe({
+      next: (atualizado) => {
+        this.aviso.set(
+          status === 'AGUARDANDO_AUTORIZACAO' && atualizado?.avisados === 0
+            ? `Entrega registrada${para}, mas ninguém da unidade recebeu o pedido pelo app — interfone para o morador.`
+            : criado.juntado_ao_aviso
+              ? `Chegada registrada${para} no aviso que o morador já tinha aberto. Siga por ele.`
+              : `Entrega registrada${para} ${ok}`,
+        );
+        this.carregarFila({ silencioso: true });
+      },
+      error: (error) => {
+        this.erro.set(`Entrega registrada${para}, mas não foi possível ${falha}: ${this.mensagemDe(error, 'tente novamente')}. Use os botões do atendimento.`);
+        this.carregarFila({ silencioso: true, manterErro: true });
+      },
+    });
+  }
+
+  /** Corpo do PATCH de status (o mesmo para o painel e para o registro). */
+  private corpoDoStatus(
+    a: DeliveryAtendimento,
+    status: DeliveryStatus,
+    idEntregador: number | undefined = this.entregadorSelecionadoId() ?? undefined,
+    motivo: string = this.motivo().trim(),
+  ) {
+    const retirada = status === 'CONCLUIDA' && (a.status === 'RETIRADA_NA_PORTARIA' || (a.status === 'AUTORIZADA' && a.modo_entrega === 'PORTARIA'));
+    return {
+      id_entregador: idEntregador,
+      motivo: motivo || undefined,
+      ...(retirada ? { retirado_por: this.retiradoPor().trim(), relacao_retirada: this.relacaoRetirada() } : {}),
+    };
+  }
+
   private registroVazio() {
     return {
       id_apartamento: null as number | null,
@@ -415,6 +519,8 @@ export class DeliveryStore {
       plataforma: '',
       observacao: '',
       modo_entrega: 'UNIDADE' as 'UNIDADE' | 'PORTARIA',
+      /** Pedir ao morador pelo app, ou o morador já autorizou (ligação/interfone). */
+      autorizacao: 'PEDIR' as 'PEDIR' | 'JA_AUTORIZOU',
     };
   }
 
@@ -479,11 +585,8 @@ export class DeliveryStore {
     }
     this.erroRetirada.set(null);
     this.carregando.set(true);
-    this.api.atualizarStatus(a.id, status, {
-      id_entregador: this.entregadorSelecionadoId() ?? undefined,
-      motivo: motivo || undefined,
-      ...(retirada ? { retirado_por: retiradoPor, relacao_retirada: relacao } : {}),
-    }).subscribe({
+    this.alertas.marcarAcaoLocal();
+    this.api.atualizarStatus(a.id, status, this.corpoDoStatus(a, status)).subscribe({
       next: (atualizado) => {
         this.motivo.set('');
         this.limparRetirada();

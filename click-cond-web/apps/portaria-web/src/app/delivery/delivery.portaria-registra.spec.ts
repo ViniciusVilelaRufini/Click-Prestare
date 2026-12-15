@@ -127,7 +127,7 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
       });
       expect(store.registrando()).toBe(false);
       expect(store.selecionado()?.id).toBe(77);
-      expect(store.aviso()).toMatch(/Peça a autorização do morador/);
+      expect(store.aviso()).toMatch(/e pedido enviado ao morador/);
     });
 
     it('quando a API junta com o aviso do morador, a mensagem diz isso', () => {
