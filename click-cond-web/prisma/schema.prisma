@@ -371,6 +371,8 @@ model Condominios {
   interfonePedidos           Interfone_Pedidos[]
   /// Suporte remoto (15/12): pedidos do painel de suporte do CRM.
   suportePedidos             Suporte_Pedidos[]
+  /// Suporte remoto (15/12): conversas "Pedir ajuda" do console com a Prestare.
+  suporteConversas           Suporte_Conversas[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -2818,4 +2820,56 @@ model Suporte_Pedidos {
   @@index([id_condominio, status], map: "idx_suped_cond_status")
   @@index([id_device], map: "idx_suped_device")
   @@map("suporte_pedidos")
+}
+
+/// Suporte remoto (15/12): conversa "Pedir ajuda" entre quem usa o console (porteiro/síndico) e a Prestare.
+/// Uma aberta|em_atendimento por (condomínio, quem abriu). Retenção: 180 dias após resolvida.
+/// prisma/sql/2026-12-15-suporte-conversas.sql
+model Suporte_Conversas {
+  id              Int                @id @default(autoincrement())
+  id_condominio   Int
+  /// 'funcionario_portaria' | 'sindico'
+  aberta_por_tipo String             @db.VarChar(24)
+  aberta_por_id   Int?
+  aberta_por_nome String             @db.VarChar(120)
+  /// 'aberta' | 'em_atendimento' | 'resolvida'
+  status          String             @default("aberta") @db.VarChar(16)
+  /// crm_admins.id
+  atendente_id    Int?
+  atendente_nome  String?            @db.VarChar(120)
+  /// JSON da abertura (máx. 8 KB)
+  contexto        String?            @db.Text
+  /// 'aparelho_facial' | 'agente_local' | ... (CAUSAS_SUPORTE); preenchida ao resolver
+  causa           String?            @db.VarChar(32)
+  como_resolveu   String?            @db.VarChar(500)
+  criada_em       DateTime           @default(now()) @db.DateTime(3)
+  atualizada_em   DateTime           @default(now()) @db.DateTime(3)
+  resolvida_em    DateTime?          @db.DateTime(3)
+  condominio      Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_supconv_cond")
+  mensagens       Suporte_Mensagens[]
+
+  @@index([status, atualizada_em], map: "idx_supconv_status_atual")
+  @@index([id_condominio, criada_em], map: "idx_supconv_cond_criada")
+  @@map("suporte_conversas")
+}
+
+model Suporte_Mensagens {
+  id          Int               @id @default(autoincrement())
+  id_conversa Int
+  /// 'porteiro' | 'sindico' | 'operadora' | 'sistema'
+  autor_tipo  String            @db.VarChar(16)
+  autor_id    Int?
+  autor_nome  String            @db.VarChar(120)
+  /// 'texto' | 'sistema'
+  tipo        String            @default("texto") @db.VarChar(16)
+  texto       String            @db.Text
+  /// JSON reservado (não usado na Fase 1)
+  dados       String?           @db.Text
+  criada_em   DateTime          @default(now()) @db.DateTime(3)
+  /// lida pelo outro lado
+  lida_em     DateTime?         @db.DateTime(3)
+  conversa    Suporte_Conversas @relation(fields: [id_conversa], references: [id], onDelete: Cascade, map: "fk_supmsg_conversa")
+
+  @@index([id_conversa, id], map: "idx_supmsg_conversa_id")
+  @@map("suporte_mensagens")
 }
