@@ -15,6 +15,9 @@
     </header>
 
     <div class="space-y-4 p-4">
+      @if (a.sem_app && a.status === 'AGUARDANDO_AUTORIZACAO') {
+        <p class="border border-amber-500/30 bg-amber-500/10 p-3 text-sm font-medium text-amber-700 dark:text-amber-300" data-testid="sem-app">Ninguém tem o app — interfone</p>
+      }
       @if (a.observacao_morador) {
         <p class="border border-slate-200 p-3 text-sm text-slate-300"><span class="block text-xs text-slate-500">Observação do morador</span>{{ a.observacao_morador }}</p>
       }
@@ -92,11 +95,23 @@
             @if (acoes()?.primaria; as primaria) {
               @if (primaria === 'CONCLUIDA' && (a.status === 'RETIRADA_NA_PORTARIA' || (a.status === 'AUTORIZADA' && a.modo_entrega === 'PORTARIA'))) {
                 <div class="space-y-2 border border-slate-300 p-3" data-testid="form-retirada">
+                  @if (moradoresRetirada().length) {
+                    <div class="flex flex-wrap gap-2" data-testid="moradores-retirada">
+                      @for (nome of moradoresRetirada(); track nome) {
+                        <button type="button" data-testid="morador-retirada" (click)="escolherMorador(nome)"
+                          [class]="'ps-btn ps-btn-sm ' + (store.retiradoPor() === nome && !outraPessoa() ? '' : 'ps-btn-sec')">{{ nome }}</button>
+                      }
+                      <button type="button" (click)="escolherOutraPessoa()"
+                        [class]="'ps-btn ps-btn-sm ' + (outraPessoa() ? '' : 'ps-btn-sec')">Outra pessoa</button>
+                    </div>
+                  }
+                  @if (!moradoresRetirada().length || outraPessoa()) {
                   <label class="block">
                     <span class="ps-label mb-1.5 block">Quem retirou? *</span>
                     <input name="retiradoPor" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
                       [ngModel]="store.retiradoPor()" (ngModelChange)="store.retiradoPor.set($event)" placeholder="Nome de quem retirou" maxlength="120">
                   </label>
+                  }
                   <label class="block">
                     <span class="ps-label mb-1.5 block">Relação com o morador *</span>
                     <select name="relacaoRetirada" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
@@ -113,22 +128,24 @@
                 </div>
               } @else {
                 <button type="button" (click)="executar(primaria)" [disabled]="desabilitada(primaria)"
-                  class="ps-btn w-full disabled:cursor-not-allowed disabled:opacity-40">{{ verbo(primaria) }}</button>
+                  class="ps-btn w-full disabled:cursor-not-allowed disabled:opacity-40">{{ rotuloAcao(primaria) }}</button>
+                @if (dicaDoBotao(primaria); as dica) {
+                  <p class="text-xs text-slate-500" [attr.data-testid]="dica.id">{{ dica.texto }}</p>
+                }
               }
             }
             @if (acoes()?.secundarias?.length) {
-              <div class="grid gap-2 sm:grid-cols-2">
+              <div [class]="'grid gap-2 ' + (acoes()!.secundarias.length > 1 ? 'sm:grid-cols-2' : '')">
                 @for (s of acoes()!.secundarias; track s) {
-                  <button type="button" (click)="executar(s)" [disabled]="desabilitada(s)"
-                    class="ps-btn ps-btn-sec h-auto min-h-10 py-2 whitespace-normal leading-tight text-center disabled:opacity-40">{{ verbo(s) }}</button>
+                  <div class="space-y-1">
+                    <button type="button" (click)="executar(s)" [disabled]="desabilitada(s)"
+                      class="ps-btn ps-btn-sec h-auto min-h-10 w-full py-2 whitespace-normal leading-tight text-center disabled:opacity-40">{{ rotuloAcao(s) }}</button>
+                    @if (dicaDoBotao(s); as dica) {
+                      <p class="text-xs text-slate-500" [attr.data-testid]="dica.id">{{ dica.texto }}</p>
+                    }
+                  </div>
                 }
               </div>
-            }
-            @if (dicaLiberar()) {
-              <p class="text-xs text-slate-500" data-testid="dica-liberar">Use quando o morador autorizou por telefone ou interfone</p>
-            }
-            @if (dicaAutorizar(); as dica) {
-              <p class="text-xs text-slate-500" data-testid="dica-autorizar">{{ dica }}</p>
             }
             @if (dicaPedir(); as dica) {
               <p class="text-xs text-slate-500" data-testid="dica-pedir">{{ dica }}</p>
@@ -142,7 +159,7 @@
             }
             @if (acoes()?.cancelar) {
               <button type="button" (click)="abrirCancelamento()"
-                class="ps-btn ps-btn-danger w-full">Cancelar aviso</button>
+                class="ps-btn ps-btn-danger w-full">{{ motivoDoEngano() ? 'Cancelar registro (engano)' : 'Cancelar aviso' }}</button>
             }
           </div>
         } @else {
@@ -150,8 +167,8 @@
             <label class="block">
               <span class="ps-label mb-1.5 block !text-red-700 dark:!text-red-300">{{ confirmandoMotivo() === 'CANCELADA' ? 'Motivo do cancelamento *' : 'Motivo da recusa *' }}</span>
               <input name="motivoRecusa" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
-                [ngModel]="store.motivo()" (ngModelChange)="store.motivo.set($event)"
-                [placeholder]="confirmandoMotivo() === 'CANCELADA' ? 'Ex.: entregador não apareceu' : 'Ex.: pedido não reconhecido pelo morador'">
+                [ngModel]="store.motivo()" (ngModelChange)="store.motivo.set($event)" (keydown.enter)="confirmarMotivo()"
+                [placeholder]="confirmandoMotivo() === 'CANCELADA' ? (motivoDoEngano() ? 'Ex.: registrado em duplicidade' : 'Ex.: entregador não apareceu') : 'Ex.: pedido não reconhecido pelo morador'">
             </label>
             <div class="flex gap-2">
               <button type="button" (click)="fecharRecusa()" class="ps-btn ps-btn-sec flex-1">Voltar</button>

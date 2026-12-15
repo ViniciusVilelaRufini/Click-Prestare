@@ -1,10 +1,12 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
 import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
-import { rotuloUnidade } from '../shared/bloco-label.util';
+import { chaveBloco, rotuloUnidade } from '../shared/bloco-label.util';
+import { normalizarBusca } from '../shared/busca-unidade';
+import { Morador, MoradoresApi } from '../moradores/moradores.service';
 import {
   CriarEntregadorDelivery,
   DeliveryAtendimento,
@@ -32,6 +34,7 @@ export class DeliveryStore {
   private readonly auth = inject(AuthService);
   private readonly relogio = inject(ServerClockService);
   private readonly alertas = inject(DeliveryAlertasService);
+  private readonly injector = inject(Injector);
 
   readonly aba = signal<AbaDelivery>('fila');
   readonly ativos = signal<DeliveryAtendimento[]>([]);
@@ -280,6 +283,35 @@ export class DeliveryStore {
   proximosStatus(a: DeliveryAtendimento): readonly DeliveryStatus[] {
     if (this.selecionadoSaiu() && this.selecionado()?.id === a.id) return [];
     return PROXIMOS_STATUS[a.status] ?? [];
+  }
+
+  /** Moradores do condomínio, carregados na 1ª retirada da sessão (botões de "Quem retirou"). */
+  private readonly moradoresCondominio = signal<Morador[] | null>(null);
+  private carregandoMoradores = false;
+
+  /** Carrega os moradores uma vez por sessão; falhou ou sem permissão = sem botões, o campo livre segue. */
+  carregarMoradores(): void {
+    if (this.moradoresCondominio() || this.carregandoMoradores) return;
+    this.carregandoMoradores = true;
+    try {
+      this.injector.get(MoradoresApi).list().subscribe({
+        next: (lista) => { this.moradoresCondominio.set(lista ?? []); this.carregandoMoradores = false; },
+        error: () => { this.carregandoMoradores = false; },
+      });
+    } catch {
+      this.carregandoMoradores = false;
+    }
+  }
+
+  /** Nomes (sem repetir) dos moradores do apartamento e bloco do atendimento. */
+  moradoresDaUnidade(a: DeliveryAtendimento): string[] {
+    const lista = this.moradoresCondominio();
+    if (!lista) return [];
+    const chave = (bloco: string | null | undefined, apto: string | null | undefined) =>
+      `${chaveBloco(bloco)}|${normalizarBusca(apto)}`;
+    const alvo = chave(a.apartamento.bloco, a.apartamento.apto);
+    const nomes = lista.filter((m) => chave(m.bloco, m.apartamento) === alvo).map((m) => m.nome?.trim());
+    return Array.from(new Set(nomes.filter((n): n is string => !!n)));
   }
 
   unidade(a: DeliveryAtendimento): string {

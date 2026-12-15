@@ -50,11 +50,11 @@ describe('Delivery — correções do teste em produção', () => {
   const botao = (el: HTMLElement, t: string) =>
     Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes(t)) as HTMLButtonElement;
 
-  it('tempos relativos usam o relógio do servidor e AUTORIZADA diz "Autorizada há", nunca "Subiu"', () => {
+  it('tempos relativos usam o relógio do servidor e AUTORIZADA diz "Liberada há", nunca "Subiu"', () => {
     const a = base({ status: 'AUTORIZADA', autorizado_em: minAtras(2), chegou_em: minAtras(4) });
     const fx = montar([a]);
     const txt = fx.nativeElement.textContent as string;
-    expect(txt).toContain('Autorizada há 2 min');
+    expect(txt).toContain('Liberada há 2 min');
     expect(txt).not.toContain('Subiu');
   });
 
@@ -197,7 +197,7 @@ describe('Delivery — correções do teste em produção', () => {
       store.selecionar(a);
       fx.detectChanges();
       expect(fx.nativeElement.querySelector('[data-testid="form-retirada"]')).toBeNull();
-      botao(fx.nativeElement, 'Concluir').click();
+      botao(fx.nativeElement, 'Entregador saiu').click();
       const opts = api.atualizarStatus.mock.calls[0][2] as any;
       expect(opts.retirado_por).toBeUndefined();
       expect(opts.relacao_retirada).toBeUndefined();

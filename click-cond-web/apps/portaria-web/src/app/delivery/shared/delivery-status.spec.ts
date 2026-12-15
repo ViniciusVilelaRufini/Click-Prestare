@@ -70,3 +70,12 @@ describe('delivery-status', () => {
     expect(STATUS_CARDS).toContain('RETIRADA_NA_PORTARIA');
   });
 });
+
+describe('cancelar engano', () => {
+  it('AUTORIZADA e RETIRADA_NA_PORTARIA aceitam CANCELADA, separada como "cancelar"', () => {
+    for (const s of ['AUTORIZADA', 'RETIRADA_NA_PORTARIA'] as const) {
+      expect(PROXIMOS_STATUS[s]).toEqual(['CONCLUIDA', 'CANCELADA']);
+      expect(organizarAcoes(PROXIMOS_STATUS[s])).toEqual({ primaria: 'CONCLUIDA', secundarias: [], recusar: false, cancelar: true });
+    }
+  });
+});

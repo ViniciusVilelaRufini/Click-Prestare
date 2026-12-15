@@ -26,6 +26,22 @@ export class DeliveryDetalheComponent {
   /** Mostra o seletor de entregador mesmo com um já identificado ("Trocar entregador"). */
   readonly trocando = signal(false);
   readonly relacoes = RELACOES_RETIRADA;
+  /** "Outra pessoa" escolhida em "Quem retirou": mostra o campo para digitar. */
+  readonly outraPessoa = signal(false);
+  /** O formulário de retirada está na tela (retirada na portaria concluída aqui). */
+  readonly emRetirada = computed(() => {
+    const a = this.store.selecionado();
+    return !!a && this.acoes()?.primaria === 'CONCLUIDA' && (a.status === 'RETIRADA_NA_PORTARIA' || (a.status === 'AUTORIZADA' && a.modo_entrega === 'PORTARIA'));
+  });
+  /** Moradores da unidade do atendimento: botões de "Quem retirou" (vazio = só o campo). */
+  readonly moradoresRetirada = computed(() => {
+    const a = this.store.selecionado();
+    return a && this.emRetirada() ? this.store.moradoresDaUnidade(a) : [];
+  });
+  readonly motivoDoEngano = computed(() => {
+    const a = this.store.selecionado();
+    return !!a && (a.status === 'AUTORIZADA' || a.status === 'RETIRADA_NA_PORTARIA');
+  });
   /** Dica do "Liberar subida" desabilitado (só quando essa ação está entre as próximas). */
   readonly dicaAutorizar = computed(() => {
     const a = this.store.selecionado();
@@ -79,8 +95,40 @@ export class DeliveryDetalheComponent {
       untracked(() => {
         this.motivoPara.set(null);
         this.trocando.set(false);
+        this.outraPessoa.set(false);
       });
     });
+    // Moradores só são buscados quando a retirada aparece (uma vez por sessão).
+    effect(() => {
+      if (this.emRetirada()) untracked(() => this.store.carregarMoradores());
+    });
+  }
+
+  escolherMorador(nome: string): void {
+    this.outraPessoa.set(false);
+    this.store.retiradoPor.set(nome);
+    this.store.relacaoRetirada.set('Morador');
+  }
+
+  escolherOutraPessoa(): void {
+    this.outraPessoa.set(true);
+    this.store.retiradoPor.set('');
+    this.store.relacaoRetirada.set('');
+  }
+
+  /** Rótulo do botão: concluir uma entrega na unidade é "Entregador saiu". */
+  rotuloAcao(status: DeliveryStatus): string {
+    const a = this.store.selecionado();
+    if (status === 'CONCLUIDA' && a?.status === 'AUTORIZADA' && a.modo_entrega === 'UNIDADE') return 'Entregador saiu';
+    return verboAcao(status);
+  }
+
+  /** Dica que fica logo abaixo do botão "Liberar subida" (null nos demais botões). */
+  dicaDoBotao(status: DeliveryStatus): { texto: string; id: string } | null {
+    if (status !== 'AUTORIZADA') return null;
+    const bloqueio = this.dicaAutorizar();
+    if (bloqueio) return { texto: bloqueio, id: 'dica-autorizar' };
+    return this.dicaLiberar() ? { texto: 'Use quando o morador autorizou por telefone ou interfone', id: 'dica-liberar' } : null;
   }
 
   /** Entregador já conhecido: o seletor só volta por "Trocar entregador". */
@@ -121,6 +169,9 @@ export class DeliveryDetalheComponent {
   desfecho(a: DeliveryAtendimento): string {
     const evento = [...(a.eventos ?? [])].reverse().find((e) => e.status_novo === a.status);
     const autor = evento?.autor_nome?.trim();
+    // Retirada na portaria: "Retirado por Fulano (Morador)" no evento vira "Retirada por Fulano (Morador)".
+    const retirada = a.status === 'CONCLUIDA' ? /^Retirado por (.+)$/.exec(evento?.mensagem?.trim() ?? '') : null;
+    if (retirada) return `Retirada por ${retirada[1]}`;
     return autor ? `${rotuloStatus(a.status)} por ${autor}` : rotuloStatus(a.status);
   }
 

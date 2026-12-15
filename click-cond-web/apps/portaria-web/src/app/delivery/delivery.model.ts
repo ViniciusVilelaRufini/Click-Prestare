@@ -104,6 +104,8 @@ export interface DeliveryAtendimento {
    * a foto da chamada (link assinado; some com a retenção) e o portão. null nos demais.
    */
   entrada_interfone?: DeliveryEntradaInterfone | null;
+  /** Só em AGUARDANDO_AUTORIZACAO na lista do operador: true = ninguém da unidade tem o app. Ausente = não se sabe. */
+  sem_app?: boolean;
 }
 
 export interface CriarEntregadorDelivery {

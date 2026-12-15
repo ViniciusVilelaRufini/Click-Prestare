@@ -54,6 +54,9 @@
             } @else if (store.veioDoInterfone(a)) {
               <span class="ps-tag mt-1 inline-block">Interfone</span>
             }
+            @if (a.sem_app && a.status === 'AGUARDANDO_AUTORIZACAO') {
+              <span class="ps-tag mt-1 ml-1 inline-block border-amber-500/40 text-amber-700 dark:text-amber-300" data-testid="sem-app">Ninguém tem o app — interfone</span>
+            }
             @if (parado(a)) {
               <span class="ps-tag mt-1 inline-block border-red-500/40 text-red-600 dark:text-red-300" data-testid="delivery-parado">Parado há mais de 24 h</span>
             }

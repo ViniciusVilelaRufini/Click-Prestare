@@ -306,7 +306,7 @@ describe('DeliveryFilaComponent', () => {
       expect(painel.textContent).toContain('João Garcia');
       expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
       expect(painel.textContent).not.toContain('Liberar aqui não abre o portão');
-      expect(botaoCom(painel, 'Concluir')).toBeTruthy();
+      expect(botaoCom(painel, 'Entregador saiu')).toBeTruthy();
     });
 
     it('sem foto (retenção): sem imagem, o resto aparece', () => {

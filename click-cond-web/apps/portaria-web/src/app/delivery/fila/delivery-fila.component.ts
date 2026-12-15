@@ -33,7 +33,7 @@ export class DeliveryFilaComponent {
   espera(a: DeliveryAtendimento): string {
     const texto = textoEspera(minutosDesde(inicioEspera(a), this.store.agora()));
     // Só o que o sistema sabe: a subida foi autorizada (não que o entregador subiu).
-    if (a.status === 'AUTORIZADA') return `Autorizada ${texto}`;
+    if (a.status === 'AUTORIZADA') return `Liberada ${texto}`;
     if (a.status === 'RETIRADA_NA_PORTARIA') return `Na portaria ${texto}`;
     if (a.status === 'RECUSADA') return `Recusada ${texto}`;
     if (a.status === 'CANCELADA') return `Cancelada ${texto}`;
