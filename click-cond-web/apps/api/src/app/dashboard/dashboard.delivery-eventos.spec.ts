@@ -33,6 +33,7 @@ describe('DashboardService — summary() eventos de delivery', () => {
     expect(item.detalhes).toEqual({ id: 4, nome: 'iFood', blocoApto: apto, status: 'CHEGOU', autorizadoPor: 'Maria' });
     const arg = prisma.deliveryEventos.findMany.mock.calls[0][0];
     expect(arg.take).toBe(60);
+    expect(arg.orderBy).toEqual([{ created_at: 'desc' }, { id: 'desc' }]);
     // Só os últimos 7 dias: o painel mostra o recente e a consulta não varre o histórico inteiro.
     expect(arg.where).toEqual({ atendimento: { id_condominio: 1 }, created_at: { gte: expect.any(Date) } });
     const seteDias = 7 * 24 * 3600_000;
@@ -71,5 +72,14 @@ describe('DashboardService — summary() eventos de delivery', () => {
     const muitos = Array.from({ length: 20 }, (_, i) => ev(100 + i, 200 + i, 'CHEGOU', i));
     const { r: r2 } = await resumo(muitos);
     expect(r2.ultimosEventos.filter((e: any) => e.tipo === 'Delivery')).toHaveLength(15);
+  });
+
+  it('mesmo segundo: vale o evento de maior id (primeiro na ordem desc)', async () => {
+    const created_at = new Date('2026-12-15T12:00:00Z');
+    const base = { id_atendimento: 5, autor_nome: null, created_at, atendimento: { id: 5, estabelecimento: 'iFood', apartamento: { bloco: 'A', apto: '1' } } };
+    const { r } = await resumo([{ ...base, id: 12, status_novo: 'AUTORIZADA' }, { ...base, id: 11, status_novo: 'CHEGOU' }]);
+    const itens: any[] = r.ultimosEventos.filter((e: any) => e.tipo === 'Delivery');
+    expect(itens).toHaveLength(1);
+    expect(itens[0].detalhes.status).toBe('AUTORIZADA');
   });
 });

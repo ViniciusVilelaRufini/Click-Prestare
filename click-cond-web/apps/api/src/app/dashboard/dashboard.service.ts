@@ -409,7 +409,8 @@ export class DashboardService {
           atendimento: { id_condominio: idCondominio },
           created_at: { gte: new Date(Date.now() - DELIVERY_EVENTOS_JANELA_MS) },
         },
-        orderBy: { created_at: 'desc' },
+        // created_at tem resolução de 1 s e vários status saem no mesmo segundo: desempata pelo id
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         // uma entrega gera 3-4 eventos: busca mais e deduplica por atendimento (15) abaixo
         take: 60,
         include: {
@@ -763,10 +764,14 @@ export class DashboardService {
     }
 
     // Uma linha por entrega: eventos vêm do mais recente ao mais antigo, o 1º de cada atendimento vale.
+    const deliveryRecentes: typeof ultDeliveryEventos = [];
     const atendimentosVistos = new Set<number>();
-    const deliveryRecentes = ultDeliveryEventos
-      .filter((d) => (atendimentosVistos.has(d.id_atendimento) ? false : (atendimentosVistos.add(d.id_atendimento), true)))
-      .slice(0, 15);
+    for (const d of ultDeliveryEventos) {
+      if (atendimentosVistos.has(d.id_atendimento)) continue;
+      atendimentosVistos.add(d.id_atendimento);
+      deliveryRecentes.push(d);
+      if (deliveryRecentes.length === 15) break;
+    }
     for (const d of deliveryRecentes) {
       const nome = d.atendimento.estabelecimento || 'Entrega';
       const aptoStr = formatarApto(d.atendimento.apartamento.apto, d.atendimento.apartamento.bloco);
