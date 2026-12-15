@@ -102,7 +102,7 @@ const TRANSICOES_DA_PORTARIA: Partial<Record<DeliveryStatus, readonly DeliverySt
   AUTORIZADA: ['CANCELADA'],
   RETIRADA_NA_PORTARIA: ['CANCELADA'],
 };
-/** Push ao morador quando a portaria desfaz um registro liberado/na portaria: o motivo do porteiro fica só no console. */
+/** Push ao morador quando a portaria desfaz um registro liberado/na portaria: o motivo do porteiro NÃO vai no push (texto fixo), mas o morador o vê no app pela lista. */
 export const MSG_REGISTRO_ENGANO = 'A portaria cancelou um registro de delivery feito por engano.';
 /** Aviso AGENDADA sem chegada é cancelado este tempo depois da previsão (ou da criação, sem previsão). */
 export const AVISO_SEM_CHEGADA_MS = 24 * 3_600_000;
@@ -1694,8 +1694,10 @@ export class DeliveryService {
       await this.notificarMorador(registro.id_apartamento, dono, statusNovo, registro.id, motivo, new Set(), texto, registro.id_condominio);
       return;
     }
-    if (!notificavel || (viaCard && !semRetirada)) return;
-    await this.notificarMorador(registro.id_apartamento, dono, statusNovo, registro.id, motivo, semRetirada ? new Set() : cobertos, opts.engano ? MSG_REGISTRO_ENGANO : undefined, registro.id_condominio);
+    // Cancelamento por engano segue a mesma regra: o card só some, então o texto fixo vai a todos, inclusive a quem tem card.
+    const textoFixo = semRetirada || !!opts.engano;
+    if (!notificavel || (viaCard && !textoFixo)) return;
+    await this.notificarMorador(registro.id_apartamento, dono, statusNovo, registro.id, motivo, textoFixo ? new Set() : cobertos, opts.engano ? MSG_REGISTRO_ENGANO : undefined, registro.id_condominio);
   }
 
   /** O atendimento no formato do card (unidade e entregador com a foto). */

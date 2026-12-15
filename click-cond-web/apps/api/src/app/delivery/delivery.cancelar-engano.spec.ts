@@ -31,7 +31,7 @@ describe('DeliveryService — portaria cancela registro feito por engano', () =>
     const card: any = { abrirDelivery: jest.fn(), atualizarDelivery: jest.fn(async () => ({ cobertos: new Set() })), encerrarDeOutros: jest.fn() };
     const notifications: any = { sendPushNotification: jest.fn(async () => undefined) };
     const service = new DeliveryService(prisma, notifications, tenant, { exigirArquivoDoRegistro: jest.fn() } as any, card);
-    return { service, atendimento, eventos, card };
+    return { service, atendimento, eventos, card, notifications, prisma };
   }
 
   it.each(['AUTORIZADA', 'RETIRADA_NA_PORTARIA'])('operador cancela %s com motivo e o evento guarda o motivo', async (status) => {
@@ -42,6 +42,16 @@ describe('DeliveryService — portaria cancela registro feito por engano', () =>
     expect(atendimento.cancelado_em).toBeInstanceOf(Date);
     expect(eventos).toEqual([expect.objectContaining({ status_anterior: status, status_novo: 'CANCELADA', mensagem: 'Registrado em duplicidade' })]);
     expect(r.status).toBe('CANCELADA');
+  });
+
+  it('morador com card aberto (coberto) ainda recebe o texto fixo do cancelamento por engano', async () => {
+    const { service, card, notifications, prisma } = montar('AUTORIZADA');
+    prisma.apartamentos_Users.findFirst = jest.fn(async () => ({ id: 1, user: { fcm_token: 'tok' } }));
+    prisma.apartamentos_Users.findMany = jest.fn(async () => [{ id_user: 10 }]);
+    card.atualizarDelivery = jest.fn(async () => ({ cobertos: new Set(['tok']) }));
+    await service.atualizarStatus(5, { status: 'CANCELADA', motivo: 'Registrado em duplicidade' } as any, porteiro);
+    await new Promise((r) => setImmediate(r));
+    expect(notifications.sendPushNotification).toHaveBeenCalledWith('tok', expect.any(String), 'A portaria cancelou um registro de delivery feito por engano.', expect.anything());
   });
 
   it.each(['AUTORIZADA', 'RETIRADA_NA_PORTARIA'])('%s sem motivo: 400 e nada muda', async (status) => {
