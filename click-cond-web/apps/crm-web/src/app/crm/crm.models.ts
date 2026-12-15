@@ -209,3 +209,50 @@ export interface CorpoPedidoSuporte {
   args?: object;
   confirmado?: boolean;
 }
+
+// ── Atendimento (chat de suporte "Pedir ajuda") ──
+
+export interface AtendimentoResumo {
+  id: number;
+  id_condominio: number;
+  condominio_nome: string | null;
+  aberta_por_tipo: string;
+  aberta_por_nome: string;
+  status: 'aberta' | 'em_atendimento' | 'resolvida' | string;
+  atendente_nome: string | null;
+  rota: string | null;
+  criada_em: string;
+  atualizada_em: string;
+  esperando_desde: string | null;
+  nao_lidas: number;
+  causa: string | null;
+}
+
+export interface AtendimentoConversa extends Omit<AtendimentoResumo, 'condominio_nome' | 'rota' | 'esperando_desde' | 'nao_lidas'> {
+  aberta_por_id: number | null;
+  atendente_id: number | null;
+  contexto: { rota?: string; versao_console?: string; navegador?: string; erros?: string[]; agente_online?: boolean | null } | null;
+  causa: string | null;
+  como_resolveu: string | null;
+  resolvida_em: string | null;
+}
+
+export interface AtendimentoMensagem {
+  id: number;
+  id_conversa: number;
+  autor_tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | string;
+  autor_nome: string;
+  texto: string;
+  criada_em: string;
+  lida_em: string | null;
+}
+
+export interface AtendimentoDetalhe {
+  conversa: AtendimentoConversa;
+  mensagens: AtendimentoMensagem[];
+}
+
+export interface AtendimentoContagem {
+  abertas: number;
+  nao_lidas: number;
+}

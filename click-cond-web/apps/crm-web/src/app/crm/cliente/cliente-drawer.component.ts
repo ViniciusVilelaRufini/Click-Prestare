@@ -11,7 +11,9 @@ import { ModalShellComponent } from '../../shared/ui/modal-shell.component';
 import * as fmt from '../crm-format';
 import { SuporteAbaComponent } from './suporte/suporte-aba.component';
 
-type SubAba = 'geral' | 'portaria' | 'suporte' | 'servicos' | 'unidades' | 'moradores';
+/** Abas do drawer; inclui a aba 'suporte' (suporte remoto). */
+export const SUBABAS_DO_DRAWER = ['geral', 'portaria', 'suporte', 'servicos', 'unidades', 'moradores'] as const;
+type SubAba = (typeof SUBABAS_DO_DRAWER)[number];
 
 /**
  * Drawer de detalhe do cliente: visão geral/financeira, hardware e acessos,
@@ -109,6 +111,17 @@ export class ClienteDrawerComponent {
           queryParamsHandling: 'merge',
           replaceUrl: true,
         });
+      });
+    });
+
+    // Aba pedida por outra tela (botão "Abrir Suporte do condomínio"): só vale se a aba existir.
+    effect(() => {
+      const aba = this.store.abaPedidaDrawer();
+      const c = this.store.clienteSelecionado();
+      if (!aba || !c) return;
+      untracked(() => {
+        this.store.abaPedidaDrawer.set(null);
+        if ((SUBABAS_DO_DRAWER as readonly string[]).includes(aba)) this.selecionarAba(aba as SubAba);
       });
     });
 

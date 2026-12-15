@@ -1,0 +1,344 @@
+import { BadRequestException, HttpException, Injectable, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { comLock, executarComLock } from '../common/lock-distribuido';
+
+export const CAUSAS_SUPORTE = [
+  'aparelho_facial', 'agente_local', 'internet_rede', 'cadastro_foto', 'regra_acesso',
+  'app_conta', 'interfone', 'console', 'duvida_de_uso', 'outro',
+] as const;
+export type CausaSuporte = (typeof CAUSAS_SUPORTE)[number];
+
+export type Abridor = { tipo: 'funcionario_portaria' | 'sindico'; id: number; nome: string };
+export type AutorMensagem = { tipo: 'porteiro' | 'sindico' | 'operadora'; id: number; nome: string };
+
+export interface Conversa {
+  id: number;
+  id_condominio: number;
+  aberta_por_tipo: string;
+  aberta_por_id: number | null;
+  aberta_por_nome: string;
+  status: string;
+  atendente_id: number | null;
+  atendente_nome: string | null;
+  contexto: any;
+  causa: string | null;
+  como_resolveu: string | null;
+  criada_em: Date;
+  atualizada_em: Date;
+  resolvida_em: Date | null;
+}
+
+export interface Mensagem {
+  id: number;
+  id_conversa: number;
+  autor_tipo: string;
+  autor_id: number | null;
+  autor_nome: string;
+  tipo: string;
+  texto: string;
+  dados: string | null;
+  criada_em: Date;
+  lida_em: Date | null;
+}
+
+export interface ConversaResumo {
+  id: number;
+  id_condominio: number;
+  condominio_nome: string | null;
+  aberta_por_tipo: string;
+  aberta_por_nome: string;
+  status: string;
+  atendente_nome: string | null;
+  rota: string | null;
+  criada_em: Date;
+  atualizada_em: Date;
+  /** Da 1a mensagem ainda não lida pela operadora (null se não há). */
+  esperando_desde: Date | null;
+  nao_lidas: number;
+  causa: string | null;
+}
+
+const DIA_MS = 86_400_000;
+const ABERTAS = ['aberta', 'em_atendimento'];
+const MAX_TEXTO = 2000;
+const MAX_POR_MINUTO = 20;
+const MAX_CONTEXTO_BYTES = 8192;
+const MAX_ERROS = 20;
+const MAX_ERRO_CHARS = 300;
+const RETENCAO_DIAS = 180;
+const CHAVES_CONTEXTO = ['rota', 'versao_console', 'navegador', 'erros', 'agente_online'];
+
+function lerJson(texto: unknown): any {
+  if (texto === null || texto === undefined || texto === '') return null;
+  if (typeof texto !== 'string') return texto;
+  try {
+    return JSON.parse(texto);
+  } catch {
+    return null;
+  }
+}
+
+function paraConversa(linha: any): Conversa {
+  return { ...linha, contexto: lerJson(linha.contexto) };
+}
+
+function bytes(valor: unknown): number {
+  return Buffer.byteLength(JSON.stringify(valor), 'utf8');
+}
+
+/** Contexto da abertura: no máx. 8 KB. Corta primeiro os erros (do mais antigo ao mais novo ficam os iniciais). */
+export function limitarContexto(contexto: unknown): string {
+  const bruto: any = contexto && typeof contexto === 'object' && !Array.isArray(contexto) ? contexto : {};
+  const base: any = {};
+  for (const k of CHAVES_CONTEXTO) if (bruto[k] !== undefined) base[k] = bruto[k];
+  if (Array.isArray(base.erros)) {
+    base.erros = base.erros.slice(0, MAX_ERROS).map((e: unknown) => String(e).slice(0, MAX_ERRO_CHARS));
+  }
+  while (bytes(base) > MAX_CONTEXTO_BYTES && Array.isArray(base.erros) && base.erros.length > 0) {
+    base.erros.pop();
+  }
+  if (bytes(base) > MAX_CONTEXTO_BYTES) {
+    for (const k of Object.keys(base)) if (typeof base[k] === 'string') base[k] = base[k].slice(0, 200);
+  }
+  if (bytes(base) > MAX_CONTEXTO_BYTES) {
+    return JSON.stringify({ rota: typeof base.rota === 'string' ? base.rota.slice(0, 200) : null });
+  }
+  return JSON.stringify(base);
+}
+
+function textoValido(texto: unknown): string {
+  const t = typeof texto === 'string' ? texto.trim() : '';
+  if (t.length < 1 || t.length > MAX_TEXTO) throw new BadRequestException('mensagem vazia ou longa demais');
+  return t;
+}
+
+@Injectable()
+export class SuporteConversasService implements OnModuleInit {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: RealtimeGateway,
+  ) {}
+
+  async porId(idConversa: number): Promise<Conversa | null> {
+    const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    return linha ? paraConversa(linha) : null;
+  }
+
+  /**
+   * Avisa o console de quem abriu a conversa que há mensagem nova. Só o id da conversa vai no socket
+   * (o texto o cliente busca por REST). Nunca lança: o aviso é conforto, o REST é a fonte.
+   */
+  avisarConsole(conversa: Conversa): void {
+    try {
+      const dados = { id_conversa: conversa.id };
+      if (conversa.aberta_por_tipo === 'funcionario_portaria') {
+        if (conversa.aberta_por_id) this.realtime?.emitirPorteiro(conversa.aberta_por_id, 'suporte:mensagem', dados);
+      } else if (conversa.aberta_por_tipo === 'sindico') {
+        this.realtime?.emitToCondominio(conversa.id_condominio, 'suporte:mensagem', dados);
+      }
+    } catch {
+      /* aviso é best-effort */
+    }
+  }
+
+  /** O timer só nasce aqui (os testes não chamam onModuleInit). */
+  onModuleInit(): void {
+    setInterval(() => void executarComLock(this.prisma, 'suporte-conversas:limpar', async () => { await this.limparAntigas(); }), 6 * 60 * 60 * 1000).unref?.();
+  }
+
+  private procurarAtual(idCondominio: number, quem: Abridor) {
+    return this.prisma.suporte_Conversas.findFirst({
+      where: { id_condominio: idCondominio, aberta_por_tipo: quem.tipo, aberta_por_id: quem.id, status: { in: ABERTAS } },
+      orderBy: { id: 'asc' },
+    });
+  }
+
+  async atual(idCondominio: number, quem: Abridor): Promise<Conversa | null> {
+    const linha = await this.procurarAtual(idCondominio, quem);
+    return linha ? paraConversa(linha) : null;
+  }
+
+  /** Abre a conversa ou volta para a atual (acrescentando a mensagem). Find + create sob lock: duas abas = uma conversa. */
+  async abrirOuAtual(
+    idCondominio: number,
+    quem: Abridor,
+    primeira: { texto: string; contexto: object },
+  ): Promise<{ conversa: Conversa; nova: boolean }> {
+    const texto = textoValido(primeira.texto);
+    const autor: AutorMensagem = { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
+
+    // comLock (e não executarComLock): erro de dentro da função (429, banco) é propagado, não engolido.
+    const r = await comLock(
+      this.prisma as any,
+      `suporte-conversa:${idCondominio}:${quem.tipo}:${quem.id}`,
+      async (): Promise<{ conversa: Conversa; nova: boolean }> => {
+        const existente = await this.procurarAtual(idCondominio, quem);
+        if (existente) {
+          await this.enviar(existente.id, autor, texto);
+          return { conversa: paraConversa(existente), nova: false };
+        }
+        const agora = new Date();
+        const linha = await this.prisma.suporte_Conversas.create({
+          data: {
+            id_condominio: idCondominio,
+            aberta_por_tipo: quem.tipo,
+            aberta_por_id: quem.id,
+            aberta_por_nome: quem.nome,
+            status: 'aberta',
+            contexto: limitarContexto(primeira.contexto),
+            criada_em: agora,
+            atualizada_em: agora,
+          },
+        });
+        await this.prisma.suporte_Mensagens.create({
+          data: { id_conversa: linha.id, autor_tipo: autor.tipo, autor_id: autor.id, autor_nome: autor.nome, tipo: 'texto', texto, criada_em: agora },
+        });
+        return { conversa: paraConversa(linha), nova: true };
+      },
+      { esperaSegundos: 5 },
+    );
+    if (r.obtido) return r.valor;
+
+    // Não pegou o lock: quem está com ele provavelmente está abrindo a mesma conversa.
+    const existente = await this.procurarAtual(idCondominio, quem);
+    if (existente) {
+      await this.enviar(existente.id, autor, texto);
+      return { conversa: paraConversa(existente), nova: false };
+    }
+    throw new ServiceUnavailableException('Não foi possível abrir a conversa agora. Tente de novo.');
+  }
+
+  async mensagens(idConversa: number, depoisDe?: number): Promise<Mensagem[]> {
+    const where: any = { id_conversa: idConversa };
+    if (depoisDe !== undefined && depoisDe !== null) where.id = { gt: depoisDe };
+    return this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 });
+  }
+
+  async enviar(idConversa: number, autor: AutorMensagem, texto: string): Promise<Mensagem> {
+    const limpo = textoValido(texto);
+    const conversa = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    if (!conversa) throw new NotFoundException('conversa não encontrada');
+    if (conversa.status === 'resolvida') throw new BadRequestException('conversa resolvida');
+
+    const agora = new Date();
+    const recentes = await this.prisma.suporte_Mensagens.count({
+      where: {
+        id_conversa: idConversa,
+        autor_tipo: autor.tipo === 'operadora' ? 'operadora' : { in: ['porteiro', 'sindico'] },
+        criada_em: { gt: new Date(agora.getTime() - 60_000) },
+      },
+    });
+    if (recentes >= MAX_POR_MINUTO) throw new HttpException('muitas mensagens, aguarde um minuto', 429);
+
+    const msg = await this.prisma.suporte_Mensagens.create({
+      data: { id_conversa: idConversa, autor_tipo: autor.tipo, autor_id: autor.id, autor_nome: autor.nome, tipo: 'texto', texto: limpo, criada_em: agora },
+    });
+    await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { atualizada_em: agora } });
+    return msg;
+  }
+
+  /** Marca como lidas as mensagens do OUTRO lado. */
+  async marcarLidas(idConversa: number, lado: 'console' | 'operadora'): Promise<void> {
+    const doOutroLado = lado === 'console' ? ['operadora', 'sistema'] : ['porteiro', 'sindico'];
+    await this.prisma.suporte_Mensagens.updateMany({
+      where: { id_conversa: idConversa, lida_em: null, autor_tipo: { in: doOutroLado } },
+      data: { lida_em: new Date() },
+    });
+  }
+
+  async assumir(idConversa: number, op: { id: number; nome: string }): Promise<Conversa> {
+    const r = await this.prisma.suporte_Conversas.updateMany({
+      where: { id: idConversa, status: { in: ABERTAS } },
+      data: { status: 'em_atendimento', atendente_id: op.id, atendente_nome: op.nome, atualizada_em: new Date() },
+    });
+    if (r.count !== 1) throw new BadRequestException('conversa resolvida ou inexistente');
+    return paraConversa(await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } }));
+  }
+
+  async resolver(
+    idConversa: number,
+    op: { id: number; nome: string },
+    r: { causa: CausaSuporte; como_resolveu: string },
+  ): Promise<Conversa> {
+    if (!(CAUSAS_SUPORTE as readonly string[]).includes(r?.causa as string)) throw new BadRequestException('causa inválida');
+    const como = typeof r.como_resolveu === 'string' ? r.como_resolveu.trim() : '';
+    if (como.length < 5 || como.length > 500) throw new BadRequestException('como foi resolvido: de 5 a 500 caracteres');
+    const agora = new Date();
+    const res = await this.prisma.suporte_Conversas.updateMany({
+      where: { id: idConversa, status: { in: ABERTAS } },
+      data: {
+        status: 'resolvida', resolvida_em: agora, atualizada_em: agora, causa: r.causa, como_resolveu: como,
+        atendente_id: op.id, atendente_nome: op.nome,
+      },
+    });
+    if (res.count !== 1) throw new BadRequestException('conversa resolvida ou inexistente');
+    return paraConversa(await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } }));
+  }
+
+  async listarParaCrm(filtro: { status?: 'abertas' | 'resolvidas'; limite?: number }): Promise<ConversaResumo[]> {
+    const limite = Math.min(Math.max(filtro.limite ?? 100, 1), 500);
+    const consulta = (status: any, take: number) =>
+      this.prisma.suporte_Conversas.findMany({
+        where: { status },
+        orderBy: { atualizada_em: 'desc' },
+        take,
+        include: { condominio: { select: { nome: true } } },
+      }) as Promise<any[]>;
+    // Abertas primeiro NA CONSULTA: com o limite, uma aberta antiga nunca fica de fora por causa das resolvidas.
+    let linhas: any[] = [];
+    if (filtro.status !== 'resolvidas') linhas = await consulta({ in: ABERTAS }, limite);
+    if (filtro.status !== 'abertas' && linhas.length < limite) {
+      linhas = linhas.concat(await consulta('resolvida', limite - linhas.length));
+    }
+    const ids = linhas.map(l => l.id);
+    const naoLidas: any[] = ids.length
+      ? await (this.prisma.suporte_Mensagens as any).groupBy({
+          by: ['id_conversa'],
+          where: { id_conversa: { in: ids }, lida_em: null, autor_tipo: { in: ['porteiro', 'sindico'] } },
+          _count: { _all: true },
+          _min: { criada_em: true },
+        })
+      : [];
+    const porConversa = new Map<number, any>(naoLidas.map(n => [n.id_conversa, n]));
+    const resumos = linhas.map((l): ConversaResumo => {
+      const n = porConversa.get(l.id);
+      return {
+        id: l.id,
+        id_condominio: l.id_condominio,
+        condominio_nome: l.condominio?.nome ?? null,
+        aberta_por_tipo: l.aberta_por_tipo,
+        aberta_por_nome: l.aberta_por_nome,
+        status: l.status,
+        atendente_nome: l.atendente_nome ?? null,
+        rota: lerJson(l.contexto)?.rota ?? null,
+        criada_em: l.criada_em,
+        atualizada_em: l.atualizada_em,
+        esperando_desde: n?._min?.criada_em ?? null,
+        nao_lidas: n?._count?._all ?? 0,
+        causa: l.causa ?? null,
+      };
+    });
+    const peso = (s: string) => (s === 'resolvida' ? 1 : 0);
+    return resumos.sort((a, b) => peso(a.status) - peso(b.status) || b.atualizada_em.getTime() - a.atualizada_em.getTime());
+  }
+
+  /** Selo do menu do CRM: conversas abertas e mensagens do console ainda não lidas pela operadora. */
+  async contagem(): Promise<{ abertas: number; nao_lidas: number }> {
+    const [abertas, nao_lidas] = await Promise.all([
+      this.prisma.suporte_Conversas.count({ where: { status: { in: ABERTAS } } }),
+      this.prisma.suporte_Mensagens.count({
+        where: { lida_em: null, autor_tipo: { in: ['porteiro', 'sindico'] }, conversa: { status: { in: ABERTAS } } },
+      }),
+    ]);
+    return { abertas, nao_lidas };
+  }
+
+  /** Mensagens saem em cascata (FK). */
+  async limparAntigas(agora = new Date()): Promise<number> {
+    const r = await this.prisma.suporte_Conversas.deleteMany({
+      where: { resolvida_em: { lt: new Date(agora.getTime() - RETENCAO_DIAS * DIA_MS) } },
+    });
+    return r.count;
+  }
+}

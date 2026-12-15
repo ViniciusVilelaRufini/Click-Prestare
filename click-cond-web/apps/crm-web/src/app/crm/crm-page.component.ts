@@ -9,6 +9,7 @@ import { ToastContainerComponent } from '../shared/ui/toast-container.component'
 import { SkeletonComponent } from '../shared/ui/skeleton.component';
 import { iniciais } from './crm-format';
 import { WhatsappApi } from './whatsapp.service';
+import { CrmApi } from './crm.service';
 
 interface ItemNav {
   rota: string;
@@ -109,6 +110,12 @@ export class CrmPageComponent implements OnInit, OnDestroy {
       icone: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z',
     },
     {
+      rota: 'atendimento',
+      label: 'Atendimento',
+      labelCurto: 'Atendimento',
+      icone: 'M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM12 21a9 9 0 10-8.012-4.9L3 21l4.9-.988A8.96 8.96 0 0012 21z',
+    },
+    {
       rota: 'chamados',
       label: 'Chamados',
       labelCurto: 'Chamados',
@@ -153,11 +160,22 @@ export class CrmPageComponent implements OnInit, OnDestroy {
   naoLidasWa = signal(0);
   private waTimer?: ReturnType<typeof setInterval>;
 
+  private crmApi = inject(CrmApi);
+  /** Selo do menu "Atendimento": não lidas se houver, senão conversas abertas. */
+  atendimentosAbertos = signal(0);
+  private atendTimer?: ReturnType<typeof setInterval>;
+
   ngOnInit(): void {
     this.store.carregarTudo();
     this.store.iniciarHealthPolling();
     this.atualizarNaoLidasWa();
     this.waTimer = setInterval(() => this.atualizarNaoLidasWa(), 30_000);
+    this.atualizarAtendimentos();
+    this.atendTimer = setInterval(() => this.atualizarAtendimentos(), 30_000);
+  }
+
+  private atualizarAtendimentos(): void {
+    this.crmApi.atendimentoContagem().subscribe({ next: (r) => this.atendimentosAbertos.set(r.nao_lidas > 0 ? r.nao_lidas : r.abertas), error: () => undefined });
   }
 
   private atualizarNaoLidasWa(): void {
@@ -167,6 +185,7 @@ export class CrmPageComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.store.pararHealthPolling();
     clearInterval(this.waTimer);
+    clearInterval(this.atendTimer);
   }
 
   carregar(): void {

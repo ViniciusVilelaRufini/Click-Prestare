@@ -57,6 +57,10 @@ export const appRoutes: Route[] = [
             loadComponent: () => import('./crm/tabs/crm-whatsapp.component').then((m) => m.CrmWhatsappComponent),
           },
           {
+            path: 'atendimento',
+            loadComponent: () => import('./crm/tabs/crm-atendimento.component').then((m) => m.CrmAtendimentoComponent),
+          },
+          {
             path: 'chamados',
             loadComponent: () => import('./crm/tabs/crm-chamados.component').then((m) => m.CrmChamadosComponent),
           },

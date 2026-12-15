@@ -19,6 +19,7 @@ import { MoradoresModule } from './moradores/moradores.module';
 import { ApartamentosModule } from './apartamentos/apartamentos.module';
 import { PrestadoresModule } from './prestadores/prestadores.module';
 import { OcorrenciasModule } from './ocorrencias/ocorrencias.module';
+import { SuporteConversasModule } from './suporte-conversas/suporte-conversas.module';
 import { ComunicadosModule } from './comunicados/comunicados.module';
 import { EncomendasModule } from './encomendas/encomendas.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -76,6 +77,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     ApartamentosModule,
     PrestadoresModule,
     OcorrenciasModule,
+    SuporteConversasModule,
     ComunicadosModule,
     EncomendasModule,
     NotificationsModule,

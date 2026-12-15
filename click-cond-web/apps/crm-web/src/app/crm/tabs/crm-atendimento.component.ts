@@ -1,0 +1,184 @@
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { CrmApi } from '../crm.service';
+import { CrmStore } from '../crm.store';
+import type { AtendimentoDetalhe, AtendimentoResumo } from '../crm.models';
+import { SUBABAS_DO_DRAWER } from '../cliente/cliente-drawer.component';
+import { ToastService } from '../../shared/toast.service';
+import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
+
+/** Rótulos das causas de encerramento (valores = CAUSAS_SUPORTE da API). */
+export const ROTULOS_CAUSA: Record<string, string> = {
+  aparelho_facial: 'Aparelho facial',
+  agente_local: 'Agente local',
+  internet_rede: 'Internet / rede',
+  cadastro_foto: 'Cadastro / foto',
+  regra_acesso: 'Regra de acesso',
+  app_conta: 'App / conta',
+  interfone: 'Interfone',
+  console: 'Console',
+  duvida_de_uso: 'Dúvida de uso',
+  outro: 'Outro',
+};
+
+const INTERVALO_MS = 3000;
+const ABERTAS = ['aberta', 'em_atendimento'];
+
+function erroDe(e: any, padrao: string): string {
+  const m = e?.error?.message;
+  if (typeof m === 'string' && m.trim()) return m;
+  if (Array.isArray(m) && m.length) return m.join(' ');
+  return padrao;
+}
+
+/**
+ * Aba Atendimento: chat de suporte ("Pedir ajuda" do console) visto pela operadora.
+ * Consulta a lista a cada 3 s enquanto aberta (e a conversa selecionada). Texto sempre por interpolação.
+ */
+@Component({
+  selector: 'app-crm-atendimento',
+  standalone: true,
+  imports: [EmptyStateComponent],
+  templateUrl: './crm-atendimento.component.html',
+})
+export class CrmAtendimentoComponent implements OnInit, OnDestroy {
+  private readonly api = inject(CrmApi);
+  private readonly store = inject(CrmStore);
+  private readonly toast = inject(ToastService);
+
+  readonly lista = signal<AtendimentoResumo[]>([]);
+  readonly selecionada = signal<number | null>(null);
+  readonly detalhe = signal<AtendimentoDetalhe | null>(null);
+  readonly causas = signal<string[]>(Object.keys(ROTULOS_CAUSA));
+  readonly rotuloCausa = (c: string | null) => (c ? ROTULOS_CAUSA[c] ?? c : '');
+
+  readonly texto = signal('');
+  readonly enviando = signal(false);
+  readonly resolvendo = signal(false);
+  readonly causa = signal('');
+  readonly como = signal('');
+
+  /** O botão "Abrir Suporte do condomínio" só existe se o drawer do cliente tem a aba Suporte. */
+  readonly suporteNoDrawer = signal((SUBABAS_DO_DRAWER as readonly string[]).includes('suporte'));
+
+  readonly aberta = computed(() => ABERTAS.includes(this.detalhe()?.conversa.status ?? ''));
+  readonly podeConfirmar = computed(() => {
+    const n = this.como().trim().length;
+    return this.causa() !== '' && n >= 5 && n <= 500;
+  });
+
+  private timer?: ReturnType<typeof setInterval>;
+
+  ngOnInit(): void {
+    this.api.atendimentoCausas().subscribe({
+      next: (c) => {
+        const conhecidas = c.filter((x) => x in ROTULOS_CAUSA);
+        if (conhecidas.length) this.causas.set(conhecidas);
+      },
+      error: () => undefined,
+    });
+    this.atualizar();
+    this.timer = setInterval(() => this.atualizar(), INTERVALO_MS);
+  }
+
+  ngOnDestroy(): void {
+    clearInterval(this.timer);
+  }
+
+  private atualizar(): void {
+    this.api.atendimentoLista().subscribe({
+      next: (l) => this.lista.set([...l].sort((a, b) => Number(!ABERTAS.includes(a.status)) - Number(!ABERTAS.includes(b.status)))),
+      error: () => undefined,
+    });
+    const id = this.selecionada();
+    if (id !== null) this.carregarDetalhe(id);
+  }
+
+  private carregarDetalhe(id: number): void {
+    this.api.atendimentoDetalhe(id).subscribe({
+      next: (d) => {
+        if (this.selecionada() !== id) return;
+        this.detalhe.set(d);
+        if (d.mensagens.some((m) => (m.autor_tipo === 'porteiro' || m.autor_tipo === 'sindico') && !m.lida_em)) {
+          this.api.atendimentoLidas(id).subscribe({ error: () => undefined });
+        }
+      },
+      error: () => undefined,
+    });
+  }
+
+  abrir(id: number): void {
+    if (this.selecionada() === id) return;
+    this.selecionada.set(id);
+    this.detalhe.set(null);
+    this.texto.set('');
+    this.resolvendo.set(false);
+    this.causa.set('');
+    this.como.set('');
+    this.carregarDetalhe(id);
+  }
+
+  /** "12 min" / "3 h" / "2 d" desde um instante ISO. */
+  espera(desde: string | null): string {
+    if (!desde) return '';
+    const min = Math.max(0, Math.floor((Date.now() - Date.parse(desde)) / 60_000));
+    if (min < 60) return `${min} min`;
+    if (min < 1440) return `${Math.floor(min / 60)} h`;
+    return `${Math.floor(min / 1440)} d`;
+  }
+
+  quem(tipo: string): string {
+    return tipo === 'sindico' ? 'Síndico' : 'Portaria';
+  }
+
+  assumir(): void {
+    const id = this.selecionada();
+    if (id === null) return;
+    this.api.atendimentoAssumir(id).subscribe({
+      next: () => this.atualizar(),
+      error: (e) => this.toast.trigger(erroDe(e, 'Não foi possível assumir.'), 'error'),
+    });
+  }
+
+  enviar(): void {
+    const id = this.selecionada();
+    const t = this.texto().trim();
+    if (id === null || !t || this.enviando()) return;
+    this.enviando.set(true);
+    this.api.atendimentoResponder(id, t).subscribe({
+      next: () => {
+        this.enviando.set(false);
+        this.texto.set('');
+        this.atualizar();
+      },
+      error: (e) => {
+        this.enviando.set(false);
+        this.toast.trigger(erroDe(e, 'Não foi possível enviar.'), 'error');
+      },
+    });
+  }
+
+  confirmarResolver(): void {
+    const id = this.selecionada();
+    if (id === null || !this.podeConfirmar()) return;
+    this.api.atendimentoResolver(id, { causa: this.causa(), como_resolveu: this.como().trim() }).subscribe({
+      next: () => {
+        this.resolvendo.set(false);
+        this.causa.set('');
+        this.como.set('');
+        this.toast.trigger('Atendimento encerrado.', 'success');
+        this.atualizar();
+      },
+      error: (e) => this.toast.trigger(erroDe(e, 'Não foi possível encerrar.'), 'error'),
+    });
+  }
+
+  /** Abre o drawer do condomínio já na aba Suporte (só disponível quando a aba existe). */
+  abrirSuporteDoCondominio(): void {
+    const d = this.detalhe();
+    if (!d) return;
+    const cliente = this.store.clientes().find((c) => c.id === d.conversa.id_condominio);
+    if (!cliente) return;
+    this.store.abaPedidaDrawer.set('suporte');
+    this.store.abrirCliente(cliente);
+  }
+}
