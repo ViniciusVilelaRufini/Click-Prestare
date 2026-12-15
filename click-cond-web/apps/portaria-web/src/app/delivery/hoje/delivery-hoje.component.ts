@@ -3,7 +3,7 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DeliveryAtendimento } from '../delivery.model';
 import { DeliveryStore } from '../delivery.store';
-import { classesStatus, rotuloCurto } from '../shared/delivery-status';
+import { classesStatus, desfechoRetirada, rotuloCurto } from '../shared/delivery-status';
 import { DeliveryStatusBadgeComponent } from '../shared/delivery-status-badge.component';
 import { DeliveryTimelineComponent } from '../shared/delivery-timeline.component';
 
@@ -33,6 +33,8 @@ export class DeliveryHojeComponent {
 
   /** "Recusada por Maria": quem levou ao desfecho, pela linha do tempo. */
   desfecho(a: DeliveryAtendimento): string {
+    const retirada = desfechoRetirada(a);
+    if (retirada) return retirada;
     const ev = [...(a.eventos ?? [])].reverse().find((e) => e.status_novo === a.status);
     const autor = ev?.autor_nome?.trim();
     return autor ? `${rotuloCurto(a.status)} por ${autor}` : rotuloCurto(a.status);

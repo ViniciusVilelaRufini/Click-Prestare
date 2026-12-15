@@ -63,6 +63,15 @@ describe('Delivery — fila e detalhe do dia a dia', () => {
       expect(api.atualizarStatus).toHaveBeenCalledWith(50, 'CANCELADA', expect.objectContaining({ motivo: 'Registrado em duplicidade' }));
     });
 
+    it('mostra a dica de que o morador vê o motivo', () => {
+      const a = base({ status, autorizado_em: minAtras(1) });
+      const fx = montar([a]);
+      abrir(fx, a);
+      botao(fx.nativeElement, 'Cancelar registro (engano)').click();
+      fx.detectChanges();
+      expect(fx.nativeElement.textContent).toContain('O morador vê este motivo no app.');
+    });
+
     it('Enter no motivo confirma', () => {
       const a = base({ status, autorizado_em: minAtras(1) });
       const fx = montar([a]);

@@ -71,3 +71,14 @@ export function organizarAcoes(
   const primaria: DeliveryStatus | null = restantes.includes(preferida) ? preferida : restantes[0] ?? null;
   return { primaria, secundarias: restantes.filter((s) => s !== primaria), recusar, cancelar };
 }
+
+/**
+ * Retirada na portaria: o evento CONCLUIDA traz "Retirado por Fulano (Morador)" e o desfecho lê
+ * "Retirada por Fulano (Morador)". Null quando não é uma retirada (segue "<rótulo> por <autor>").
+ */
+export function desfechoRetirada(a: { status: DeliveryStatus; eventos?: { status_novo: string; mensagem?: string | null }[] | null }): string | null {
+  if (a.status !== 'CONCLUIDA') return null;
+  const evento = [...(a.eventos ?? [])].reverse().find((e) => e.status_novo === a.status);
+  const m = /^Retirado por (.+)$/.exec(evento?.mensagem?.trim() ?? '');
+  return m ? `Retirada por ${m[1]}` : null;
+}

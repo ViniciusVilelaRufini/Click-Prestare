@@ -170,6 +170,9 @@
                 [ngModel]="store.motivo()" (ngModelChange)="store.motivo.set($event)" (keydown.enter)="confirmarMotivo()"
                 [placeholder]="confirmandoMotivo() === 'CANCELADA' ? (motivoDoEngano() ? 'Ex.: registrado em duplicidade' : 'Ex.: entregador não apareceu') : 'Ex.: pedido não reconhecido pelo morador'">
             </label>
+            @if (confirmandoMotivo() === 'CANCELADA' && motivoDoEngano()) {
+              <p class="text-xs text-slate-400">O morador vê este motivo no app.</p>
+            }
             <div class="flex gap-2">
               <button type="button" (click)="fecharRecusa()" class="ps-btn ps-btn-sec flex-1">Voltar</button>
               <button type="button" (click)="confirmarMotivo()" [disabled]="store.carregando()" class="ps-btn ps-btn-danger flex-1 disabled:opacity-40">{{ confirmandoMotivo() === 'CANCELADA' ? 'Confirmar cancelamento' : 'Confirmar recusa' }}</button>

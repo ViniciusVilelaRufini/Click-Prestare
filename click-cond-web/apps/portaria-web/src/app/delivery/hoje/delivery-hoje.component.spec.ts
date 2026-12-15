@@ -45,6 +45,16 @@ describe('DeliveryHojeComponent', () => {
     expect(el.querySelector('button.ps-btn')).toBeNull();
   });
 
+  it('retirada na portaria: desfecho "Retirada por Fulano (Morador)", não "Concluída por"', () => {
+    const retirada = { ...CONCLUIDA, eventos: [{ id: 1, status_anterior: 'RETIRADA_NA_PORTARIA', status_novo: 'CONCLUIDA', autor_nome: 'Porteiro', mensagem: 'Retirado por Fulano (Morador)', created_at: '2026-12-15T15:30:00.000Z' }] };
+    const fixture = montar([retirada]);
+    const el: HTMLElement = fixture.nativeElement;
+    (el.querySelector('[data-testid="hoje-item"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Retirada por Fulano (Morador)');
+    expect(el.textContent).not.toContain('Concluída por');
+  });
+
   it('vazio', () => {
     const fixture = montar([]);
     expect(fixture.nativeElement.textContent).toContain('Nenhuma entrega encerrada hoje.');

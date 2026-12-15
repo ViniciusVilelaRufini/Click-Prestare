@@ -3,7 +3,7 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DeliveryAtendimento, DeliveryStatus } from '../delivery.model';
 import { DeliveryStore } from '../delivery.store';
-import { ehTerminal, organizarAcoes, rotuloStatus, verboAcao } from '../shared/delivery-status';
+import { desfechoRetirada, ehTerminal, organizarAcoes, rotuloStatus, verboAcao } from '../shared/delivery-status';
 import { DeliveryStatusBadgeComponent } from '../shared/delivery-status-badge.component';
 import { RELACOES_RETIRADA } from '../shared/relacao-retirada';
 import { DeliveryTimelineComponent } from '../shared/delivery-timeline.component';
@@ -169,9 +169,8 @@ export class DeliveryDetalheComponent {
   desfecho(a: DeliveryAtendimento): string {
     const evento = [...(a.eventos ?? [])].reverse().find((e) => e.status_novo === a.status);
     const autor = evento?.autor_nome?.trim();
-    // Retirada na portaria: "Retirado por Fulano (Morador)" no evento vira "Retirada por Fulano (Morador)".
-    const retirada = a.status === 'CONCLUIDA' ? /^Retirado por (.+)$/.exec(evento?.mensagem?.trim() ?? '') : null;
-    if (retirada) return `Retirada por ${retirada[1]}`;
+    const retirada = desfechoRetirada(a);
+    if (retirada) return retirada;
     return autor ? `${rotuloStatus(a.status)} por ${autor}` : rotuloStatus(a.status);
   }
 
