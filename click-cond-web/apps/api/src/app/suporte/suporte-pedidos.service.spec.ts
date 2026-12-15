@@ -14,7 +14,9 @@ function montar() {
     deleteMany: jest.fn(async (): Promise<any> => ({ count: 0 })),
   };
   const prisma: any = { suporte_Pedidos: tabela };
-  return { tabela, servico: new SuportePedidosService(prisma) };
+  prisma.facial_Devices = { findFirst: jest.fn(async (): Promise<any> => ({ nome: 'Portão Social' })) };
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  return { tabela, auditoria, servico: new SuportePedidosService(prisma, auditoria) };
 }
 
 const solicitante = { tipo: 'operadora' as const, id: 7, nome: 'Ana' };
@@ -223,6 +225,47 @@ describe('SuportePedidosService', () => {
         },
         data: { resultado: null, erro: 'descartado' },
       });
+    });
+  });
+
+  describe('auditoria da conclusão e marcarEntregue', () => {
+    const linha = (extra: any = {}) => ({
+      id: 'p1', id_condominio: 1, id_device: 20, acao: 'aparelho.ping', status: 'concluido', erro: null,
+      solicitante_id: 7, solicitante_nome: 'Ana', ...extra,
+    });
+    it.each(['registrarResultado', 'concluir'])('%s vencedor audita uma vez', async metodo => {
+      const { tabela, servico, auditoria } = montar();
+      tabela.findFirst.mockResolvedValue(linha());
+      if (metodo === 'concluir') await servico.concluir('p1', { ok: true });
+      else await servico.registrarResultado(1, 'p1', { ok: true });
+      expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+      expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+        acao: 'SUPORTE_REMOTO', modulo: 'suporte-remoto', id_condominio: 1, entidade_id: 20, autor_id: 7, autor_tipo: 'crm_admin',
+        usuario_nome: 'Ana', descricao: 'Suporte Prestare testou a conexão do aparelho Portão Social',
+        detalhes: { pedido: 'p1', acao: 'aparelho.ping', id_device: 20, ok: true },
+      }));
+    });
+    it.each(['registrarResultado', 'concluir'])('%s perdedor (count 0) não audita', async metodo => {
+      const { tabela, servico, auditoria } = montar();
+      tabela.updateMany.mockResolvedValue({ count: 0 });
+      const r = metodo === 'concluir' ? await servico.concluir('p1', { ok: true }) : await servico.registrarResultado(1, 'p1', { ok: true });
+      expect(r).toBe(false);
+      expect(auditoria.registrar).not.toHaveBeenCalled();
+    });
+    it('falha vira frase com o motivo', async () => {
+      const { tabela, servico, auditoria } = montar();
+      tabela.findFirst.mockResolvedValue(linha({ status: 'falhou', erro: 'sem resposta', acao: 'agente.reiniciar', id_device: null }));
+      await servico.registrarResultado(1, 'p1', { ok: false, erro: 'sem resposta' });
+      expect(auditoria.registrar.mock.calls[0][0].descricao).toBe('Suporte Prestare pediu o reinício do agente (falhou: sem resposta)');
+    });
+    it('marcarEntregue move pendente para entregue com o prazo da ação', async () => {
+      const { tabela, servico } = montar();
+      tabela.findFirst.mockResolvedValue({ id: 'p1', acao: 'rede.procurar' });
+      expect(await servico.marcarEntregue('p1')).toBe(true);
+      const arg = tabela.updateMany.mock.calls[0][0];
+      expect(arg.where).toEqual({ id: 'p1', status: 'pendente' });
+      expect(arg.data.status).toBe('entregue');
+      expect(arg.data.expira_em.getTime() - arg.data.entregue_em.getTime()).toBe(300_000);
     });
   });
 });

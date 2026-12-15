@@ -140,6 +140,8 @@ export const PRAZO_EXECUCAO_MS: Record<string, number> = {
   'agente.registros': 60_000,
   'agente.reiniciar': 360_000,
   'agente.fila_ver': 60_000,
+  // rede.procurar é da nuvem, mas espera a descoberta chegar (até 60 s) com folga.
+  'rede.procurar': 300_000,
 };
 
 /** Tempo máximo para o agente buscar (entregar) um pedido pendente. */
@@ -147,4 +149,57 @@ export const PRAZO_ENTREGA_MS = 120_000;
 
 export function acaoDoCatalogo(id: string): AcaoSuporte | null {
   return CATALOGO_SUPORTE.find(a => a.id === id) ?? null;
+}
+
+const FRASES: Record<string, { pedido: string; concluido: string }> = {
+  'agente.estado': { pedido: 'pediu o estado do agente', concluido: 'consultou o estado do agente' },
+  'agente.registros': { pedido: 'pediu os registros do agente', concluido: 'leu os registros do agente' },
+  'agente.reiniciar': { pedido: 'pediu o reinício do agente', concluido: 'reiniciou o agente' },
+  'agente.atualizar': { pedido: 'pediu a atualização do agente', concluido: 'mandou o agente atualizar' },
+  'agente.fila_ver': { pedido: 'pediu a fila de eventos do agente', concluido: 'verificou a fila de eventos do agente' },
+  'rede.procurar': { pedido: 'pediu a procura de aparelhos na rede', concluido: 'procurou aparelhos na rede' },
+  'aparelho.ping': { pedido: 'pediu o teste de conexão do aparelho', concluido: 'testou a conexão do aparelho' },
+  'aparelho.foto': { pedido: 'pediu uma foto do aparelho', concluido: 'tirou uma foto do aparelho' },
+  'aparelho.abrir_porta_teste': { pedido: 'pediu a abertura de teste da porta do aparelho', concluido: 'abriu a porta de teste do aparelho' },
+};
+
+/** Frase pt-BR para o log de auditoria (nome do aparelho entra só nas ações de aparelho). */
+export function descricaoAuditoria(
+  acao: string,
+  fase: 'pedido' | 'concluido' | 'falhou',
+  nomeAparelho?: string | null,
+  erro?: string | null,
+): string {
+  const f = FRASES[acao];
+  const alvo = acao.startsWith('aparelho.') && nomeAparelho ? ` ${nomeAparelho}` : '';
+  if (!f) return `Suporte Prestare: ${acao} (${fase})`;
+  if (fase === 'pedido') return `Suporte Prestare ${f.pedido}${alvo}`;
+  if (fase === 'concluido') return `Suporte Prestare ${f.concluido}${alvo}`;
+  const motivo = erro ? `: ${String(erro).slice(0, 120)}` : '';
+  return `Suporte Prestare ${f.pedido}${alvo} (falhou${motivo})`;
+}
+
+/** Normaliza `args` pelo esquema do catálogo: chaves desconhecidas saem, número limitado, lista só com opções, texto aparado. */
+export function normalizarArgs(acao: AcaoSuporte, args: unknown): Record<string, unknown> | undefined {
+  if (!acao.args) return undefined;
+  const entrada = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
+  const saida: Record<string, unknown> = {};
+  for (const [nome, def] of Object.entries(acao.args)) {
+    const v = entrada[nome];
+    if (def.tipo === 'numero') {
+      let n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : (def.padrao as number | undefined);
+      if (n !== undefined) {
+        n = Math.max(1, def.max !== undefined ? Math.min(n, def.max) : n);
+        saida[nome] = n;
+      }
+    } else if (def.tipo === 'lista') {
+      const ok = typeof v === 'string' && (def.opcoes ?? []).includes(v);
+      const val = ok ? v : def.padrao;
+      if (val !== undefined) saida[nome] = val;
+    } else {
+      const t = typeof v === 'string' ? v.trim().slice(0, 200) : '';
+      if (t) saida[nome] = t;
+    }
+  }
+  return saida;
 }

@@ -10,7 +10,7 @@ const pedidoBase = (extra: any = {}) => ({
 });
 
 function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any } = {}) {
-  const device = o.device === undefined ? { id: 20, ativo: 1 } : o.device;
+  const device = o.device === undefined ? { id: 20, ativo: 1, nome: 'Portão Social' } : o.device;
   const prisma: any = {
     condominios: { findUnique: jest.fn(async () => ({ ativo: o.ativo ?? 1 })) },
     facial_Devices: {
@@ -23,7 +23,8 @@ function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: bool
       pedido: pedidoBase({ acao: e.acao, id_device: e.idDevice ?? null }),
       reaproveitado: o.reaproveitado ?? false,
     })),
-    concluir: jest.fn(async () => undefined),
+    concluir: jest.fn(async () => true),
+    marcarEntregue: jest.fn(async () => true),
     obter: jest.fn(async () => pedidoBase()),
   };
   const bridge: any = {
@@ -135,6 +136,7 @@ describe('SuporteService', () => {
       await svc.pedir(1, { acao: 'rede.procurar' }, op);
       await solta();
       expect(descoberta.pedirProcura).toHaveBeenCalledWith(1);
+      expect(pedidos.marcarEntregue).toHaveBeenCalledWith('p1');
       expect(pedidos.concluir).not.toHaveBeenCalled();
     });
   });
@@ -142,13 +144,12 @@ describe('SuporteService', () => {
   describe('obterAtualizado', () => {
     const procurar = (extra: any = {}) => pedidoBase({ acao: 'rede.procurar', ...extra });
     it('conclui rede.procurar quando a descoberta chegou depois do pedido', async () => {
-      const { svc, pedidos, descoberta, auditoria } = montar();
+      const { svc, pedidos, descoberta } = montar();
       pedidos.obter.mockResolvedValueOnce(procurar()).mockResolvedValueOnce(procurar({ status: 'concluido' }));
       descoberta.listar.mockResolvedValue({ recebido_em: '2026-12-15T12:00:30.000Z', achados: [{ ip: '1' }], avisos: [] });
       const r = await svc.obterAtualizado(1, 'p1');
       expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { achados: [{ ip: '1' }], avisos: [] } });
       expect(r?.status).toBe('concluido');
-      expect(auditoria.registrar).toHaveBeenCalledTimes(1);
     });
     it('descoberta anterior ao pedido não conclui', async () => {
       const { svc, pedidos, descoberta } = montar();
@@ -167,19 +168,45 @@ describe('SuporteService', () => {
     });
   });
 
-  describe('auditoria', () => {
-    it('age registra 2× e le 1×, com autor explícito', async () => {
+  describe('auditoria da criação', () => {
+    it('age audita o pedido com frase legível e autor explícito; le não audita aqui', async () => {
       const a = montar();
       await a.svc.pedir(1, { acao: 'aparelho.abrir_porta_teste', idDevice: 20, confirmado: true }, op);
       await solta();
-      expect(a.auditoria.registrar).toHaveBeenCalledTimes(2);
+      expect(a.auditoria.registrar).toHaveBeenCalledTimes(1);
       expect(a.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
         acao: 'SUPORTE_REMOTO', modulo: 'suporte-remoto', autor_tipo: 'crm_admin', autor_id: 7, usuario_nome: 'Fulano', id_condominio: 1,
+        entidade_id: 20, descricao: 'Suporte Prestare pediu a abertura de teste da porta do aparelho Portão Social',
       }));
       const b = montar();
       await b.svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op);
       await solta();
-      expect(b.auditoria.registrar).toHaveBeenCalledTimes(1);
+      expect(b.auditoria.registrar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('regras novas', () => {
+    it('ping guarda motivo e mensagem', async () => {
+      const { svc, pedidos, facial } = montar();
+      facial.testDevice.mockResolvedValue({ online: false, motivo: 'sem_resposta', mensagem: 'nada' });
+      await svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { online: false, motivo: 'sem_resposta', mensagem: 'nada' } });
+    });
+    it('agente offline recusa ação de aparelho no pedir e marca no estado', async () => {
+      const { svc, bridge, pedidos } = montar();
+      bridge.getTelemetria.mockResolvedValue(null);
+      await expect(svc.pedir(1, { acao: 'aparelho.ping', idDevice: 20 }, op)).rejects.toThrow('agente offline');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+      const e = await svc.estado(1);
+      expect(e.aparelhos[0].acoes.every(a => !a.disponivel && a.motivo === 'agente offline')).toBe(true);
+    });
+    it('args: descarta chaves, limita número, valida lista, apara texto', async () => {
+      const { svc, pedidos } = montar();
+      await svc.pedir(1, { acao: 'agente.registros', args: { linhas: 99999, nivel: 'x', texto: '  ' + 'a'.repeat(300), lixo: 1 } }, op);
+      expect(pedidos.criar.mock.calls[0][0].args).toEqual({ linhas: 5000, nivel: 'tudo', texto: 'a'.repeat(200) });
+      await svc.pedir(1, { acao: 'agente.registros' }, op);
+      expect(pedidos.criar.mock.calls[1][0].args).toEqual({ linhas: 500, nivel: 'tudo' });
     });
   });
 

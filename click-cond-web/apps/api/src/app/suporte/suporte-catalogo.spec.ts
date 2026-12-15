@@ -20,7 +20,7 @@ describe('CATALOGO_SUPORTE', () => {
   it('só as ações aparelho.* têm alvo aparelho', () =>
     CATALOGO_SUPORTE.forEach(a => expect(a.alvo === 'aparelho').toBe(a.id.startsWith('aparelho.'))));
   it('prazos do canal de agente', () => {
-    expect(PRAZO_EXECUCAO_MS).toEqual({ 'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000 });
+    expect(PRAZO_EXECUCAO_MS).toEqual({ 'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000, 'rede.procurar': 300_000 });
     expect(PRAZO_ENTREGA_MS).toBe(120_000);
   });
   it('registros declara linhas, nivel e texto', () => {

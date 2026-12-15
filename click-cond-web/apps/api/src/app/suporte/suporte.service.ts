@@ -5,7 +5,7 @@ import { DescobertaService } from '../facial/descoberta.service';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuportePedidosService, PedidoSuporte, ResultadoPedido } from './suporte-pedidos.service';
-import { AcaoSuporte, CATALOGO_SUPORTE, acaoDoCatalogo } from './suporte-catalogo';
+import { AcaoSuporte, CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, normalizarArgs } from './suporte-catalogo';
 
 /** Sem telemetria nos últimos 3 min o agente conta como offline (mesma régua do portal). */
 const TELEMETRIA_RECENTE_MS = 3 * 60_000;
@@ -134,7 +134,7 @@ export class SuporteService {
     if (!c.condominioAtivo) return nao('condomínio desativado');
     if (a.alvo === 'aparelho' && !c.aparelhoAtivo) return nao('aparelho desativado');
     // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
-    if (a.id !== 'agente.estado' && a.alvo !== 'aparelho' && !c.agenteOnline) return nao('agente offline');
+    if (a.id !== 'agente.estado' && !c.agenteOnline) return nao('agente offline');
     if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
     return { id: a.id, disponivel: true };
   }
@@ -149,18 +149,23 @@ export class SuporteService {
     if (!(await this.condominioAtivo(idCondominio))) throw new ForbiddenException('condomínio desativado');
 
     let idDevice: number | undefined;
+    let nomeAparelho: string | null = null;
     if (acao.alvo === 'aparelho') {
       if (typeof entrada.idDevice !== 'number') throw new BadRequestException('aparelho obrigatório');
       const d = await this.prisma.facial_Devices.findFirst({
         where: { id: entrada.idDevice, id_condominio: idCondominio },
-        select: { id: true, ativo: true },
+        select: { id: true, ativo: true, nome: true },
       });
       if (!d) throw new NotFoundException('aparelho não encontrado');
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
       idDevice = d.id;
+      nomeAparelho = (d as any).nome ?? null;
     }
     if (acao.confirmacao !== 'nenhuma' && entrada.confirmado !== true) {
       throw new BadRequestException('confirmação obrigatória');
+    }
+    if (acao.id !== 'agente.estado' && !this.agenteOnline(await this.bridge.getTelemetria(idCondominio))) {
+      throw new BadRequestException('agente offline');
     }
     if (acao.executor === 'agente' && (await this.bridge.agenteFalaSuporte(idCondominio)) !== true) {
       throw new BadRequestException('atualize o agente');
@@ -170,14 +175,24 @@ export class SuporteService {
       idCondominio,
       acao: acao.id,
       idDevice,
-      args: entrada.args,
+      args: normalizarArgs(acao, entrada.args),
       solicitante: { tipo: 'operadora', id: operador.id, nome: operador.nome },
       canal: 'crm',
     });
     if (reaproveitado) return pedido;
 
     if (acao.natureza === 'age') {
-      await this.auditar(pedido, 'pedido criado', { acao: acao.id });
+      await this.auditoria.registrar({
+        id_condominio: idCondominio,
+        usuario_nome: operador.nome,
+        autor_id: operador.id,
+        autor_tipo: 'crm_admin',
+        acao: 'SUPORTE_REMOTO',
+        modulo: 'suporte-remoto',
+        entidade_id: idDevice,
+        descricao: descricaoAuditoria(acao.id, 'pedido', nomeAparelho),
+        detalhes: { pedido: pedido.id, acao: acao.id, id_device: idDevice ?? null },
+      });
     }
     if (acao.executor !== 'agente') void this.executar(pedido, acao);
     return pedido;
@@ -192,7 +207,6 @@ export class SuporteService {
     if (!d.recebido_em || Date.parse(d.recebido_em) <= new Date(pedido.criado_em).getTime()) return pedido;
     const r: ResultadoPedido = { ok: true, dados: { achados: d.achados, avisos: d.avisos } };
     await this.pedidos.concluir(id, r);
-    await this.auditar(pedido, 'pedido concluído', { acao: pedido.acao, ok: true });
     return (await this.pedidos.obter(idCondominio, id)) ?? pedido;
   }
 
@@ -210,7 +224,6 @@ export class SuporteService {
     } catch (e: any) {
       this.logger.warn(`Pedido ${pedido.id} não concluiu: ${e?.message ?? e}`);
     }
-    await this.auditar(pedido, 'pedido concluído', { acao: acao.id, ok: r.ok, erro: r.erro });
   }
 
   private async rodar(pedido: PedidoSuporte, acao: AcaoSuporte): Promise<ResultadoPedido> {
@@ -223,10 +236,11 @@ export class SuporteService {
         return { ok: true };
       case 'rede.procurar':
         await this.descoberta.pedirProcura(idCond);
+        await this.pedidos.marcarEntregue(pedido.id);
         return { ok: true };
       case 'aparelho.ping': {
         const t = await this.facial.testDevice(pedido.id_device as number);
-        return { ok: true, dados: { online: t.online === true } };
+        return { ok: true, dados: { online: t.online === true, ...(t.motivo ? { motivo: t.motivo } : {}), ...(t.mensagem ? { mensagem: t.mensagem } : {}) } };
       }
       case 'aparelho.foto': {
         const f = await this.facial.captureSnapshot(pedido.id_device as number);
@@ -243,19 +257,5 @@ export class SuporteService {
       default:
         return { ok: false, erro: 'ação sem executor' };
     }
-  }
-
-  /** Roda fora da requisição: autor e nome vão explícitos. Nunca lança (o registrar já não lança). */
-  private async auditar(pedido: PedidoSuporte, o_que: string, detalhes: object): Promise<void> {
-    await this.auditoria.registrar({
-      id_condominio: pedido.id_condominio,
-      usuario_nome: pedido.solicitante_nome,
-      autor_id: pedido.solicitante_id,
-      autor_tipo: 'crm_admin',
-      acao: 'SUPORTE_REMOTO',
-      modulo: 'suporte-remoto',
-      descricao: `Suporte remoto: ${pedido.acao} (${o_que})`,
-      detalhes: { ...detalhes, id_pedido: pedido.id, id_device: pedido.id_device },
-    });
   }
 }

@@ -1,8 +1,9 @@
 import { Injectable, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { executarComLock } from '../common/lock-distribuido';
-import { CATALOGO_SUPORTE, PRAZO_ENTREGA_MS, PRAZO_EXECUCAO_MS } from './suporte-catalogo';
+import { CATALOGO_SUPORTE, PRAZO_ENTREGA_MS, PRAZO_EXECUCAO_MS, descricaoAuditoria } from './suporte-catalogo';
 
 /** Linha de Suporte_Pedidos com `args` e `resultado` já lidos do JSON. */
 export interface PedidoSuporte {
@@ -53,7 +54,7 @@ function paraPedido(linha: any): PedidoSuporte {
 @Injectable()
 export class SuportePedidosService implements OnModuleInit {
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auditoria: AuditoriaService) {}
 
   /** Os timers só nascem aqui (os testes não chamam onModuleInit). */
   onModuleInit(): void {
@@ -148,15 +149,62 @@ export class SuportePedidosService implements OnModuleInit {
       where: { id, id_condominio: idCondominio, status: 'entregue' },
       data: this.dadosDoResultado(r),
     });
-    return res.count === 1;
+    if (res.count !== 1) return false;
+    await this.auditarConclusao(id);
+    return true;
   }
 
-  /** Para executores `nuvem` e `fila_aparelho`, que não passam pelo agente. */
-  async concluir(id: string, r: ResultadoPedido): Promise<void> {
-    await this.prisma.suporte_Pedidos.updateMany({
+  /** Para executores `nuvem` e `fila_aparelho`, que não passam pelo agente. true = este chamador concluiu. */
+  async concluir(id: string, r: ResultadoPedido): Promise<boolean> {
+    const res = await this.prisma.suporte_Pedidos.updateMany({
       where: { id, status: { in: EM_CURSO } },
       data: this.dadosDoResultado(r),
     });
+    if (res.count !== 1) return false;
+    await this.auditarConclusao(id);
+    return true;
+  }
+
+  /** pendente → entregue para quem espera algo da nuvem (ex.: rede.procurar), com o prazo da ação. */
+  async marcarEntregue(id: string): Promise<boolean> {
+    const linha = await this.prisma.suporte_Pedidos.findFirst({ where: { id } });
+    if (!linha) return false;
+    const agora = new Date();
+    const prazo = PRAZO_EXECUCAO_MS[linha.acao] ?? PRAZO_ENTREGA_MS;
+    const r = await this.prisma.suporte_Pedidos.updateMany({
+      where: { id, status: 'pendente' },
+      data: { status: 'entregue', entregue_em: agora, expira_em: new Date(agora.getTime() + prazo) },
+    });
+    return r.count === 1;
+  }
+
+  /** Quem concluiu de fato (updateMany condicional) audita: uma vez, com o autor do pedido. Nunca lança. */
+  private async auditarConclusao(id: string): Promise<void> {
+    try {
+      const p = await this.prisma.suporte_Pedidos.findFirst({ where: { id } });
+      if (!p) return;
+      let nome: string | null = null;
+      if (p.id_device != null) {
+        nome = await this.prisma.facial_Devices
+          .findFirst({ where: { id: p.id_device }, select: { nome: true } })
+          .then((d: any) => d?.nome ?? null)
+          .catch(() => null);
+      }
+      const ok = p.status === 'concluido';
+      await this.auditoria.registrar({
+        id_condominio: p.id_condominio,
+        usuario_nome: p.solicitante_nome,
+        autor_id: p.solicitante_id,
+        autor_tipo: 'crm_admin',
+        acao: 'SUPORTE_REMOTO',
+        modulo: 'suporte-remoto',
+        entidade_id: p.id_device ?? undefined,
+        descricao: descricaoAuditoria(p.acao, ok ? 'concluido' : 'falhou', nome, p.erro),
+        detalhes: { pedido: p.id, acao: p.acao, id_device: p.id_device, ok, ...(p.erro ? { erro: String(p.erro).slice(0, 200) } : {}) },
+      });
+    } catch {
+      // auditoria nunca derruba a conclusão
+    }
   }
 
   async obter(idCondominio: number, id: string): Promise<PedidoSuporte | null> {
