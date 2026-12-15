@@ -8,6 +8,7 @@ import { ThemeService } from '../shared/theme.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { InterfoneStore } from '../interfone/interfone.store';
 import { ConfirmService } from '../shared/confirm.service';
+import { DeliveryAlertasService } from '../delivery/delivery-alertas.service';
 
 interface NavItem {
   label: string;
@@ -88,6 +89,14 @@ export class SidebarComponent {
       variant: 'primary',
     });
     if (ok) this.auth.logout();
+  }
+
+  private readonly alertasDelivery = inject(DeliveryAlertasService);
+  readonly deliveryPendentes = this.alertasDelivery.pendentes;
+
+  constructor() {
+    // Contador e aviso do Delivery valem em qualquer tela do console.
+    this.alertasDelivery.iniciar();
   }
 
   readonly isPorteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));

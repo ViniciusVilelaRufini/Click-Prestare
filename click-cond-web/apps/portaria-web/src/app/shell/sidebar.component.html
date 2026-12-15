@@ -148,6 +148,10 @@
                     }
             </span>
             <span class="truncate">{{ item.label }}</span>
+            @if (item.path === '/delivery' && deliveryPendentes() > 0) {
+              <span class="ps-tag ml-auto" style="background: var(--brand); color: var(--on-brand)"
+                [attr.aria-label]="deliveryPendentes() + (deliveryPendentes() === 1 ? ' entrega pedindo ação' : ' entregas pedindo ação')">{{ deliveryPendentes() }}</span>
+            }
           </a>
         }
       }
