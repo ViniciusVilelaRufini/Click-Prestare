@@ -1,3 +1,4 @@
+import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
@@ -250,6 +251,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('nome ouvido preenche a busca do entregador, mas não troca quem já foi escolhido', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
     expect(store.buscaEntregadorRegistro()).toBe('Carlos');
@@ -297,6 +299,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
   describe('M5: nome ouvido no cadastro rápido', () => {
     it('a busca da IA não acha ninguém: o nome vai para o "Nome" do cadastro rápido, sem abrir', () => {
       montar();
+      itf.donoDaHospedagem.set('delivery');
       store.entregadores.set([{ id: 5, nome: 'Zé', status: 'ATIVO', veiculos: [] } as never]);
       itf.nomeOuvidoHospedado.set('Carlos');
       fixture.detectChanges();
@@ -311,6 +314,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
     it('a busca acha o entregador: o cadastro rápido fica vazio', () => {
       montar();
+      itf.donoDaHospedagem.set('delivery');
       store.entregadores.set([{ id: 5, nome: 'Carlos Souza', status: 'ATIVO', veiculos: [] } as never]);
       itf.nomeOuvidoHospedado.set('Carlos');
       fixture.detectChanges();
@@ -319,6 +323,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
     it('o que o porteiro digitou no cadastro rápido não é sobrescrito; o nome refinado pela IA, sim', () => {
       montar();
+      itf.donoDaHospedagem.set('delivery');
       itf.nomeOuvidoHospedado.set('Carlos');
       fixture.detectChanges();
       itf.nomeOuvidoHospedado.set('Carlos Silva');
@@ -332,6 +337,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
     it('a busca não é a da IA (o porteiro digitou): o cadastro rápido não recebe o nome', () => {
       montar();
+      itf.donoDaHospedagem.set('delivery');
       store.buscaEntregadorRegistro.set('Jo');
       itf.nomeOuvidoHospedado.set('Carlos');
       fixture.detectChanges();
@@ -341,6 +347,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('busca digitada pelo porteiro não é sobrescrita pelo nome da IA', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     store.buscaEntregadorRegistro.set('Jo');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
@@ -349,6 +356,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('a IA refina o próprio nome: Carlos -> Carlos Silva', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
     itf.nomeOuvidoHospedado.set('Carlos Silva');
@@ -358,6 +366,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('se o porteiro editou o que a IA escreveu, a IA não escreve de novo', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
     store.buscaEntregadorRegistro.set('Carl');
@@ -405,5 +414,196 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     expect(store.registrando()).toBe(false);
     fixture.destroy();
     expect(itf.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
+  });
+
+  describe('IA preenche unidade, plataforma e selo', () => {
+    const unid = (id: number) => ({ id_apartamento: id, rotulo: `Apto ${id}` });
+
+    /** Formulário montado com a ligação do Delivery e 4 unidades. */
+    function montarLigado() {
+      montar();
+      store.unidadesRegistro.set([1, 2, 3, 4].map((id) => ({ id, bloco: 'A', apto: String(100 + id) })));
+      itf.donoDaHospedagem.set('delivery');
+      itf.chamadaHospedada.set({ id: 9, portao: 'p' });
+      fixture.detectChanges(); // o efeito de reinício roda antes de o porteiro mexer
+    }
+
+    it('selo: "IA ouvindo", "IA indisponível" e nada com encerrada/null', async () => {
+      montar();
+      itf.donoDaHospedagem.set('delivery');
+      itf.chamadaHospedada.set({ id: 9, portao: 'p' });
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')).toBeNull();
+      itf.escutaHospedada.set('ouvindo');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')?.textContent?.trim()).toBe('IA ouvindo');
+      itf.escutaHospedada.set('indisponivel');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')?.textContent?.trim()).toBe('IA indisponível');
+      itf.escutaHospedada.set('encerrada');
+      await assentar();
+      expect(el.querySelector('[data-teste="escuta"]')).toBeNull();
+    });
+
+    it('unidade: preenche quando vazia; não toca na que o porteiro escolheu', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+    });
+
+    it('unidade escolhida pelo porteiro nunca é trocada', async () => {
+      montarLigado();
+      fixture.componentInstance.escolherUnidade(1);
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+    });
+
+    it('unidade: a IA troca a própria; depois que o porteiro mexe, não troca mais', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(2);
+      fixture.componentInstance.escolherUnidade(3);
+      itf.sugestaoHospedada.set({ unidade: unid(4) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(3);
+    });
+
+    it('plataforma: "ifood" marca o chip iFood; "Mercado Livre" sem acento/caixa também', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('iFood');
+      expect(component_ehOutra()).toBe(false);
+      itf.sugestaoHospedada.set({ empresa: 'MERCADO livre' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Mercado Livre');
+    });
+
+    it('plataforma: empresa fora dos botões vira "Outra" com o texto', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ empresa: 'Lalamove' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Lalamove');
+      expect(component_ehOutra()).toBe(true);
+      itf.sugestaoHospedada.set({ empresa: 'Rappi' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Rappi');
+      expect(component_ehOutra()).toBe(false);
+    });
+
+    it('plataforma escolhida pelo porteiro nunca é trocada', async () => {
+      montarLigado();
+      fixture.componentInstance.escolherPlataforma('Shopee');
+      itf.sugestaoHospedada.set({ empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Shopee');
+    });
+
+    it('porteiro digitou na Outra: a IA não troca; nem se o texto ficou igual ao da IA', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ empresa: 'Lalamove' });
+      await assentar();
+      fixture.componentInstance.digitarOutra('Lalamove');
+      itf.sugestaoHospedada.set({ empresa: 'Rappi' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('Lalamove');
+    });
+
+    it('porteiro tocou "Outra": a IA não tira dela', async () => {
+      montarLigado();
+      fixture.componentInstance.escolherOutra();
+      itf.sugestaoHospedada.set({ empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.plataforma).toBe('');
+      expect(fixture.componentInstance.ehOutra()).toBe(true);
+    });
+
+    it('"Trocar" a unidade (null): nova sugestão não escolhe de novo', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      fixture.componentInstance.escolherUnidade(null);
+      store.buscaUnidade.set('10');
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+      expect(store.buscaUnidade()).toBe('10');
+    });
+
+    it('o porteiro limpa com "Trocar", a chamada termina e chega sugestão tardia: a unidade segue vazia', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+      fixture.componentInstance.escolherUnidade(null);
+      await assentar();
+      itf.chamadaHospedada.set(null);
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+    });
+
+    it('porteiro escolheu a mesma unidade que a IA: a IA não troca mais', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      fixture.componentInstance.escolherUnidade(1);
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+    });
+
+    it('com texto na busca de unidade a IA não escolhe', async () => {
+      montarLigado();
+      fixture.componentInstance.digitarUnidade('10');
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+    });
+
+    it('registrando (foto automática) a IA não muda a unidade nem a plataforma', async () => {
+      montarLigado();
+      fixture.componentInstance.preparandoRegistro.set(true);
+      itf.sugestaoHospedada.set({ unidade: unid(1), empresa: 'iFood' });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+      expect(store.registro.plataforma).toBe('');
+    });
+
+    it('unidade fora da lista do condomínio é ignorada', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(99) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+    });
+
+    it('ligação de outro dono (liberar): nada é preenchido', async () => {
+      montarLigado();
+      itf.donoDaHospedagem.set('liberar');
+      itf.sugestaoHospedada.set({ unidade: unid(1), empresa: 'iFood' });
+      itf.nomeOuvidoHospedado.set('Carlos');
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
+      expect(store.registro.plataforma).toBe('');
+      expect(store.buscaEntregadorRegistro()).toBe('');
+    });
+
+    async function assentar() {
+      fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+    }
+
+    function component_ehOutra(): boolean {
+      return fixture.componentInstance.ehOutra();
+    }
   });
 });

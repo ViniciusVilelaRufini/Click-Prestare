@@ -3,7 +3,10 @@ import { diaSaoPaulo, somarDiasSaoPaulo, diaDaSemanaSaoPaulo, minutosDoDiaSaoPau
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { AgendamentoArea, AreaSocial, AreasSociaisApi } from './areas-sociais.service';
+import { AgendamentoArea, AreaSocial, AreasSociaisApi, ReservaDetalhe } from './areas-sociais.service';
+import { Subscription } from 'rxjs';
+import { fecharComEsc } from '../shared/fechar-com-esc';
+import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
 import { ConfirmService } from '../shared/confirm.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
@@ -160,6 +163,13 @@ export class AreasSociaisPageComponent implements OnInit {
     this.areas().filter(a => a.tem_monitoramento).length
   );
 
+  constructor() {
+    // Esc: o motivo da recusa (por cima) fecha antes do painel de detalhe.
+    fecharComEsc(() => this.detalheId() !== null, () => this.fecharDetalhe(), 1);
+    fecharComEsc(() => !!this.recusaAlvo(), () => this.fecharRecusa(), 5);
+    this.destroyRef.onDestroy(() => this.detalheSub?.unsubscribe());
+  }
+
   ngOnInit() {
     this.carregarDados();
     // Recarga silenciosa da lista: outra aba, o síndico no app ou o morador
@@ -185,9 +195,10 @@ export class AreasSociaisPageComponent implements OnInit {
   }
 
   /** Ação recusada pela API (ex.: a reserva já mudou): mostra o motivo e traz o estado real. */
-  private falhaNaAcao(e: any) {
+  private falhaNaAcao(e: any, id?: number) {
     this.acaoErro.set(e?.error?.message ?? e?.message ?? 'Não foi possível concluir a ação.');
     this.recarregarAgendamentos();
+    if (id !== undefined) this.releDetalhe(id);
   }
 
   carregarDados() {
@@ -222,8 +233,9 @@ export class AreasSociaisPageComponent implements OnInit {
         this.agendamentos.update(list =>
           list.map(item => item.id === id ? { ...item, status: isAccept ? 'aprovado' : 'recusado' } : item)
         );
+        this.releDetalhe(id);
       },
-      error: (e) => this.falhaNaAcao(e),
+      error: (e) => this.falhaNaAcao(e, id),
     });
   }
 
@@ -238,13 +250,21 @@ export class AreasSociaisPageComponent implements OnInit {
 
   fecharRecusa() {
     this.recusaAlvo.set(null);
+    this.focarPainel();
   }
 
   confirmarRecusa() {
     const ag = this.recusaAlvo();
     if (!ag) return;
     this.recusaAlvo.set(null);
+    this.focarPainel();
     this.alterarStatus(ag.id, false, this.motivoRecusa.trim());
+  }
+
+  /** Motivo da recusa aberto de dentro do painel: ao fechar, o foco volta ao painel (que segue aberto). */
+  private focarPainel() {
+    if (this.detalheId() === null || typeof document === 'undefined') return;
+    (document.querySelector('[data-detalhe-reserva]') as HTMLElement | null)?.focus();
   }
 
   // ---- Horário da reserva (a lista traz dd/mm/aaaa + HH:mm, no relógio do condomínio) ----
@@ -281,8 +301,9 @@ export class AreasSociaisPageComponent implements OnInit {
       next: () => {
         const agora = new Date().toISOString();
         this.agendamentos.update(list => list.map(item => item.id === id ? { ...item, confirmada_em: agora } : item));
+        this.releDetalhe(id);
       },
-      error: (e) => this.falhaNaAcao(e),
+      error: (e) => this.falhaNaAcao(e, id),
     });
   }
 
@@ -298,9 +319,161 @@ export class AreasSociaisPageComponent implements OnInit {
     this.api.cancelar(id, 'Cancelada pela administração').subscribe({
       next: () => {
         this.agendamentos.update(list => list.map(item => item.id === id ? { ...item, status: 'cancelado' } : item));
+        this.releDetalhe(id);
       },
-      error: (e) => this.falhaNaAcao(e),
+      error: (e) => this.falhaNaAcao(e, id),
     });
+  }
+
+  // ==========================================
+  // DETALHE DA RESERVA (clique no card da fila)
+  // ==========================================
+  /** Reserva com o painel aberto (null = fechado). */
+  readonly detalheId = signal<number | null>(null);
+  /** O card clicado: o painel abre na hora com ele, antes do detalhe chegar. */
+  private readonly detalheBase = signal<AgendamentoArea | null>(null);
+  readonly detalhe = signal<ReservaDetalhe | null>(null);
+  readonly detalheCarregando = signal(false);
+  readonly detalheErro = signal<string | null>(null);
+  /** A foto do titular não carregou: o avatar mostra as iniciais. */
+  readonly fotoFalhou = signal(false);
+  private detalheSub: Subscription | null = null;
+  /** Quem abriu o painel: o foco volta para ele ao fechar. */
+  private abertoPor: HTMLElement | null = null;
+
+  /**
+   * A reserva do painel com o status DA LISTA: a recarga de 30 s e as ações
+   * (que atualizam a lista na hora) mudam o painel junto com o card.
+   */
+  readonly reservaAberta = computed<AgendamentoArea | null>(() => {
+    const id = this.detalheId();
+    if (id === null) return null;
+    return this.agendamentos().find((a) => a.id === id) ?? this.detalheBase();
+  });
+
+  readonly telefoneExibicao = formatarTelefoneExibicao;
+
+  /** `ev`: o clique no card — o botão dele recebe o foco de volta (o Safari não foca botão clicado). */
+  abrirDetalhe(ag: AgendamentoArea, ev?: Event) {
+    const alvo = ev?.currentTarget ?? (typeof document !== 'undefined' ? document.activeElement : null);
+    this.abertoPor = alvo instanceof HTMLElement && alvo !== document.body ? alvo : null;
+    // O aviso de uma ação anterior é de outra reserva (ou da lista): não entra no painel.
+    this.acaoErro.set(null);
+    this.fotoFalhou.set(false);
+    this.detalheBase.set(ag);
+    this.detalheId.set(ag.id);
+    this.detalhe.set(null);
+    this.carregarDetalhe(ag.id);
+    // Foco dentro do diálogo (o X), depois que o painel renderizar.
+    setTimeout(() => (document.querySelector('[data-detalhe-fechar]') as HTMLElement | null)?.focus());
+  }
+
+  /** `silencioso`: releitura depois de uma ação — mantém o que já está na tela e não troca por erro. */
+  carregarDetalhe(id: number, silencioso = false) {
+    this.detalheSub?.unsubscribe();
+    if (!silencioso) this.detalheCarregando.set(true);
+    this.detalheErro.set(null);
+    this.detalheSub = this.api.getAgendamentoDetalhe(id).subscribe({
+      next: (d) => {
+        // Resposta atrasada de um painel já fechado ou de outra reserva: descarta.
+        if (this.detalheId() !== id) return;
+        this.detalhe.set(d);
+        this.detalheCarregando.set(false);
+      },
+      error: (e) => {
+        if (this.detalheId() !== id) return;
+        this.detalheCarregando.set(false);
+        if (silencioso && this.detalhe()) return;
+        this.detalheErro.set(e?.error?.message ?? e?.message ?? 'Não foi possível carregar os detalhes da reserva.');
+      },
+    });
+  }
+
+  fecharDetalhe() {
+    this.detalheSub?.unsubscribe();
+    this.detalheSub = null;
+    this.detalheId.set(null);
+    this.detalheBase.set(null);
+    this.detalhe.set(null);
+    this.detalheErro.set(null);
+    this.detalheCarregando.set(false);
+    const volta = this.abertoPor;
+    this.abertoPor = null;
+    if (volta?.isConnected) {
+      volta.focus();
+    } else if (typeof document !== 'undefined') {
+      // O card saiu da lista (ex.: recusada fora do filtro "Ativas"): o foco vai para a lista.
+      (document.querySelector('[data-lista-reservas]') as HTMLElement | null)?.focus();
+    }
+  }
+
+  /** Depois de uma ação sobre a reserva aberta: relê quem decidiu e quando. */
+  private releDetalhe(id: number) {
+    if (this.detalheId() === id) this.carregarDetalhe(id, true);
+  }
+
+  /** "Proprietário", "Inquilino", "Dependente"… a partir do código do vínculo. */
+  rotuloVinculo(tipo: string | null | undefined): string {
+    const t = String(tipo ?? '').trim();
+    if (!t) return '';
+    const k = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const conhecidos: Record<string, string> = {
+      proprietario: 'Proprietário', inquilino: 'Inquilino', dependente: 'Dependente',
+      morador: 'Morador', responsavel: 'Responsável', locatario: 'Locatário',
+    };
+    return conhecidos[k] ?? t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  iniciais(nome: string | null | undefined): string {
+    return String(nome ?? '').trim().split(/\s+/).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? '').join('') || '?';
+  }
+
+  /** `tel:` só com dígitos (e o + do DDI). */
+  telHref(tel: string): string {
+    return 'tel:' + String(tel).replace(/[^\d+]/g, '');
+  }
+
+  /**
+   * Quem decidiu e quando, para o status ATUAL (o da lista). Os campos de
+   * decisão do detalhe só valem se ele já está no mesmo status — logo depois
+   * de uma ação, até a releitura chegar, sai só o status.
+   *
+   * Cancelada: o cancelamento pelo morador e o da administração registram quem
+   * foi; o cancelamento por falta de confirmação, por manutenção ou pelo
+   * "remover" do síndico mudam só o status (o nome que fica é o de quem aprovou)
+   * — aí sai só a data.
+   */
+  decisaoDaReserva(ag: AgendamentoArea, d: ReservaDetalhe | null): string {
+    const mesmo = d && d.status === ag.status ? d : null;
+    const nome = mesmo ? mesmo.aprovado_por_nome ?? null : ag.status === 'aprovado' ? this.aprovadaPor(ag) : null;
+    const em = mesmo?.aprovado_em ? ` em ${mesmo.aprovado_em}` : '';
+    switch (ag.status) {
+      case 'pendente':
+        return `Aguardando aprovação desde ${ag.data_criacao}`;
+      case 'aprovado':
+        if (nome) return `Aprovada por ${nome}${em}`;
+        return mesmo ? 'Aprovada na criação (sem decisão manual)' : 'Aprovada';
+      case 'recusado':
+        return nome ? `Recusada por ${nome}${em}` : 'Recusada';
+      case 'cancelado':
+        // Marcadores gravados só no cancelamento: nunca viram nome de pessoa.
+        if (nome === 'Cancelado pelo Morador') return `Cancelada pelo morador${em}`;
+        if (nome === 'Cancelado pelo Síndico') return `Cancelada pelo síndico${em}`;
+        // O nome gravado é de quem cancelou quando a última escrita foi a decisão (mesmo minuto em
+        // aprovado_em e updated_at) ou quando veio com motivo; senão é o de uma decisão anterior.
+        if (nome && (mesmo?.motivo_recusa || (!!mesmo?.aprovado_em && mesmo.aprovado_em === mesmo.atualizado_em))) {
+          return `Cancelada por ${nome}${em}`;
+        }
+        return mesmo?.atualizado_em ? `Cancelada em ${mesmo.atualizado_em}` : 'Cancelada';
+      default:
+        return ag.status;
+    }
+  }
+
+  /** Janela em que o facial do espaço deixa os moradores da unidade entrar (a da reserva, sem margem). */
+  janelaFacial(ag: AgendamentoArea): string {
+    const fim = !ag.horaAte || ag.horaAte === '00:00' ? 'até o fim do dia (00:00)' : `às ${ag.horaAte}`;
+    return `em ${ag.data}, das ${ag.horaDe} ${fim}`;
   }
 
   async excluirArea(id: number) {

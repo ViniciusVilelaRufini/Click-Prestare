@@ -527,3 +527,113 @@ describe('InterfoneEscutaService — primeira sugestão confirmada fica (auditor
     expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
   });
 });
+
+describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => {
+  const APTOS = [
+    { id: 11, apto: '106', bloco: 'A' },
+    { id: 12, apto: '106', bloco: 'B' },
+    { id: 13, apto: '201', bloco: 'A' },
+  ];
+  function comBanco(aptos = APTOS, chamada: any = { ...base(), id_facial: 4 }) {
+    const m = montar(chamada);
+    const prisma = {
+      facial_Devices: { findFirst: jest.fn(async () => ({ interfone_blocos: null })) },
+      apartamentos: { findMany: jest.fn(async () => aptos) },
+    };
+    const s = new InterfoneEscutaService(m.nucleo as any, m.rt as any, undefined, undefined, prisma as any);
+    s.reconferirErroMs = 0;
+    return { ...m, s, prisma };
+  }
+
+  it('empresa: "sou do iFood, tenho uma entrega" emite só a empresa e não consulta unidades', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'sou do iFood, tenho uma entrega');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, empresa: expect.stringMatching(/ifood/i) });
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('unidade: "é pro 106 do bloco A" com um só resultado', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'é pro 106 do bloco A');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', {
+      id: 9,
+      unidade: { id_apartamento: 11, rotulo: 'Bloco A · Apto 106' },
+    });
+  });
+
+  it('unidade ambígua ("106" em dois blocos) não emite', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'é pro 106');
+    expect(rt.emitirPorteiro).not.toHaveBeenCalled();
+  });
+
+  it('nome sozinho segue igual, sem consultar unidades', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'meu nome é érica');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, nome: 'Érica' });
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('chamada atendida pelo morador: nada vai ao porteiro e não consulta unidades', async () => {
+    const { s, rt, prisma } = comBanco(APTOS, { ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7, id_facial: 4 });
+    await s.trecho(9, 'sou do iFood, é pro 201 do bloco A');
+    expect(rt.emitirPorteiro).not.toHaveBeenCalled();
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('fala solta não vira unidade em condomínio de casas 1..60', async () => {
+    const casas = Array.from({ length: 60 }, (_, i) => ({ id: 100 + i, apto: String(i + 1), bloco: null }));
+    const { s, rt } = comBanco(casas);
+    for (const f of ['meu cpf é 529.982.247-25', 'chego em 10 minutos', 'tenho 30 anos', 'pedido número 12']) await s.trecho(9, f);
+    expect(rt.emitirPorteiro).not.toHaveBeenCalledWith(3, 'interfone:sugestao', expect.objectContaining({ unidade: expect.anything() }));
+  });
+
+  it('só uma fala anterior tem pista de unidade (a última não): não lê as unidades', async () => {
+    const { s, prisma } = comBanco();
+    await s.trecho(9, 'é pro 106\nobrigado, bom dia');
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('cache por chamada: vencidos saem no próximo insert e o tamanho tem teto de 200', async () => {
+    const { s } = comBanco();
+    let agora = 1_000_000;
+    s.agora = () => agora;
+    const mapa = (s as any).unidadesDaChamada as Map<number, unknown>;
+    await s.trecho(9, 'é pro 106');
+    expect(mapa.has(9)).toBe(true);
+    agora += 61_000;
+    mapa.set(77, { ate: agora - 1, todos: [], aptos: [] });
+    (s as any).guardarUnidades(10, { ate: agora + 60_000, todos: [], aptos: [] });
+    expect(mapa.has(9)).toBe(false);
+    expect(mapa.has(77)).toBe(false);
+    expect(mapa.has(10)).toBe(true);
+    for (let i = 1000; i < 1300; i++) (s as any).guardarUnidades(i, { ate: agora + 60_000, todos: [], aptos: [] });
+    expect(mapa.size).toBe(200);
+    expect(mapa.has(1299)).toBe(true);
+    expect(mapa.has(10)).toBe(false);
+  });
+
+  it('a última fala vale mais: "é pro 106" depois "não, desculpa, 107" dá 107', async () => {
+    const casas = [106, 107].map((n) => ({ id: n, apto: String(n), bloco: null }));
+    const { s, rt } = comBanco(casas);
+    await s.trecho(9, 'é pro 106\nnão, desculpa, 107');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 107, rotulo: 'Apto 107' } });
+  });
+
+  it('bloco dito antes + apartamento depois: A/106; "pro 106 do bloco B": B/106', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'bloco A\napartamento 106');
+    expect(rt.emitirPorteiro).toHaveBeenLastCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 11, rotulo: 'Bloco A · Apto 106' } });
+    await s.trecho(9, 'pro 106 do bloco B');
+    expect(rt.emitirPorteiro).toHaveBeenLastCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 12, rotulo: 'Bloco B · Apto 106' } });
+  });
+
+  it('nome + unidade no mesmo trecho: dois eventos (nome/empresa já, unidade depois) e o banco é lido uma vez por chamada', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'meu nome é érica, é pro 201 do bloco A');
+    await s.trecho(9, 'apartamento 201 bloco A');
+    expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(1, 3, 'interfone:sugestao', { id: 9, nome: 'Érica' });
+    expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(2, 3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 13, rotulo: 'Bloco A · Apto 201' } });
+    expect(prisma.apartamentos.findMany).toHaveBeenCalledTimes(1);
+  });
+});

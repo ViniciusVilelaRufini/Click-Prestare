@@ -47,6 +47,45 @@ export interface AgendamentoArea {
   aprovado_por_nome?: string | null;
 }
 
+/** Titular da reserva (Users.id dela), lido do cadastro de Moradores deste condomínio. Sem CPF. */
+export interface TitularReserva {
+  /** Moradores.id deste condomínio; null = titular sem cadastro de morador aqui (ex.: o próprio operador). */
+  id_morador: number | null;
+  nome: string;
+  /** Vínculo com a unidade (proprietario, inquilino, dependente…). */
+  tipo: string | null;
+  telefone: string | null;
+  email: string | null;
+  foto_pessoa: string | null;
+  /** O titular está vinculado à unidade da reserva. */
+  vinculado_a_unidade: boolean;
+}
+
+/** GET areasSociais/agendamento/detalhe — painel de detalhe da reserva no console. */
+export interface ReservaDetalhe extends AgendamentoArea {
+  aprovado_em?: string | null;
+  atualizado_em: string | null;
+  confirmada_em_texto: string | null;
+  lembrete_enviado_em: string | null;
+  area: {
+    id: number;
+    nome: string;
+    capacidade: number | null;
+    precisa_autorizacao: boolean;
+    precisa_pagamento: boolean;
+    exige_confirmacao: boolean;
+    /** O terminal do espaço só deixa entrar os moradores da unidade na janela da reserva aprovada. */
+    facial_por_reserva: boolean;
+    limite_mensal_apto: number | null;
+    regras: string | null;
+  };
+  /** Null = o dono da reserva excluiu a conta. */
+  titular: TitularReserva | null;
+  outros_moradores: { nome: string; tipo: string | null }[];
+  /** Agendada por outra pessoa (portaria, síndico) em nome da unidade. */
+  em_nome_da_unidade: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class AreasSociaisApi {
   private http = inject(HttpClient);
@@ -90,6 +129,11 @@ export class AreasSociaisApi {
   listAgendamentos(): Observable<AgendamentoArea[]> {
     const url = `${API_BASE}/areasSociais/agendamentos/get-all?id_condominio=${this.cid}`;
     return this.http.get<AgendamentoArea[]>(url);
+  }
+
+  /** Detalhe de uma reserva (titular, unidade, regras do espaço) para o painel do card. */
+  getAgendamentoDetalhe(id: number): Observable<ReservaDetalhe> {
+    return this.http.get<ReservaDetalhe>(`${API_BASE}/areasSociais/agendamento/detalhe?id=${id}`);
   }
 
   // Criar agendamento em nome de um morador (síndico/porteiro via web)

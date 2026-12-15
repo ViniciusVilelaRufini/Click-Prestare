@@ -305,6 +305,18 @@ export interface EventoSugestao {
   id: number;
   nome?: string;
   cpf?: string;
+  /** Empresa de entrega ouvida (texto de `EMPRESAS_ENTREGA`). */
+  empresa?: string;
+  /** Unidade falada, só quando a API achou exatamente uma. */
+  unidade?: { id_apartamento: number; rotulo: string };
+}
+
+/** O que a IA ouviu na ligação (acumulado: o store guarda o último valor ouvido de cada campo). */
+export interface SugestaoOuvida {
+  nome?: string;
+  cpf?: string;
+  empresa?: string;
+  unidade?: { id_apartamento: number; rotulo: string };
 }
 
 /** Corpo de `POST interfone/portaria/chamadas/:id/cadastro` (= `CadastroPortariaCorpo` da API). */

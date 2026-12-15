@@ -15,6 +15,11 @@
           </p>
           <p class="mt-1 truncate text-sm font-medium text-white" data-teste="portao-ligacao">{{ portaoLigacao() }}</p>
           <p class="ps-cap tabular-nums mt-0.5" role="status" data-teste="estado-ligacao">{{ estadoLigacao() }}</p>
+          @if (textoEscuta(); as t) {
+            <span class="ps-cap mt-0.5 flex items-center gap-1.5" data-teste="escuta" role="status">
+              <span class="ps-dot" [class.ps-dot-ok]="interfone.escutaHospedada() === 'ouvindo'" [class.ps-dot-pulse]="interfone.escutaHospedada() === 'ouvindo'" [class.ps-dot-ink]="interfone.escutaHospedada() !== 'ouvindo'"></span>{{ t }}
+            </span>
+          }
         </div>
       } @else {
         <div class="flex flex-wrap gap-2">
@@ -128,7 +133,7 @@
       <button type="button" [class]="classeOpcao + (ehOutra() ? ' ' + classeSelecionada : '')" [attr.aria-pressed]="ehOutra()" (click)="escolherOutra()">Outra</button>
     </div>
     @if (ehOutra()) {
-      <span class="ps-field mt-2 block"><input [(ngModel)]="store.registro.plataforma" name="registroPlataformaOutra" aria-label="Nome da plataforma" placeholder="Qual plataforma?"></span>
+      <span class="ps-field mt-2 block"><input [ngModel]="store.registro.plataforma" (ngModelChange)="digitarOutra($event)" name="registroPlataformaOutra" aria-label="Nome da plataforma" placeholder="Qual plataforma?"></span>
     }
   </div>
 

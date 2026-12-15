@@ -1025,6 +1025,18 @@ describe('InterfoneStore', () => {
       expect(store.cadastro()!.sugestao).toEqual({ nome: 'Érica', cpf: '52998224725' });
     });
 
+    it('empresa e unidade do evento entram na sugestão do cadastro (e repetidas não trocam o estado)', async () => {
+      await atenderFacial();
+      rt.emitir('interfone:sugestao', { id: 41, empresa: 'iFood', unidade: { id_apartamento: 7, rotulo: 'Bloco A · 106' } });
+      expect(store.cadastro()!.sugestao).toEqual({ empresa: 'iFood', unidade: { id_apartamento: 7, rotulo: 'Bloco A · 106' } });
+      expect(store.sugestaoHospedada()).toBeNull(); // não é a ligação hospedada
+      const antes = store.cadastro();
+      rt.emitir('interfone:sugestao', { id: 41, empresa: 'iFood', unidade: { id_apartamento: 7, rotulo: 'Bloco A · 106' } });
+      expect(store.cadastro()).toBe(antes);
+      rt.emitir('interfone:sugestao', { id: 41, unidade: { id_apartamento: 0 } });
+      expect(store.cadastro()).toBe(antes);
+    });
+
     it('sugestão repetida (a mesma a cada janela) não troca o estado', async () => {
       await atenderFacial();
       rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
