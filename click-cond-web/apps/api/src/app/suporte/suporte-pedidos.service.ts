@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
@@ -33,6 +33,7 @@ export interface ResultadoPedido {
 const DIA_MS = 86_400_000;
 const FOLGA_TTL_MS = 3_000;
 const MAX_ERRO = 500;
+const MAX_RESULTADO_BYTES = 1_048_576;
 const EM_CURSO = ['pendente', 'entregue'];
 
 function lerJson(texto: unknown): any {
@@ -70,30 +71,50 @@ export class SuportePedidosService implements OnModuleInit {
     canal: 'crm';
   }): Promise<{ pedido: PedidoSuporte; reaproveitado: boolean }> {
     const idDevice = entrada.idDevice ?? null;
-    const emCurso = await this.prisma.suporte_Pedidos.findFirst({
-      where: { id_condominio: entrada.idCondominio, acao: entrada.acao, id_device: idDevice, status: { in: EM_CURSO } },
-      orderBy: { criado_em: 'desc' },
-    });
-    if (emCurso) return { pedido: paraPedido(emCurso), reaproveitado: true };
+    const procurarEmCurso = () =>
+      this.prisma.suporte_Pedidos.findFirst({
+        where: { id_condominio: entrada.idCondominio, acao: entrada.acao, id_device: idDevice, status: { in: EM_CURSO } },
+        orderBy: { criado_em: 'desc' },
+      });
 
-    const criadoEm = new Date();
-    const linha = await this.prisma.suporte_Pedidos.create({
-      data: {
-        id: randomBytes(16).toString('hex'),
-        id_condominio: entrada.idCondominio,
-        id_device: idDevice,
-        acao: entrada.acao,
-        args: entrada.args ? JSON.stringify(entrada.args) : null,
-        status: 'pendente',
-        solicitante_tipo: entrada.solicitante.tipo,
-        solicitante_id: entrada.solicitante.id,
-        solicitante_nome: entrada.solicitante.nome,
-        canal: entrada.canal,
-        criado_em: criadoEm,
-        expira_em: new Date(criadoEm.getTime() + PRAZO_ENTREGA_MS),
+    // Find + create sob lock: dois cliques simultâneos não geram dois pedidos em curso.
+    let resultado: { pedido: PedidoSuporte; reaproveitado: boolean } | null = null;
+    await executarComLock(
+      this.prisma,
+      `suporte:criar:${entrada.idCondominio}:${entrada.acao}:${idDevice ?? 0}`,
+      async () => {
+        const emCurso = await procurarEmCurso();
+        if (emCurso) {
+          resultado = { pedido: paraPedido(emCurso), reaproveitado: true };
+          return;
+        }
+        const criadoEm = new Date();
+        const linha = await this.prisma.suporte_Pedidos.create({
+          data: {
+            id: randomBytes(16).toString('hex'),
+            id_condominio: entrada.idCondominio,
+            id_device: idDevice,
+            acao: entrada.acao,
+            args: entrada.args ? JSON.stringify(entrada.args) : null,
+            status: 'pendente',
+            solicitante_tipo: entrada.solicitante.tipo,
+            solicitante_id: entrada.solicitante.id,
+            solicitante_nome: entrada.solicitante.nome,
+            canal: entrada.canal,
+            criado_em: criadoEm,
+            expira_em: new Date(criadoEm.getTime() + PRAZO_ENTREGA_MS),
+          },
+        });
+        resultado = { pedido: paraPedido(linha), reaproveitado: false };
       },
-    });
-    return { pedido: paraPedido(linha), reaproveitado: false };
+      { esperaSegundos: 5 },
+    );
+    if (resultado) return resultado;
+
+    // Não pegou o lock: quem está com ele provavelmente está criando o mesmo pedido.
+    const existente = await procurarEmCurso();
+    if (existente) return { pedido: paraPedido(existente), reaproveitado: true };
+    throw new ServiceUnavailableException('Não foi possível registrar o pedido agora. Tente de novo.');
   }
 
   /**
@@ -174,9 +195,13 @@ export class SuportePedidosService implements OnModuleInit {
   }
 
   private dadosDoResultado(r: ResultadoPedido) {
+    const json = r.dados === undefined ? null : JSON.stringify(r.dados);
+    if (json !== null && Buffer.byteLength(json, 'utf8') > MAX_RESULTADO_BYTES) {
+      return { status: 'falhou', resultado: null, erro: 'resultado grande demais', concluido_em: new Date() };
+    }
     return {
       status: r.ok ? 'concluido' : 'falhou',
-      resultado: r.dados === undefined ? null : JSON.stringify(r.dados),
+      resultado: json,
       erro: r.ok ? null : (r.erro ?? 'falhou').slice(0, MAX_ERRO),
       concluido_em: new Date(),
     };

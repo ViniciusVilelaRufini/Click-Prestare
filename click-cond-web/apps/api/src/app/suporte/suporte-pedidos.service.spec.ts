@@ -1,3 +1,5 @@
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { nomeDoLockMysql } from '../common/lock-distribuido';
 import { SuportePedidosService } from './suporte-pedidos.service';
 
 const AGORA = new Date('2026-12-15T12:00:00.000Z');
@@ -18,6 +20,7 @@ function montar() {
 const solicitante = { tipo: 'operadora' as const, id: 7, nome: 'Ana' };
 
 describe('SuportePedidosService', () => {
+  beforeAll(() => Logger.overrideLogger(false));
   beforeEach(() => {
     jest.useFakeTimers({ now: AGORA });
   });
@@ -51,6 +54,37 @@ describe('SuportePedidosService', () => {
       expect(tabela.findFirst.mock.calls[0][0].where).toMatchObject({
         id_condominio: 1, acao: 'agente.reiniciar', id_device: null, status: { in: ['pendente', 'entregue'] },
       });
+    });
+  });
+
+  describe('criar sob lock', () => {
+    function comTransacao(obtem: boolean) {
+      const { tabela, servico } = montar();
+      const queryRaw = jest.fn(async () => [{ ok: obtem ? 1 : 0 }]);
+      const prisma: any = (servico as any).prisma;
+      prisma.$transaction = jest.fn(async (fn: any) => fn({ $queryRaw: queryRaw }));
+      return { tabela, servico, queryRaw };
+    }
+
+    it('usa o lock por condomínio, ação e aparelho', async () => {
+      const { servico, queryRaw } = comTransacao(true);
+      await servico.criar({ idCondominio: 3, acao: 'agente.reiniciar', idDevice: 9, solicitante, canal: 'crm' });
+      const chamada: any[] = (queryRaw.mock.calls as any[][])[0];
+      expect(chamada[1]).toBe(nomeDoLockMysql('suporte:criar:3:agente.reiniciar:9'));
+    });
+
+    it('sem o lock, devolve o pedido em curso sem criar', async () => {
+      const { tabela, servico } = comTransacao(false);
+      tabela.findFirst.mockResolvedValue({ id: 'abc', args: null, resultado: null });
+      const r = await servico.criar({ idCondominio: 1, acao: 'agente.reiniciar', solicitante, canal: 'crm' });
+      expect(r).toMatchObject({ reaproveitado: true, pedido: { id: 'abc' } });
+      expect(tabela.create).not.toHaveBeenCalled();
+    });
+
+    it('sem o lock e sem pedido em curso, falha com 503', async () => {
+      const { servico } = comTransacao(false);
+      await expect(servico.criar({ idCondominio: 1, acao: 'agente.reiniciar', solicitante, canal: 'crm' }))
+        .rejects.toBeInstanceOf(ServiceUnavailableException);
     });
   });
 
@@ -97,6 +131,23 @@ describe('SuportePedidosService', () => {
       tabela.updateMany.mockResolvedValue({ count: 0 });
       expect(await servico.registrarResultado(2, 'x', { ok: true })).toBe(false);
       expect(tabela.updateMany.mock.calls[0][0].where).toEqual({ id: 'x', id_condominio: 2, status: 'entregue' });
+    });
+
+    it('pedido expirado: false e a condição exige status entregue', async () => {
+      const { tabela, servico } = montar();
+      tabela.updateMany.mockResolvedValue({ count: 0 });
+      expect(await servico.registrarResultado(1, 'exp', { ok: true })).toBe(false);
+      expect(tabela.updateMany.mock.calls[0][0].where.status).toBe('entregue');
+    });
+
+    it('resultado acima de 1 MB vira falhou, sem resultado', async () => {
+      const { tabela, servico } = montar();
+      await servico.registrarResultado(1, 'x', { ok: true, dados: 'a'.repeat(1_048_576) });
+      expect(tabela.updateMany.mock.calls[0][0].data).toMatchObject({
+        status: 'falhou', resultado: null, erro: 'resultado grande demais',
+      });
+      await servico.concluir('y', { ok: true, dados: 'a'.repeat(1_048_576) });
+      expect(tabela.updateMany.mock.calls[1][0].data.erro).toBe('resultado grande demais');
     });
 
     it('ok grava concluido com resultado em JSON', async () => {
