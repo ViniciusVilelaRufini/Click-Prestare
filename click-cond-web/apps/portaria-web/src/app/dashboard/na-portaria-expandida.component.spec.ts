@@ -165,4 +165,41 @@ describe('NaPortariaExpandidaComponent', () => {
     expect(service.checkOut).toHaveBeenCalledTimes(2);
     expect(f.nativeElement.querySelector('[data-nomes-lote]')).toBeNull();
   });
+  describe('recarga atrasada não traz de volta quem saiu (revisão 15/12)', () => {
+    it('GET que saiu antes da baixa e chega depois não devolve a pessoa', () => {
+      const f = build([pessoa(1), pessoa(2)]);
+      const c = f.componentInstance;
+      const emVoo = new Subject<any[]>();
+      service.listarPessoas.mockReturnValueOnce(emVoo);
+      c.carregar();
+      const [l1] = c.linhas();
+      c.confirmarBaixa(l1);
+      emVoo.next([pessoa(1), pessoa(2)]);
+      expect(c.linhas().map((l) => l.pessoa.id)).toEqual([2]);
+    });
+
+    it('só a resposta do último GET vale', () => {
+      const f = build([]);
+      const c = f.componentInstance;
+      const primeiro = new Subject<any[]>();
+      const segundo = new Subject<any[]>();
+      service.listarPessoas.mockReturnValueOnce(primeiro).mockReturnValueOnce(segundo);
+      c.carregar();
+      c.carregar();
+      segundo.next([pessoa(2)]);
+      primeiro.next([pessoa(1), pessoa(2)]);
+      expect(c.linhas().map((l) => l.pessoa.id)).toEqual([2]);
+      expect(c.carregando()).toBe(false);
+    });
+
+    it('Atualizar fica desabilitado enquanto uma baixa está em curso', () => {
+      const f = build([pessoa(1)]);
+      const c = f.componentInstance;
+      service.checkOut.mockReturnValue(new Subject());
+      c.confirmarBaixa(c.linhas()[0]);
+      f.detectChanges();
+      const atualizar = [...f.nativeElement.querySelectorAll('button')].find((b: HTMLButtonElement) => b.textContent.trim() === 'Atualizar') as HTMLButtonElement;
+      expect(atualizar.disabled).toBe(true);
+    });
+  });
 });

@@ -45,7 +45,7 @@ const TRAVA_CONFIRMAR_MS = 400;
             </p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()" [disabled]="carregando()">Atualizar</button>
+            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()" [disabled]="carregando() || processando() !== null">Atualizar</button>
             <button type="button" class="ps-ibtn" aria-label="Fechar" (click)="fechar.emit()">
               <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
@@ -270,6 +270,10 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
 
   /** Quando a confirmação (linha ou lote) abriu: o Confirmar só vale depois de TRAVA_CONFIRMAR_MS. */
   private confirmacaoAbertaEm = 0;
+  /** Número do último GET da lista; só a resposta dele é aplicada. */
+  private pedidoCarga = 0;
+  /** Saídas registradas aqui → o último GET que já tinha partido quando a saída foi registrada. */
+  private readonly saidaNoPedido = new Map<number, number>();
   private recarga?: ReturnType<typeof setInterval>;
   private timerMensagem?: ReturnType<typeof setTimeout>;
 
@@ -329,14 +333,19 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
   }
 
   carregar(): void {
+    const pedido = ++this.pedidoCarga;
     this.carregando.set(true);
     this.visitantes.listarPessoas().subscribe({
       next: (lista) => {
-        this.pessoas.set((Array.isArray(lista) ? lista : []).filter((p) => p.noLocal));
+        if (pedido !== this.pedidoCarga) return; // resposta de um GET mais velho: o último é que vale
+        // Quem saiu depois que este GET partiu pode ainda vir "no local" na resposta: fica fora.
+        const saiu = (p: Pessoa) => p.id != null && (this.saidaNoPedido.get(p.id) ?? 0) >= pedido;
+        this.pessoas.set((Array.isArray(lista) ? lista : []).filter((p) => p.noLocal && !saiu(p)));
         this.erro.set(null);
         this.carregando.set(false);
       },
       error: (e) => {
+        if (pedido !== this.pedidoCarga) return;
         this.erro.set(this.network?.getFriendlyErrorMessage(e, 'Falha ao carregar quem está no local') ?? 'Falha ao carregar quem está no local');
         this.carregando.set(false);
       },
@@ -414,6 +423,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
       next: () => {
         this.processando.set(null);
         this.confirmandoBaixa.set(null);
+        this.saidaNoPedido.set(id, this.pedidoCarga);
         this.pessoas.update((lista) => lista.filter((p) => p.id !== id));
         this.avisar('ok', `Saída de ${l.pessoa.nome} registrada.`);
         this.alterou.emit();
@@ -450,6 +460,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
       try {
         await firstValueFrom(this.visitantes.checkOut(l.pessoa.id as number));
         ok.push(l.pessoa.id as number);
+        this.saidaNoPedido.set(l.pessoa.id as number, this.pedidoCarga);
       } catch {
         falhas++;
       }
