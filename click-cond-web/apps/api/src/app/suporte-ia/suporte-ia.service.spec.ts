@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import {
-  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA, resumoTecnico,
+  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA, resumoTecnico, textoSimples,
 } from './suporte-ia.service';
 import { TEXTO_ATENDENTE_CHAMADO } from '../suporte-conversas/suporte-conversas.service';
 
@@ -389,5 +389,18 @@ describe('SuporteIaService — mensagens que chegam durante a resposta', () => {
     conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'oi'), msg(2, 'porteiro', 'o facial parou')]);
     await Promise.all([servico.responder(42), servico.responder(42)]);
     expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('textoSimples (o console mostra texto puro, sem markdown)', () => {
+  it('tira negrito, itálico, título e crase, mantendo o conteúdo e a lista numerada', () => {
+    expect(textoSimples('O guia de **Cadastrar um visitante** já está na tela.')).toBe('O guia de Cadastrar um visitante já está na tela.');
+    expect(textoSimples('Está __online__ e *sem erros*.')).toBe('Está online e sem erros.');
+    expect(textoSimples('## Passos\n1. Abra `Visitantes`\n2. Clique em Novo')).toBe('Passos\n1. Abra Visitantes\n2. Clique em Novo');
+    expect(textoSimples('- item um\n* item dois')).toBe('• item um\n• item dois');
+  });
+  it('não estraga texto comum (multiplicação, horário, e-mail com _)', () => {
+    expect(textoSimples('Faça 2 * 3 tentativas às 10:30.')).toBe('Faça 2 * 3 tentativas às 10:30.');
+    expect(textoSimples('suporte_prestare')).toBe('suporte_prestare');
   });
 });

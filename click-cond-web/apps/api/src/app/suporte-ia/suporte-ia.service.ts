@@ -39,6 +39,27 @@ function iaDeSuporteLigada(): boolean {
 }
 
 /**
+ * O console e o CRM mostram a resposta como texto puro (interpolação, nunca HTML): markdown que o modelo
+ * escape (`**negrito**`, `# título`, crase, marcador de lista) apareceria cru na tela. Tira só as marcas,
+ * mantendo o conteúdo e as listas numeradas.
+ */
+export function textoSimples(texto: string): string {
+  return String(texto ?? '')
+    .split('\n')
+    .map((linha) =>
+      linha
+        .replace(/^\s{0,3}#{1,6}\s+/, '')
+        .replace(/^(\s*)[-*]\s+/, '$1• ')
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/__(.+?)__/g, '$1')
+        .replace(/(^|[\s(])\*(\S(?:.*?\S)?)\*(?=[\s).,;:!?]|$)/g, '$1$2')
+        .replace(/`([^`]+)`/g, '$1'),
+    )
+    .join('\n')
+    .trim();
+}
+
+/**
  * Estado técnico para a ferramenta `estado_portaria`: agente e aparelhos, sem IP, sem ações do catálogo e
  * sem nada de pessoas (Decisão 10). É o que a IA usa para diagnosticar "facial offline", "agente offline".
  */
@@ -307,7 +328,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       if (controle.cancelado) throw new Error('cancelado pelo teto');
       const r = await this.ia.gerarComFerramentas(contents, FERRAMENTAS, instrucao, { ...OPCOES_MODELO, signal: controle.abortar.signal });
       if (!r.chamadas?.length) {
-        saida.texto = (r.texto ?? '').trim();
+        saida.texto = textoSimples(r.texto ?? '');
         if (!saida.texto && !saida.roteiroId && !saida.chamarAtendente) throw new Error('resposta vazia');
         return saida;
       }
@@ -405,6 +426,7 @@ Quem fala com você é a portaria (ou o síndico) de um condomínio cliente.
 
 Regras:
 - Responda em português do Brasil, curto e prático (no máximo 4 frases ou 5 passos numerados), sem prometer prazo.
+- Escreva em texto simples: sem markdown (nada de **, #, _ ou crase) — a tela mostra o texto como está.
 - Na primeira resposta da conversa, diga em poucas palavras que você é uma IA e que dá para chamar um atendente a qualquer momento.
 - Use só o que está nos trechos da base de suporte e no estado técnico. Nunca invente botão, tela ou função; se não souber, diga e ofereça chamar um atendente.
 - Se o porteiro perguntar como fazer uma tarefa que está na lista de roteiros, prefira chamar iniciar_guia (o passo a passo aparece na tela) e responda com uma frase curta.
