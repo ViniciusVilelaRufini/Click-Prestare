@@ -311,7 +311,7 @@ export interface EventoSugestao {
   unidade?: { id_apartamento: number; rotulo: string };
 }
 
-/** O que a IA ouviu na ligação (acumulado: a primeira confirmada de cada campo fica, salvo nova fala igual). */
+/** O que a IA ouviu na ligação (acumulado: o store guarda o último valor ouvido de cada campo). */
 export interface SugestaoOuvida {
   nome?: string;
   cpf?: string;

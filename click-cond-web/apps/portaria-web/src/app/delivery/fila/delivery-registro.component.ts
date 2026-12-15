@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, ElementRef, OnDestroy, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, ElementRef, OnDestroy, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { InterfoneApi, FacialParaLigar } from '../../interfone/interfone.api';
 import { InterfoneStore } from '../../interfone/interfone.store';
@@ -10,12 +10,12 @@ import { textoEstadoLigacao } from '../../interfone/estado-ligacao';
 /** Teto da foto automática antes do registro: sem resposta, a entrega vai sem esperar mais. */
 const ESPERA_FOTO_MS = 3_000;
 
-/** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 /** Chave para comparar empresas sem acento, caixa ou espaços ("Mercado Livre" = "mercadolivre"). */
 function chaveEmpresa(t: string): string {
-  return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+/** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 @Component({
   selector: 'app-delivery-registro',
   standalone: true,
@@ -36,6 +36,12 @@ export class DeliveryRegistroComponent implements OnDestroy {
   /** Última unidade / plataforma que a IA preencheu (só estas a IA pode trocar depois). */
   private ultimaUnidadeIA: number | null = null;
   private ultimaPlataformaIA: string | null = null;
+  /** O porteiro escolheu/limpou/digitou a unidade (ou a plataforma) nesta ligação: a IA não escreve mais nela. */
+  private unidadeMexida = false;
+  private plataformaMexida = false;
+  private readonly unidadeOuvida = computed(() => this.interfone.sugestaoHospedada()?.unidade?.id_apartamento ?? null);
+  private readonly empresaOuvida = computed(() => this.interfone.sugestaoHospedada()?.empresa?.trim() ?? '');
+  private readonly iaNaTela = computed(() => this.interfone.donoDaHospedagem() === 'delivery');
   /** Chamada cujo vínculo a API recusou: o próximo envio vai sem `id_chamada_interfone`. */
   private chamadaRejeitada: number | null = null;
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
@@ -73,8 +79,9 @@ export class DeliveryRegistroComponent implements OnDestroy {
     // A IA ouviu o nome do entregador: vai para a busca, sem trocar quem o porteiro já escolheu.
     effect(() => {
       const nome = this.interfone.nomeOuvidoHospedado();
+      const dono = this.iaNaTela();
       untracked(() => {
-        if (!nome || this.store.entregadorDoRegistro()) return;
+        if (!dono || !nome || this.store.entregadorDoRegistro()) return;
         const atual = this.store.buscaEntregadorRegistro();
         // Só escreve em campo vazio ou que ainda tem o último nome que esta tela escreveu (nunca sobre o que o porteiro digitou).
         if (atual === '' || atual === this.ultimoNomeIA) {
@@ -87,9 +94,10 @@ export class DeliveryRegistroComponent implements OnDestroy {
     effect(() => {
       const nome = this.interfone.nomeOuvidoHospedado();
       const nenhum = this.store.entregadoresParaRegistro().length === 0;
+      const dono = this.iaNaTela();
       untracked(() => {
         const s = this.store;
-        if (!nome || !nenhum || s.entregadorDoRegistro() || s.cadastrandoNoRegistro()) return;
+        if (!dono || !nome || !nenhum || s.entregadorDoRegistro() || s.cadastrandoNoRegistro()) return;
         if (s.buscaEntregadorRegistro() !== nome) return; // a busca não é a da IA
         const atual = s.cadastroRapido.nome;
         // Mesma regra da busca: nunca sobre o que o porteiro digitou.
@@ -99,24 +107,41 @@ export class DeliveryRegistroComponent implements OnDestroy {
         }
       });
     });
-    // A IA ouviu a unidade: escolhe se o porteiro não escolheu; troca só o que ela mesma escolheu.
+    // Nova ligação ou formulário reaberto: o porteiro ainda não mexeu em nada.
     effect(() => {
-      const idUnidade = this.interfone.sugestaoHospedada()?.unidade?.id_apartamento ?? null;
+      this.interfone.chamadaHospedada();
+      this.store.aberturasRegistro();
+      untracked(() => {
+        this.unidadeMexida = false;
+        this.plataformaMexida = false;
+        this.ultimaUnidadeIA = null;
+        this.ultimaPlataformaIA = null;
+      });
+    });
+    // A IA ouviu a unidade: escolhe se o porteiro não mexeu; troca só o que ela mesma escolheu.
+    effect(() => {
+      const idUnidade = this.unidadeOuvida();
+      const dono = this.iaNaTela();
       untracked(() => this.aplicarFora(() => {
-        if (idUnidade === null) return;
+        if (!dono || idUnidade === null || this.unidadeMexida || this.ocupadoRegistrando()) return;
+        if (this.store.buscaUnidade().trim() !== '') return;
+        if (!this.store.unidadesRegistro().some((u) => u.id === idUnidade)) return;
         const atual = this.store.registro.id_apartamento;
         if (atual === idUnidade) return;
         if (atual == null || atual === this.ultimaUnidadeIA) {
           this.ultimaUnidadeIA = idUnidade;
-          this.escolherUnidade(idUnidade);
+          this.destaque.set(-1);
+          this.ambigua.set(false);
+          this.store.escolherUnidade(idUnidade);
         }
       }));
     });
-    // A IA ouviu a empresa: marca o botão (ou "Outra" com o nome), com a mesma regra de não sobrescrever.
+    // A IA ouviu a empresa: marca o botão (ou "Outra" com o nome), com a mesma regra.
     effect(() => {
-      const empresa = this.interfone.sugestaoHospedada()?.empresa?.trim() ?? '';
+      const empresa = this.empresaOuvida();
+      const dono = this.iaNaTela();
       untracked(() => this.aplicarFora(() => {
-        if (!empresa) return;
+        if (!dono || !empresa || this.plataformaMexida || this.ocupadoRegistrando()) return;
         const atual = this.store.registro.plataforma;
         if (atual !== '' && atual !== this.ultimaPlataformaIA) return;
         const chip = this.plataformas.find((p) => chaveEmpresa(p) === chaveEmpresa(empresa));
@@ -267,6 +292,10 @@ export class DeliveryRegistroComponent implements OnDestroy {
     });
   }
 
+  private ocupadoRegistrando(): boolean {
+    return this.preparandoRegistro() || this.store.salvandoRegistro();
+  }
+
   /** Selo da escuta da IA (null: sem estado ou já encerrada). */
   textoEscuta(): string | null {
     const e = this.interfone.escutaHospedada();
@@ -280,22 +309,31 @@ export class DeliveryRegistroComponent implements OnDestroy {
   }
 
   escolherPlataforma(nome: string): void {
+    this.plataformaMexida = true;
     this.outraAberta.set(false);
     this.store.registro.plataforma = nome;
   }
 
   escolherOutra(): void {
+    this.plataformaMexida = true;
     this.outraAberta.set(true);
     if (this.plataformas.includes(this.store.registro.plataforma)) this.store.registro.plataforma = '';
   }
 
+  digitarOutra(texto: string): void {
+    this.plataformaMexida = true;
+    this.store.registro.plataforma = texto;
+  }
+
   digitarUnidade(texto: string): void {
+    this.unidadeMexida = true;
     this.store.buscaUnidade.set(texto);
     this.destaque.set(-1);
     this.ambigua.set(false);
   }
 
   escolherUnidade(id: number | null): void {
+    this.unidadeMexida = true;
     this.destaque.set(-1);
     this.ambigua.set(false);
     this.store.escolherUnidade(id);

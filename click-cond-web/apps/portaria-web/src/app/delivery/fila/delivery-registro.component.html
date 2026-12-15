@@ -133,7 +133,7 @@
       <button type="button" [class]="classeOpcao + (ehOutra() ? ' ' + classeSelecionada : '')" [attr.aria-pressed]="ehOutra()" (click)="escolherOutra()">Outra</button>
     </div>
     @if (ehOutra()) {
-      <span class="ps-field mt-2 block"><input [(ngModel)]="store.registro.plataforma" name="registroPlataformaOutra" aria-label="Nome da plataforma" placeholder="Qual plataforma?"></span>
+      <span class="ps-field mt-2 block"><input [ngModel]="store.registro.plataforma" (ngModelChange)="digitarOutra($event)" name="registroPlataformaOutra" aria-label="Nome da plataforma" placeholder="Qual plataforma?"></span>
     }
   </div>
 
