@@ -102,6 +102,8 @@ const TRANSICOES_DA_PORTARIA: Partial<Record<DeliveryStatus, readonly DeliverySt
   AUTORIZADA: ['CANCELADA'],
   RETIRADA_NA_PORTARIA: ['CANCELADA'],
 };
+/** Push ao morador quando a portaria desfaz um registro liberado/na portaria: o motivo do porteiro fica só no console. */
+export const MSG_REGISTRO_ENGANO = 'A portaria cancelou um registro de delivery feito por engano.';
 /** Aviso AGENDADA sem chegada é cancelado este tempo depois da previsão (ou da criação, sem previsão). */
 export const AVISO_SEM_CHEGADA_MS = 24 * 3_600_000;
 export const MOTIVO_SEM_CHEGADA = 'Sem chegada';
@@ -631,7 +633,9 @@ export class DeliveryService {
           this.logger.warn(`Card ao vivo do delivery ${atualizado.id} (outros moradores): ${e?.message ?? e}`),
         );
       }
-      await this.avisarMorador(atualizado, statusGravado, comoMorador, respostaDoMorador, dto.motivo, outroRespondeu);
+      await this.avisarMorador(atualizado, statusGravado, comoMorador, respostaDoMorador, dto.motivo, outroRespondeu, {
+        engano: statusGravado === 'CANCELADA' && (statusAtual === 'AUTORIZADA' || statusAtual === 'RETIRADA_NA_PORTARIA'),
+      });
     })().catch((e: any) => this.logger.warn(`Aviso do delivery ${atualizado.id}: ${e?.message ?? e}`));
     await this.comTeto(Promise.all([gancho, aviso]));
     if (!isOperador(user)) return this.paraMorador(atualizado);
@@ -1630,7 +1634,7 @@ export class DeliveryService {
     motivo?: string,
     /** Nome do outro morador que respondeu ao pedido (null: foi o criador ou a portaria). */
     outroRespondeu: string | null = null,
-    opts: { semNotificacaoComum?: boolean } = {},
+    opts: { semNotificacaoComum?: boolean; engano?: boolean } = {},
   ) {
     // Encerrada sem retirada pela rotina do portão (2 h): o card some sem dizer nada, então o aviso vai a todos.
     // Pela rotina de 24 h da portaria (semNotificacaoComum) só o card vai ao estado final, sem push.
@@ -1691,7 +1695,7 @@ export class DeliveryService {
       return;
     }
     if (!notificavel || (viaCard && !semRetirada)) return;
-    await this.notificarMorador(registro.id_apartamento, dono, statusNovo, registro.id, motivo, semRetirada ? new Set() : cobertos, undefined, registro.id_condominio);
+    await this.notificarMorador(registro.id_apartamento, dono, statusNovo, registro.id, motivo, semRetirada ? new Set() : cobertos, opts.engano ? MSG_REGISTRO_ENGANO : undefined, registro.id_condominio);
   }
 
   /** O atendimento no formato do card (unidade e entregador com a foto). */

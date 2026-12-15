@@ -756,6 +756,12 @@ export class DeliveryPortaoService implements GanchoPortao, OnModuleInit, OnModu
       const db = (this.prisma as any).deliveryPedidosPortao;
       const pedido = await db.findUnique({ where: { id: Number(atendimento.id_pedido_portao) } });
       // Só o pedido DESTE atendimento (o que o morador viu no card), e só pendente.
+      if (pedido && Number(pedido.id_atendimento) === Number(atendimento.id) && pedido.status === 'liberado' && statusNovo === 'CANCELADA') {
+        // Cancelada (registro por engano) depois de liberada: se o entregador ainda não entrou nem está
+        // abrindo, a liberação morre junto; o botão da página e a abertura automática deixam de valer.
+        await db.updateMany({ where: { id: pedido.id, status: 'liberado', aberto_em: null, abrindo_em: null }, data: { status: 'expirado' } });
+        return;
+      }
       if (!pedido || Number(pedido.id_atendimento) !== Number(atendimento.id) || pedido.status !== 'pendente') return;
       const agora = new Date(this.agora());
       const pendente = { id: pedido.id, status: 'pendente' };
