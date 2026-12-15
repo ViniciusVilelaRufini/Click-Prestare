@@ -34,6 +34,9 @@ const {
 } = require('../lib/http');
 const { deviceBaselines, setBaseline } = require('../core/estado');
 const { prazoParaAbrir } = require('../core/despacho');
+const suporte = require('./comum/suporte-aparelho');
+const { formatarHoraSP } = require('../lib/relogio-sp');
+const { agoraDaNuvem } = require('../core/nuvem');
 const { NOSSO_EXTERNAL_ID, removerUsuariosPorLoop } = require('./comum/fantasmas');
 const { criarAvisoDeQueda } = require('./comum/queda');
 const { idDoCadastro } = require('./comum/cadastro');
@@ -113,9 +116,80 @@ async function executarComando(device, cmd) {
       return listarUsuarios(device);
     case 'remove_users':
       return removerUsuarios(device, cmd);
+    // Suporte remoto (aba Suporte do CRM): informações, acertar relógio, reiniciar.
+    case 'info':
+      return infoDoAparelho(device);
+    case 'relogio_acertar':
+      return acertarRelogioPeloSuporte(device);
+    case 'reiniciar':
+      return reiniciarAparelho(device);
     default:
       return { ok: false, error: `comando desconhecido: ${cmd.type}` };
   }
+}
+
+// ---------- Suporte remoto: info, relogio_acertar, reiniciar ----------
+//
+// POST /system_information.fcgi, /set_system_time.fcgi e /reboot.fcgi (sessão
+// na query). Nomes dos campos e payloads: validado só na documentação (falta
+// bancada). Campo ausente → null, nunca erro.
+
+/** Hora do aparelho em segundos desde 1970 (número) ou texto de data → Date, ou null. */
+function horaDaInformacao(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const d = typeof v === 'number' || /^\d+$/.test(String(v)) ? new Date(Number(v) * 1000) : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+async function lerInformacaoDoSistema(device, session) {
+  const res = await lanRequest(device, 'POST', `/system_information.fcgi?session=${session}`, { json: {} });
+  return { res, dados: res.data && typeof res.data === 'object' ? res.data : {} };
+}
+
+async function infoDoAparelho(device) {
+  return suporte.comFalha('info do aparelho', async () => {
+    const session = await controlIdLogin(device);
+    const { res, dados } = await lerInformacaoDoSistema(device, session);
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'info do aparelho');
+    const rede = dados.network && typeof dados.network === 'object' ? dados.network : {};
+    return suporte.montarInfo({
+      modelo: dados.device_name || dados.model || dados.product,
+      firmware: dados.version || dados.firmware_version || dados.firmware,
+      numero_serie: dados.serial || dados.serial_number || rede.serial,
+      horaAparelho: horaDaInformacao(dados.time),
+    });
+  });
+}
+
+async function acertarRelogioPeloSuporte(device) {
+  return suporte.comFalha('acertar relógio', async () => {
+    const session = await controlIdLogin(device);
+    let antes = null;
+    try {
+      const { res, dados } = await lerInformacaoDoSistema(device, session);
+      if (suporte.ok2xx(res)) antes = suporte.desvioContraNuvem(horaDaInformacao(dados.time));
+    } catch {
+      /* só telemetria: o acerto segue */
+    }
+    const agora = agoraDaNuvem();
+    const [data, hora] = formatarHoraSP(agora).split(' ');
+    const [year, month, day] = data.split('-').map(Number);
+    const [hour, minute, second] = hora.split(':').map(Number);
+    const res = await lanRequest(device, 'POST', `/set_system_time.fcgi?session=${session}`, {
+      json: { day, month, year, hour, minute, second },
+    });
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou acertar o relógio');
+    return suporte.resultadoRelogio(agora, antes);
+  });
+}
+
+async function reiniciarAparelho(device) {
+  return suporte.comFalha('reiniciar', async () => {
+    const session = await controlIdLogin(device);
+    const res = await lanRequest(device, 'POST', `/reboot.fcgi?session=${session}`, { json: {} });
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
+    return suporte.resultadoReiniciar();
+  });
 }
 
 /**

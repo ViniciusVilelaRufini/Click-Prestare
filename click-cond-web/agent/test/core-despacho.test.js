@@ -707,3 +707,10 @@ test('prazoDoComando: modo_verificacao é comando curto (10 s)', () => {
   const { prazoDoComando } = require('../src/core/despacho');
   assert.equal(prazoDoComando({ type: 'modo_verificacao' }), 10000);
 });
+
+test('prazoDoComando: info, relogio_acertar e reiniciar têm o prazo curto (10 s)', () => {
+  const { prazoDoComando } = require('../src/core/despacho');
+  for (const type of ['info', 'relogio_acertar', 'reiniciar']) {
+    assert.equal(prazoDoComando({ type }), 10000, type);
+  }
+});

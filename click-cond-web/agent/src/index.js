@@ -870,6 +870,11 @@ async function executeOnDevice(device, cmd) {
     switch (cmd.type) {
       case 'ping':
         return comMotivoDoPing(cmd, await doPing(device));
+      case 'info':
+      case 'relogio_acertar':
+      case 'reiniciar':
+        // Suporte remoto só existe nos drivers das três marcas.
+        return { ok: false, error: 'não suportado por este aparelho' };
       case 'open_door':
         return await doOpenDoor(device);
       case 'enroll':
@@ -898,19 +903,23 @@ async function executeOnDevice(device, cmd) {
  * de rede (ECONNREFUSED, ETIMEDOUT...) já se perdeu. Campo a mais no
  * resultado: a nuvem guarda o resultado inteiro e lê `motivo` se existir.
  */
+// Comandos cuja falha leva o `motivo` (ping e os de suporte remoto: o CRM
+// mostra "credencial", "sem resposta"...).
+const TIPOS_COM_MOTIVO = new Set(['ping', 'info', 'relogio_acertar', 'reiniciar']);
+
 function falhaDeComando(cmd, err) {
   const falha = {
     ok: false,
     statusCode: err && err.statusCode,
     error: (err && err.message) || String(err),
   };
-  if (cmd && cmd.type === 'ping') falha.motivo = classificarFalha(err);
+  if (cmd && TIPOS_COM_MOTIVO.has(cmd.type)) falha.motivo = classificarFalha(err);
   return falha;
 }
 
 /** Ping que voltou `ok:false` SEM lançar (ex.: HTTP 401): acrescenta o motivo. */
 function comMotivoDoPing(cmd, result) {
-  if (!cmd || cmd.type !== 'ping' || !result || result.ok || result.motivo) return result;
+  if (!cmd || !TIPOS_COM_MOTIVO.has(cmd.type) || !result || result.ok || result.motivo) return result;
   return { ...result, motivo: classificarFalha(result) };
 }
 

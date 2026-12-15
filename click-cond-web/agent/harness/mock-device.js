@@ -44,6 +44,8 @@ const estado = {
     rostos: new Map(), // FPID -> tamanho do jpeg
     cartoes: new Map(), // cardNo -> { employeeNo, cardNo } (PIN/QR no facial)
     portaAberta: 0,
+    reboots: 0, // PUT /ISAPI/System/reboot (suporte remoto)
+    horasGravadas: [], // PUT /ISAPI/System/time recebidos (corpo XML)
     digestOk: 0,
     digestFalhou: 0,
     acsEventConds: [],
@@ -56,6 +58,8 @@ const estado = {
     pins: new Map(), // id -> { id, value, user_id } (PIN no facial)
     cards: new Map(), // id -> { id, value, user_id } (QR/cartão no facial)
     portaAberta: 0,
+    reboots: 0, // POST /reboot.fcgi (suporte remoto)
+    horasGravadas: [], // POST /set_system_time.fcgi recebidos (corpo JSON)
     proximoId: 100,
     accessLogs: [],
     loadObjectsConds: [],
@@ -137,7 +141,23 @@ function servidorHik(porta, onStream) {
 
         if (caminho === '/ISAPI/System/deviceInfo') {
           res.writeHead(200, { 'Content-Type': 'application/xml' });
-          return res.end('<DeviceInfo><model>DS-K1T671M</model></DeviceInfo>');
+          return res.end('<DeviceInfo><model>DS-K1T671M</model><firmwareVersion>V3.7.0</firmwareVersion><serialNumber>DS-K1T671M20230101AAWR123456789</serialNumber></DeviceInfo>');
+        }
+
+        // Suporte remoto: hora e reboot (formato da doc ISAPI).
+        if (caminho === '/ISAPI/System/time') {
+          if (req.method === 'PUT') {
+            estado.hik.horasGravadas.push(body.toString('utf8'));
+            res.writeHead(200, { 'Content-Type': 'application/xml' });
+            return res.end('<ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>');
+          }
+          res.writeHead(200, { 'Content-Type': 'application/xml' });
+          return res.end(`<Time><timeMode>manual</timeMode><localTime>${new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 19)}-03:00</localTime></Time>`);
+        }
+        if (caminho === '/ISAPI/System/reboot' && req.method === 'PUT') {
+          estado.hik.reboots++;
+          res.writeHead(200, { 'Content-Type': 'application/xml' });
+          return res.end('<ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>');
         }
 
         if (caminho === '/ISAPI/Streaming/channels/101/picture') {
@@ -336,6 +356,19 @@ function servidorControlId(porta) {
           return json({ error: 'session invalida' }, 401);
         }
 
+        // Suporte remoto (nomes dos campos: doc do fabricante).
+        if (caminho === '/system_information.fcgi') {
+          return json({ time: Math.floor(Date.now() / 1000), serial: 'CID-SN-0001', version: '6.2.1', device_name: 'iDFace Max' });
+        }
+        if (caminho === '/set_system_time.fcgi') {
+          estado.cid.horasGravadas.push(parse());
+          return json({ success: true });
+        }
+        if (caminho === '/reboot.fcgi') {
+          estado.cid.reboots++;
+          return json({ success: true });
+        }
+
         if (caminho === '/create_objects.fcgi') {
           const { object, values } = parse();
           if (object === 'pins' || object === 'cards') {
@@ -441,6 +474,10 @@ estado.dahua = {
   registros: [], // log de acesso (recordFinder)
   cartoes: new Map(), // CardNo -> { CardNo, UserID } (QR/cartão no facial)
   accessMethod: 1, // AccessControl[0].Method (modo de verificação do terminal)
+  reboots: 0, // magicBox reboot (suporte remoto)
+  horasGravadas: [], // setCurrentTime recebidos (texto `time`)
+  semVersao: false, // getSoftwareVersion/getSerialNo em formato inesperado (sem as chaves)
+  relogioDesvioS: 0, // quanto o relógio do aparelho está adiantado em relação a este PC
   requisicoes: [],
 };
 
@@ -748,7 +785,23 @@ function servidorDahua(porta, onStream) {
         // Todo o resto exige Digest.
         if (!exigeDigest(req, res, body)) return;
 
-        if (caminho === '/cgi-bin/magicBox.cgi') return texto('type=SS3530\r\n');
+        if (caminho === '/cgi-bin/magicBox.cgi') {
+          if (acao === 'getSoftwareVersion') {
+            return texto(estado.dahua.semVersao ? 'Error\r\n' : 'version=4.000.0000000.1.R,build:2023-03-01\r\n');
+          }
+          if (acao === 'getSerialNo') return texto(estado.dahua.semVersao ? '\r\n' : 'sn=9A0B1C2D3E4F5\r\n');
+          if (acao === 'reboot') {
+            estado.dahua.reboots++;
+            return texto('OK\r\n');
+          }
+          return texto('type=SS3530\r\n');
+        }
+        if (caminho === '/cgi-bin/global.cgi' && acao === 'getCurrentTime') {
+          // Hora de Brasília (UTC-3) em texto, como o aparelho devolve.
+          const b = new Date(Date.now() + estado.dahua.relogioDesvioS * 1000 - 3 * 3600 * 1000);
+          const p = (n) => String(n).padStart(2, '0');
+          return texto(`result=${b.getUTCFullYear()}-${p(b.getUTCMonth() + 1)}-${p(b.getUTCDate())} ${p(b.getUTCHours())}:${p(b.getUTCMinutes())}:${p(b.getUTCSeconds())}\r\n`);
+        }
         if (caminho === '/cgi-bin/configManager.cgi') {
           if (acao === 'getConfig' && url.searchParams.get('name') === 'AccessControl') {
             return texto(`table.AccessControl[0].Method=${estado.dahua.accessMethod}\r\ntable.AccessControl[0].UnlockReloadTime=5\r\n`);
@@ -765,6 +818,7 @@ function servidorDahua(porta, onStream) {
         if (responderContatos(caminho, url, acao, texto)) return;
         if (caminho === '/cgi-bin/global.cgi' && acao === 'setCurrentTime') {
           estado.dahua.relogioSincronizado++;
+          estado.dahua.horasGravadas.push(url.searchParams.get('time'));
           return texto('OK\r\n');
         }
         if (caminho === '/cgi-bin/accessControl.cgi' && acao === 'openDoor') {

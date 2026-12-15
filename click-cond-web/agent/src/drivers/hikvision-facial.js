@@ -35,6 +35,7 @@ const { NOSSO_EXTERNAL_ID, removerUsuariosPorLoop } = require('./comum/fantasmas
 const { criarAvisoDeQueda } = require('./comum/queda');
 const { idDoCadastro } = require('./comum/cadastro');
 const { prazoParaAbrir } = require('../core/despacho');
+const suporte = require('./comum/suporte-aparelho');
 
 // lib/http.js não conhece o timeout da LAN — é config injetada por quem monta
 // o agente (index.js lê LAN_TIMEOUT_MS do .env e chama configurar() cedo no
@@ -78,9 +79,70 @@ async function executar(device, cmd) {
       return listarUsuarios(device);
     case 'remove_users':
       return removerUsuarios(device, cmd);
+    // Suporte remoto (aba Suporte do CRM): informações, acertar relógio, reiniciar.
+    case 'info':
+      return infoDoAparelho(device);
+    case 'relogio_acertar':
+      return acertarRelogioPeloSuporte(device);
+    case 'reiniciar':
+      return reiniciarAparelho(device);
     default:
       return { ok: false, error: `comando desconhecido: ${cmd.type}` };
   }
+}
+
+// ---------- Suporte remoto: info, relogio_acertar, reiniciar ----------
+//
+// ISAPI: GET /ISAPI/System/deviceInfo e /ISAPI/System/time, PUT /ISAPI/System/time
+// e PUT /ISAPI/System/reboot — validado só na documentação (falta bancada).
+// Campo ausente → null, nunca erro.
+
+/** Hora do aparelho (`<localTime>` do /System/time) como Date, ou null. */
+async function lerHoraDoAparelho(device) {
+  try {
+    const r = await lanRequest(device, 'GET', '/ISAPI/System/time');
+    if (!suporte.ok2xx(r)) return null;
+    const t = suporte.tagXml(r.raw, 'localTime');
+    const d = t ? new Date(t) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+async function infoDoAparelho(device) {
+  return suporte.comFalha('info do aparelho', async () => {
+    const res = await lanRequest(device, 'GET', '/ISAPI/System/deviceInfo');
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'info do aparelho');
+    return suporte.montarInfo({
+      modelo: suporte.tagXml(res.raw, 'model'),
+      firmware: suporte.tagXml(res.raw, 'firmwareVersion'),
+      numero_serie: suporte.tagXml(res.raw, 'serialNumber'),
+      horaAparelho: await lerHoraDoAparelho(device),
+    });
+  });
+}
+
+async function acertarRelogioPeloSuporte(device) {
+  return suporte.comFalha('acertar relógio', async () => {
+    const antes = suporte.desvioContraNuvem(await lerHoraDoAparelho(device));
+    const agora = agoraDaNuvem();
+    // validado só na documentação: timeMode manual + localTime com offset de Brasília.
+    const res = await lanRequest(device, 'PUT', '/ISAPI/System/time', {
+      xml: `<Time><timeMode>manual</timeMode><localTime>${hikIsoComOffset(agora)}</localTime></Time>`,
+    });
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou acertar o relógio');
+    return suporte.resultadoRelogio(agora, antes);
+  });
+}
+
+async function reiniciarAparelho(device) {
+  return suporte.comFalha('reiniciar', async () => {
+    // validado só na documentação.
+    const res = await lanRequest(device, 'PUT', '/ISAPI/System/reboot');
+    if (!suporte.ok2xx(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
+    return suporte.resultadoReiniciar();
+  });
 }
 
 /**

@@ -59,6 +59,10 @@ const PRAZO_POR_TIPO = {
   interfone_restaurar: PRAZO_LONGO_MS,
   // Relé do Módulo Guarita: validade de 10 s, igual a abrir porta.
   guarita_rele: PRAZO_CURTO_MS,
+  // Suporte remoto: uma ou duas chamadas curtas ao aparelho.
+  info: PRAZO_CURTO_MS,
+  relogio_acertar: PRAZO_CURTO_MS,
+  reiniciar: PRAZO_CURTO_MS,
 };
 // Abrir porta fora de hora é o pior caso: nem a nuvem consegue esticar isto.
 const TETO_OPEN_DOOR_MS = PRAZO_CURTO_MS;

@@ -1,0 +1,162 @@
+'use strict';
+
+/**
+ * Suporte remoto (`info`, `relogio_acertar`, `reiniciar`) nas três marcas,
+ * contra os aparelhos FALSOS do harness (agent/harness/mock-device.js).
+ * Reboot e payloads de hora da Hikvision/Control iD: só a doc (sem bancada).
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const dahua = require('../src/drivers/dahua-facial');
+const hikvision = require('../src/drivers/hikvision-facial');
+const controlid = require('../src/drivers/controlid-facial');
+const mock = require('../harness/mock-device');
+
+const { estado } = mock;
+let sDahua;
+let sHik;
+let sCid;
+const base = { ip: '127.0.0.1', api_user: mock.USER, api_password: mock.PASS };
+let dDahua;
+let dHik;
+let dCid;
+
+test.before(async () => {
+  sDahua = mock.servidorDahua(0, () => {});
+  sHik = mock.servidorHik(0, () => {});
+  sCid = mock.servidorControlId(0);
+  await Promise.all([once(sDahua, 'listening'), once(sHik, 'listening'), once(sCid, 'listening')]);
+  dDahua = { ...base, id: 8101, nome: 'Dahua falso', fabricante: 'intelbras', porta: sDahua.address().port };
+  dHik = { ...base, id: 8102, nome: 'Hik falso', fabricante: 'hikvision', porta: sHik.address().port };
+  dCid = { ...base, id: 8103, nome: 'CID falso', fabricante: 'control_id', porta: sCid.address().port };
+});
+test.after(async () => {
+  await Promise.all([sDahua.fecharAgora(), sHik.fecharAgora(), sCid.fecharAgora()]);
+});
+test.beforeEach(() => {
+  estado.dahua.semVersao = false;
+  estado.dahua.relogioDesvioS = 0;
+  estado.dahua.reboots = 0;
+  estado.dahua.horasGravadas.length = 0;
+  estado.hik.reboots = 0;
+  estado.hik.horasGravadas.length = 0;
+  estado.cid.reboots = 0;
+  estado.cid.horasGravadas.length = 0;
+});
+
+const CHAVES_INFO = ['desvio_s', 'firmware', 'hora_aparelho', 'modelo', 'numero_serie'];
+
+// ---------- Dahua / Intelbras ----------
+
+test('dahua info: lê modelo, firmware (antes da vírgula), série e hora', async () => {
+  const r = await dahua.executar(dDahua, { type: 'info' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.dados).sort(), CHAVES_INFO);
+  assert.equal(r.dados.modelo, 'SS3530');
+  assert.equal(r.dados.firmware, '4.000.0000000.1.R');
+  assert.equal(r.dados.numero_serie, '9A0B1C2D3E4F5');
+  assert.match(r.dados.hora_aparelho, /^\d{4}-\d\d-\d\dT/);
+  assert.ok(Math.abs(r.dados.desvio_s) <= 3, `desvio ${r.dados.desvio_s}`);
+});
+
+test('dahua info: firmware/série em formato inesperado → null, sem erro', async () => {
+  estado.dahua.semVersao = true;
+  const r = await dahua.executar(dDahua, { type: 'info' });
+  assert.equal(r.ok, true);
+  assert.equal(r.dados.modelo, 'SS3530');
+  assert.equal(r.dados.firmware, null);
+  assert.equal(r.dados.numero_serie, null);
+});
+
+test('dahua relogio_acertar: grava a hora (setCurrentTime) e devolve acertado_para + desvio antes', async () => {
+  estado.dahua.relogioDesvioS = 120;
+  const r = await dahua.executar(dDahua, { type: 'relogio_acertar' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.dados).sort(), ['acertado_para', 'desvio_antes_s']);
+  assert.ok(!Number.isNaN(Date.parse(r.dados.acertado_para)));
+  assert.ok(Math.abs(r.dados.desvio_antes_s - 120) <= 3, `desvio ${r.dados.desvio_antes_s}`);
+  assert.equal(estado.dahua.horasGravadas.length, 1);
+});
+
+test('dahua reiniciar: chama o reboot uma vez', async () => {
+  const r = await dahua.executar(dDahua, { type: 'reiniciar' });
+  assert.deepEqual(r, { ok: true, dados: { reiniciando: true } });
+  assert.equal(estado.dahua.reboots, 1);
+});
+
+test('dahua: senha errada (401) → ok:false com motivo credencial, sem reiniciar', async () => {
+  const ruim = { ...dDahua, api_password: 'errada' };
+  for (const type of ['info', 'relogio_acertar', 'reiniciar']) {
+    const r = await dahua.executar(ruim, { type });
+    assert.equal(r.ok, false, type);
+    assert.equal(r.motivo, 'credencial', type);
+  }
+  assert.equal(estado.dahua.reboots, 0);
+  assert.equal(estado.dahua.horasGravadas.length, 0);
+});
+
+test('dahua: aparelho sem resposta (porta fechada) → ok:false com motivo recusado, não lança', async () => {
+  const morto = { ...dDahua, porta: 1 };
+  const r = await dahua.executar(morto, { type: 'reiniciar' });
+  assert.equal(r.ok, false);
+  assert.ok(['recusado', 'sem_resposta'].includes(r.motivo), r.motivo);
+});
+
+// ---------- Hikvision ----------
+
+test('hikvision info / relogio_acertar / reiniciar', async () => {
+  const info = await hikvision.executar(dHik, { type: 'info' });
+  assert.equal(info.ok, true);
+  assert.deepEqual(Object.keys(info.dados).sort(), CHAVES_INFO);
+  assert.equal(info.dados.modelo, 'DS-K1T671M');
+  assert.equal(info.dados.firmware, 'V3.7.0');
+  assert.match(info.dados.numero_serie, /^DS-K1T671M/);
+  assert.ok(Math.abs(info.dados.desvio_s) <= 3);
+
+  const rel = await hikvision.executar(dHik, { type: 'relogio_acertar' });
+  assert.equal(rel.ok, true);
+  assert.ok(!Number.isNaN(Date.parse(rel.dados.acertado_para)));
+  assert.equal(estado.hik.horasGravadas.length, 1);
+  assert.match(estado.hik.horasGravadas[0], /<localTime>\d{4}-\d\d-\d\dT[\d:]{8}-03:00<\/localTime>/);
+
+  const rb = await hikvision.executar(dHik, { type: 'reiniciar' });
+  assert.deepEqual(rb, { ok: true, dados: { reiniciando: true } });
+  assert.equal(estado.hik.reboots, 1);
+});
+
+test('hikvision: senha errada → ok:false motivo credencial', async () => {
+  const r = await hikvision.executar({ ...dHik, api_password: 'errada' }, { type: 'reiniciar' });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'credencial');
+  assert.equal(estado.hik.reboots, 0);
+});
+
+// ---------- Control iD ----------
+
+test('control_id info / relogio_acertar / reiniciar', async () => {
+  const info = await controlid.executar(dCid, { type: 'info' });
+  assert.equal(info.ok, true);
+  assert.deepEqual(Object.keys(info.dados).sort(), CHAVES_INFO);
+  assert.equal(info.dados.modelo, 'iDFace Max');
+  assert.equal(info.dados.firmware, '6.2.1');
+  assert.equal(info.dados.numero_serie, 'CID-SN-0001');
+  assert.ok(Math.abs(info.dados.desvio_s) <= 3);
+
+  const rel = await controlid.executar(dCid, { type: 'relogio_acertar' });
+  assert.equal(rel.ok, true);
+  assert.ok(!Number.isNaN(Date.parse(rel.dados.acertado_para)));
+  assert.equal(estado.cid.horasGravadas.length, 1);
+  assert.deepEqual(Object.keys(estado.cid.horasGravadas[0]).sort(), ['day', 'hour', 'minute', 'month', 'second', 'year']);
+
+  const rb = await controlid.executar(dCid, { type: 'reiniciar' });
+  assert.deepEqual(rb, { ok: true, dados: { reiniciando: true } });
+  assert.equal(estado.cid.reboots, 1);
+});
+
+test('control_id: login recusado (401) → ok:false motivo credencial', async () => {
+  const r = await controlid.executar({ ...dCid, api_password: 'errada' }, { type: 'reiniciar' });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'credencial');
+  assert.equal(estado.cid.reboots, 0);
+});

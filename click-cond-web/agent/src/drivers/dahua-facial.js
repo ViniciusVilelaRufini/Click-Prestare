@@ -56,6 +56,7 @@ const { idDoCadastro } = require('./comum/cadastro');
 const { ID_DE_CREDENCIAL, mascararId, mascararTexto } = require('../lib/mascara-credencial');
 const interfone = require('./dahua-interfone');
 const { prazoParaAbrir, restanteDoPrazo } = require('../core/despacho');
+const suporte = require('./comum/suporte-aparelho');
 const {
   impressaoDoCadastro,
   useTimeAGravar,
@@ -186,6 +187,13 @@ async function executar(device, cmd) {
       return interfone.copiarInterfone(device, contextoInterfone(cmd));
     case 'interfone_restaurar':
       return interfone.restaurarInterfone(device, cmd.copia, contextoInterfone(cmd));
+    // Suporte remoto (aba Suporte do CRM): informações, acertar relógio, reiniciar.
+    case 'info':
+      return infoDoAparelho(device);
+    case 'relogio_acertar':
+      return acertarRelogioPeloSuporte(device);
+    case 'reiniciar':
+      return reiniciarAparelho(device);
     default:
       return { ok: false, error: `comando desconhecido: ${cmd.type}` };
   }
@@ -1811,6 +1819,73 @@ async function acertarRelogio(device, force = false) {
   } catch (e) {
     console.log(`[agente] ${device.nome}: falha ao acertar relógio (${e.message || e})`);
   }
+}
+
+
+// ---------- Suporte remoto: info, relogio_acertar, reiniciar ----------
+//
+// Endpoints da doc HTTP API da Dahua (magicBox.cgi / global.cgi). `info` e
+// `relogio_acertar` seguem o que já roda em campo (getDeviceType e
+// get/setCurrentTime); `getSoftwareVersion`, `getSerialNo` e `reboot`: VALIDADO
+// só na documentação (falta bancada). Formato das linhas varia por firmware:
+// campo ausente → null, nunca erro.
+
+async function lerLinhaCgi(device, caminho) {
+  try {
+    const r = await lanRequest(device, 'GET', caminho);
+    return ok2xxCgi(r) ? suporte.lerChaves(r.raw) : null;
+  } catch {
+    return null;
+  }
+}
+const ok2xxCgi = (r) => suporte.ok2xx(r) && !/error|bad request/i.test(String(r.raw || ''));
+
+async function infoDoAparelho(device) {
+  return suporte.comFalha('info do aparelho', async () => {
+    // A 1ª leitura prova rede + credencial: falha aqui é falha do comando.
+    const tipo = await lanRequest(device, 'GET', '/cgi-bin/magicBox.cgi?action=getDeviceType');
+    if (!suporte.ok2xx(tipo)) return suporte.falhaDe(tipo, 'info do aparelho');
+    const [versao, serie, hora] = await Promise.all([
+      lerLinhaCgi(device, '/cgi-bin/magicBox.cgi?action=getSoftwareVersion'),
+      lerLinhaCgi(device, '/cgi-bin/magicBox.cgi?action=getSerialNo'),
+      lerLinhaCgi(device, '/cgi-bin/global.cgi?action=getCurrentTime'),
+    ]);
+    const tipos = suporte.lerChaves(tipo.raw);
+    // version=4.000.0000000.1.R,build:2023-03-01 → só o que vem antes da vírgula.
+    const bruto = versao && versao.get('version');
+    return suporte.montarInfo({
+      modelo: tipos.get('type'),
+      firmware: bruto ? bruto.split(',')[0] : null,
+      numero_serie: serie && (serie.get('sn') || serie.get('serialno')),
+      horaAparelho: hora ? lerHoraSP(hora.get('result') || '') : null,
+    });
+  });
+}
+
+/** Acerta o relógio AGORA com a hora da nuvem (diferente de `acertarRelogio`: sem throttle e devolve o erro). */
+async function acertarRelogioPeloSuporte(device) {
+  return suporte.comFalha('acertar relógio', async () => {
+    const antes = await medirDesvioDoRelogio(device);
+    const agora = agoraDaNuvem();
+    const res = await lanRequest(
+      device,
+      'GET',
+      `/cgi-bin/global.cgi?action=setCurrentTime&time=${encodeURIComponent(formatDahuaTime(agora))}`,
+    );
+    if (!ok2xxCgi(res)) {
+      return suporte.falhaDe(res, 'o aparelho recusou acertar o relógio');
+    }
+    lastClockSyncAt.set(device.id, Date.now());
+    return suporte.resultadoRelogio(agora, antes ? antes.desvio_s : null);
+  });
+}
+
+async function reiniciarAparelho(device) {
+  return suporte.comFalha('reiniciar', async () => {
+    const res = await lanRequest(device, 'GET', '/cgi-bin/magicBox.cgi?action=reboot');
+    if (!ok2xxCgi(res)) return suporte.falhaDe(res, 'o aparelho recusou reiniciar');
+    return suporte.resultadoReiniciar();
+  });
 }
 
 // PIN/QR no facial: Dahua/Intelbras grava ID + senha (o visitante digita o
