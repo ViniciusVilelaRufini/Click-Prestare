@@ -219,7 +219,9 @@
     } @else {
       <div class="space-y-3">
         @for (ag of agendamentosVisiveis(); track ag.id) {
-          <div class="ps-panel p-5 border-l-2 flex items-center justify-between gap-6 flex-wrap" data-reserva
+          <!-- O card inteiro abre o detalhe: o botão do título estica a área de clique sobre o card
+               (sem botão dentro de botão); as ações ficam por cima (relative z-10). -->
+          <div class="ps-panel p-5 border-l-2 flex items-center justify-between gap-6 flex-wrap relative cursor-pointer transition-colors hover:bg-[var(--bg-200)]" data-reserva
                [class.!border-l-amber-500]="ag.status === 'pendente'"
                [class.!border-l-emerald-500]="ag.status === 'aprovado'"
                [class.!border-l-red-500]="ag.status === 'recusado'"
@@ -252,7 +254,12 @@
               <!-- Main Info and Metadata Badges -->
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2.5 flex-wrap">
-                  <h4 class="text-sm font-semibold text-white tracking-wide">{{ ag.nomeArea }}</h4>
+                  <h4 class="text-sm font-semibold text-white tracking-wide">
+                    <button type="button" data-abrir-reserva aria-haspopup="dialog"
+                            [attr.aria-label]="'Ver detalhes da reserva: ' + ag.nomeArea + ', ' + (ag.apto | unidade: ag.bloco) + ', ' + ag.data"
+                            (click)="abrirDetalhe(ag)"
+                            class="text-left font-semibold tracking-wide hover:underline focus-visible:outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--brand)]">{{ ag.nomeArea }}</button>
+                  </h4>
                   <span
                     class="ps-tag"
                     [class.text-amber-400]="ag.status === 'pendente'"
@@ -326,7 +333,7 @@
 
             <!-- Action Buttons for Pending requests -->
             @if (ag.status === 'pendente') {
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="relative z-10 flex items-center gap-2 shrink-0">
                 <button
                   (click)="alterarStatus(ag.id, true)"
                   class="ps-btn ps-btn-sm"
@@ -347,7 +354,7 @@
                 </button>
               </div>
             } @else if (ag.status === 'aprovado' && !reservaJaTerminou(ag)) {
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="relative z-10 flex items-center gap-2 shrink-0">
                 @if (aguardandoConfirmacao(ag)) {
                   <button
                     (click)="confirmarPresenca(ag.id)"
@@ -376,9 +383,235 @@
     }
   }
 
+  <!-- PAINEL DE DETALHE DA RESERVA (clique no card). Status e ações vêm da lista (reservaAberta);
+       titular, unidade e regras do espaço, do GET agendamento/detalhe. -->
+  @if (reservaAberta(); as ag) {
+    <div class="ps-scrim on" (click)="fecharDetalhe()"></div>
+    <div class="ps-drawer on !w-[min(640px,100%)]" data-detalhe-reserva role="dialog" aria-modal="true"
+         aria-labelledby="areas-detalhe-titulo">
+      <!-- Capa no padrão da ficha do morador -->
+      <div class="ps-mor-hero"
+           [style.--tom]="ag.status === 'aprovado' ? 'var(--signal-ok)' : ag.status === 'pendente' ? 'var(--signal-warn)' : ag.status === 'recusado' ? 'var(--signal-danger)' : 'var(--ink-subtle)'">
+        @if (detalhe()?.titular?.foto_pessoa; as foto) {
+          <div class="ps-pessoa-hero-foto" aria-hidden="true">
+            <img [src]="foto" alt="" (error)="$any($event.target).hidden = true" />
+          </div>
+        }
+        <button type="button" (click)="fecharDetalhe()" data-detalhe-fechar
+                aria-label="Fechar detalhes da reserva" title="Fechar"
+                class="absolute top-3 right-3 z-10 ps-ibtn ps-pessoa-fechar">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+        <div class="relative px-6 pt-6 pb-5 flex items-start gap-4">
+          <div class="ps-avatar ps-pessoa-avatar overflow-hidden shrink-0 flex items-center justify-center">
+            @if (detalhe()?.titular?.foto_pessoa; as foto) {
+              <img [src]="foto" [alt]="'Foto de ' + detalhe()!.titular!.nome" class="w-full h-full object-cover" />
+            } @else {
+              <span class="ps-pessoa-ini" aria-hidden="true">{{ iniciais(detalhe()?.titular?.nome || ag.nomeArea) }}</span>
+            }
+          </div>
+          <div class="flex-1 min-w-0 pr-8">
+            <span class="ps-label block mb-1">Reserva · {{ ag.nomeArea }}</span>
+            <h2 id="areas-detalhe-titulo" class="ps-ev-hero-nome !text-[22px] !leading-6 break-words">
+              @if (detalhe(); as d) {
+                {{ d.titular?.nome || 'Reserva sem titular' }}
+              } @else {
+                {{ ag.apto | unidade: ag.bloco }}
+              }
+            </h2>
+            <div class="flex items-center gap-1.5 mt-2 flex-wrap">
+              @if (detalhe()?.titular?.tipo; as tipo) {
+                <span class="ps-tag normal-case">{{ rotuloVinculo(tipo) }}</span>
+              }
+              <span class="ps-tag normal-case font-mono">{{ ag.apto | unidade: ag.bloco }}</span>
+              <span class="ps-tag"
+                    [class.text-amber-400]="ag.status === 'pendente'"
+                    [class.text-emerald-400]="ag.status === 'aprovado'"
+                    [class.text-red-400]="ag.status === 'recusado'">
+                <span class="ps-dot"
+                      [class.ps-dot-warn]="ag.status === 'pendente'"
+                      [class.ps-dot-ok]="ag.status === 'aprovado'"
+                      [class.ps-dot-danger]="ag.status === 'recusado'"></span>
+                {{ ag.status }}
+              </span>
+              @if (aguardandoConfirmacao(ag)) {
+                <span class="ps-tag text-amber-400"><span class="ps-dot ps-dot-warn"></span>aguardando confirmação</span>
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ps-drawer-body !gap-5">
+        <!-- Situação -->
+        <section aria-labelledby="areas-detalhe-situacao">
+          <h3 id="areas-detalhe-situacao" class="ps-label mb-2">Situação</h3>
+          <p class="text-sm text-[var(--ink)]">{{ decisaoDaReserva(ag, detalhe()) }}</p>
+          @if ((detalhe()?.status === ag.status ? detalhe()?.motivo_recusa : null) || (ag.status !== 'aprovado' && ag.status !== 'pendente' ? ag.motivo_recusa : null); as motivo) {
+            <p class="ps-cap mt-1">Motivo: {{ motivo }}</p>
+          }
+        </section>
+
+        @if (detalheCarregando()) {
+          <p role="status" class="ps-cap flex items-center gap-2">
+            <span class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" aria-hidden="true"></span>
+            Carregando os dados do morador…
+          </p>
+        }
+        @if (detalheErro()) {
+          <div class="ps-panel p-3 text-xs text-[var(--signal-danger)] flex items-center justify-between gap-3" role="alert">
+            <span>{{ detalheErro() }}</span>
+            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm shrink-0" (click)="carregarDetalhe(ag.id)">Tentar de novo</button>
+          </div>
+        }
+
+        <!-- Morador -->
+        @if (detalhe(); as d) {
+          <section aria-labelledby="areas-detalhe-morador">
+            <h3 id="areas-detalhe-morador" class="ps-label mb-2">Morador titular</h3>
+            @if (d.titular; as t) {
+              <dl class="grid grid-cols-[minmax(96px,auto)_1fr] gap-x-4 gap-y-2 text-sm">
+                <dt class="ps-cap self-center">Nome</dt>
+                <dd class="text-[var(--ink)] break-words">{{ t.nome }}</dd>
+                <dt class="ps-cap self-center">Unidade</dt>
+                <dd class="text-[var(--ink)]">{{ ag.apto | unidade: ag.bloco }}@if (t.tipo) { · {{ rotuloVinculo(t.tipo) }} }</dd>
+                <dt class="ps-cap self-center">Telefone</dt>
+                <dd>
+                  @if (t.telefone) {
+                    <a [href]="telHref(t.telefone)" class="font-mono text-[var(--ink)] underline-offset-2 hover:underline">{{ telefoneExibicao(t.telefone) }}</a>
+                  } @else { <span class="ps-cap">Não cadastrado</span> }
+                </dd>
+                <dt class="ps-cap self-center">E-mail</dt>
+                <dd class="min-w-0">
+                  @if (t.email) {
+                    <a [href]="'mailto:' + t.email" class="text-[var(--ink)] break-all underline-offset-2 hover:underline">{{ t.email }}</a>
+                  } @else { <span class="ps-cap">Não cadastrado</span> }
+                </dd>
+              </dl>
+              @if (!t.vinculado_a_unidade) {
+                <p class="ps-cap mt-2">O titular não está vinculado a esta unidade: a reserva foi feita pela administração quando a unidade não tinha morador vinculado.</p>
+              } @else if (d.em_nome_da_unidade) {
+                <p class="ps-cap mt-2">Agendada por {{ ag.criado_por || d.criado_por }} em nome da unidade: o titular é o primeiro morador vinculado a ela, não necessariamente quem pediu.</p>
+              }
+            } @else {
+              <p class="ps-cap">Reserva sem titular: o morador que reservou excluiu a conta. A reserva continua valendo para a unidade.</p>
+            }
+
+            <h4 class="ps-label mt-4 mb-2">Outros moradores da unidade</h4>
+            @if (d.outros_moradores.length) {
+              <ul class="space-y-1 text-sm">
+                @for (o of d.outros_moradores; track $index) {
+                  <li class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[var(--ink)]">{{ o.nome }}</span>
+                    @if (o.tipo) { <span class="ps-tag normal-case">{{ rotuloVinculo(o.tipo) }}</span> }
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="ps-cap">Nenhum outro morador cadastrado na unidade.</p>
+            }
+          </section>
+        }
+
+        <!-- Reserva -->
+        <section aria-labelledby="areas-detalhe-reserva">
+          <h3 id="areas-detalhe-reserva" class="ps-label mb-2">Reserva</h3>
+          <dl class="grid grid-cols-[minmax(96px,auto)_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt class="ps-cap self-center">Espaço</dt>
+            <dd class="text-[var(--ink)]">{{ ag.nomeArea }}</dd>
+            <dt class="ps-cap self-center">Data</dt>
+            <dd class="text-[var(--ink)] font-mono">{{ ag.data }}</dd>
+            <dt class="ps-cap self-center">Horário</dt>
+            <dd class="text-[var(--ink)] font-mono">{{ ag.horaDe }} – {{ ag.horaAte }}</dd>
+            <dt class="ps-cap self-center">Convidados</dt>
+            <dd class="text-[var(--ink)]">
+              @if (ag.convidados) {
+                {{ ag.convidados }}@if (detalhe()?.area?.capacidade) { de {{ detalhe()!.area.capacidade }} (capacidade do espaço) }
+              } @else { <span class="ps-cap">Não informado</span> }
+            </dd>
+            <dt class="ps-cap self-center">Agendada por</dt>
+            <dd class="text-[var(--ink)]">{{ ag.criado_por || 'Não registrado (reserva antiga)' }}</dd>
+            <dt class="ps-cap self-center">Solicitada em</dt>
+            <dd class="text-[var(--ink)] font-mono">{{ ag.data_criacao }}</dd>
+            @if (detalhe()?.atualizado_em; as atualizado) {
+              <dt class="ps-cap self-center">Atualizada em</dt>
+              <dd class="text-[var(--ink)] font-mono">{{ atualizado }}</dd>
+            }
+          </dl>
+        </section>
+
+        @if (detalhe(); as d) {
+          <!-- Confirmação de presença (só em espaço que exige) -->
+          @if (d.area.exige_confirmacao) {
+            <section aria-labelledby="areas-detalhe-confirmacao">
+              <h3 id="areas-detalhe-confirmacao" class="ps-label mb-2">Confirmação de presença</h3>
+              @if (d.confirmada_em_texto) {
+                <p class="text-sm text-[var(--ink)]">Confirmada em {{ d.confirmada_em_texto }}</p>
+              } @else if (ag.confirmada_em) {
+                <p class="text-sm text-[var(--ink)]">Confirmada</p>
+              } @else {
+                <p class="text-sm text-[var(--ink)]">Ainda não confirmada. Sem confirmação até o início, a reserva aprovada é cancelada.</p>
+              }
+              <p class="ps-cap mt-1">{{ d.lembrete_enviado_em ? 'Lembrete enviado ao morador em ' + d.lembrete_enviado_em : 'Lembrete ainda não enviado (sai 30 min antes).' }}</p>
+            </section>
+          }
+
+          <!-- Facial por reserva -->
+          @if (d.area.facial_por_reserva) {
+            <section aria-labelledby="areas-detalhe-facial">
+              <h3 id="areas-detalhe-facial" class="ps-label mb-2">Acesso pelo facial</h3>
+              <p class="text-sm text-[var(--ink)]">
+                @if (ag.status === 'aprovado' && !reservaJaTerminou(ag)) {
+                  Os moradores da unidade entram pelo facial do espaço {{ janelaFacial(ag) }}.
+                } @else if (ag.status === 'aprovado') {
+                  A janela do facial desta reserva já terminou.
+                } @else if (ag.status === 'pendente') {
+                  O facial do espaço só libera os moradores da unidade quando a reserva for aprovada.
+                } @else {
+                  Sem acesso pelo facial do espaço: a reserva está {{ ag.status }}.
+                }
+              </p>
+            </section>
+          }
+
+          <!-- Regras do espaço -->
+          <section aria-labelledby="areas-detalhe-regras">
+            <h3 id="areas-detalhe-regras" class="ps-label mb-2">Regras do espaço</h3>
+            <ul class="space-y-1 text-sm text-[var(--ink)]">
+              <li>{{ d.area.precisa_autorizacao ? 'Reserva precisa de aprovação' : 'Reserva aprovada na hora (sem aprovação)' }}</li>
+              @if (d.area.capacidade) { <li>Capacidade: {{ d.area.capacidade }} pessoas</li> }
+              @if (d.area.limite_mensal_apto) { <li>Limite: {{ d.area.limite_mensal_apto }} reserva(s) por unidade no mês</li> }
+              @if (d.area.precisa_pagamento) { <li>Espaço com taxa de uso (o pagamento não é controlado por aqui)</li> }
+            </ul>
+            @if (d.area.regras) {
+              <details class="mt-2">
+                <summary class="ps-cap cursor-pointer">Regras de uso</summary>
+                <p class="text-sm text-[var(--ink)] whitespace-pre-line mt-1">{{ d.area.regras }}</p>
+              </details>
+            }
+          </section>
+        }
+      </div>
+
+      <div class="ps-drawer-foot shrink-0 flex-wrap">
+        <button type="button" (click)="fecharDetalhe()" class="ps-btn ps-btn-sec mr-auto">Fechar</button>
+        @if (ag.status === 'pendente') {
+          <button type="button" (click)="alterarStatus(ag.id, true)" class="ps-btn">Aprovar</button>
+          <button type="button" (click)="abrirRecusa(ag)" class="ps-btn ps-btn-danger">Recusar</button>
+        } @else if (ag.status === 'aprovado' && !reservaJaTerminou(ag)) {
+          @if (aguardandoConfirmacao(ag)) {
+            <button type="button" (click)="confirmarPresenca(ag.id)" class="ps-btn">Confirmar presença</button>
+          }
+          <button type="button" (click)="cancelarReserva(ag.id)" class="ps-btn ps-btn-danger">Cancelar reserva</button>
+        }
+      </div>
+    </div>
+  }
+
   <!-- MODAL DE RECUSA (motivo opcional, vai no push para o morador) -->
   @if (recusaAlvo(); as ag) {
-    <div class="ps-scrim on" (click)="fecharRecusa()"></div>
+    <!-- z 51: por cima do painel de detalhe quando a recusa sai de dentro dele. -->
+    <div class="ps-scrim on !z-[51]" (click)="fecharRecusa()"></div>
     <div class="ps-modal on !w-[min(480px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden" role="dialog" aria-label="Recusar reserva">
       <div class="ps-drawer-head shrink-0">
         <h3 class="ps-h2">Recusar reserva</h3>
