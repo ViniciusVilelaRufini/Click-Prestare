@@ -18,6 +18,9 @@ import { CrmSuperlogicaService } from './crm-superlogica.service';
 import { CrmInterfoneController } from './crm-interfone.controller';
 import { CrmCentralController } from './crm-central.controller';
 import { InterfoneModule } from '../interfone/interfone.module';
+import { CrmSuporteController } from './crm-suporte.controller';
+import { SuporteModule } from '../suporte/suporte.module';
+import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
 
 @Module({
   imports: [
@@ -40,8 +43,11 @@ import { InterfoneModule } from '../interfone/interfone.module';
     SuperlogicaModule,
     // Interfone pelo app: o CRM liga o módulo (contratado) por condomínio.
     InterfoneModule,
+    // Aba Suporte (suporte remoto): regras/executores e histórico de pedidos.
+    SuporteModule,
+    SuportePedidosModule,
   ],
-  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController],
+  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController],
   providers: [
     CrmService,
     CrmCondominiosService,
