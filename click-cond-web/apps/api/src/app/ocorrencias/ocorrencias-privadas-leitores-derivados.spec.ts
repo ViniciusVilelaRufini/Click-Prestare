@@ -164,6 +164,7 @@ describe('painel da portaria', () => {
       acessos_Facial: { findMany: jest.fn(async () => []) },
       auditLog: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => []) },
+      deliveryEventos: { findMany: jest.fn(async () => []) },
     };
     return prisma;
   }

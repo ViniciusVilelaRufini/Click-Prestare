@@ -42,6 +42,21 @@ import {
   statusDoEvento,
 } from './evento-facial.util';
 
+/** Rótulo do status do delivery na descrição de "Últimos eventos". */
+const ROTULO_STATUS_DELIVERY: Record<string, string> = {
+  CHEGOU: 'Chegou',
+  AGUARDANDO_AUTORIZACAO: 'Aguardando morador',
+  AUTORIZADA: 'Liberada',
+  RETIRADA_NA_PORTARIA: 'Na portaria',
+  CONCLUIDA: 'Concluída',
+  RECUSADA: 'Recusada',
+  CANCELADA: 'Cancelada',
+  AGENDADA: 'Agendada',
+};
+
+/** Janela dos eventos de delivery em "Últimos eventos". */
+const DELIVERY_EVENTOS_JANELA_MS = 7 * 24 * 3600_000;
+
 export interface DashboardSummary {
   visitantesAtivos: number;
   prestadoresAtivos: number;
@@ -387,9 +402,13 @@ export class DashboardService {
           entreguePor: { select: { name: true } },
         },
       }),
-      // Delivery: as últimas mudanças de status dos atendimentos do condomínio
+      // Delivery: as últimas mudanças de status dos atendimentos do condomínio (só os últimos 7 dias:
+      // o painel mostra o recente e a consulta não varre o histórico inteiro)
       this.prisma.deliveryEventos.findMany({
-        where: { atendimento: { id_condominio: idCondominio } },
+        where: {
+          atendimento: { id_condominio: idCondominio },
+          created_at: { gte: new Date(Date.now() - DELIVERY_EVENTOS_JANELA_MS) },
+        },
         orderBy: { created_at: 'desc' },
         take: 15,
         include: {
@@ -1213,17 +1232,6 @@ function eventoComoEntrada(evento: string): string {
  * "Todos") mais os `n` mais recentes de cada tipo (as abas filtram por tipo no front), sem repetir,
  * em ordem decrescente. Exportada para teste.
  */
-const ROTULO_STATUS_DELIVERY: Record<string, string> = {
-  CHEGOU: 'Chegou',
-  AGUARDANDO_AUTORIZACAO: 'Aguardando morador',
-  AUTORIZADA: 'Liberada',
-  RETIRADA_NA_PORTARIA: 'Na portaria',
-  CONCLUIDA: 'Concluída',
-  RECUSADA: 'Recusada',
-  CANCELADA: 'Cancelada',
-  AGENDADA: 'Agendada',
-};
-
 export function selecionarUltimosEventos<T extends { tipo: string; quando: string }>(eventos: T[], n: number): T[] {
   const ordenados = [...eventos].sort((a, b) => new Date(b.quando).getTime() - new Date(a.quando).getTime());
   const escolhidos = new Set<T>(ordenados.slice(0, n));
