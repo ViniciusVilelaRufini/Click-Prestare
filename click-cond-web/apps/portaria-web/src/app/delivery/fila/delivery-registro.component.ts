@@ -18,9 +18,9 @@ export class DeliveryRegistroComponent {
   /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
   readonly destaque = signal(-1);
   /** "Outra" foi tocada: mostra o campo mesmo com o texto ainda vazio. */
+  readonly outraAberta = signal(false);
   /** Enter com o mesmo número em vários blocos: pede para escolher na lista. */
   readonly ambigua = signal(false);
-  readonly outraAberta = signal(false);
   readonly classeOpcao = 'ps-btn ps-btn-sec ps-btn-sm';
   readonly classeSelecionada = 'outline outline-2 [outline-color:var(--ink)]';
   private readonly campoUnidade = viewChild<ElementRef<HTMLInputElement>>('campoUnidade');

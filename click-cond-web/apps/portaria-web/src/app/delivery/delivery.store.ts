@@ -464,7 +464,7 @@ export class DeliveryStore {
 
   registrarEntrega(): void {
     // O [disabled] só vale depois do próximo render: o clique duplo passaria.
-    if (this.salvandoRegistro() || this.carregando()) return;
+    if (this.salvandoRegistro()) return;
     const r = this.registro;
     if (!r.id_apartamento) {
       this.erroRegistro.set('Escolha a unidade da entrega.');

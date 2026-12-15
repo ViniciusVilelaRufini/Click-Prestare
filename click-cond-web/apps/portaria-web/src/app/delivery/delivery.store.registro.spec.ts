@@ -49,6 +49,13 @@ describe('DeliveryStore — registro com autorização', () => {
     expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
   });
 
+  it('com a fila recarregando (carregando() ligado) o registro ainda é enviado, uma vez', () => {
+    store.carregando.set(true);
+    api.registrarNaPortaria.mockReturnValue(new Subject<DeliveryAtendimento>());
+    store.registrarEntrega();
+    expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+  });
+
   it('atualizarStatus com carregando() ligado não chama a API', () => {
     store.selecionado.set(ATENDIMENTOS[0]);
     store.carregando.set(true);
