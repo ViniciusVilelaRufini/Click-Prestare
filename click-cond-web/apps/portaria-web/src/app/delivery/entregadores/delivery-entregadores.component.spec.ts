@@ -141,3 +141,59 @@ describe('DeliveryEntregadoresComponent — CPF ou RG (15/12)', () => {
     expect(api.atualizarEntregador.mock.calls[1][1].documento).toBe('111.444.777-35');
   });
 });
+
+describe('DeliveryEntregadoresComponent — trocar o documento mascarado (revisão 15/12)', () => {
+  function montar() {
+    TestBed.configureTestingModule({
+      imports: [DeliveryEntregadoresComponent],
+      providers: [
+        DeliveryStore,
+        { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Síndico' }), token: TOKEN_SINDICO } },
+        { provide: DeliveryApi, useClass: DeliveryApiStub },
+      ],
+    });
+    const store = TestBed.inject(DeliveryStore);
+    const api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;
+    api.atualizarEntregador.mockReturnValue(of({ id: 7, nome: 'Zeca', status: 'ATIVO', veiculos: [] }));
+    store.entregadores.set([{ id: 7, nome: 'Zeca', status: 'ATIVO', telefone: null, documento: '***.***.*47-25', veiculos: [] }]);
+    const fixture = TestBed.createComponent(DeliveryEntregadoresComponent);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    return { fixture, store, api, el };
+  }
+  async function editar(fixture: any, el: HTMLElement) {
+    (Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('Editar')) as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return el.querySelector('input[name="editarDocumento"]') as HTMLInputElement;
+  }
+  const tecla = (i: HTMLInputElement, key: string) => i.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+  it('com o mascarado no campo mostra a dica; a primeira tecla limpa e o digitado vai para a API', async () => {
+    const { fixture, store, api, el } = montar();
+    const campo = await editar(fixture, el);
+    expect(el.textContent).toContain('Deixe como está para manter; apague para trocar');
+    tecla(campo, 'Tab');
+    expect(campo.value).toBe('***.***.*47-25');
+    tecla(campo, '1');
+    expect(campo.value).toBe('');
+    expect(store.entregadorEmEdicao()!.documento).toBe('');
+    campo.value = '111.444.777-35';
+    campo.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(el.textContent).not.toContain('Deixe como está para manter');
+    store.salvarEntregador();
+    expect(api.atualizarEntregador.mock.calls[0][1].documento).toBe('111.444.777-35');
+  });
+
+  it('Backspace no mascarado apaga tudo (salvar sem documento limpa o cadastro)', async () => {
+    const { fixture, store, api, el } = montar();
+    const campo = await editar(fixture, el);
+    tecla(campo, 'Backspace');
+    expect(campo.value).toBe('');
+    store.salvarEntregador();
+    expect(api.atualizarEntregador.mock.calls[0][1].documento).toBe('');
+  });
+});

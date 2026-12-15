@@ -36,7 +36,12 @@
         </div>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="e.nome" name="editarNome"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Telefone</span><input [class]="campo" [(ngModel)]="e.telefone" name="editarTelefone"></label>
-        <label class="block"><span class="ps-label mb-1.5 block">CPF ou RG</span><input [class]="campo" [(ngModel)]="e.documento" name="editarDocumento" maxlength="50" autocomplete="off"></label>
+        <label class="block"><span class="ps-label mb-1.5 block">CPF ou RG</span><input [class]="campo" [(ngModel)]="e.documento" name="editarDocumento" maxlength="50" autocomplete="off"
+            (keydown)="limparMascara($event, e)" (paste)="limparMascara($event, e)">
+          @if (mascarado(e.documento)) {
+            <span class="ps-cap mt-1 block">Deixe como está para manter; apague para trocar</span>
+          }
+        </label>
         <label class="block"><span class="ps-label mb-1.5 block">Plataforma</span><input [class]="campo" [(ngModel)]="e.plataforma" name="editarPlataforma" placeholder="iFood, Rappi..."></label>
         <!-- Bloquear/desbloquear é só do síndico. -->
         @if (store.podeGerenciarEntregadores()) {
