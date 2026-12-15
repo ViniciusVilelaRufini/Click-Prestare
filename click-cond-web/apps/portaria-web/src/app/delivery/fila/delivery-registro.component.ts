@@ -1,0 +1,68 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { DeliveryStore } from '../delivery.store';
+import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
+
+/** Formulário "Registrar entrega": entregador que chegou sem aviso do morador. */
+@Component({
+  selector: 'app-delivery-registro',
+  standalone: true,
+  host: { class: 'block' },
+  imports: [FormsModule, UnidadeLabelPipe],
+  templateUrl: './delivery-registro.component.html',
+})
+export class DeliveryRegistroComponent {
+  readonly store = inject(DeliveryStore);
+  readonly plataformas = ['iFood', 'Rappi', '99Food', 'Mercado Livre', 'Shopee', 'Amazon'];
+  /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
+  readonly destaque = signal(-1);
+  /** "Outra" foi tocada: mostra o campo mesmo com o texto ainda vazio. */
+  readonly outraAberta = signal(false);
+  readonly classeOpcao = 'ps-btn ps-btn-sec ps-btn-sm';
+  readonly classeSelecionada = 'outline outline-2 [outline-color:var(--ink)]';
+
+  /** "Outra" fica marcada quando o valor não é nenhum dos botões. */
+  ehOutra(): boolean {
+    const p = this.store.registro.plataforma;
+    return this.outraAberta() || (!!p && !this.plataformas.includes(p));
+  }
+
+  escolherPlataforma(nome: string): void {
+    this.outraAberta.set(false);
+    this.store.registro.plataforma = nome;
+  }
+
+  escolherOutra(): void {
+    this.outraAberta.set(true);
+    if (this.plataformas.includes(this.store.registro.plataforma)) this.store.registro.plataforma = '';
+  }
+
+  digitarUnidade(texto: string): void {
+    this.store.buscaUnidade.set(texto);
+    this.destaque.set(-1);
+  }
+
+  escolherUnidade(id: number | null): void {
+    this.destaque.set(-1);
+    this.store.escolherUnidade(id);
+  }
+
+  idOpcao(i: number): string {
+    return `registro-unidade-op-${i}`;
+  }
+
+  /** ↑/↓ movem o destaque; Enter escolhe a destacada (ou a única) sem enviar o formulário. */
+  teclaUnidade(ev: KeyboardEvent): void {
+    const lista = this.store.sugestoesUnidade();
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (!lista.length) return;
+      ev.preventDefault();
+      const passo = ev.key === 'ArrowDown' ? 1 : -1;
+      this.destaque.set((this.destaque() + passo + lista.length) % lista.length);
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const alvo = lista[this.destaque()] ?? (lista.length === 1 ? lista[0] : null);
+      if (alvo) this.escolherUnidade(alvo.id);
+    }
+  }
+}

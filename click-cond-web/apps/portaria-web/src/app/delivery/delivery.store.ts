@@ -342,6 +342,7 @@ export class DeliveryStore {
     this.cadastroRapido = { nome: '', telefone: '', placa: '' };
     this.cadastrandoNoRegistro.set(false);
     this.buscaEntregadorRegistro.set('');
+    this.buscaUnidade.set('');
     this.erroRegistro.set(null);
     this.registrando.set(true);
     if (!this.unidadesRegistro().length) {
@@ -362,6 +363,7 @@ export class DeliveryStore {
 
   escolherUnidade(id: number | null): void {
     this.registro.id_apartamento = id;
+    this.buscaUnidade.set('');
     this.erroRegistro.set(null);
   }
 

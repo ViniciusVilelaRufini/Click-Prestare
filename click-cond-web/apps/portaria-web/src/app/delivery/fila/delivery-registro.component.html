@@ -1,0 +1,121 @@
+<form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.registrarEntrega()" data-testid="delivery-registrar">
+  <div class="flex items-center justify-between">
+    <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Registrar entrega</h2>
+    <button type="button" (click)="store.fecharRegistro()" class="ps-btn ps-btn-ghost ps-btn-sm">Cancelar</button>
+  </div>
+  <p class="text-xs text-slate-500">Preencha e o sistema já pede a autorização ao morador, libera a subida ou deixa na portaria, conforme a escolha.</p>
+
+  <div>
+    <span class="ps-label mb-1.5 block">Unidade *</span>
+    @if (store.unidadeDoRegistro(); as u) {
+      <div class="flex items-center justify-between gap-2 border border-slate-200 p-3">
+        <span class="text-sm font-medium text-white">{{ u.apto | unidade: u.bloco }}</span>
+        <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="escolherUnidade(null)">Trocar</button>
+      </div>
+    } @else {
+      <span class="ps-field">
+        <input [ngModel]="store.buscaUnidade()" (ngModelChange)="digitarUnidade($event)" (keydown)="teclaUnidade($event)"
+          name="registroBuscaUnidade" aria-label="Unidade" placeholder="Digite bloco e número — ex.: A106" autocomplete="off"
+          role="combobox" aria-autocomplete="list" aria-controls="registro-unidade-lista" [attr.aria-expanded]="store.sugestoesUnidade().length > 0"
+          [attr.aria-activedescendant]="destaque() >= 0 ? idOpcao(destaque()) : null">
+      </span>
+      @if (store.buscaUnidade().trim() && store.sugestoesUnidade().length) {
+        <ul id="registro-unidade-lista" role="listbox" aria-label="Unidades encontradas" class="mt-1 max-h-56 overflow-y-auto border border-slate-200">
+          @for (u of store.sugestoesUnidade(); track u.id; let i = $index) {
+            <li role="option" [id]="idOpcao(i)" [attr.aria-selected]="i === destaque()" (click)="escolherUnidade(u.id)"
+              class="cursor-pointer border-b border-slate-200 px-3 py-2 text-sm text-white last:border-b-0 hover:bg-graphite-300"
+              [class.bg-graphite-300]="i === destaque()">{{ u.apto | unidade: u.bloco }}</li>
+          }
+        </ul>
+      } @else if (store.buscaUnidade().trim()) {
+        <p class="mt-1 text-xs text-slate-400">Nenhuma unidade encontrada.</p>
+      }
+    }
+  </div>
+
+      <fieldset class="space-y-2 border border-slate-200 p-3">
+        <legend class="ps-label px-1">Entregador *</legend>
+        @if (store.entregadorDoRegistro(); as e) {
+          <div class="flex items-center justify-between gap-2">
+            <span class="min-w-0">
+              <span class="block truncate text-sm font-medium text-white">{{ e.nome }}</span>
+              <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+            </span>
+            <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="store.escolherEntregadorRegistro(null)">Trocar</button>
+          </div>
+        } @else if (store.cadastrandoNoRegistro()) {
+          <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23"></span></label>
+          <div class="flex gap-2">
+            <button type="button" class="ps-btn ps-btn-sm" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
+            <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(false)">Voltar à lista</button>
+          </div>
+        } @else {
+          <span class="ps-field">
+            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa ou telefone">
+          </span>
+          <div class="max-h-48 overflow-y-auto border border-slate-200">
+            @for (e of store.entregadoresParaRegistro(); track e.id) {
+              <button type="button" [disabled]="e.status === 'BLOQUEADO'" (click)="store.escolherEntregadorRegistro(e.id)"
+                class="flex w-full items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-left last:border-b-0 hover:bg-graphite-300 disabled:cursor-not-allowed disabled:opacity-60">
+                <span class="min-w-0">
+                  <span class="block truncate text-sm text-white">{{ e.nome }}</span>
+                  <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+                </span>
+                @if (e.status === 'BLOQUEADO') { <span class="ps-tag shrink-0 text-red-700 dark:text-red-300">Bloqueado</span> }
+              </button>
+            } @empty {
+              <p class="p-3 text-center text-xs text-slate-400">Nenhum entregador encontrado.</p>
+            }
+          </div>
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(true)">Cadastrar novo entregador</button>
+        }
+      </fieldset>
+
+  <div role="radiogroup" aria-label="Plataforma">
+    <span class="ps-label mb-1.5 block">Plataforma</span>
+    <div class="flex flex-wrap gap-2">
+      @for (p of plataformas; track p) {
+        <button type="button" [class]="classeOpcao + (store.registro.plataforma === p && !outraAberta() ? ' ' + classeSelecionada : '')"
+          [attr.aria-pressed]="store.registro.plataforma === p && !outraAberta()" (click)="escolherPlataforma(p)">{{ p }}</button>
+      }
+      <button type="button" [class]="classeOpcao + (ehOutra() ? ' ' + classeSelecionada : '')" [attr.aria-pressed]="ehOutra()" (click)="escolherOutra()">Outra</button>
+    </div>
+    @if (ehOutra()) {
+      <span class="ps-field mt-2 block"><input [(ngModel)]="store.registro.plataforma" name="registroPlataformaOutra" aria-label="Nome da plataforma" placeholder="Qual plataforma?"></span>
+    }
+  </div>
+
+  <div role="radiogroup" aria-label="Entrega">
+    <span class="ps-label mb-1.5 block">Entrega</span>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" [class]="classeOpcao + (store.registro.modo_entrega === 'UNIDADE' ? ' ' + classeSelecionada : '')"
+        [attr.aria-pressed]="store.registro.modo_entrega === 'UNIDADE'" (click)="store.registro.modo_entrega = 'UNIDADE'">Entregador sobe</button>
+      <button type="button" [class]="classeOpcao + (store.registro.modo_entrega === 'PORTARIA' ? ' ' + classeSelecionada : '')"
+        [attr.aria-pressed]="store.registro.modo_entrega === 'PORTARIA'" (click)="store.registro.modo_entrega = 'PORTARIA'">Morador busca na portaria</button>
+    </div>
+  </div>
+
+  @if (store.registro.modo_entrega === 'UNIDADE') {
+    <div role="radiogroup" aria-label="Autorização">
+      <span class="ps-label mb-1.5 block">Autorização</span>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" [class]="classeOpcao + (store.registro.autorizacao === 'PEDIR' ? ' ' + classeSelecionada : '')"
+          [attr.aria-pressed]="store.registro.autorizacao === 'PEDIR'" (click)="store.registro.autorizacao = 'PEDIR'">Pedir ao morador pelo app</button>
+        <button type="button" [class]="classeOpcao + (store.registro.autorizacao === 'JA_AUTORIZOU' ? ' ' + classeSelecionada : '')"
+          [attr.aria-pressed]="store.registro.autorizacao === 'JA_AUTORIZOU'" (click)="store.registro.autorizacao = 'JA_AUTORIZOU'">Morador já autorizou (ligação/interfone)</button>
+      </div>
+    </div>
+  }
+
+  <label class="block">
+    <span class="ps-label mb-1.5 block">Observação</span>
+    <span class="ps-field"><input [(ngModel)]="store.registro.observacao" name="registroObservacao" maxlength="500" placeholder="Opcional"></span>
+  </label>
+
+  @if (store.erroRegistro()) {
+    <p role="alert" class="text-sm text-red-700 dark:text-red-300">{{ store.erroRegistro() }}</p>
+  }
+  <button class="ps-btn w-full disabled:opacity-50" type="submit" [disabled]="store.salvandoRegistro()">{{ store.textoBotaoRegistro() }}</button>
+</form>

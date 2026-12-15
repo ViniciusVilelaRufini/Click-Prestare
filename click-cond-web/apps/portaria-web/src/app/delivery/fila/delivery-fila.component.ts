@@ -7,13 +7,13 @@ import { STATUS_CARDS, STATUS_FILTRO, classesStatus, ehTerminal, rotuloStatus } 
 import { DeliveryStatusBadgeComponent } from '../shared/delivery-status-badge.component';
 import { emAtencao, inicioEspera, minutosDesde, parado, textoEspera } from '../shared/tempo';
 import { DeliveryDetalheComponent } from './delivery-detalhe.component';
-import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
+import { DeliveryRegistroComponent } from './delivery-registro.component';
 
 @Component({
   selector: 'app-delivery-fila',
   standalone: true,
   host: { class: 'block' },
-  imports: [DatePipe, FormsModule, DeliveryStatusBadgeComponent, DeliveryDetalheComponent, UnidadeLabelPipe],
+  imports: [DatePipe, FormsModule, DeliveryStatusBadgeComponent, DeliveryDetalheComponent, DeliveryRegistroComponent],
   templateUrl: './delivery-fila.component.html',
 })
 export class DeliveryFilaComponent {
