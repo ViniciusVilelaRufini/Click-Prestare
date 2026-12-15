@@ -199,3 +199,28 @@ describe('GeminiClient — caminho curto (contingência)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BedrockClient — gerarComFerramentas com opções (IA de suporte)', () => {
+  function montar() {
+    const cliente = new BedrockClient();
+    const create = jest.fn(async (..._args: any[]) => ({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }));
+    (cliente as any).cliente = () => ({ messages: { create } });
+    return { cliente, create };
+  }
+
+  it('sem opções: chamada de sempre (thinking adaptativo, 16k tokens, sem opções de requisição)', async () => {
+    const { cliente, create } = montar();
+    await cliente.gerarComFerramentas([{ role: 'user', parts: [{ text: 'oi' }] }], [], 'sys');
+    expect(create.mock.calls[0]).toHaveLength(1);
+    expect(create.mock.calls[0][0]).toMatchObject({ max_tokens: 16000, thinking: { type: 'adaptive' } });
+  });
+
+  it('semThinking + maxTokens + sinal: thinking desligado, teto menor, cancelável e sem nova tentativa', async () => {
+    const { cliente, create } = montar();
+    const ac = new AbortController();
+    await cliente.gerarComFerramentas([{ role: 'user', parts: [{ text: 'oi' }] }], [], 'sys', { semThinking: true, maxTokens: 1024, signal: ac.signal });
+    const [corpo, opcoes] = create.mock.calls[0];
+    expect(corpo).toMatchObject({ max_tokens: 1024, thinking: { type: 'disabled' } });
+    expect(opcoes).toEqual({ signal: ac.signal, maxRetries: 0 });
+  });
+});

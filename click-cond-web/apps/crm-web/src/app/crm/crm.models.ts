@@ -226,6 +226,8 @@ export interface AtendimentoResumo {
   esperando_desde: string | null;
   nao_lidas: number;
   causa: string | null;
+  ia_ativa?: boolean;
+  pediu_atendente_em?: string | null;
 }
 
 export interface AtendimentoConversa extends Omit<AtendimentoResumo, 'condominio_nome' | 'rota' | 'esperando_desde' | 'nao_lidas'> {
@@ -240,9 +242,11 @@ export interface AtendimentoConversa extends Omit<AtendimentoResumo, 'condominio
 export interface AtendimentoMensagem {
   id: number;
   id_conversa: number;
-  autor_tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | string;
+  autor_tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia' | string;
   autor_nome: string;
+  tipo?: 'texto' | 'sistema' | 'guia' | string;
   texto: string;
+  dados?: { roteiro_id?: string } | null;
   criada_em: string;
   lida_em: string | null;
 }

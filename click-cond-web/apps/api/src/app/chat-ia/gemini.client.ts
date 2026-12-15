@@ -66,6 +66,16 @@ export interface OpcoesChamadaIa {
   signal?: AbortSignal;
 }
 
+/**
+ * Opções de `gerarComFerramentas` (todas opcionais; sem elas o comportamento é o de sempre — chat do app).
+ * `semThinking`: desliga o raciocínio estendido (respostas curtas e rápidas, ex.: IA de suporte);
+ * `maxTokens`: teto da saída; `signal`: cancela a requisição.
+ */
+export interface OpcoesGeracaoIa extends OpcoesChamadaIa {
+  semThinking?: boolean;
+  maxTokens?: number;
+}
+
 /** Prazo de cada chamada com sinal (mesmo valor do caminho curto do Bedrock). */
 const PRAZO_CHAMADA_CURTA_MS = 5000;
 const MAX_OUTPUT_TOKENS_CURTO = 300;
@@ -170,10 +180,15 @@ export class GeminiClient {
     contents: ConteudoGemini[],
     ferramentas: DeclaracaoFerramenta[],
     instrucaoSistema?: string,
+    opcoes?: OpcoesGeracaoIa,
   ): Promise<RespostaGemini> {
     const body: Record<string, unknown> = {
       contents,
-      generationConfig: { temperature: 0.3, maxOutputTokens: MAX_OUTPUT_TOKENS },
+      generationConfig: {
+        temperature: 0.3,
+        maxOutputTokens: opcoes?.maxTokens ?? MAX_OUTPUT_TOKENS,
+        ...(opcoes?.semThinking && { thinkingConfig: { thinkingBudget: 0 } }),
+      },
     };
     if (instrucaoSistema) {
       body['systemInstruction'] = { parts: [{ text: instrucaoSistema }] };
@@ -182,7 +197,8 @@ export class GeminiClient {
       body['tools'] = [{ functionDeclarations: ferramentas }];
       body['toolConfig'] = { functionCallingConfig: { mode: 'AUTO' } };
     }
-    return this.extrair(await this.call(`models/${GEN_MODEL}:generateContent`, body));
+    const sinal = opcoes?.signal ? { signal: opcoes.signal } : undefined;
+    return this.extrair(await this.call(`models/${GEN_MODEL}:generateContent`, body, sinal));
   }
 
   /**

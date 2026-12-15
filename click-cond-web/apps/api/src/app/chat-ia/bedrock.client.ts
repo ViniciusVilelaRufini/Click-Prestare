@@ -14,6 +14,7 @@ import type {
   ConteudoGemini,
   DeclaracaoFerramenta,
   OpcoesChamadaIa,
+  OpcoesGeracaoIa,
   RespostaGemini,
 } from './gemini.client';
 
@@ -238,16 +239,23 @@ export class BedrockClient {
     contents: ConteudoGemini[],
     ferramentas: DeclaracaoFerramenta[],
     instrucaoSistema?: string,
+    opcoes?: OpcoesGeracaoIa,
   ): Promise<RespostaGemini> {
-    const r = await this.cliente().messages.create({
+    const corpo: any = {
       model: MODELO,
-      max_tokens: MAX_TOKENS,
-      thinking: { type: 'adaptive' },
+      max_tokens: opcoes?.maxTokens ?? MAX_TOKENS,
+      // `disabled` exige esforço high ou abaixo (ESFORCO é no máx. high).
+      thinking: opcoes?.semThinking ? { type: 'disabled' } : { type: 'adaptive' },
       output_config: { effort: ESFORCO },
       ...(instrucaoSistema && { system: instrucaoSistema }),
       ...(ferramentas.length > 0 && { tools: paraFerramentas(ferramentas) }),
       messages: paraMensagens(contents),
-    });
+    };
+    // Sem sinal: a chamada de sempre (com as novas tentativas do SDK). Com sinal: o chamador tem prazo,
+    // então sem nova tentativa e cancelável.
+    const r = opcoes?.signal
+      ? await this.cliente().messages.create(corpo, { signal: opcoes.signal, maxRetries: 0 })
+      : await this.cliente().messages.create(corpo);
     if (r.stop_reason === 'max_tokens') this.logger.warn('resposta cortada por max_tokens');
     return daResposta(r.content, r.stop_reason);
   }

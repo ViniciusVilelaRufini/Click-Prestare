@@ -31,13 +31,7 @@
                 <span class="block truncate text-xs text-ink-muted">{{ c.rota }}</span>
               }
               <span class="mt-1 flex items-center gap-2 text-xs text-ink-muted">
-                @if (c.status === 'resolvida') {
-                  <span class="badge badge-success">Resolvida</span>
-                } @else if (c.status === 'em_atendimento') {
-                  <span class="badge badge-info">Em atendimento{{ c.atendente_nome ? ' · ' + c.atendente_nome : '' }}</span>
-                } @else {
-                  <span class="badge badge-accent">Aberta</span>
-                }
+                <span [class]="estado(c).classe" [attr.data-estado]="estado(c).chave">{{ estado(c).rotulo }}</span>
                 @if (c.esperando_desde) {
                   <span>esperando há {{ espera(c.esperando_desde) }}</span>
                 }
@@ -54,6 +48,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
           <div class="min-w-0">
             <p class="truncate text-sm font-semibold text-ink">{{ quem(d.conversa.aberta_por_tipo) }}: {{ d.conversa.aberta_por_nome }}</p>
+            <span [class]="estado(d.conversa).classe" data-estado-detalhe>{{ estado(d.conversa).rotulo }}</span>
             @if (d.conversa.contexto?.rota) {
               <p class="truncate text-xs text-ink-muted">{{ d.conversa.contexto?.rota }}</p>
             }
@@ -92,17 +87,26 @@
 
         <div class="flex-1 space-y-2 overflow-y-auto p-3" data-mensagens>
           @for (m of d.mensagens; track m.id) {
-            <div class="flex" [class.justify-end]="m.autor_tipo === 'operadora'">
-              <div
-                class="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm"
-                [class.bg-surface-contrast]="m.autor_tipo === 'operadora'"
-                [class.text-white]="m.autor_tipo === 'operadora'"
-                [class.bg-surface-sunken]="m.autor_tipo !== 'operadora'"
-              >
-                <span class="block text-[10px] opacity-70">{{ m.autor_nome }}</span>
-                {{ m.texto }}
+            @if (m.tipo === 'guia') {
+              <p class="text-center text-xs italic text-ink-muted" data-guia>Iniciou o passo a passo: {{ tituloRoteiro(m.dados?.roteiro_id) }}</p>
+            } @else {
+              <div class="flex" [class.justify-end]="m.autor_tipo === 'operadora'">
+                <div
+                  class="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm"
+                  [class.bg-surface-contrast]="m.autor_tipo === 'operadora'"
+                  [class.text-white]="m.autor_tipo === 'operadora'"
+                  [class.bg-surface-sunken]="m.autor_tipo !== 'operadora' && m.autor_tipo !== 'ia'"
+                  [class.bg-violet-100]="m.autor_tipo === 'ia'"
+                  [class.text-violet-900]="m.autor_tipo === 'ia'"
+                  [class.border]="m.autor_tipo === 'ia'"
+                  [class.border-violet-300]="m.autor_tipo === 'ia'"
+                  [attr.data-autor]="m.autor_tipo"
+                >
+                  <span class="block text-[10px] opacity-70">{{ m.autor_tipo === 'ia' ? 'Assistente Prestare (IA)' : m.autor_nome }}</span>
+                  {{ m.texto }}
+                </div>
               </div>
-            </div>
+            }
           }
         </div>
 

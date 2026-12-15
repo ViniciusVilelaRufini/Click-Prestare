@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BedrockClient } from './bedrock.client';
 import { GeminiClient } from './gemini.client';
-import type { ConteudoGemini, DeclaracaoFerramenta, OpcoesChamadaIa, RespostaGemini } from './gemini.client';
+import type { ConteudoGemini, DeclaracaoFerramenta, OpcoesChamadaIa, OpcoesGeracaoIa, RespostaGemini } from './gemini.client';
 import { limiteExterno } from '../common/limitar-concorrencia';
 
 /**
@@ -52,8 +52,11 @@ export class IaClient {
     contents: ConteudoGemini[],
     ferramentas: DeclaracaoFerramenta[],
     instrucaoSistema?: string,
+    opcoes?: OpcoesGeracaoIa,
   ): Promise<RespostaGemini> {
-    return limitarIa(() => this.provedor.gerarComFerramentas(contents, ferramentas, instrucaoSistema));
+    // Sem opções: exatamente a chamada de sempre (chat do app). Com sinal, nem entra no bulkhead se já abortou.
+    if (!opcoes) return limitarIa(() => this.provedor.gerarComFerramentas(contents, ferramentas, instrucaoSistema));
+    return limitarIa(() => this.provedor.gerarComFerramentas(contents, ferramentas, instrucaoSistema, opcoes), opcoes);
   }
 
   /**

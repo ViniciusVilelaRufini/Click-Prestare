@@ -85,7 +85,7 @@ export class SuporteConversasController {
     const conversa = await this.servico.atual(idCondominio, quem);
     if (!conversa) return null;
     const mensagens = await this.servico.mensagens(conversa.id);
-    const nao_lidas = mensagens.filter((m) => m.autor_tipo === 'operadora' && !m.lida_em).length;
+    const nao_lidas = mensagens.filter((m) => (m.autor_tipo === 'operadora' || m.autor_tipo === 'ia') && !m.lida_em).length;
     return { conversa, mensagens, nao_lidas };
   }
 
@@ -112,6 +112,24 @@ export class SuporteConversasController {
     const quem = this.abridor(idCondominio, user);
     await this.minha(idCondominio, id, quem);
     return this.servico.enviar(id, this.autor(quem), body?.texto as string);
+  }
+
+  /**
+   * "Falar com atendente": a IA para de responder nesta conversa, o CRM destaca o pedido e o console recebe a
+   * mensagem de sistema. Idempotente (o segundo clique não duplica a mensagem).
+   */
+  @Post(':id/atendente')
+  @HttpCode(200)
+  async atendente(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    const r = await this.servico.pedirAtendente(id);
+    if (r.mensagem) this.servico.avisarConsole(r.conversa);
+    return r;
   }
 
   @Post(':id/lidas')

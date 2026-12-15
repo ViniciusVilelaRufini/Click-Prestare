@@ -14,6 +14,8 @@ const RESUMOS = [
   { id: 1, id_condominio: 4, condominio_nome: 'Jardins', aberta_por_tipo: 'sindico', aberta_por_nome: 'Marta', status: 'resolvida', atendente_nome: 'Ana', rota: null, criada_em: min(90), atualizada_em: min(80), esperando_desde: null, nao_lidas: 0, causa: 'outro' },
 ];
 
+const resumo = (id: number, extra: object) => ({ ...RESUMOS[0], id, ...extra });
+
 const DETALHE = (id: number, textos: string[] = ['preciso de ajuda'], status = 'aberta') => ({
   conversa: { id, id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 9, aberta_por_nome: 'Carlos', status, atendente_id: null, atendente_nome: null, contexto: { rota: '/portaria/facial' }, causa: null, como_resolveu: null, criada_em: min(30), atualizada_em: min(5), resolvida_em: null },
   mensagens: textos.map((t, i) => ({ id: i + 1, id_conversa: id, autor_tipo: 'porteiro', autor_nome: 'Carlos', texto: t, criada_em: min(10), lida_em: null })),
@@ -74,6 +76,41 @@ describe('CrmAtendimentoComponent', () => {
     expect(primeira).toContain('Carlos');
     expect(primeira).toContain('/portaria/facial');
     expect(primeira).toContain('12 min');
+  });
+
+  it('selos de estado e ordem: pediu atendente primeiro entre as abertas', () => {
+    const { el, fixture } = render();
+    api['atendimentoLista'].mockReturnValue(of([
+      resumo(10, { ia_ativa: true }),
+      RESUMOS[1],
+      resumo(11, { ia_ativa: false, pediu_atendente_em: min(2) }),
+      resumo(12, { status: 'em_atendimento', atendente_nome: 'Ana', ia_ativa: false }),
+    ]));
+    jest.advanceTimersByTime(3000);
+    fixture.detectChanges();
+    const ordem = Array.from(el.querySelectorAll('[data-conversa]')).map((l) => l.getAttribute('data-conversa'));
+    expect(ordem).toEqual(['11', '10', '12', '1']);
+    const selo = (id: number) => el.querySelector(`[data-conversa="${id}"] [data-estado]`)!.textContent!.trim();
+    expect(selo(10)).toBe('IA atendendo');
+    expect(selo(11)).toBe('Pediu atendente');
+    expect(selo(12)).toBe('Em atendimento · Ana');
+    expect(selo(1)).toBe('Resolvida');
+  });
+
+  it('mensagem da IA identificada e guia mostra o título do roteiro', () => {
+    const { el, clicar } = render();
+    api['atendimentoDetalhe'].mockImplementation((id: number) => {
+      const d = DETALHE(id, ['oi']);
+      d.mensagens.push(
+        { id: 5, id_conversa: id, autor_tipo: 'ia', autor_nome: 'IA', tipo: 'texto', texto: 'Posso ajudar', criada_em: min(9), lida_em: null } as any,
+        { id: 6, id_conversa: id, autor_tipo: 'ia', autor_nome: 'IA', tipo: 'guia', texto: '', dados: { roteiro_id: 'receber-encomenda' }, criada_em: min(8), lida_em: null } as any,
+      );
+      return of(d);
+    });
+    clicar('[data-conversa="2"]');
+    const m = el.querySelector('[data-mensagens]')!;
+    expect(m.querySelector('[data-autor="ia"]')!.textContent).toContain('Assistente Prestare (IA)');
+    expect(m.querySelector('[data-guia]')!.textContent).toContain('Iniciou o passo a passo: Receber uma encomenda');
   });
 
   it('estado vazio', () => {

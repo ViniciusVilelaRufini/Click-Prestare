@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { comLock, executarComLock } from '../common/lock-distribuido';
@@ -11,6 +11,16 @@ export type CausaSuporte = (typeof CAUSAS_SUPORTE)[number];
 
 export type Abridor = { tipo: 'funcionario_portaria' | 'sindico'; id: number; nome: string };
 export type AutorMensagem = { tipo: 'porteiro' | 'sindico' | 'operadora'; id: number; nome: string };
+
+/** Nome com que a IA de suporte assina as mensagens (autor_tipo 'ia'). */
+export const AUTOR_IA = 'Assistente Prestare';
+export const TEXTO_ATENDENTE_CHAMADO = 'Um atendente da Prestare foi chamado e vai responder aqui.';
+
+/**
+ * Quem responde pela IA de suporte. Registrado pelo SuporteIaModule (que importa este módulo); assim este
+ * módulo continua dependendo só do Prisma e não há ciclo. Chamado solto: o envio nunca espera a IA.
+ */
+export type RespondedorIa = (idConversa: number) => unknown;
 
 export interface Conversa {
   id: number;
@@ -27,6 +37,10 @@ export interface Conversa {
   criada_em: Date;
   atualizada_em: Date;
   resolvida_em: Date | null;
+  /** A IA de suporte ainda responde nesta conversa. */
+  ia_ativa: boolean;
+  /** Quando um atendente humano foi chamado (pelo porteiro, pela IA ou por falha da IA). */
+  pediu_atendente_em: Date | null;
 }
 
 export interface Mensagem {
@@ -37,7 +51,8 @@ export interface Mensagem {
   autor_nome: string;
   tipo: string;
   texto: string;
-  dados: string | null;
+  /** JSON da coluna `dados` já lido (objeto) — na mensagem 'guia', { roteiro_id }. */
+  dados: Record<string, any> | null;
   criada_em: Date;
   lida_em: Date | null;
 }
@@ -57,6 +72,8 @@ export interface ConversaResumo {
   esperando_desde: Date | null;
   nao_lidas: number;
   causa: string | null;
+  ia_ativa: boolean;
+  pediu_atendente_em: Date | null;
 }
 
 const DIA_MS = 86_400_000;
@@ -79,8 +96,19 @@ function lerJson(texto: unknown): any {
   }
 }
 
+/** TINYINT → boolean; ausente (linha anterior à coluna) conta como desligada só se vier 0. */
+function iaAtiva(linha: any): boolean {
+  return linha?.ia_ativa === undefined || linha?.ia_ativa === null ? true : Number(linha.ia_ativa) === 1;
+}
+
+/** Linha do banco → Mensagem da API: `dados` (TEXT com JSON) sai como objeto ou null. */
+export function paraMensagem(linha: any): Mensagem {
+  const dados = lerJson(linha?.dados);
+  return { ...linha, dados: dados && typeof dados === 'object' && !Array.isArray(dados) ? dados : null };
+}
+
 function paraConversa(linha: any): Conversa {
-  return { ...linha, contexto: lerJson(linha.contexto) };
+  return { ...linha, contexto: lerJson(linha.contexto), ia_ativa: iaAtiva(linha), pediu_atendente_em: linha.pediu_atendente_em ?? null };
 }
 
 function bytes(valor: unknown): number {
@@ -115,10 +143,30 @@ function textoValido(texto: unknown): string {
 
 @Injectable()
 export class SuporteConversasService implements OnModuleInit {
+  private readonly logger = new Logger(SuporteConversasService.name);
+  private respondedor: RespondedorIa | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly realtime?: RealtimeGateway,
   ) {}
+
+  definirRespondedor(fn: RespondedorIa | null): void {
+    this.respondedor = fn;
+  }
+
+  /** Dispara a IA sem esperar e sem deixar erro escapar (nem síncrono nem assíncrono). */
+  private dispararIa(idConversa: number): void {
+    const fn = this.respondedor;
+    if (!fn) return;
+    setImmediate(() => {
+      try {
+        Promise.resolve(fn(idConversa)).catch((e: any) => this.logger.warn(`IA de suporte (conversa ${idConversa}): ${e?.message ?? e}`));
+      } catch (e: any) {
+        this.logger.warn(`IA de suporte (conversa ${idConversa}): ${e?.message ?? e}`);
+      }
+    });
+  }
 
   async porId(idConversa: number): Promise<Conversa | null> {
     const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
@@ -218,7 +266,11 @@ export class SuporteConversasService implements OnModuleInit {
       },
       { esperaSegundos: 5 },
     );
-    if (r.obtido) return r.valor;
+    if (r.obtido) {
+      // Conversa existente: o `enviar` de dentro do lock já disparou a IA.
+      if (r.valor.nova) this.dispararIa(r.valor.conversa.id);
+      return r.valor;
+    }
 
     // Não pegou o lock: quem está com ele provavelmente está abrindo a mesma conversa.
     const existente = await this.procurarAtual(idCondominio, quem);
@@ -233,11 +285,11 @@ export class SuporteConversasService implements OnModuleInit {
     const where: any = { id_conversa: idConversa };
     if (depoisDe !== undefined && depoisDe !== null) where.id = { gt: depoisDe };
     if (depoisDe !== undefined && depoisDe !== null) {
-      return this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 });
+      return (await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 })).map(paraMensagem);
     }
     // Sem cursor: as 200 mais recentes (em ordem cronológica), não as 200 mais antigas.
     const recentes = await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'desc' }, take: 200 });
-    return recentes.reverse();
+    return recentes.reverse().map(paraMensagem);
   }
 
   async enviar(idConversa: number, autor: AutorMensagem, texto: string): Promise<Mensagem> {
@@ -259,13 +311,87 @@ export class SuporteConversasService implements OnModuleInit {
     const msg = await this.prisma.suporte_Mensagens.create({
       data: { id_conversa: idConversa, autor_tipo: autor.tipo, autor_id: autor.id, autor_nome: autor.nome, tipo: 'texto', texto: limpo, criada_em: agora },
     });
+    // Resposta da operadora = humano no atendimento: a IA para de responder nesta conversa.
+    const data: any = autor.tipo === 'operadora' ? { atualizada_em: agora, ia_ativa: 0 } : { atualizada_em: agora };
+    await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data });
+    if (autor.tipo !== 'operadora' && conversa.status === 'aberta' && iaAtiva(conversa)) this.dispararIa(idConversa);
+    return paraMensagem(msg);
+  }
+
+  /**
+   * Resposta da IA de suporte. Só grava se a conversa ainda está `aberta` com a IA ligada (a operadora pode
+   * ter assumido ou o porteiro chamado atendente enquanto a IA pensava). Devolve null quando não grava.
+   */
+  async gravarDaIa(
+    idConversa: number,
+    m: { texto: string; tipo?: 'texto' | 'guia'; dados?: Record<string, unknown> | null },
+  ): Promise<Mensagem | null> {
+    const conversa = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    if (!conversa || conversa.status !== 'aberta' || !iaAtiva(conversa)) return null;
+    const texto = String(m.texto ?? '').trim().slice(0, MAX_TEXTO);
+    if (!texto) return null;
+    const agora = new Date();
+    const msg = await this.prisma.suporte_Mensagens.create({
+      data: {
+        id_conversa: idConversa, autor_tipo: 'ia', autor_id: null, autor_nome: AUTOR_IA,
+        tipo: m.tipo ?? 'texto', texto, dados: m.dados ? JSON.stringify(m.dados) : null, criada_em: agora,
+      },
+    });
     await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { atualizada_em: agora } });
-    return msg;
+    return paraMensagem(msg);
+  }
+
+  /** Quantas respostas a IA já deu nesta conversa (teto por conversa). */
+  contarDaIa(idConversa: number): Promise<number> {
+    return this.prisma.suporte_Mensagens.count({ where: { id_conversa: idConversa, autor_tipo: 'ia' } });
+  }
+
+  /**
+   * Chama um atendente humano: desliga a IA, marca `pediu_atendente_em` (o CRM destaca) e grava a mensagem
+   * de sistema. Usado pelo botão "Falar com atendente" do console, pela ferramenta `chamar_atendente` da IA,
+   * pela falha da IA e pelo teto de respostas. Idempotente: o segundo pedido não duplica a mensagem.
+   * Em conversa já em atendimento só desliga a IA (já há humano).
+   */
+  async pedirAtendente(
+    idConversa: number,
+    texto: string = TEXTO_ATENDENTE_CHAMADO,
+    agora = new Date(),
+  ): Promise<{ conversa: Conversa; mensagem: Mensagem | null }> {
+    const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    if (!linha) throw new NotFoundException('conversa não encontrada');
+    if (linha.status === 'resolvida') throw new BadRequestException('conversa resolvida');
+
+    // Já há humano (em atendimento) ou o atendente já foi chamado: só garante a IA desligada, sem mensagem.
+    if (linha.status === 'em_atendimento' || linha.pediu_atendente_em) {
+      if (iaAtiva(linha)) {
+        await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { ia_ativa: 0, atualizada_em: agora } });
+      }
+      return { conversa: paraConversa({ ...linha, ia_ativa: 0 }), mensagem: null };
+    }
+
+    // Update condicional: em clique duplo simultâneo só um pedido passa (count 1) e grava a mensagem.
+    const data = { ia_ativa: 0, pediu_atendente_em: agora, atualizada_em: agora };
+    const r = await this.prisma.suporte_Conversas.updateMany({
+      where: { id: idConversa, status: 'aberta', pediu_atendente_em: null },
+      data,
+    });
+    if (r.count !== 1) {
+      const atual = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+      if (!atual || atual.status === 'resolvida') throw new BadRequestException('conversa resolvida ou inexistente');
+      return { conversa: paraConversa(atual), mensagem: null };
+    }
+    const mensagem = await this.prisma.suporte_Mensagens.create({
+      data: {
+        id_conversa: idConversa, autor_tipo: 'sistema', autor_id: null, autor_nome: 'Prestare',
+        tipo: 'sistema', texto: String(texto).slice(0, MAX_TEXTO), criada_em: agora,
+      },
+    });
+    return { conversa: paraConversa({ ...linha, ...data }), mensagem: paraMensagem(mensagem) };
   }
 
   /** Marca como lidas as mensagens do OUTRO lado. */
   async marcarLidas(idConversa: number, lado: 'console' | 'operadora'): Promise<void> {
-    const doOutroLado = lado === 'console' ? ['operadora', 'sistema'] : ['porteiro', 'sindico'];
+    const doOutroLado = lado === 'console' ? ['operadora', 'sistema', 'ia'] : ['porteiro', 'sindico'];
     await this.prisma.suporte_Mensagens.updateMany({
       where: { id_conversa: idConversa, lida_em: null, autor_tipo: { in: doOutroLado } },
       data: { lida_em: new Date() },
@@ -275,7 +401,8 @@ export class SuporteConversasService implements OnModuleInit {
   async assumir(idConversa: number, op: { id: number; nome: string }): Promise<Conversa> {
     const r = await this.prisma.suporte_Conversas.updateMany({
       where: { id: idConversa, status: { in: ABERTAS } },
-      data: { status: 'em_atendimento', atendente_id: op.id, atendente_nome: op.nome, atualizada_em: new Date() },
+      // Humano assumiu: a IA para de responder nesta conversa.
+      data: { status: 'em_atendimento', atendente_id: op.id, atendente_nome: op.nome, atualizada_em: new Date(), ia_ativa: 0 },
     });
     if (r.count !== 1) throw new BadRequestException('conversa resolvida ou inexistente');
     return paraConversa(await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } }));
@@ -342,6 +469,8 @@ export class SuporteConversasService implements OnModuleInit {
         esperando_desde: n?._min?.criada_em ?? null,
         nao_lidas: n?._count?._all ?? 0,
         causa: l.causa ?? null,
+        ia_ativa: iaAtiva(l),
+        pediu_atendente_em: l.pediu_atendente_em ?? null,
       };
     });
     const peso = (s: string) => (s === 'resolvida' ? 1 : 0);

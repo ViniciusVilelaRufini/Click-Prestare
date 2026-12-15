@@ -20,6 +20,17 @@ export const ROTULOS_CAUSA: Record<string, string> = {
   outro: 'Outro',
 };
 
+/** Títulos dos roteiros do passo a passo (espelho de suporte-ia/roteiros.ts da API; o CRM não importa código da API). */
+export const TITULOS_ROTEIRO: Record<string, string> = {
+  'cadastrar-visitante': 'Cadastrar um visitante',
+  'liberar-visitante-pin': 'Liberar visitante com PIN',
+  'receber-encomenda': 'Receber uma encomenda',
+  'entregador-chegou': 'Entregador chegou (delivery)',
+  'registrar-ocorrencia': 'Registrar uma ocorrência',
+  'dar-baixa-saida': 'Dar baixa na saída',
+  'cadastrar-prestador': 'Cadastrar um prestador de serviço',
+};
+
 const INTERVALO_MS = 3000;
 const ABERTAS = ['aberta', 'em_atendimento'];
 
@@ -92,12 +103,31 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     if (!this.listaEmVoo) {
       this.listaEmVoo = true;
       this.api.atendimentoLista().pipe(finalize(() => (this.listaEmVoo = false))).subscribe({
-        next: (l) => this.lista.set([...l].sort((a, b) => Number(!ABERTAS.includes(a.status)) - Number(!ABERTAS.includes(b.status)))),
+        next: (l) => this.lista.set([...l].sort((a, b) => this.peso(a) - this.peso(b))),
         error: () => undefined,
       });
     }
     const id = this.selecionada();
     if (id !== null) this.carregarDetalhe(id);
+  }
+
+  /** Ordem da lista: pediu atendente, demais abertas, resolvidas (estável dentro de cada grupo). */
+  private peso(c: { status: string; pediu_atendente_em?: string | null }): number {
+    if (!ABERTAS.includes(c.status)) return 2;
+    return c.status === 'aberta' && c.pediu_atendente_em ? 0 : 1;
+  }
+
+  /** Selo de estado da conversa. */
+  estado(c: { status: string; ia_ativa?: boolean; pediu_atendente_em?: string | null; atendente_nome?: string | null }): { rotulo: string; classe: string; chave: string } {
+    if (c.status === 'resolvida') return { rotulo: 'Resolvida', classe: 'badge badge-success', chave: 'resolvida' };
+    if (c.status === 'em_atendimento') return { rotulo: 'Em atendimento' + (c.atendente_nome ? ' · ' + c.atendente_nome : ''), classe: 'badge badge-info', chave: 'em_atendimento' };
+    if (c.pediu_atendente_em) return { rotulo: 'Pediu atendente', classe: 'badge badge-warning font-semibold', chave: 'pediu' };
+    if (c.ia_ativa) return { rotulo: 'IA atendendo', classe: 'badge badge-accent', chave: 'ia' };
+    return { rotulo: 'Aberta', classe: 'badge badge-accent', chave: 'aberta' };
+  }
+
+  tituloRoteiro(id: string | undefined | null): string {
+    return (id && TITULOS_ROTEIRO[id]) || id || 'passo a passo';
   }
 
   private carregarDetalhe(id: number): void {
