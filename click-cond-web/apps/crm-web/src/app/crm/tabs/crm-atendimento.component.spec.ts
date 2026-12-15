@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
 import { ToastService } from '../../shared/toast.service';
@@ -113,6 +113,44 @@ describe('CrmAtendimentoComponent', () => {
     const antes = api['atendimentoDetalhe'].mock.calls.length;
     jest.advanceTimersByTime(3000);
     expect(api['atendimentoDetalhe'].mock.calls.length).toBe(antes + 1);
+  });
+
+  it('mostra o contexto da abertura (versão, navegador e erros) só por interpolação', () => {
+    const { el, clicar } = render();
+    api['atendimentoDetalhe'].mockImplementation((id: number) => {
+      const d = DETALHE(id);
+      (d.conversa as any).contexto = { rota: '/x', versao_console: 'main-ABC123', navegador: 'Chrome 130', erros: ['GET /api/a → 500', '<img src=x onerror=alert(1)>'] };
+      return of(d);
+    });
+    clicar('[data-conversa="2"]');
+    const c = el.querySelector('[data-contexto]')!;
+    expect(c.textContent).toContain('Contexto da abertura');
+    expect(c.querySelector('[data-ctx-versao]')!.textContent).toBe('main-ABC123');
+    expect(c.querySelector('[data-ctx-navegador]')!.textContent).toBe('Chrome 130');
+    expect(c.querySelector('[data-ctx-erros]')!.textContent).toContain('GET /api/a → 500');
+    expect(c.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(c.querySelector('img')).toBeNull();
+  });
+
+  it('o tick de 3 s não empilha requisição enquanto a anterior (lista e detalhe) está em andamento', () => {
+    const { clicar } = render();
+    clicar('[data-conversa="2"]');
+    const pendente = new Subject<any>();
+    api['atendimentoLista'].mockClear();
+    api['atendimentoDetalhe'].mockClear();
+    api['atendimentoLista'].mockReturnValue(pendente);
+    const pendDet = new Subject<any>();
+    api['atendimentoDetalhe'].mockReturnValue(pendDet);
+    jest.advanceTimersByTime(3000);
+    jest.advanceTimersByTime(3000);
+    jest.advanceTimersByTime(3000);
+    expect(api['atendimentoLista']).toHaveBeenCalledTimes(1);
+    expect(api['atendimentoDetalhe']).toHaveBeenCalledTimes(1);
+    pendente.next(RESUMOS); pendente.complete();
+    pendDet.next(DETALHE(2)); pendDet.complete();
+    jest.advanceTimersByTime(3000);
+    expect(api['atendimentoLista']).toHaveBeenCalledTimes(2);
+    expect(api['atendimentoDetalhe']).toHaveBeenCalledTimes(2);
   });
 
   it('Assumir chama a rota', () => {

@@ -1,3 +1,4 @@
+import { finalize } from 'rxjs';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
@@ -63,6 +64,9 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   });
 
   private timer?: ReturnType<typeof setInterval>;
+  /** Consultas em andamento: o tick de 3 s pula quando a anterior ainda não voltou (sem pilha de requisições). */
+  private listaEmVoo = false;
+  private detalheEmVoo: number | null = null;
 
   ngOnInit(): void {
     this.api.atendimentoCausas().subscribe({
@@ -81,16 +85,21 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   }
 
   private atualizar(): void {
-    this.api.atendimentoLista().subscribe({
-      next: (l) => this.lista.set([...l].sort((a, b) => Number(!ABERTAS.includes(a.status)) - Number(!ABERTAS.includes(b.status)))),
-      error: () => undefined,
-    });
+    if (!this.listaEmVoo) {
+      this.listaEmVoo = true;
+      this.api.atendimentoLista().pipe(finalize(() => (this.listaEmVoo = false))).subscribe({
+        next: (l) => this.lista.set([...l].sort((a, b) => Number(!ABERTAS.includes(a.status)) - Number(!ABERTAS.includes(b.status)))),
+        error: () => undefined,
+      });
+    }
     const id = this.selecionada();
     if (id !== null) this.carregarDetalhe(id);
   }
 
   private carregarDetalhe(id: number): void {
-    this.api.atendimentoDetalhe(id).subscribe({
+    if (this.detalheEmVoo === id) return;
+    this.detalheEmVoo = id;
+    this.api.atendimentoDetalhe(id).pipe(finalize(() => { if (this.detalheEmVoo === id) this.detalheEmVoo = null; })).subscribe({
       next: (d) => {
         if (this.selecionada() !== id) return;
         this.detalhe.set(d);

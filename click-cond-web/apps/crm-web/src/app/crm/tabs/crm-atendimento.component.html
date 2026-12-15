@@ -57,6 +57,27 @@
             @if (d.conversa.contexto?.rota) {
               <p class="truncate text-xs text-ink-muted">{{ d.conversa.contexto?.rota }}</p>
             }
+            @if (d.conversa.contexto; as ctx) {
+              <details class="mt-1 text-xs text-ink-muted" data-contexto>
+                <summary class="cursor-pointer select-none">Contexto da abertura</summary>
+                <dl class="mt-1 space-y-0.5">
+                  <div><dt class="inline font-semibold">Versão do console: </dt><dd class="inline" data-ctx-versao>{{ ctx.versao_console || '—' }}</dd></div>
+                  <div><dt class="inline font-semibold">Navegador: </dt><dd class="inline break-words" data-ctx-navegador>{{ ctx.navegador || '—' }}</dd></div>
+                  <div>
+                    <dt class="font-semibold">Erros recentes ({{ ctx.erros?.length ?? 0 }})</dt>
+                    <dd>
+                      @if (ctx.erros?.length) {
+                        <ul class="list-disc pl-4 break-words" data-ctx-erros>
+                          @for (e of ctx.erros; track $index) { <li>{{ e }}</li> }
+                        </ul>
+                      } @else {
+                        <span>nenhum</span>
+                      }
+                    </dd>
+                  </div>
+                </dl>
+              </details>
+            }
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" class="btn-ghost btn-sm press" data-abrir-suporte (click)="abrirSuporteDoCondominio()">Abrir Suporte do condomínio</button>
