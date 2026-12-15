@@ -95,7 +95,7 @@ describe('DeliveryFilaComponent', () => {
     store.selecionar({ ...ATENDIMENTOS[1], status: 'CHEGOU', entregador: null } as any);
     fixture.detectChanges();
     const el: HTMLElement = fixture.nativeElement;
-    expect(el.querySelector('[data-testid="dica-autorizar"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="dica-autorizar"]')!.textContent).toContain('Identifique um entregador ativo para liberar a subida.');
     expect(el.querySelector('[data-testid="dica-liberar"]')).toBeNull();
   });
 
@@ -260,7 +260,7 @@ describe('DeliveryFilaComponent', () => {
       expect(painel.textContent).toContain('No portão: Portão social');
       expect(painel.textContent).toContain('Entrou às 15:10');
       expect(painel.textContent).toContain('Saiu às 15:25');
-      expect(painel.textContent).toContain('Autorizar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.');
+      expect(painel.textContent).toContain('Liberar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.');
       expect(botaoCom(painel, 'Liberar subida').disabled).toBe(false);
     });
 
@@ -271,7 +271,7 @@ describe('DeliveryFilaComponent', () => {
       const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
       expect(painel.querySelector('img[alt="Foto do entregador"]')).toBeNull();
       expect(painel.textContent).not.toContain('No portão');
-      expect(painel.textContent).not.toContain('Autorizar aqui não abre o portão');
+      expect(painel.textContent).not.toContain('Liberar aqui não abre o portão');
     });
   });
 
@@ -305,7 +305,7 @@ describe('DeliveryFilaComponent', () => {
       expect(painel.querySelector('img[alt="Foto do entregador"]')?.getAttribute('src')).toBe(FOTO);
       expect(painel.textContent).toContain('João Garcia');
       expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
-      expect(painel.textContent).not.toContain('Autorizar aqui não abre o portão');
+      expect(painel.textContent).not.toContain('Liberar aqui não abre o portão');
       expect(botaoCom(painel, 'Concluir')).toBeTruthy();
     });
 

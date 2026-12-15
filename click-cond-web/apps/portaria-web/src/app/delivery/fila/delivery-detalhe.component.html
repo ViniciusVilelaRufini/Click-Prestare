@@ -134,7 +134,7 @@
               <p class="text-xs text-slate-500" data-testid="dica-pedir">{{ dica }}</p>
             }
             @if (avisoPortao()) {
-              <p class="text-xs text-slate-500">Autorizar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.</p>
+              <p class="text-xs text-slate-500">Liberar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.</p>
             }
             @if (acoes()?.recusar) {
               <button type="button" (click)="abrirRecusa()"

@@ -318,7 +318,7 @@ export class DeliveryStore {
   /** Por que "Liberar subida" está desabilitado (null = habilitado). */
   dicaAutorizar(a: DeliveryAtendimento): string | null {
     if (this.podeAutorizar(a)) return null;
-    return 'Identifique um entregador ativo para autorizar a subida.';
+    return 'Identifique um entregador ativo para liberar a subida.';
   }
 
   dicaPedirAutorizacao(a: DeliveryAtendimento): string | null {
@@ -577,7 +577,7 @@ export class DeliveryStore {
     }
     if (status === 'AUTORIZADA' && !this.podeAutorizar(a)) {
       const id = this.entregadorSelecionadoId() ?? a.entregador?.id;
-      this.erro.set(id ? 'Entregador bloqueado não pode ser autorizado.' : 'Identifique o entregador antes de autorizar.');
+      this.erro.set(id ? 'Entregador bloqueado não pode subir.' : 'Identifique o entregador antes de liberar a subida.');
       return;
     }
     const motivo = this.motivo().trim();

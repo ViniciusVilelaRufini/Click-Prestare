@@ -56,7 +56,7 @@ describe('DeliveryStore', () => {
     expect(store.podeAutorizar(semEntregador)).toBe(false);
     store.atualizarStatus('AUTORIZADA');
     expect(api.atualizarStatus).not.toHaveBeenCalled();
-    expect(store.erro()).toBe('Identifique o entregador antes de autorizar.');
+    expect(store.erro()).toBe('Identifique o entregador antes de liberar a subida.');
   });
 
   describe('autoatendimento no portão', () => {

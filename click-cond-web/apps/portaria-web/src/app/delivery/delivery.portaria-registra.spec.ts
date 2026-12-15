@@ -139,7 +139,7 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
       api.registrarNaPortaria.mockReturnValue(of(juntado));
       api.listAtivos.mockReturnValue(of([juntado, ...ATENDIMENTOS]));
       store.registrarEntrega();
-      expect(store.aviso()).toMatch(/aviso que o morador já tinha aberto/i);
+      expect(store.aviso()).toMatch(/^Chegada registrada.* no aviso do morador e pedido enviado ao morador\.$/);
       expect(store.selecionado()?.id).toBe(78);
     });
 
