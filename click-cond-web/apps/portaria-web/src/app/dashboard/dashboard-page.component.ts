@@ -9,7 +9,7 @@ import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, da
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { Component, ElementRef, OnInit, OnDestroy, effect, inject, signal, computed, untracked, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { DashboardApi, DashboardSummary, DispositivosDashboard } from './dashboard.service';
@@ -46,6 +46,7 @@ import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.componen
 })
 export class DashboardPageComponent implements OnInit, OnDestroy {
   private api = inject(DashboardApi);
+  private router = inject(Router);
   readonly auth = inject(AuthService);
   private visitantesService = inject(VisitantesService);
   private aptosService = inject(ApartamentosApi);
@@ -1190,7 +1191,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       return 'ps-dot-danger';
     }
 
-    if (tipo === 'Visitante' || tipo === 'Prestador' || tipo === 'Encomenda') {
+    if (tipo === 'Visitante' || tipo === 'Prestador' || tipo === 'Encomenda' || tipo === 'Delivery') {
       return '';
     }
     return 'ps-dot-warn';
@@ -1202,6 +1203,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       case 'Prestador': return 'Prestador de serviço';
       case 'Visitante': return 'Visitante cadastrado';
       case 'Encomenda': return 'Encomenda / correspondência';
+      case 'Delivery': return 'Delivery';
       case 'Ocorrência': return 'Registro de ocorrência';
       case 'Dispositivo': return 'Status do dispositivo';
       case 'Acesso Facial': return evento.detalhes?.reconhecimentoLabel || 'Reconhecido pelo terminal facial';
@@ -1210,7 +1212,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
   /** Cor da faixa do evento na lista: mesma regra dos pontos de sinal (tipoColor). */
   tomEvento(evento: any): string {
-    if (evento?.tipo === 'Encomenda' && !evento?.direcao) return 'var(--brand)';
+    if ((evento?.tipo === 'Encomenda' || evento?.tipo === 'Delivery') && !evento?.direcao) return 'var(--brand)';
     const classe = this.tipoColor(evento);
     if (classe === 'ps-dot-ok') return 'var(--signal-ok)';
     if (classe === 'ps-dot-danger') return 'var(--signal-danger)';
@@ -1231,6 +1233,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   abrirDetalhes(evento: any) {
+    // Delivery não tem ficha aqui: a tela de Delivery é onde se atende.
+    if (evento?.tipo === 'Delivery') { void this.router.navigate(['/delivery']); return; }
     this.eventoSelecionado.set(evento);
   }
 

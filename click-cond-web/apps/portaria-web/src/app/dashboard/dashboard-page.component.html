@@ -110,6 +110,10 @@
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg></span>
         <div><b>Receber encomenda</b><small>Registrar e avisar morador</small></div>
       </a>
+      <a routerLink="/delivery" [queryParams]="{registrar: '1'}" class="ps-qb">
+        <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10m10 0H3m10 0h2m4 0h1v-4.5L18.5 8H13m6 8a2 2 0 11-4 0m4 0a2 2 0 10-4 0M9 16a2 2 0 11-4 0m4 0a2 2 0 10-4 0"/></svg></span>
+        <div><b>Entregador chegou</b><small>Registrar delivery sem aviso</small></div>
+      </a>
       <button type="button" (click)="abrirModalBaixa()" class="ps-qb">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg></span>
         <div><b>Dar baixa</b><small>Saída de quem está no local</small></div>
@@ -294,6 +298,7 @@
               <button type="button" (click)="escolherFiltroEvento('Todos')" [class.on]="filtroEvento() === 'Todos'">Todos</button>
               <button type="button" (click)="escolherFiltroEvento('Visitante')" [class.on]="filtroEvento() === 'Visitante'">Visitantes</button>
               <button type="button" (click)="escolherFiltroEvento('Encomenda')" [class.on]="filtroEvento() === 'Encomenda'">Encomendas</button>
+              <button type="button" (click)="escolherFiltroEvento('Delivery')" [class.on]="filtroEvento() === 'Delivery'">Delivery</button>
               <button type="button" (click)="escolherFiltroEvento('Ocorrência')" [class.on]="filtroEvento() === 'Ocorrência'">Ocorrências</button>
               <button type="button" (click)="escolherFiltroEvento('Dispositivo')" [class.on]="filtroEvento() === 'Dispositivo'">Dispositivos</button>
             </div>
@@ -387,7 +392,7 @@
                     class="ps-ev"
                     [class.ps-ev-compacto]="modoCompacto() && eventosMaximizados()"
                     [style.--tom]="tomEvento(e)"
-                    [style.--tom-texto]="e.tipo === 'Encomenda' && !e.direcao ? 'var(--brand-ink)' : null">
+                    [style.--tom-texto]="(e.tipo === 'Encomenda' || e.tipo === 'Delivery') && !e.direcao ? 'var(--brand-ink)' : null">
 
                   <div class="ps-ev-foto" aria-hidden="true">
                     @if (e.tipo === 'Visitante' || e.tipo === 'Prestador' || e.tipo === 'Acesso Facial') {
@@ -396,7 +401,7 @@
                       @if (e.detalhes.fotoPessoa) {
                         <img [src]="e.detalhes.fotoPessoa" alt="" (error)="$any($event.target).hidden = true" />
                       }
-                    } @else if (e.tipo === 'Encomenda') {
+                    } @else if (e.tipo === 'Encomenda' || e.tipo === 'Delivery') {
                       <span class="ps-ev-ini">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
