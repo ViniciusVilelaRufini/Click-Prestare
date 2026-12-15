@@ -7,6 +7,9 @@ import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
 import { unidadeExata } from '../shared/unidade-busca';
 import { textoEstadoLigacao } from '../../interfone/estado-ligacao';
 
+/** Teto da foto automática antes do registro: sem resposta, a entrega vai sem esperar mais. */
+const ESPERA_FOTO_MS = 3_000;
+
 /** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 @Component({
   selector: 'app-delivery-registro',
@@ -27,6 +30,11 @@ export class DeliveryRegistroComponent implements OnDestroy {
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
   /** Facial que o porteiro mandou ligar (o nome aparece já na discagem, antes de a API devolver a chamada). */
   readonly facialEmLigacao = signal('');
+  /** Chamada cuja foto da entrada já foi tirada aqui ("Tirar foto" ou antes do registro). */
+  readonly fotoTiradaNaChamada = signal<number | null>(null);
+  /** Tirando a foto automática antes do POST (o botão de enviar espera). */
+  readonly preparandoRegistro = signal(false);
+  private destruido = false;
   /** Relógio da linha de estado (1 s, só com a ligação no formulário). */
   readonly agora = signal(Date.now());
   readonly plataformas = ['iFood', 'Rappi', '99Food', 'Mercado Livre', 'Shopee', 'Amazon'];
@@ -76,6 +84,7 @@ export class DeliveryRegistroComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destruido = true;
     this.interfone.espelharVideo(null);
     this.soltarLigacao();
   }
@@ -133,8 +142,56 @@ export class DeliveryRegistroComponent implements OnDestroy {
     this.store.fecharRegistro();
   }
 
+  /** A ligação do Delivery está em conversa com o cadastro escondido aberto: a foto pode sair. */
+  podeTirarFoto(): boolean {
+    const c = this.interfone.chamadaHospedada() as { id?: number } | null;
+    const cad = this.interfone.cadastroHospedado() as { chamada?: { id?: number } } | null;
+    return this.modoLigacao() && this.interfone.estado() === 'em_chamada' && !!c && cad?.chamada?.id === c.id;
+  }
+
+  /** Mensagem da foto: o erro do facial (no cadastro escondido) ou "Foto tirada.". */
+  mensagemFoto(): { erro: boolean; texto: string } | null {
+    const cad = this.interfone.cadastroHospedado() as { mensagem?: { tipo: string; texto: string } | null } | null;
+    if (cad?.mensagem?.tipo === 'erro') return { erro: true, texto: cad.mensagem.texto };
+    const c = this.interfone.chamadaHospedada() as { id?: number } | null;
+    return c && this.fotoTiradaNaChamada() === c.id ? { erro: false, texto: 'Foto tirada.' } : null;
+  }
+
+  /** "Tirar foto": a foto da entrada fica na chamada (a fila e o histórico mostram). */
+  async tirarFoto(): Promise<void> {
+    if (!this.podeTirarFoto() || this.interfone.fotografando()) return;
+    const id = (this.interfone.chamadaHospedada() as { id: number }).id;
+    const r = await this.interfone.tirarFotoNoDelivery();
+    if (r?.ok) this.fotoTiradaNaChamada.set(id);
+  }
+
   /** Registra; com ligação do facial feita aqui, a entrega fica ligada à chamada (se ela ainda existir). */
   registrar(): void {
+    if (this.preparandoRegistro() || this.store.salvandoRegistro()) return;
+    // I1: com a ligação viva e sem foto tirada, a foto sai antes do POST (até 3 s; falha não impede o registro).
+    const c = this.interfone.chamadaHospedada() as { id?: number } | null;
+    const semFoto = this.podeTirarFoto() && !!c && this.fotoTiradaNaChamada() !== c.id && this.interfone.idChamadaHospedadaParaVinculo() === c.id;
+    if (!semFoto || !this.store.validarRegistro()) return this.enviarRegistro();
+    this.preparandoRegistro.set(true);
+    const id = c!.id!;
+    const foto = this.interfone.tirarFotoNoDelivery().then(
+      (r) => {
+        if (r?.ok) this.fotoTiradaNaChamada.set(id);
+      },
+      () => undefined,
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const teto = new Promise<void>((r) => (timer = setTimeout(r, ESPERA_FOTO_MS)));
+    void Promise.race([foto, teto]).then(() => {
+      clearTimeout(timer);
+      this.preparandoRegistro.set(false);
+      // Cancelou (ou saiu da tela) esperando a foto: a entrega não vai.
+      if (this.destruido || !this.store.registrando()) return;
+      this.enviarRegistro();
+    });
+  }
+
+  private enviarRegistro(): void {
     const atual = this.interfone.idChamadaHospedadaParaVinculo();
     if (this.chamadaRejeitada !== null && atual !== this.chamadaRejeitada) this.chamadaRejeitada = null;
     const id = atual !== null && atual === this.chamadaRejeitada ? null : atual;

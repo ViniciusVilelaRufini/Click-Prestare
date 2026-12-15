@@ -59,7 +59,7 @@ export function interfoneFalso(ativo = false) {
     devolverAoPainelGlobal: jest.fn(),
     concluirHospedagemDelivery: jest.fn(),
     espelharVideo: jest.fn(),
-    tirarFoto: jest.fn(() => Promise.resolve({ ok: true } as unknown)),
+    tirarFotoNoDelivery: jest.fn((): Promise<unknown> => Promise.resolve({ ok: true, foto_url: null })),
     abrir: jest.fn(),
     alternarMudo: jest.fn(),
     encerrar: jest.fn(),

@@ -115,6 +115,139 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     expect(el.querySelector('[data-teste="estado-ligacao"]')).toBeNull();
   });
 
+  describe('I1: foto da entrada', () => {
+    /** Ligação do Delivery em conversa, com o cadastro escondido aberto e vinculável. */
+    function emConversa(id = 77) {
+      itf.donoDaHospedagem.set('delivery');
+      itf.chamadaHospedada.set({ id, portao: 'facial principal' });
+      itf.emChamada.set({ id });
+      itf.cadastroHospedado.set({ chamada: { id }, mensagem: null, concluido: false });
+      itf.idChamadaHospedadaParaVinculo.set(id);
+      itf.estado.set('em_chamada');
+      fixture.detectChanges();
+    }
+    function formularioOk() {
+      store.registro.id_apartamento = 1;
+      store.registro.id_entregador = 5;
+      api.registrarNaPortaria.mockReturnValue(of({ id: 9, status: 'CHEGOU' }));
+    }
+    const enviar = () => (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    const esperar = () => new Promise((r) => setTimeout(r, 0));
+
+    it('"Tirar foto" nos controles da ligação chama a foto da ligação do Delivery', async () => {
+      montar();
+      emConversa();
+      botao('Tirar foto')!.click();
+      expect(itf.tirarFotoNoDelivery).toHaveBeenCalled();
+      await esperar();
+      fixture.detectChanges();
+      expect(el.querySelector('[data-teste="foto-ligacao"]')?.textContent).toContain('Foto tirada.');
+    });
+
+    it('"Tirar foto" desabilitado tirando foto ou fora da conversa; o erro da foto aparece', () => {
+      montar();
+      emConversa();
+      itf.fotografando.set(true);
+      fixture.detectChanges();
+      expect(botao('Tirando foto…')!.disabled).toBe(true);
+      itf.fotografando.set(false);
+      itf.estado.set('conectando');
+      fixture.detectChanges();
+      expect(botao('Tirar foto')!.disabled).toBe(true);
+      itf.cadastroHospedado.set({ chamada: { id: 77 }, mensagem: { tipo: 'erro', texto: 'O facial não respondeu. Tente de novo.' }, concluido: false });
+      fixture.detectChanges();
+      expect(el.querySelector('[data-teste="foto-ligacao"]')?.textContent).toContain('O facial não respondeu. Tente de novo.');
+    });
+
+    it('registrar com a ligação viva e sem foto: tira a foto antes do POST', async () => {
+      montar();
+      emConversa();
+      formularioOk();
+      let soltar!: (v: unknown) => void;
+      itf.tirarFotoNoDelivery.mockReturnValueOnce(new Promise((r) => (soltar = r)));
+      enviar();
+      expect(itf.tirarFotoNoDelivery).toHaveBeenCalledTimes(1);
+      expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+      enviar(); // clique duplo esperando a foto: nada de novo
+      expect(itf.tirarFotoNoDelivery).toHaveBeenCalledTimes(1);
+      soltar({ ok: true, foto_url: 'x' });
+      await esperar();
+      expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+      expect(api.registrarNaPortaria).toHaveBeenCalledWith(expect.objectContaining({ id_chamada_interfone: 77 }));
+    });
+
+    it('Cancelar enquanto espera a foto: nada é registrado', async () => {
+      montar();
+      emConversa();
+      formularioOk();
+      let soltar!: (v: unknown) => void;
+      itf.tirarFotoNoDelivery.mockReturnValueOnce(new Promise((r) => (soltar = r)));
+      enviar();
+      botao('Cancelar')!.click();
+      soltar({ ok: true, foto_url: 'x' });
+      await esperar();
+      expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+    });
+
+    it('a foto falhou: registra assim mesmo', async () => {
+      montar();
+      emConversa();
+      formularioOk();
+      itf.tirarFotoNoDelivery.mockReturnValueOnce(Promise.reject(new Error('falhou')));
+      enviar();
+      await esperar();
+      expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+    });
+
+    it('a foto não respondeu em 3 s: registra assim mesmo', async () => {
+      jest.useFakeTimers();
+      try {
+        montar();
+        emConversa();
+        formularioOk();
+        itf.tirarFotoNoDelivery.mockReturnValueOnce(new Promise(() => undefined));
+        enviar();
+        await jest.advanceTimersByTimeAsync(2_900);
+        expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(200);
+        expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('foto já tirada nesta ligação: não tira de novo ao registrar', async () => {
+      montar();
+      emConversa();
+      formularioOk();
+      botao('Tirar foto')!.click();
+      await esperar();
+      itf.tirarFotoNoDelivery.mockClear();
+      enviar();
+      expect(itf.tirarFotoNoDelivery).not.toHaveBeenCalled();
+      expect(api.registrarNaPortaria).toHaveBeenCalledTimes(1);
+    });
+
+    it('formulário incompleto: não tira foto (mostra o erro e para)', () => {
+      montar();
+      emConversa();
+      enviar();
+      expect(itf.tirarFotoNoDelivery).not.toHaveBeenCalled();
+      expect(store.erroRegistro()).toBe('Escolha a unidade da entrega.');
+    });
+
+    it('ligação terminada (sem conversa): registra direto, sem foto', () => {
+      montar();
+      emConversa();
+      itf.chamadaHospedada.set(null);
+      itf.emChamada.set(null);
+      formularioOk();
+      enviar();
+      expect(itf.tirarFotoNoDelivery).not.toHaveBeenCalled();
+      expect(api.registrarNaPortaria).toHaveBeenCalledWith(expect.objectContaining({ id_chamada_interfone: 77 }));
+    });
+  });
+
   it('nome ouvido preenche a busca do entregador, mas não troca quem já foi escolhido', () => {
     montar();
     itf.nomeOuvidoHospedado.set('Carlos');

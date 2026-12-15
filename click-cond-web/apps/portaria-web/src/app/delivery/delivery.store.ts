@@ -494,6 +494,25 @@ export class DeliveryStore {
     });
   }
 
+  /** Confere o formulário "Entregador chegou" (o erro vai para `erroRegistro`). true: pode enviar. */
+  validarRegistro(): boolean {
+    const r = this.registro;
+    if (!r.id_apartamento) {
+      this.erroRegistro.set('Escolha a unidade da entrega.');
+      return false;
+    }
+    if (!r.id_entregador) {
+      this.erroRegistro.set('Escolha ou cadastre o entregador.');
+      return false;
+    }
+    if (this.entregadorDoRegistro()?.status === 'BLOQUEADO') {
+      this.erroRegistro.set('Entregador bloqueado pelo síndico: escolha outro entregador.');
+      return false;
+    }
+    this.erroRegistro.set(null);
+    return true;
+  }
+
   /**
    * `idChamadaInterfone`: chamada do facial ligada pelo formulário (vira `id_chamada_interfone`).
    * `aoRegistrar`: roda quando a API aceita a entrega (o formulário solta a hospedagem da ligação).
@@ -502,25 +521,14 @@ export class DeliveryStore {
     // O [disabled] só vale depois do próximo render: o clique duplo passaria.
     if (this.salvandoRegistro()) return;
     const r = this.registro;
-    if (!r.id_apartamento) {
-      this.erroRegistro.set('Escolha a unidade da entrega.');
-      return;
-    }
-    if (!r.id_entregador) {
-      this.erroRegistro.set('Escolha ou cadastre o entregador.');
-      return;
-    }
-    if (this.entregadorDoRegistro()?.status === 'BLOQUEADO') {
-      this.erroRegistro.set('Entregador bloqueado pelo síndico: escolha outro entregador.');
-      return;
-    }
-    this.erroRegistro.set(null);
+    const idEntregador = r.id_entregador;
+    if (!this.validarRegistro() || !idEntregador) return;
     this.salvandoRegistro.set(true);
     this.alertas.marcarAcaoLocal();
     const statusSeguinte = this.statusSeguinteDoRegistro();
     this.api.registrarNaPortaria({
       id_apartamento: Number(r.id_apartamento),
-      id_entregador: r.id_entregador,
+      id_entregador: idEntregador,
       plataforma: r.plataforma.trim() || undefined,
       observacao: r.observacao.trim() || undefined,
       modo_entrega: r.modo_entrega,

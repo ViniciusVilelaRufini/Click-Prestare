@@ -31,9 +31,17 @@
           @if (interfone.estado() === 'em_chamada') {
             <button type="button" class="ps-btn ps-btn-sm flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">{{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}</button>
           }
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="!podeTirarFoto() || interfone.fotografando() || preparandoRegistro()" (click)="tirarFoto()">{{ interfone.fotografando() ? 'Tirando foto…' : 'Tirar foto' }}</button>
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="interfone.estado() !== 'em_chamada'" (click)="interfone.alternarMudo()">{{ interfone.mudo() ? 'Tirar mudo' : 'Mudo' }}</button>
           <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="interfone.encerrar()">Encerrar</button>
         </div>
+        @if (mensagemFoto(); as m) {
+          @if (m.erro) {
+            <p class="text-xs text-red-700 dark:text-red-300" role="status" data-teste="foto-ligacao">{{ m.texto }}</p>
+          } @else {
+            <p class="text-xs text-slate-400" role="status" data-teste="foto-ligacao">{{ m.texto }}</p>
+          }
+        }
       }
     </div>
   }
@@ -154,5 +162,5 @@
   @if (store.erroRegistro()) {
     <p role="alert" class="text-sm text-red-700 dark:text-red-300">{{ store.erroRegistro() }}</p>
   }
-  <button class="ps-btn w-full disabled:opacity-50" type="submit" [disabled]="store.salvandoRegistro()">{{ store.textoBotaoRegistro() }}</button>
+  <button class="ps-btn w-full disabled:opacity-50" type="submit" [disabled]="store.salvandoRegistro() || preparandoRegistro()">{{ preparandoRegistro() ? 'Tirando a foto da entrada…' : store.textoBotaoRegistro() }}</button>
 </form>
