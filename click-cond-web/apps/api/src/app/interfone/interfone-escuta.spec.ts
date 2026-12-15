@@ -580,4 +580,35 @@ describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => 
     expect(rt.emitirPorteiro).not.toHaveBeenCalled();
     expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
   });
+
+  it('fala solta não vira unidade em condomínio de casas 1..60', async () => {
+    const casas = Array.from({ length: 60 }, (_, i) => ({ id: 100 + i, apto: String(i + 1), bloco: null }));
+    const { s, rt } = comBanco(casas);
+    for (const f of ['meu cpf é 529.982.247-25', 'chego em 10 minutos', 'tenho 30 anos', 'pedido número 12']) await s.trecho(9, f);
+    expect(rt.emitirPorteiro).not.toHaveBeenCalledWith(3, 'interfone:sugestao', expect.objectContaining({ unidade: expect.anything() }));
+  });
+
+  it('a última fala vale mais: "é pro 106" depois "não, desculpa, 107" dá 107', async () => {
+    const casas = [106, 107].map((n) => ({ id: n, apto: String(n), bloco: null }));
+    const { s, rt } = comBanco(casas);
+    await s.trecho(9, 'é pro 106\nnão, desculpa, 107');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 107, rotulo: 'Apto 107' } });
+  });
+
+  it('bloco dito antes + apartamento depois: A/106; "pro 106 do bloco B": B/106', async () => {
+    const { s, rt } = comBanco();
+    await s.trecho(9, 'bloco A\napartamento 106');
+    expect(rt.emitirPorteiro).toHaveBeenLastCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 11, rotulo: 'Bloco A · Apto 106' } });
+    await s.trecho(9, 'pro 106 do bloco B');
+    expect(rt.emitirPorteiro).toHaveBeenLastCalledWith(3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 12, rotulo: 'Bloco B · Apto 106' } });
+  });
+
+  it('nome + unidade no mesmo trecho: dois eventos (nome/empresa já, unidade depois) e o banco é lido uma vez por chamada', async () => {
+    const { s, rt, prisma } = comBanco();
+    await s.trecho(9, 'meu nome é érica, é pro 201 do bloco A');
+    await s.trecho(9, 'apartamento 201 bloco A');
+    expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(1, 3, 'interfone:sugestao', { id: 9, nome: 'Érica' });
+    expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(2, 3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 13, rotulo: 'Bloco A · Apto 201' } });
+    expect(prisma.apartamentos.findMany).toHaveBeenCalledTimes(1);
+  });
 });

@@ -10,7 +10,7 @@ import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { formatarApto } from '../common/formatar-apto.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { facialAtendeBloco } from './regras';
-import { acharUnidade, lerUnidadeFalada } from './unidade-falada';
+import { acharUnidade, lerUnidadeFalada, textoSimples, type AptoDoCondominio } from './unidade-falada';
 
 /** Estado da escuta mostrado ao porteiro: "IA ouvindo", "escuta indisponível", "escuta encerrada". */
 export type EstadoEscuta = 'ouvindo' | 'indisponivel' | 'encerrada';
@@ -68,6 +68,20 @@ function escutaVazia(escuta: EstadoEscuta): EscutaDoMorador {
   return { escuta, nome: null, cpf: null, motivo: null, entrega: false, empresa: null };
 }
 
+const PISTA_UNIDADE = /\b(apto|apt|ap|apartamento|casa|unidade|bloco|bl|torre|predio|edificio|quadra|lote)\b|\b(pro|pra|para)\s+(o\s+|a\s+)?\d/;
+
+/**
+ * Falas do trecho, já sem CPF/telefone (sequências longas de dígitos), com a marca de ter pista de unidade
+ * (palavra de unidade/bloco, "pro 106" ou número de 3 dígitos ou mais). "tenho 30 anos" não é unidade.
+ */
+function linhasComPista(texto: string): { texto: string; pista: boolean }[] {
+  return texto
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\d[\d.\s()-]{7,}\d/g, ' '))
+    .filter((l) => l.trim())
+    .map((l) => ({ texto: l, pista: PISTA_UNIDADE.test(textoSimples(l)) || /\d{3,}/.test(l) }));
+}
+
 /** Payload de `interfone:sugestao` para o porteiro (valores brutos de cada trecho, sem estado). */
 export interface SugestaoPorteiro {
   id: number;
@@ -78,6 +92,8 @@ export interface SugestaoPorteiro {
 }
 
 interface ChamadaEscuta {
+  id?: number;
+  id_facial?: number | null;
   id_condominio: number;
   tipo: string;
   estado: string;
@@ -213,31 +229,51 @@ export class InterfoneEscutaService {
     if (s.nome) dados.nome = s.nome;
     if (s.cpf) dados.cpf = s.cpf;
     if (s.entrega?.empresa) dados.empresa = s.entrega.empresa;
-    const unidade = await this.unidadeFalada(c, texto);
-    if (unidade) dados.unidade = unidade;
-    if (dados.nome || dados.cpf || dados.empresa || dados.unidade) {
-      this.realtime.emitirPorteiro(Number(c.atendida_por_id), 'interfone:sugestao', dados);
-    }
+    const porteiro = Number(c.atendida_por_id);
+    // Nome, CPF e empresa saem já; a unidade (leitura no banco) vai num segundo evento, que o console junta.
+    if (dados.nome || dados.cpf || dados.empresa) this.realtime.emitirPorteiro(porteiro, 'interfone:sugestao', dados);
+    const unidade = await this.unidadeFalada(c, id, texto);
+    if (unidade) this.realtime.emitirPorteiro(porteiro, 'interfone:sugestao', { id, unidade });
     return { ok: true };
   }
 
+  /** Unidades do condomínio visíveis ao portão da chamada, guardadas 60 s por chamada. */
+  private readonly unidadesDaChamada = new Map<number, { ate: number; todos: AptoDoCondominio[]; aptos: AptoDoCondominio[] }>();
+
   /** A unidade dita no trecho, só se for exatamente uma das que o portão da chamada atende. */
-  private async unidadeFalada(c: ChamadaEscuta, texto: string): Promise<SugestaoPorteiro['unidade'] | null> {
-    if (!this.prisma || lerUnidadeFalada(texto).aptos.length === 0) return null;
+  private async unidadeFalada(c: ChamadaEscuta, id: number, texto: string): Promise<SugestaoPorteiro['unidade'] | null> {
+    if (!this.prisma) return null;
+    const linhas = linhasComPista(texto);
+    if (!linhas.some((l) => l.pista)) return null;
     try {
-      const idFacial = (c as { id_facial?: number | null }).id_facial;
-      const facial = idFacial
-        ? await this.prisma.facial_Devices.findFirst({ where: { id: idFacial }, select: { interfone_blocos: true } })
-        : null;
-      const todos = await this.prisma.apartamentos.findMany({
-        where: { id_condominio: c.id_condominio },
-        select: { id: true, apto: true, bloco: true },
-        orderBy: { id: 'asc' },
-        take: 5000,
-      });
-      const aptos = todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
-      const r = acharUnidade(texto, aptos, { blocosDoCondominio: todos.map((a) => a.bloco) });
-      if (r.tipo !== 'achou') return null;
+      let cache = this.unidadesDaChamada.get(id);
+      if (!cache || cache.ate < this.agora()) {
+        const facial = c.id_facial
+          ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
+          : null;
+        const todos = await this.prisma.apartamentos.findMany({
+          where: { id_condominio: c.id_condominio },
+          select: { id: true, apto: true, bloco: true },
+          orderBy: { id: 'asc' },
+          take: 5000,
+        });
+        cache = { ate: this.agora() + 60_000, todos, aptos: todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco)) };
+        this.unidadesDaChamada.set(id, cache);
+      }
+      const tenta = (t: string) => acharUnidade(t, cache!.aptos, { blocosDoCondominio: cache!.todos.map((a) => a.bloco) });
+      // A última fala vale mais ("não, desculpa, 107"); só o bloco dito antes se junta ao número dito depois.
+      const ultima = linhas[linhas.length - 1];
+      let r = ultima.pista ? tenta(ultima.texto) : null;
+      if (r && r.tipo !== 'achou') {
+        for (let i = linhas.length - 2; i >= 0; i--) {
+          const bloco = lerUnidadeFalada(linhas[i].texto).bloco;
+          if (bloco) {
+            r = tenta(`bloco ${bloco} ${ultima.texto}`);
+            break;
+          }
+        }
+      }
+      if (!r || r.tipo !== 'achou') return null;
       return { id_apartamento: r.apto.id, rotulo: formatarApto(r.apto.apto, r.apto.bloco) };
     } catch {
       return null;
@@ -250,6 +286,7 @@ export class InterfoneEscutaService {
     let c = await this.chamada(id);
     // A caça do rosto para com a escuta, seja qual for o estado da chamada agora.
     this.fotos?.pararCacaDoRosto(id);
+    this.unidadesDaChamada.delete(id);
     if (!noEscopo(c)) return { ok: true };
     await this.lembrarFim(id);
     let estado: EstadoEscuta = mapeado;
