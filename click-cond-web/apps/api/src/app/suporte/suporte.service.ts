@@ -2,10 +2,15 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { DescobertaService } from '../facial/descoberta.service';
-import { FacialService } from '../facial/facial.service';
+import { FABRICANTES_COM_LISTAGEM, FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuportePedidosService, PedidoSuporte, ResultadoPedido } from './suporte-pedidos.service';
 import { AcaoSuporte, CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, normalizarArgs } from './suporte-catalogo';
+
+/** Conferência (Fase 3) só em facial de marca que sabe listar quem está gravado. */
+function conferivel(d: { tipo?: string | null; fabricante?: string | null }): boolean {
+  return d.tipo === 'facial' && FABRICANTES_COM_LISTAGEM.includes(String(d.fabricante ?? ''));
+}
 
 /** Sem telemetria nos últimos 3 min o agente conta como offline (mesma régua do portal). */
 const TELEMETRIA_RECENTE_MS = 3 * 60_000;
@@ -99,7 +104,9 @@ export class SuporteService {
         ultimoErro: t?.ultimo_erro ?? null,
         relogioDesvioS: t?.relogio_desvio_s ?? null,
         acoes: CATALOGO_SUPORTE.filter(a => a.alvo === 'aparelho').map(a =>
-          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1, aparelhoTipo: d.tipo }),
+          this.disponibilidade(a, {
+            condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1, aparelhoTipo: d.tipo, aparelhoFabricante: d.fabricante,
+          }),
         ),
       };
     });
@@ -128,12 +135,18 @@ export class SuporteService {
 
   private disponibilidade(
     a: AcaoSuporte,
-    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean; aparelhoTipo?: string },
+    c: {
+      condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean;
+      aparelhoTipo?: string; aparelhoFabricante?: string;
+    },
   ): DisponibilidadeAcao {
     const nao = (motivo: string) => ({ id: a.id, disponivel: false, motivo });
     if (!c.condominioAtivo) return nao('condomínio desativado');
     if (a.alvo === 'aparelho' && !c.aparelhoAtivo) return nao('aparelho desativado');
     if (a.id === 'aparelho.foto' && c.aparelhoTipo !== 'facial') return nao('aparelho sem câmera');
+    if (a.id.startsWith('conferencia.') && !conferivel({ tipo: c.aparelhoTipo, fabricante: c.aparelhoFabricante })) {
+      return nao('aparelho sem listagem');
+    }
     // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
     if (a.id !== 'agente.estado' && !c.agenteOnline) return nao('agente offline');
     if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
@@ -155,11 +168,12 @@ export class SuporteService {
       if (typeof entrada.idDevice !== 'number') throw new BadRequestException('aparelho obrigatório');
       const d = await this.prisma.facial_Devices.findFirst({
         where: { id: entrada.idDevice, id_condominio: idCondominio },
-        select: { id: true, ativo: true, nome: true, tipo: true },
+        select: { id: true, ativo: true, nome: true, tipo: true, fabricante: true },
       });
       if (!d) throw new NotFoundException('aparelho não encontrado');
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
       if (acao.id === 'aparelho.foto' && (d as any).tipo !== 'facial') throw new BadRequestException('aparelho sem câmera');
+      if (acao.id.startsWith('conferencia.') && !conferivel(d as any)) throw new BadRequestException('aparelho sem listagem');
       idDevice = d.id;
       nomeAparelho = (d as any).nome ?? null;
     }
@@ -258,6 +272,13 @@ export class SuporteService {
           nomePessoa: `Suporte Prestare (${pedido.solicitante_nome})`,
         });
         return { ok: r.ok, erro: r.erro, dados: { incerto: r.incerto === true } };
+      }
+      case 'conferencia.ver':
+      case 'conferencia.corrigir': {
+        // Lista e cruza pode levar minutos (milhares de pessoas): 'entregue' estende o prazo para 5 min.
+        await this.pedidos.marcarEntregue(pedido.id);
+        const r = await this.facial.conferirDispositivo(pedido.id_device as number, { corrigir: acao.id === 'conferencia.corrigir' });
+        return r.erro ? { ok: false, erro: r.erro, dados: r } : { ok: true, dados: r };
       }
       default:
         return { ok: false, erro: 'ação sem executor' };

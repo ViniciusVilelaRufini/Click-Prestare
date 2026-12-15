@@ -293,6 +293,12 @@ describe('SuportePedidosService', () => {
       await servico.registrarResultado(1, 'p1', { ok: false, erro: 'sem resposta' });
       expect(auditoria.registrar.mock.calls[0][0].descricao).toBe('Suporte Prestare pediu o reinício do agente (falhou: sem resposta)');
     });
+    it('conferencia.corrigir audita com as contagens do resultado', async () => {
+      const { tabela, servico, auditoria } = montar();
+      tabela.findFirst.mockResolvedValue(linha({ acao: 'conferencia.corrigir', resultado: JSON.stringify({ regravadas: 3, removidas: 2 }) }));
+      await servico.concluir('p1', { ok: true, dados: { regravadas: 3, removidas: 2 } });
+      expect(auditoria.registrar.mock.calls[0][0].descricao).toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão Social (3 regravados, 2 removidos)');
+    });
     it('marcarEntregue move pendente para entregue com o prazo da ação', async () => {
       const { tabela, servico } = montar();
       tabela.findFirst.mockResolvedValue({ id: 'p1', acao: 'rede.procurar' });

@@ -182,6 +182,33 @@ export function pessoaRevogadaComRosto(agora: Date, comCredencial: number[] = []
 const TOLERANCIA_PIN_VENCIDO_MS = 15 * 60 * 1000;
 /** Resultado da varredura de fantasmas (roda de hora em hora) vale até a próxima, com folga. */
 const FANTASMAS_TTL_MS = 3 * 60 * 60 * 1000;
+/** Conferência facial × nuvem (spec da etapa 2): regravações por rodada; o resto fica para a próxima. */
+const LIMITE_REGRAVACOES_POR_RODADA = 100;
+/** Listas do resultado da conferência (faltando/sobrando) cortadas neste tamanho. */
+const MAX_ITENS_CONFERENCIA = 200;
+/** Prazo de quem segura o lock `facial:conferir:{deviceId}` (conferência ou varredura de fantasmas do aparelho). */
+const LOCK_CONFERIR_DURACAO_MS = 15 * 60 * 1000;
+/**
+ * Teto de tempo das regravações de uma conferência: o pedido de suporte expira em 5 min, e cada sync
+ * pode levar segundos (foto + fila do agente). Passou disso, para e o resto fica para a próxima rodada.
+ */
+const PRAZO_REGRAVACOES_CONFERENCIA_MS = 3 * 60 * 1000;
+
+/** Resultado de `conferirDispositivo` (vai inteiro no pedido de suporte). */
+export interface ResultadoConferencia {
+  noAparelho: number;
+  esperadas: number;
+  /** Cortada em 200; o total está em `faltandoTotal`. */
+  faltando: Array<{ face_id: string; nome: string; tipo: string }>;
+  /** face_ids, cortada em 200; o total está em `sobrandoTotal`. */
+  sobrando: string[];
+  faltandoTotal: number;
+  sobrandoTotal: number;
+  regravadas: number;
+  removidas: number;
+  recargaCompleta: boolean;
+  erro?: string;
+}
 /**
  * Lock por pessoa (Q1): sync e remoção da MESMA pessoa não rodam juntos — senão o update de um sync
  * em voo chegava ao terminal depois da remoção e o rosto revogado voltava. Prazo de quem segura o
@@ -7049,6 +7076,243 @@ export class FacialService {
   }
 
   /**
+   * Sobras de um aparelho (regra da varredura de fantasmas), sem efeito colateral: cruza os ids
+   * listados com as quatro fontes de pessoa pelo face_id e com as credenciais de PIN/QR.
+   * - `linhas`: quem está no aparelho e existe no banco (para o A6 decidir se ainda pode ter rosto);
+   * - `fantasmas`: id no aparelho que não é de ninguém no banco nem credencial ativa nem alheio;
+   * - `alheios`: IDs numéricos que não são nossos (só a listagem da Dahua/Intelbras traz o PIN).
+   */
+  private async analisarSobras(
+    device: any,
+    idsNoAparelho: string[],
+  ): Promise<{ linhas: LinhaComRosto[]; fantasmas: string[]; alheios: string[]; listaTemPin: boolean }> {
+    const porFace = { id_condominio: device.id_condominio, face_id: { in: idsNoAparelho } };
+    const sel = { select: { id: true, face_id: true } };
+    const [visitantesNoBanco, moradoresNoBanco, prestadoresNoBanco, pessoasNoBanco] = await Promise.all([
+      this.prisma.visitantes.findMany({ where: porFace, ...sel }),
+      this.prisma.moradores.findMany({ where: porFace, ...sel }),
+      // Sem esta fonte, TODO funcionário legítimo (Prestadores_servico)
+      // seria tratado como fantasma e removido — e um funcionário
+      // excluído nunca seria limpo por aqui.
+      this.prisma.prestadores_servico.findMany({ where: porFace, ...sel }),
+      // Sem esta fonte, toda Pessoa da nova modelagem Pessoas/Visitas
+      // seria tratada como fantasma e apagada do terminal ao virar a flag.
+      this.prisma.pessoas.findMany({ where: porFace, ...sel }),
+    ]);
+
+    const idsNoBanco = new Set([
+      ...visitantesNoBanco.map((v) => v.face_id!),
+      ...moradoresNoBanco.map((m) => m.face_id!),
+      ...prestadoresNoBanco.map((p) => p.face_id!),
+      ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
+    ]);
+
+    // PIN/QR no facial: usuário com ID numérico de credencial. Com linha ativa em
+    // Facial_Credenciais ('gravada'/'erro') não é fantasma (o A6 decide se ainda vale);
+    // removido depois de ter sido gravado (nosso) é fantasma; fora da tabela, só como
+    // 'conflito' ou removido sem nunca ter sido gravado (ruling 7: pode ser do instalador) é
+    // alheio — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
+    // Ruling 12: só a listagem da Dahua/Intelbras traz o UserID (o PIN) — Hikvision/Control iD
+    // listam só as nossas matrículas, e o Control iD pelo id INTERNO (que pode ter 6 dígitos e
+    // não é PIN). Nelas a listagem é tratada como antes do PIN no facial: nada de credencial
+    // nem de alheio por ela (o A6 das credenciais já vem do banco).
+    const listaTemPin = this.listagemTrazPin(device);
+    const credenciaisNoDevice = listaTemPin
+      ? await this.credenciaisFacial.estadoPorIdNoDevice(device.id)
+      : new Map<string, { status: string; nossa: boolean }>();
+    const credencialAtiva = (id: string) => {
+      const e = credenciaisNoDevice.get(id);
+      return !!e && (e.status === 'gravada' || e.status === 'erro');
+    };
+    const alheio = (id: string) => {
+      if (!listaTemPin || !ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
+      const e = credenciaisNoDevice.get(id);
+      return !e || e.status === 'conflito' || (e.status === 'removida' && !e.nossa);
+    };
+
+    return {
+      linhas: [
+        ...visitantesNoBanco.map((v: any) => ({ fonte: 'visitante' as const, id: v.id, face_id: v.face_id })),
+        ...moradoresNoBanco.map((m: any) => ({ fonte: 'morador' as const, id: m.id, face_id: m.face_id })),
+        ...prestadoresNoBanco.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id })),
+        ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
+      ],
+      fantasmas: idsNoAparelho.filter((id) => !idsNoBanco.has(id) && !credencialAtiva(id) && !alheio(id)),
+      alheios: idsNoAparelho.filter(alheio),
+      listaTemPin,
+    };
+  }
+
+  /** Log + AuditLog das sobras já removidas de um aparelho. */
+  private async registrarFantasmasRemovidos(device: any, fantasmas: string[], usuarioNome: string): Promise<void> {
+    this.logger.log(
+      `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.map(mascararCredencial).join(', ')}`,
+    );
+    // Persiste o resultado — sem isso, "quantos fantasmas foram removidos
+    // na última varredura" só existia nos logs do processo, invisível
+    // pra qualquer painel. Mesmo padrão de reportDeviceStatuses (AuditLog).
+    await this.auditoria.registrar({
+      id_condominio: device.id_condominio,
+      usuario_nome: usuarioNome,
+      acao: 'FANTASMAS_REMOVIDOS',
+      modulo: 'facial-health',
+      entidade_id: device.id,
+      descricao: `${fantasmas.length} biometria(s) órfã(s) removida(s) do terminal "${device.nome}".`,
+      detalhes: { count: fantasmas.length, deviceNome: device.nome },
+    });
+  }
+
+  /**
+   * Quem a nuvem espera ver gravado neste facial (spec da etapa 2): pessoa do condomínio com
+   * face_id, `face_sync_status = 'synced'` e categoria permitida pelas Regras de Acesso do facial.
+   * `'error'` (foto recusada) fica de fora para não tentar sem fim. Facial de área com reserva não
+   * tem esperadas: lá só fica quem reservou no horário (quem manda é o motor de reservas).
+   * Visitante/prestador revogado tem o face_id zerado pelo sync, então face_id presente já é o
+   * filtro de autorização do syncAllForCondominio.
+   */
+  private async pessoasEsperadasNoDispositivo(
+    device: { id: number; id_condominio: number },
+  ): Promise<Array<{ fonte: FonteRosto; id: number; face_id: string; nome: string; tipo: CategoriaPessoa }>> {
+    if ((await this.gatedAreaDeviceIds(device.id_condominio)).has(device.id)) return [];
+    const permitidas = await this.categoriasPermitidasNoDispositivo(device);
+    const onde = { id_condominio: device.id_condominio, face_id: { not: null }, face_sync_status: 'synced' };
+    const [moradores, visitantes, prestadores, pessoas] = await Promise.all([
+      this.prisma.moradores.findMany({ where: onde, select: { id: true, nome: true, face_id: true, tipo: true } }),
+      this.prisma.visitantes.findMany({ where: onde, select: { id: true, nome: true, face_id: true, is_prestador: true } }),
+      this.prisma.prestadores_servico.findMany({ where: onde, select: { id: true, nome: true, face_id: true } }),
+      pessoasMigrationEnabled(this.prisma)
+        ? this.prisma.pessoas.findMany({ where: onde, select: { id: true, nome: true, face_id: true, tipo_pessoa: true } })
+        : Promise.resolve([] as any[]),
+    ]);
+    const todas = [
+      ...moradores.map((m: any) => ({
+        fonte: 'morador' as const, id: m.id, face_id: m.face_id, nome: m.nome,
+        tipo: (String(m.tipo ?? '').toLowerCase() === 'funcionario' ? 'funcionario' : 'morador') as CategoriaPessoa,
+      })),
+      ...visitantes.map((v: any) => ({
+        fonte: 'visitante' as const, id: v.id, face_id: v.face_id, nome: v.nome,
+        tipo: (v.is_prestador === 1 ? 'prestador' : 'visitante') as CategoriaPessoa,
+      })),
+      ...prestadores.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id, nome: p.nome, tipo: 'funcionario' as CategoriaPessoa })),
+      ...pessoas.map((p: any) => ({
+        fonte: 'pessoa' as const, id: p.id, face_id: p.face_id, nome: p.nome,
+        tipo: (p.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante') as CategoriaPessoa,
+      })),
+    ];
+    return todas.filter((p) => !!p.face_id && this.categoriaAutorizada(permitidas, p.tipo));
+  }
+
+  /**
+   * Conferência de um facial × nuvem (suporte remoto, Fase 3; regras do spec da etapa 2): lista quem
+   * está no aparelho, compara com as esperadas e com o banco. `corrigir: false` só informa.
+   * `corrigir: true` remove as sobras (regra da varredura de fantasmas) e regrava as faltantes só
+   * neste facial, em sequência, até `limite` (100); aparelho vazio com esperadas recebe a carga
+   * completa só dele. Falha na listagem → `erro` e nada muda. Usa o lock `facial:conferir:{id}`,
+   * o mesmo da varredura horária: ocupado → `erro`, nada muda.
+   */
+  async conferirDispositivo(
+    deviceId: number,
+    opts: { corrigir: boolean; limite?: number },
+  ): Promise<ResultadoConferencia> {
+    const vazio = (erro?: string): ResultadoConferencia => ({
+      noAparelho: 0, esperadas: 0, faltando: [], sobrando: [], faltandoTotal: 0, sobrandoTotal: 0,
+      regravadas: 0, removidas: 0, recargaCompleta: false, ...(erro ? { erro } : {}),
+    });
+    if (FACIAL_DISABLED) return vazio('integração facial desligada');
+    const device: any = await this.prisma.facial_Devices.findUnique({ where: { id: Number(deviceId) } });
+    if (!device || device.ativo !== 1) return vazio('aparelho não encontrado ou desativado');
+    if (device.tipo !== 'facial' || !FABRICANTES_COM_LISTAGEM.includes(device.fabricante)) return vazio('aparelho sem listagem');
+    try {
+      const r = await comLock(
+        this.prisma,
+        `facial:conferir:${device.id}`,
+        () => this.conferirComLock(device, opts, vazio),
+        { duracaoMaximaMs: LOCK_CONFERIR_DURACAO_MS },
+      );
+      return r.obtido ? r.valor : vazio('conferência em andamento neste aparelho');
+    } catch (e: any) {
+      this.logger.warn(`Conferência do device ${device.id} falhou: ${mascararCredencial(e?.message ?? e)}`);
+      return vazio(`falha na conferência: ${String(e?.message ?? e).slice(0, 200)}`);
+    }
+  }
+
+  private async conferirComLock(
+    device: any,
+    opts: { corrigir: boolean; limite?: number },
+    vazio: (erro?: string) => ResultadoConferencia,
+  ): Promise<ResultadoConferencia> {
+    const config = this.toConfig(device);
+    let ids: string[];
+    try {
+      ids = (await this.client.listUserIds(config)).map(String);
+    } catch (e: any) {
+      // Lista incompleta nunca remove nem regrava.
+      return vazio(`falha ao listar o aparelho: ${String(e?.message ?? e).slice(0, 200)}`);
+    }
+    const noAparelho = new Set(ids);
+    const sobras = ids.length ? await this.analisarSobras(device, ids) : null;
+    const fantasmas = sobras?.fantasmas ?? [];
+    const esperadas = await this.pessoasEsperadasNoDispositivo(device);
+    const faltando = esperadas.filter((p) => !noAparelho.has(p.face_id));
+    const r: ResultadoConferencia = {
+      noAparelho: ids.length,
+      esperadas: esperadas.length,
+      faltando: faltando.slice(0, MAX_ITENS_CONFERENCIA).map((p) => ({ face_id: p.face_id, nome: p.nome, tipo: p.tipo })),
+      sobrando: fantasmas.slice(0, MAX_ITENS_CONFERENCIA),
+      faltandoTotal: faltando.length,
+      sobrandoTotal: fantasmas.length,
+      regravadas: 0,
+      removidas: 0,
+      recargaCompleta: false,
+    };
+    if (!opts.corrigir) return r;
+
+    if (ids.length === 0) {
+      // Aparelho zerado/trocado: carga completa só dele. Sem esperadas (condomínio novo) nada a fazer.
+      if (esperadas.length === 0) return r;
+      const carga: any = await this.syncAllForCondominio(device.id_condominio, { onlyPending: false, deviceIds: [device.id] });
+      if (carga?.started) {
+        // A auditoria é a do pedido de suporte ("… corrigiu os cadastros … (recarga completa iniciada, …)").
+        r.recargaCompleta = true;
+        this.logger.log(`Conferência device ${device.id}: aparelho vazio — recarga completa iniciada (${esperadas.length} esperada(s))`);
+      } else if (carga?.alreadyRunning) {
+        r.erro = 'recarga do condomínio já em andamento — confira de novo em alguns minutos';
+      }
+      return r;
+    }
+
+    if (fantasmas.length) {
+      try {
+        await this.client.removeUsers(config, fantasmas);
+        r.removidas = fantasmas.length;
+        await this.registrarFantasmasRemovidos(device, fantasmas, 'Sistema (conferência)');
+      } catch (e: any) {
+        r.erro = `falha ao remover as sobras: ${String(e?.message ?? e).slice(0, 200)}`;
+      }
+    }
+
+    const limite = Math.max(0, Math.floor(opts.limite ?? LIMITE_REGRAVACOES_POR_RODADA));
+    // Carga restrita: falha neste facial não rebaixa quem já está 'synced' nos outros.
+    const optsSync = { deviceIds: [device.id], cargaRestrita: true };
+    const ate = Date.now() + PRAZO_REGRAVACOES_CONFERENCIA_MS;
+    for (const p of faltando.slice(0, limite)) {
+      if (Date.now() > ate) break;
+      try {
+        const res: any =
+          p.fonte === 'morador' ? await this.syncMorador(p.id, optsSync)
+          : p.fonte === 'visitante' ? await this.syncVisitante(p.id, optsSync)
+          : p.fonte === 'prestador' ? await this.syncPrestadorServico(p.id, optsSync)
+          : await this.syncPessoa(p.id, optsSync);
+        if (res?.ok === true) r.regravadas++;
+      } catch (e: any) {
+        // A função de envio já marca o status da pessoa: loga e segue.
+        this.logger.warn(`Conferência device ${device.id}: regravar ${p.face_id} falhou: ${e?.message ?? e}`);
+      }
+    }
+    return r;
+  }
+
+  /**
    * Varredura de fantasmas biométricos (de hora em hora): lista UserIDs no
    * terminal e compara com os face_ids das TRÊS fontes de pessoa no banco
    * (moradores, visitantes e prestadores_servico). Remove qualquer biometria
@@ -7087,135 +7351,60 @@ export class FacialService {
           res = { terminaisVarridos: 0, terminaisComFalha: [] };
           resultado.set(device.id_condominio, res);
         }
+        const r = res;
         let varrido = false;
         try {
-          const config = this.toConfig(device);
-          const idsNoAparelho = await this.client.listUserIds(config);
-          // A6 das credenciais (ID = PIN) pelo banco: a listagem do Hikvision/Control iD não traz os
-          // numéricos, então as linhas ativas deste aparelho cuja visita não as permite mais saem
-          // pelo sync da pessoa, estejam ou não na listagem (minor T4).
-          await this.revogarCredenciaisIndevidas(device, await this.credenciaisFacial.ativasDoDevice(device.id));
-          if (idsNoAparelho.length === 0) {
-            // Lista vazia: nada a remover, o aparelho respondeu — conta como varrido.
-            res.terminaisVarridos++;
-            continue;
-          }
+          // Mesmo lock da conferência do suporte (conferirDispositivo): as duas nunca removem/regravam
+          // no mesmo aparelho em paralelo. Ocupado = a conferência está nele agora; a próxima hora varre.
+          const lock = await comLock(
+            this.prisma,
+            `facial:conferir:${device.id}`,
+            async () => {
+              const config = this.toConfig(device);
+              const idsNoAparelho = await this.client.listUserIds(config);
+              // A6 das credenciais (ID = PIN) pelo banco: a listagem do Hikvision/Control iD não traz os
+              // numéricos, então as linhas ativas deste aparelho cuja visita não as permite mais saem
+              // pelo sync da pessoa, estejam ou não na listagem (minor T4).
+              await this.revogarCredenciaisIndevidas(device, await this.credenciaisFacial.ativasDoDevice(device.id));
+              if (idsNoAparelho.length === 0) {
+                // Lista vazia: nada a remover, o aparelho respondeu — conta como varrido.
+                r.terminaisVarridos++;
+                return;
+              }
 
-          const [
-            visitantesNoBanco,
-            moradoresNoBanco,
-            prestadoresNoBanco,
-            pessoasNoBanco,
-          ] = await Promise.all([
-            this.prisma.visitantes.findMany({
-              where: {
-                id_condominio: device.id_condominio,
-                face_id: { in: idsNoAparelho },
-              },
-              select: { id: true, face_id: true },
-            }),
-            this.prisma.moradores.findMany({
-              where: {
-                id_condominio: device.id_condominio,
-                face_id: { in: idsNoAparelho },
-              },
-              select: { id: true, face_id: true },
-            }),
-            // Sem esta fonte, TODO funcionário legítimo (Prestadores_servico)
-            // seria tratado como fantasma e removido — e um funcionário
-            // excluído nunca seria limpo por aqui.
-            this.prisma.prestadores_servico.findMany({
-              where: {
-                id_condominio: device.id_condominio,
-                face_id: { in: idsNoAparelho },
-              },
-              select: { id: true, face_id: true },
-            }),
-            // Sem esta fonte, toda Pessoa da nova modelagem Pessoas/Visitas
-            // seria tratada como fantasma e apagada do terminal ao virar a flag.
-            this.prisma.pessoas.findMany({
-              where: {
-                id_condominio: device.id_condominio,
-                face_id: { in: idsNoAparelho },
-              },
-              select: { id: true, face_id: true },
-            }),
-          ]);
+              const sobras = await this.analisarSobras(device, idsNoAparelho);
+              // Dahua/Intelbras listam todos os IDs: o inventário é reconciliado (sai o que sumiu).
+              if (sobras.listaTemPin) await this.registrarIdsAlheios(device, sobras.alheios, true);
 
-          const idsNoBanco = new Set([
-            ...visitantesNoBanco.map((v) => v.face_id!),
-            ...moradoresNoBanco.map((m) => m.face_id!),
-            ...prestadoresNoBanco.map((p) => p.face_id!),
-            ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
-          ]);
+              // A6: quem ainda existe no banco mas não pode mais ter rosto
+              // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
+              await this.revogarRostosIndevidos(device.id, sobras.linhas);
 
-          // PIN/QR no facial: usuário com ID numérico de credencial. Com linha ativa em
-          // Facial_Credenciais ('gravada'/'erro') não é fantasma (o A6 acima decide se ainda vale);
-          // removido depois de ter sido gravado (nosso) é fantasma; fora da tabela, só como
-          // 'conflito' ou removido sem nunca ter sido gravado (ruling 7: pode ser do instalador) é
-          // alheio — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
-          // Ruling 12: só a listagem da Dahua/Intelbras traz o UserID (o PIN) — Hikvision/Control iD
-          // listam só as nossas matrículas, e o Control iD pelo id INTERNO (que pode ter 6 dígitos e
-          // não é PIN). Nelas a listagem é tratada como antes do PIN no facial: nada de credencial
-          // nem de alheio por ela (o A6 das credenciais acima já vem do banco).
-          const listaTemPin = this.listagemTrazPin(device);
-          const credenciaisNoDevice = listaTemPin
-            ? await this.credenciaisFacial.estadoPorIdNoDevice(device.id)
-            : new Map<string, { status: string; nossa: boolean }>();
-          const credencialAtiva = (id: string) => {
-            const e = credenciaisNoDevice.get(id);
-            return !!e && (e.status === 'gravada' || e.status === 'erro');
-          };
-          const alheio = (id: string) => {
-            if (!listaTemPin || !ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
-            const e = credenciaisNoDevice.get(id);
-            return !e || e.status === 'conflito' || (e.status === 'removida' && !e.nossa);
-          };
-          // Dahua/Intelbras listam todos os IDs: o inventário é reconciliado (sai o que sumiu).
-          if (listaTemPin) await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio), true);
+              const fantasmas = sobras.fantasmas;
+              if (fantasmas.length === 0) {
+                r.terminaisVarridos++;
+                return;
+              }
 
-          // A6: quem ainda existe no banco mas não pode mais ter rosto
-          // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
-          await this.revogarRostosIndevidos(device.id, [
-            ...visitantesNoBanco.map((v: any) => ({ fonte: 'visitante' as const, id: v.id, face_id: v.face_id })),
-            ...moradoresNoBanco.map((m: any) => ({ fonte: 'morador' as const, id: m.id, face_id: m.face_id })),
-            ...prestadoresNoBanco.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id })),
-            ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
-          ]);
-
-          const fantasmas = idsNoAparelho.filter((id) => !idsNoBanco.has(id) && !credencialAtiva(id) && !alheio(id));
-          if (fantasmas.length === 0) {
-            res.terminaisVarridos++;
-            continue;
-          }
-
-          // Credencial nossa que já constava como removida e ainda estava no aparelho sai agora (a
-          // linha já está 'removida': nada a marcar).
-          await this.client.removeUsers(config, fantasmas);
-          varrido = true;
-          res.terminaisVarridos++;
-          this.logger.log(
-            `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.map(mascararCredencial).join(', ')}`,
+              // Credencial nossa que já constava como removida e ainda estava no aparelho sai agora (a
+              // linha já está 'removida': nada a marcar).
+              await this.client.removeUsers(config, fantasmas);
+              varrido = true;
+              r.terminaisVarridos++;
+              await this.registrarFantasmasRemovidos(device, fantasmas, 'Sistema (varredura horária)');
+            },
+            { duracaoMaximaMs: LOCK_CONFERIR_DURACAO_MS },
           );
-          // Persiste o resultado — sem isso, "quantos fantasmas foram removidos
-          // na última varredura" só existia nos logs do processo, invisível
-          // pra qualquer painel. Mesmo padrão de reportDeviceStatuses (AuditLog).
-          await this.auditoria.registrar({
-            id_condominio: device.id_condominio,
-            usuario_nome: 'Sistema (varredura horária)',
-            acao: 'FANTASMAS_REMOVIDOS',
-            modulo: 'facial-health',
-            entidade_id: device.id,
-            descricao: `${fantasmas.length} biometria(s) órfã(s) removida(s) do terminal "${device.nome}".`,
-            detalhes: { count: fantasmas.length, deviceNome: device.nome },
-          });
+          if (!lock.obtido) {
+            this.logger.log(`tickFantasmas device ${device.id}: conferência em andamento neste aparelho — fica para a próxima varredura`);
+          }
         } catch (e: any) {
           this.logger.warn(
             `tickFantasmas device ${device.id}: ${e?.message ?? e}`,
           );
           // Falha na auditoria depois da remoção não invalida a varredura.
           if (!varrido) {
-            res.terminaisComFalha.push({
+            r.terminaisComFalha.push({
               id: device.id,
               nome: device.nome,
               erro: String(e?.message ?? e).slice(0, 200),

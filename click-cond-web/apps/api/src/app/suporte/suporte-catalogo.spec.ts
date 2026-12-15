@@ -1,10 +1,11 @@
-import { CATALOGO_SUPORTE, acaoDoCatalogo, PRAZO_EXECUCAO_MS, PRAZO_ENTREGA_MS } from './suporte-catalogo';
+import { CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, PRAZO_EXECUCAO_MS, PRAZO_ENTREGA_MS } from './suporte-catalogo';
 
 describe('CATALOGO_SUPORTE', () => {
   it('ids únicos', () => expect(new Set(CATALOGO_SUPORTE.map(a => a.id)).size).toBe(CATALOGO_SUPORTE.length));
-  it('fase 1 tem exatamente estas ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
+  it('fases 1 e 3 têm exatamente estas ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
     'agente.atualizar','agente.estado','agente.fila_ver','agente.registros','agente.reiniciar',
-    'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar'].sort()));
+    'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar',
+    'conferencia.corrigir','conferencia.ver'].sort()));
   it('toda ação "age" pede confirmação', () =>
     CATALOGO_SUPORTE.filter(a => a.natureza === 'age').forEach(a => expect(a.confirmacao).not.toBe('nenhuma')));
   it('abrir porta pede digitar o nome', () => expect(acaoDoCatalogo('aparelho.abrir_porta_teste')!.confirmacao).toBe('digitar_nome'));
@@ -17,10 +18,13 @@ describe('CATALOGO_SUPORTE', () => {
     expect(acaoDoCatalogo('aparelho.ping')!.executor).toBe('fila_aparelho');
   });
   it('id desconhecido → null', () => expect(acaoDoCatalogo('x.y')).toBeNull());
-  it('só as ações aparelho.* têm alvo aparelho', () =>
-    CATALOGO_SUPORTE.forEach(a => expect(a.alvo === 'aparelho').toBe(a.id.startsWith('aparelho.'))));
+  it('só as ações aparelho.* e conferencia.* têm alvo aparelho', () =>
+    CATALOGO_SUPORTE.forEach(a => expect(a.alvo === 'aparelho').toBe(/^(aparelho|conferencia)\./.test(a.id))));
   it('prazos do canal de agente', () => {
-    expect(PRAZO_EXECUCAO_MS).toEqual({ 'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000, 'rede.procurar': 300_000 });
+    expect(PRAZO_EXECUCAO_MS).toEqual({
+      'agente.registros': 60_000, 'agente.reiniciar': 360_000, 'agente.fila_ver': 60_000, 'rede.procurar': 300_000,
+      'conferencia.ver': 300_000, 'conferencia.corrigir': 300_000,
+    });
     expect(PRAZO_ENTREGA_MS).toBe(120_000);
   });
   it('registros declara linhas, nivel e texto', () => {
@@ -28,5 +32,18 @@ describe('CATALOGO_SUPORTE', () => {
     expect(args.linhas).toMatchObject({ tipo: 'numero', padrao: 500, max: 5000 });
     expect(args.nivel).toMatchObject({ tipo: 'lista', opcoes: ['erro', 'aviso', 'tudo'], padrao: 'tudo' });
     expect(args.texto.tipo).toBe('texto');
+  });
+  it('conferência: ver lê sem confirmação, corrigir age com confirmação simples; nuvem, alvo aparelho', () => {
+    expect(acaoDoCatalogo('conferencia.ver')).toMatchObject({ alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma', executor: 'nuvem' });
+    expect(acaoDoCatalogo('conferencia.corrigir')).toMatchObject({ alvo: 'aparelho', natureza: 'age', confirmacao: 'simples', executor: 'nuvem' });
+  });
+  it('auditoria da conferência em frase legível, com as contagens da correção', () => {
+    expect(descricaoAuditoria('conferencia.ver', 'concluido', 'Portão')).toBe('Suporte Prestare conferiu os cadastros do aparelho Portão');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 2, removidas: 1 }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (2 regravados, 1 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 0, removidas: 0, recargaCompleta: true }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (recarga completa iniciada, 0 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'falhou', 'Portão', 'agente offline'))
+      .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão (falhou: agente offline)');
   });
 });

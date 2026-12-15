@@ -43,12 +43,17 @@ function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: bool
     abrirDispositivoInterno: jest.fn(async () => ({ ok: false, erro: 'x', incerto: true })),
     testDevice: jest.fn(async () => ({ online: true })),
     captureSnapshot: jest.fn(async () => ({ foto: 'data:image/jpeg;base64,AAAA' })),
+    conferirDispositivo: jest.fn(async () => RESULTADO_CONFERENCIA),
   };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
   const svc = new SuporteService(prisma, pedidos, bridge, descoberta, facial, auditoria);
   return { svc, prisma, pedidos, bridge, descoberta, facial, auditoria };
 }
 const solta = () => new Promise(r => setImmediate(r));
+const RESULTADO_CONFERENCIA = {
+  noAparelho: 58, esperadas: 60, faltando: [{ face_id: 'morador_2', nome: 'Bruno', tipo: 'morador' }], sobrando: [],
+  faltandoTotal: 2, sobrandoTotal: 0, regravadas: 0, removidas: 0, recargaCompleta: false,
+};
 
 describe('SuporteService', () => {
   beforeAll(() => Logger.overrideLogger(false));
@@ -266,6 +271,70 @@ describe('SuporteService', () => {
       const e = await svc.estado(1);
       expect(e.acoesAgente.find(a => a.id === 'agente.reiniciar')?.motivo).toBe('agente offline');
       expect(e.aparelhos[0].acoes[0].motivo).toBe('aparelho desativado');
+    });
+  });
+
+  describe('conferência dos cadastros (Fase 3)', () => {
+    const facialListavel = { id: 20, ativo: 1, nome: 'Portão Social', tipo: 'facial', fabricante: 'intelbras' };
+
+    it('ver: marca entregue (prazo de 5 min), roda sem corrigir e conclui com o resultado', async () => {
+      const { svc, facial, pedidos } = montar({ device: facialListavel });
+      await svc.pedir(1, { acao: 'conferencia.ver', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.marcarEntregue).toHaveBeenCalledWith('p1');
+      expect(facial.conferirDispositivo).toHaveBeenCalledWith(20, { corrigir: false });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: RESULTADO_CONFERENCIA });
+    });
+
+    it('corrigir exige confirmação e roda com corrigir: true', async () => {
+      const { svc, facial, pedidos } = montar({ device: facialListavel });
+      await expect(svc.pedir(1, { acao: 'conferencia.corrigir', idDevice: 20 }, op)).rejects.toThrow('confirmação obrigatória');
+      await svc.pedir(1, { acao: 'conferencia.corrigir', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(facial.conferirDispositivo).toHaveBeenCalledWith(20, { corrigir: true });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: RESULTADO_CONFERENCIA });
+    });
+
+    it('erro da conferência vira pedido falhou, com o resultado junto', async () => {
+      const { svc, facial, pedidos } = montar({ device: facialListavel });
+      const r = { ...RESULTADO_CONFERENCIA, erro: 'conferência em andamento neste aparelho' };
+      facial.conferirDispositivo.mockResolvedValue(r);
+      await svc.pedir(1, { acao: 'conferencia.ver', idDevice: 20 }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'conferência em andamento neste aparelho', dados: r });
+    });
+
+    it.each([
+      ['não facial', { tipo: 'guarita', fabricante: 'intelbras' }],
+      ['marca sem listagem', { tipo: 'facial', fabricante: 'generico' }],
+    ])('aparelho %s → 400 aparelho sem listagem, nada gravado', async (_n, over) => {
+      const { svc, pedidos } = montar({ device: { ...facialListavel, ...over } });
+      await expect(svc.pedir(1, { acao: 'conferencia.ver', idDevice: 20 }, op)).rejects.toThrow('aparelho sem listagem');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+
+    it('agente offline recusa a conferência', async () => {
+      const { svc, bridge, pedidos } = montar({ device: facialListavel });
+      bridge.getTelemetria.mockResolvedValue(null);
+      await expect(svc.pedir(1, { acao: 'conferencia.ver', idDevice: 20 }, op)).rejects.toThrow('agente offline');
+      expect(pedidos.criar).not.toHaveBeenCalled();
+    });
+
+    it('estado: conferência só para facial com listagem', async () => {
+      const { svc, prisma } = montar();
+      prisma.facial_Devices.findMany.mockResolvedValue([
+        { id: 20, nome: 'A', fabricante: 'intelbras', modelo: null, ip: '1', tipo: 'facial', ativo: 1 },
+        { id: 21, nome: 'B', fabricante: 'generico', modelo: null, ip: '2', tipo: 'facial', ativo: 1 },
+        { id: 22, nome: 'C', fabricante: 'intelbras', modelo: null, ip: '3', tipo: 'guarita', ativo: 1 },
+      ]);
+      const e = await svc.estado(1);
+      const por = (i: number, id: string) => e.aparelhos.find(a => a.id === i)!.acoes.find(a => a.id === id)!;
+      expect(por(20, 'conferencia.ver').disponivel).toBe(true);
+      expect(por(20, 'conferencia.corrigir').disponivel).toBe(true);
+      for (const i of [21, 22]) {
+        expect(por(i, 'conferencia.ver')).toMatchObject({ disponivel: false, motivo: 'aparelho sem listagem' });
+        expect(por(i, 'conferencia.corrigir')).toMatchObject({ disponivel: false, motivo: 'aparelho sem listagem' });
+      }
     });
   });
 });

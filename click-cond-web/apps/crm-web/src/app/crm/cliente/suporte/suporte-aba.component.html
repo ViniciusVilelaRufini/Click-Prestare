@@ -150,6 +150,12 @@
               }
             </div>
           }
+          @case ('conferencia.ver') {
+            <ng-container *ngTemplateOutlet="conferencia; context: { $implicit: r.pedido }" />
+          }
+          @case ('conferencia.corrigir') {
+            <ng-container *ngTemplateOutlet="conferencia; context: { $implicit: r.pedido }" />
+          }
           @default {
             @if (r.pedido.resultado != null) {
               <pre class="max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">{{ resultadoJson(r.pedido) }}</pre>
@@ -200,3 +206,27 @@
 @if (registrosAberto()) {
   <crm-suporte-registros [idCondominio]="idCondominio" (fechar)="registrosAberto.set(false)" />
 }
+
+<ng-template #conferencia let-p>
+  <div class="space-y-2 text-sm">
+    <p data-testid="conferencia-contagem">{{ textoConferencia(p) }}</p>
+    @if (p.acao === 'conferencia.corrigir') {
+      @if (p.resultado?.recargaCompleta) {
+        <p>Aparelho vazio: recarga completa iniciada.</p>
+      } @else {
+        <p data-testid="conferencia-correcao">Regravados: {{ p.resultado?.regravadas ?? 0 }} · removidos: {{ p.resultado?.removidas ?? 0 }}</p>
+      }
+    }
+    @if (faltandoConferencia(p).length) {
+      <p class="font-medium text-ink">Faltando no aparelho:</p>
+      <ul class="list-disc pl-5 text-ink-muted" data-testid="conferencia-faltando">
+        @for (f of faltandoConferencia(p); track $index) {
+          <li>{{ f.nome }} ({{ f.tipo }})</li>
+        }
+      </ul>
+      @if (faltandoForaDaLista(p) > 0) {
+        <p class="text-ink-muted">… e mais {{ faltandoForaDaLista(p) }}</p>
+      }
+    }
+  </div>
+</ng-template>

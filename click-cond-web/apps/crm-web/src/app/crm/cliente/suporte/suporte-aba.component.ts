@@ -1,5 +1,5 @@
 import { Component, Input, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { CrmApi } from '../../crm.service';
 import { ToastService } from '../../../shared/toast.service';
@@ -19,6 +19,8 @@ const ROTULOS: Record<string, string> = {
   'aparelho.ping': 'Ping',
   'aparelho.foto': 'Foto',
   'aparelho.abrir_porta_teste': 'Abrir porta',
+  'conferencia.ver': 'Conferir cadastros',
+  'conferencia.corrigir': 'Corrigir',
 };
 
 interface Confirmacao {
@@ -32,7 +34,7 @@ interface Confirmacao {
 @Component({
   selector: 'crm-suporte-aba',
   standalone: true,
-  imports: [DatePipe, FormsModule, ModalShellComponent, SuporteRegistrosComponent],
+  imports: [DatePipe, NgTemplateOutlet, FormsModule, ModalShellComponent, SuporteRegistrosComponent],
   templateUrl: './suporte-aba.component.html',
 })
 export class SuporteAbaComponent implements OnInit, OnDestroy {
@@ -247,6 +249,24 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
     } catch {
       return String(p.resultado);
     }
+  }
+
+  /** Conferência: "No aparelho: 58 · esperadas: 60 · faltando: 2 · sobrando: 0". */
+  textoConferencia(p: PedidoSuporte): string {
+    const r = p.resultado ?? {};
+    const n = (v: unknown, lista?: unknown) =>
+      typeof v === 'number' ? v : Array.isArray(lista) ? lista.length : 0;
+    return `No aparelho: ${n(r.noAparelho)} · esperadas: ${n(r.esperadas)} · faltando: ${n(r.faltandoTotal, r.faltando)} · sobrando: ${n(r.sobrandoTotal, r.sobrando)}`;
+  }
+
+  faltandoConferencia(p: PedidoSuporte): Array<{ nome: string; tipo: string }> {
+    return Array.isArray(p.resultado?.faltando) ? p.resultado.faltando : [];
+  }
+
+  /** Quantos faltantes ficaram fora da lista (o resultado corta em 200). */
+  faltandoForaDaLista(p: PedidoSuporte): number {
+    const total = p.resultado?.faltandoTotal;
+    return typeof total === 'number' ? Math.max(0, total - this.faltandoConferencia(p).length) : 0;
   }
 
   /** Falha de abertura sem confirmação: a porta pode ter aberto. */
