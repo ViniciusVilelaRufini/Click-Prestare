@@ -96,23 +96,18 @@ function montarInfo({ modelo, firmware, numero_serie, horaAparelho } = {}) {
 
 /**
  * Reinício: o aparelho pode derrubar o socket antes/enquanto responde (já está
- * reiniciando). `pedir()` faz SÓ o pedido de reboot (login fica fora). Erro
- * depois do envio (reset, hang up, EPIPE, timeout/sem resposta) → sucesso
- * provável; recusa de conexão (nada escutando), 401/403 e HTTP 4xx/5xx reais
- * continuam falha.
+ * reiniciando). `pedir()` faz SÓ o pedido de reboot (login fica fora). Só vira
+ * sucesso provável o erro marcado `enviado` por `lanRequest` (o pedido foi
+ * escrito num socket conectado e a conexão caiu: reset, hang up, EPIPE,
+ * timeout depois do envio). Timeout de conexão, inalcançável, recusado, 401/403
+ * e HTTP 4xx/5xx reais continuam falha, com o motivo.
  */
 async function reiniciarTolerante(pedir, recusou = 'o aparelho recusou reiniciar') {
   let res;
   try {
     res = await pedir();
   } catch (err) {
-    const motivo = classificarFalha(err);
-    const causa = Array.isArray(err.errors) && err.errors.length > 0 ? err.errors[0] : err;
-    const code = String((causa && causa.code) || err.code || '');
-    const msg = String(err.message || '');
-    const cortada = /ECONNRESET|EPIPE|socket hang up|aborted/i.test(`${code} ${msg}`);
-    const semStatus = typeof err.statusCode !== 'number';
-    if (semStatus && motivo !== 'recusado' && (cortada || motivo === 'sem_resposta')) {
+    if (err && err.enviado === true && typeof err.statusCode !== 'number') {
       return { ok: true, dados: { reiniciando: true, provavel: true } };
     }
     return falhaDe(err, recusou);

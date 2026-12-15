@@ -192,15 +192,69 @@ test('dahua reiniciar: aparelho derruba o socket ao receber o reboot → sucesso
   }
 });
 
-test('reiniciarTolerante: recusado, 401 e HTTP 5xx continuam falha; reset/timeout viram provável', async () => {
+test('hikvision reiniciar: aparelho derruba o socket no reboot → sucesso provável', async () => {
+  estado.hik.derrubarNoReboot = true;
+  try {
+    const r = await hikvision.executar(dHik, { type: 'reiniciar' });
+    assert.deepEqual(r, { ok: true, dados: { reiniciando: true, provavel: true } });
+    assert.equal(estado.hik.reboots, 1);
+  } finally {
+    estado.hik.derrubarNoReboot = false;
+  }
+});
+
+test('control_id reiniciar: aparelho derruba o socket no reboot → sucesso provável', async () => {
+  estado.cid.derrubarNoReboot = true;
+  try {
+    const r = await controlid.executar(dCid, { type: 'reiniciar' });
+    assert.deepEqual(r, { ok: true, dados: { reiniciando: true, provavel: true } });
+    assert.equal(estado.cid.reboots, 1);
+  } finally {
+    estado.cid.derrubarNoReboot = false;
+  }
+});
+
+test('reiniciarTolerante: só erro marcado `enviado` vira provável; conexão que nunca abriu, recusado, 401 e 5xx são falha', async () => {
   const { reiniciarTolerante } = require('../src/drivers/comum/suporte-aparelho');
-  const erro = (code, msg, statusCode) => Object.assign(new Error(msg || code), { code, statusCode });
+  const erro = (code, msg, extra = {}) => Object.assign(new Error(msg || code), { code, ...extra });
   const falha = async (e) => reiniciarTolerante(async () => { throw e; });
+  // Antes do envio: falha, com o motivo.
   assert.equal((await falha(erro('ECONNREFUSED'))).ok, false);
-  assert.equal((await falha(erro(undefined, 'login', 401))).motivo, 'credencial');
+  assert.equal((await falha(erro('ETIMEDOUT'))).motivo, 'sem_resposta');
+  assert.equal((await falha(erro('EHOSTUNREACH'))).ok, false);
+  assert.equal((await falha(erro(undefined, 'timeout'))).ok, false); // timeout sem `enviado`
+  assert.equal((await falha(erro('ECONNRESET'))).ok, false); // reset sem `enviado`
+  assert.equal((await falha(erro(undefined, 'login', { statusCode: 401 }))).motivo, 'credencial');
   assert.equal((await reiniciarTolerante(async () => ({ status: 401 }))).motivo, 'credencial');
   assert.equal((await reiniciarTolerante(async () => ({ status: 500 }))).ok, false);
-  for (const e of [erro('ECONNRESET'), erro('EPIPE'), erro(undefined, 'socket hang up'), erro('ETIMEDOUT')]) {
+  // Depois do envio.
+  for (const e of [erro('ECONNRESET'), erro('EPIPE'), erro(undefined, 'socket hang up'), erro(undefined, 'timeout')]) {
+    e.enviado = true;
     assert.deepEqual(await falha(e), { ok: true, dados: { reiniciando: true, provavel: true } });
+  }
+});
+
+test('lanRequest: marca `enviado` só quando o pedido saiu num socket conectado (timeout de conexão não)', async () => {
+  const net = require('node:net');
+  const { lanRequest } = require('../src/lib/http');
+  // Aceita a conexão e nunca responde → timeout DEPOIS do envio.
+  const mudo = net.createServer(() => {});
+  await new Promise((r) => mudo.listen(0, '127.0.0.1', r));
+  try {
+    const dev = { ip: '127.0.0.1', porta: mudo.address().port, fabricante: 'control_id' };
+    await assert.rejects(lanRequest(dev, 'POST', '/x', { timeout: 100 }), (e) => e.enviado === true);
+  } finally {
+    mudo.close();
+  }
+  // Porta fechada → recusado, sem marca.
+  await assert.rejects(lanRequest({ ip: '127.0.0.1', porta: 1, fabricante: 'control_id' }, 'POST', '/x', { timeout: 500 }), (e) => e.enviado !== true);
+  // Digest: o 1º pedido (só o desafio) sem marca mesmo que caia.
+  const cai = net.createServer((s) => s.destroy());
+  await new Promise((r) => cai.listen(0, '127.0.0.1', r));
+  try {
+    const dev = { ip: '127.0.0.1', porta: cai.address().port, fabricante: 'hikvision', api_user: 'a', api_password: 'b' };
+    await assert.rejects(lanRequest(dev, 'PUT', '/x', { timeout: 500 }), (e) => e.enviado !== true);
+  } finally {
+    cai.close();
   }
 });

@@ -163,7 +163,21 @@ function request(urlStr, opts = {}) {
       });
     });
 
-    req.on('error', reject);
+    // `err.enviado = true`: o pedido que valeria foi ESCRITO num socket já
+    // conectado — o aparelho pode ter agido mesmo sem responder (reset, hang
+    // up, timeout depois do envio). Falha de conexão (timeout de connect,
+    // inalcançável, recusado) NÃO leva a marca. Com Digest, só a 2ª chamada
+    // (a autenticada) conta: a 1ª é só o desafio e nada executa nela.
+    let conectado = false;
+    req.on('socket', (sock) => {
+      if (!sock.connecting) conectado = true;
+      else sock.once('connect', () => (conectado = true));
+    });
+    req.on('error', (err) => {
+      const desafioPendente = opts.auth && !opts._retry;
+      if (err && typeof err === 'object' && conectado && !desafioPendente) err.enviado = true;
+      reject(err);
+    });
     req.setTimeout(opts.timeout || 10000, () => {
       req.destroy(new Error('timeout'));
     });

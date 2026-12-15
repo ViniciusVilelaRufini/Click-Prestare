@@ -45,6 +45,7 @@ const estado = {
     cartoes: new Map(), // cardNo -> { employeeNo, cardNo } (PIN/QR no facial)
     portaAberta: 0,
     reboots: 0, // PUT /ISAPI/System/reboot (suporte remoto)
+    derrubarNoReboot: false,
     horasGravadas: [], // PUT /ISAPI/System/time recebidos (corpo XML)
     digestOk: 0,
     digestFalhou: 0,
@@ -59,6 +60,7 @@ const estado = {
     cards: new Map(), // id -> { id, value, user_id } (QR/cartão no facial)
     portaAberta: 0,
     reboots: 0, // POST /reboot.fcgi (suporte remoto)
+    derrubarNoReboot: false,
     horasGravadas: [], // POST /set_system_time.fcgi recebidos (corpo JSON)
     proximoId: 100,
     accessLogs: [],
@@ -156,6 +158,7 @@ function servidorHik(porta, onStream) {
         }
         if (caminho === '/ISAPI/System/reboot' && req.method === 'PUT') {
           estado.hik.reboots++;
+          if (estado.hik.derrubarNoReboot) return req.socket.destroy();
           res.writeHead(200, { 'Content-Type': 'application/xml' });
           return res.end('<ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>');
         }
@@ -366,6 +369,7 @@ function servidorControlId(porta) {
         }
         if (caminho === '/reboot.fcgi') {
           estado.cid.reboots++;
+          if (estado.cid.derrubarNoReboot) return req.socket.destroy();
           return json({ success: true });
         }
 
