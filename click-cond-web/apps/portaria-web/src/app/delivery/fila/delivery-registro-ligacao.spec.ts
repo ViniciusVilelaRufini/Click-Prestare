@@ -347,6 +347,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('busca digitada pelo porteiro não é sobrescrita pelo nome da IA', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     store.buscaEntregadorRegistro.set('Jo');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
@@ -365,6 +366,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
 
   it('se o porteiro editou o que a IA escreveu, a IA não escreve de novo', () => {
     montar();
+    itf.donoDaHospedagem.set('delivery');
     itf.nomeOuvidoHospedado.set('Carlos');
     fixture.detectChanges();
     store.buscaEntregadorRegistro.set('Carl');
@@ -532,6 +534,20 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
       await assentar();
       expect(store.registro.id_apartamento).toBeNull();
       expect(store.buscaUnidade()).toBe('10');
+    });
+
+    it('o porteiro limpa com "Trocar", a chamada termina e chega sugestão tardia: a unidade segue vazia', async () => {
+      montarLigado();
+      itf.sugestaoHospedada.set({ unidade: unid(1) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBe(1);
+      fixture.componentInstance.escolherUnidade(null);
+      await assentar();
+      itf.chamadaHospedada.set(null);
+      await assentar();
+      itf.sugestaoHospedada.set({ unidade: unid(2) });
+      await assentar();
+      expect(store.registro.id_apartamento).toBeNull();
     });
 
     it('porteiro escolheu a mesma unidade que a IA: a IA não troca mais', async () => {

@@ -33,6 +33,9 @@ export class DeliveryRegistroComponent implements OnDestroy {
   private ultimoNomeIA: string | null = null;
   /** Último nome que esta tela escreveu no "Nome" do cadastro rápido (M5). */
   private ultimoNomeRapidoIA: string | null = null;
+  /** Chamada e abertura do formulário já vistas pelo efeito de reinício (o fim da chamada não reinicia). */
+  private chamadaVista: number | null = null;
+  private aberturasVistas: number | undefined;
   /** Última unidade / plataforma que a IA preencheu (só estas a IA pode trocar depois). */
   private ultimaUnidadeIA: number | null = null;
   private ultimaPlataformaIA: string | null = null;
@@ -108,10 +111,18 @@ export class DeliveryRegistroComponent implements OnDestroy {
       });
     });
     // Nova ligação ou formulário reaberto: o porteiro ainda não mexeu em nada.
+    // Só quando o id da chamada muda para outro não nulo, ou o formulário reabre: o fim da chamada (null) não reinicia,
+    // senão uma sugestão tardia repreencheria a unidade que o porteiro limpou com "Trocar".
     effect(() => {
-      this.interfone.chamadaHospedada();
-      this.store.aberturasRegistro();
+      const c = this.interfone.chamadaHospedada() as { id?: number } | null;
+      const idChamada = c?.id ?? null;
+      const aberturas = this.store.aberturasRegistro();
       untracked(() => {
+        const outraChamada = idChamada !== null && idChamada !== this.chamadaVista;
+        const reaberto = aberturas !== this.aberturasVistas;
+        if (idChamada !== null) this.chamadaVista = idChamada;
+        this.aberturasVistas = aberturas;
+        if (!outraChamada && !reaberto) return;
         this.unidadeMexida = false;
         this.plataformaMexida = false;
         this.ultimaUnidadeIA = null;

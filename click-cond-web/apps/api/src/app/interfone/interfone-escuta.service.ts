@@ -240,11 +240,25 @@ export class InterfoneEscutaService {
   /** Unidades do condomínio visíveis ao portão da chamada, guardadas 60 s por chamada. */
   private readonly unidadesDaChamada = new Map<number, { ate: number; todos: AptoDoCondominio[]; aptos: AptoDoCondominio[] }>();
 
+  /** Guarda o cache da chamada, descartando vencidos e limitando o tamanho (o mais antigo sai primeiro). */
+  private guardarUnidades(id: number, cache: { ate: number; todos: AptoDoCondominio[]; aptos: AptoDoCondominio[] }): void {
+    const agora = this.agora();
+    for (const [k, v] of this.unidadesDaChamada) if (v.ate < agora) this.unidadesDaChamada.delete(k);
+    this.unidadesDaChamada.delete(id);
+    this.unidadesDaChamada.set(id, cache);
+    while (this.unidadesDaChamada.size > 200) {
+      const antigo = this.unidadesDaChamada.keys().next().value;
+      if (antigo === undefined) break;
+      this.unidadesDaChamada.delete(antigo);
+    }
+  }
+
   /** A unidade dita no trecho, só se for exatamente uma das que o portão da chamada atende. */
   private async unidadeFalada(c: ChamadaEscuta, id: number, texto: string): Promise<SugestaoPorteiro['unidade'] | null> {
     if (!this.prisma) return null;
     const linhas = linhasComPista(texto);
-    if (!linhas.some((l) => l.pista)) return null;
+    // O resultado só é usado quando a ÚLTIMA fala tem pista de unidade.
+    if (!linhas[linhas.length - 1]?.pista) return null;
     try {
       let cache = this.unidadesDaChamada.get(id);
       if (!cache || cache.ate < this.agora()) {
@@ -258,7 +272,7 @@ export class InterfoneEscutaService {
           take: 5000,
         });
         cache = { ate: this.agora() + 60_000, todos, aptos: todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco)) };
-        this.unidadesDaChamada.set(id, cache);
+        this.guardarUnidades(id, cache);
       }
       const tenta = (t: string) => acharUnidade(t, cache!.aptos, { blocosDoCondominio: cache!.todos.map((a) => a.bloco) });
       // A última fala vale mais ("não, desculpa, 107"); só o bloco dito antes se junta ao número dito depois.

@@ -588,6 +588,31 @@ describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => 
     expect(rt.emitirPorteiro).not.toHaveBeenCalledWith(3, 'interfone:sugestao', expect.objectContaining({ unidade: expect.anything() }));
   });
 
+  it('só uma fala anterior tem pista de unidade (a última não): não lê as unidades', async () => {
+    const { s, prisma } = comBanco();
+    await s.trecho(9, 'é pro 106\nobrigado, bom dia');
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('cache por chamada: vencidos saem no próximo insert e o tamanho tem teto de 200', async () => {
+    const { s } = comBanco();
+    let agora = 1_000_000;
+    s.agora = () => agora;
+    const mapa = (s as any).unidadesDaChamada as Map<number, unknown>;
+    await s.trecho(9, 'é pro 106');
+    expect(mapa.has(9)).toBe(true);
+    agora += 61_000;
+    mapa.set(77, { ate: agora - 1, todos: [], aptos: [] });
+    (s as any).guardarUnidades(10, { ate: agora + 60_000, todos: [], aptos: [] });
+    expect(mapa.has(9)).toBe(false);
+    expect(mapa.has(77)).toBe(false);
+    expect(mapa.has(10)).toBe(true);
+    for (let i = 1000; i < 1300; i++) (s as any).guardarUnidades(i, { ate: agora + 60_000, todos: [], aptos: [] });
+    expect(mapa.size).toBe(200);
+    expect(mapa.has(1299)).toBe(true);
+    expect(mapa.has(10)).toBe(false);
+  });
+
   it('a última fala vale mais: "é pro 106" depois "não, desculpa, 107" dá 107', async () => {
     const casas = [106, 107].map((n) => ({ id: n, apto: String(n), bloco: null }));
     const { s, rt } = comBanco(casas);
