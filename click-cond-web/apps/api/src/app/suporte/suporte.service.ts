@@ -185,10 +185,11 @@ export class SuporteService {
     if (acao.id === 'aparelho.abrir_porta_teste' && idDevice !== undefined && (await this.pedidos.aberturaIncertaRecente(idCondominio, idDevice))) {
       throw new BadRequestException('a última abertura pode ter funcionado — confira com a portaria e tente de novo em 30 s');
     }
-    if (acao.id !== 'agente.estado' && !this.agenteOnline(await this.bridge.getTelemetria(idCondominio))) {
+    const telemetria = await this.bridge.getTelemetria(idCondominio);
+    if (acao.id !== 'agente.estado' && !this.agenteOnline(telemetria)) {
       throw new BadRequestException('agente offline');
     }
-    if (acao.versaoMinimaAgente && !this.versaoAtende(acao, (await this.bridge.getTelemetria(idCondominio))?.versao)) {
+    if (acao.versaoMinimaAgente && !this.versaoAtende(acao, telemetria?.versao)) {
       throw new BadRequestException('atualize o agente');
     }
     if (acao.executor === 'agente' && (await this.bridge.agenteFalaSuporte(idCondominio)) !== true) {
@@ -292,6 +293,10 @@ export class SuporteService {
   /** Comando de suporte na fila do aparelho: devolve os `dados` do agente ou o motivo da falha. */
   private async comandoAparelho(idDevice: number, type: AgentCommandType): Promise<ResultadoPedido> {
     const r = await this.bridge.enqueue(idDevice, { type });
+    // Reiniciar: prazo vencido DEPOIS de entregue (o bridge só marca naoEntregue quando tem certeza) — o aparelho provavelmente está reiniciando.
+    if (!r.ok && type === 'reiniciar' && r.naoEntregue !== true && /^Tempo esgotado/.test(r.error ?? '')) {
+      return { ok: false, erro: 'sem resposta — o aparelho pode estar reiniciando; confira em 1 minuto' };
+    }
     if (!r.ok) return { ok: false, erro: r.error ?? r.motivo ?? 'o aparelho não respondeu' };
     return { ok: true, dados: r.dados ?? {} };
   }

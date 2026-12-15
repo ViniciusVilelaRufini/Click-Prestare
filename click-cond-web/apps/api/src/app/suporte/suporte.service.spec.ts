@@ -320,6 +320,22 @@ describe('SuporteService', () => {
       await solta();
       expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'relogio_acertar' });
     });
+    it('reiniciar: prazo vencido após entrega → falha honesta "pode estar reiniciando"', async () => {
+      const { svc, pedidos } = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'Tempo esgotado: o agente local não respondeu.' } });
+      await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'sem resposta — o aparelho pode estar reiniciando; confira em 1 minuto' });
+    });
+    it('reiniciar: naoEntregue ou agente desconectado mantém a falha normal', async () => {
+      const a = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'Tempo esgotado', naoEntregue: true } });
+      await a.svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(a.pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'Tempo esgotado' });
+      const b = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'Agente local não está conectado para este dispositivo.' } });
+      await b.svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(b.pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'Agente local não está conectado para este dispositivo.' });
+    });
     it('falha do agente → pedido falha com o erro (aparelho offline não trava)', async () => {
       const { svc, pedidos } = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'aparelho offline', motivo: 'sem_resposta' } });
       await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
