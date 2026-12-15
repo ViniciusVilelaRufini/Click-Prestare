@@ -101,4 +101,11 @@ describe('DashboardPageComponent — Dar baixa', () => {
     expect(visitantes.checkOut).toHaveBeenCalledWith(linha.pessoa.id);
     expect(visitantes.listarPessoas).toHaveBeenCalled();
   });
+  it('fechar a gaveta recarrega os números e o cartão', () => {
+    const { tela } = build();
+    tela.abrirModalBaixa();
+    const recarga = jest.spyOn(tela, 'aoAlterarPortaria');
+    tela.fecharModalBaixa();
+    expect(recarga).toHaveBeenCalled();
+  });
 });

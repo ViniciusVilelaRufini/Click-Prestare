@@ -833,6 +833,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   fecharModalBaixa() {
     this.showBaixaModal.set(false);
     this.buscaPessoaBaixa.set('');
+    // Garante os números e o cartão em dia ao sair da gaveta (mesmo se uma resposta chegou com ela fechando).
+    this.aoAlterarPortaria();
   }
 
   /** Gráfico "Movimento de hoje"; null enquanto a API não envia o dado. */

@@ -29,8 +29,10 @@ const TRAVA_CONFIRMAR_MS = 400;
   selector: 'app-na-portaria-expandida',
   standalone: true,
   imports: [SlideIndicatorDirective, MaskDocPipe],
+  // Esc com uma baixa em curso não fecha (o dashboard ignora o Esc marcado com preventDefault).
+  host: { '(document:keydown.escape)': 'aoEscDocumento($event)' },
   template: `
-    <div class="ps-scrim on z-[80]" (click)="fechar.emit()">
+    <div class="ps-scrim on z-[80]" (click)="pedirFechar()">
       <aside class="ps-drawer on !w-[min(880px,100%)]" role="dialog" aria-modal="true" [attr.aria-labelledby]="idTitulo()"
              (click)="$event.stopPropagation()" (keydown.escape)="aoEsc($event)">
         <div class="ps-drawer-head !px-5 !py-4 gap-3">
@@ -46,7 +48,7 @@ const TRAVA_CONFIRMAR_MS = 400;
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()" [disabled]="carregando() || processando() !== null">Atualizar</button>
-            <button type="button" class="ps-ibtn" aria-label="Fechar" (click)="fechar.emit()">
+            <button type="button" class="ps-ibtn" aria-label="Fechar" (click)="pedirFechar()">
               <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
           </div>
@@ -63,19 +65,19 @@ const TRAVA_CONFIRMAR_MS = 400;
             <span class="ps-seg-pill" aria-hidden="true"></span>
             @for (t of tipos; track t.valor) {
               <button type="button" class="!h-[34px] !px-3" [class.on]="tipo() === t.valor" [attr.aria-pressed]="tipo() === t.valor"
-                      (click)="tipo.set(t.valor)">{{ t.rotulo }}</button>
+                      (click)="definirTipo(t.valor)">{{ t.rotulo }}</button>
             }
           </div>
           @if (unidades().length > 1) {
             <label class="ps-field !h-[36px] min-w-[150px]">
-              <select aria-label="Unidade" [value]="unidade()" (change)="unidade.set($any($event.target).value)">
+              <select aria-label="Unidade" [value]="unidade()" (change)="definirUnidade($any($event.target).value)">
                 <option value="">Todas as unidades</option>
                 @for (u of unidades(); track u) { <option [value]="u">{{ u }}</option> }
               </select>
             </label>
           }
           <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAtrasados()" [attr.aria-pressed]="soAtrasados()"
-                  (click)="soAtrasados.set(!soAtrasados())">Só atrasados</button>
+                  (click)="alternarSoAtrasados()">Só atrasados</button>
         </div>
 
         <!-- Baixa em lote dos atrasados (no modo baixa, só os da lista filtrada) -->
@@ -294,6 +296,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
 
   aoDigitar(termo: string): void {
     this.busca.set(termo);
+    this.soltarConfirmacaoNoModoBaixa();
     if (this.baixa()) this.buscaServidor.agendar(termo);
   }
 
@@ -304,6 +307,38 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (achados.length !== 1 || this.processando() !== null || achados[0].pessoa.id == null) return;
     ev.preventDefault();
     this.pedirBaixa(achados[0]);
+  }
+
+  definirTipo(valor: 'todos' | TipoNaPortaria): void {
+    this.tipo.set(valor);
+    this.soltarConfirmacaoNoModoBaixa();
+  }
+
+  definirUnidade(valor: string): void {
+    this.unidade.set(valor);
+    this.soltarConfirmacaoNoModoBaixa();
+  }
+
+  alternarSoAtrasados(): void {
+    this.soAtrasados.set(!this.soAtrasados());
+    this.soltarConfirmacaoNoModoBaixa();
+  }
+
+  /** Modo baixa: a lista mudou (busca/filtro), a confirmação aberta não vale mais (a pessoa ou o lote podem ter mudado). */
+  private soltarConfirmacaoNoModoBaixa(): void {
+    if (!this.baixa() || this.processando() !== null) return;
+    this.confirmandoBaixa.set(null);
+    this.confirmandoLote.set(false);
+  }
+
+  /** X e clique fora: com uma baixa em curso a gaveta fica aberta até a resposta (o aviso precisa aparecer). */
+  pedirFechar(): void {
+    if (this.processando() !== null) return;
+    this.fechar.emit();
+  }
+
+  aoEscDocumento(ev: Event): void {
+    if (this.processando() !== null) ev.preventDefault();
   }
 
   /** Cancelar da confirmação (linha ou lote); no modo baixa o foco volta para a busca. */
@@ -370,6 +405,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
   }
 
   verFicha(l: LinhaNaPortaria): void {
+    this.soltarConfirmacaoNoModoBaixa();
     this.abrirFicha.emit(pessoaParaFicha(l));
   }
 
@@ -379,6 +415,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
 
   ligar(l: LinhaNaPortaria): void {
     if (!this.podeLigar(l) || l.idApartamento == null) return;
+    this.soltarConfirmacaoNoModoBaixa();
     void this.interfone.ligar(l.idApartamento, l.unidade || 'Unidade');
   }
 
@@ -437,6 +474,8 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
       error: (e) => {
         this.processando.set(null);
         this.avisar('erro', this.network?.getFriendlyErrorMessage(e, 'Falha ao registrar a saída') ?? 'Falha ao registrar a saída');
+        // O Confirmar ficou desabilitado durante o envio e perdeu o foco: devolve para tentar de novo.
+        if (this.baixa()) this.focarSeletor('[data-confirmar-baixa]');
       },
     });
   }

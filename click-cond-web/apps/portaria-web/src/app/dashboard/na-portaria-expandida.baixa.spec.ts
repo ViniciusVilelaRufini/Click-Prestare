@@ -300,4 +300,82 @@ describe('NaPortariaExpandidaComponent — modo "Dar baixa"', () => {
       expect(f.nativeElement.querySelector('[data-nomes-lote]')).toBeNull();
     });
   });
+  describe('foco, fechar e confirmação pendente (revisão 15/12)', () => {
+    it('erro na baixa devolve o foco ao Confirmar', async () => {
+      const f = build([pessoa(1)]);
+      const c = f.componentInstance;
+      service.checkOut.mockReturnValue(throwError(() => ({ status: 500 })));
+      const [l] = c.linhas();
+      c.pedirBaixa(l);
+      await f.whenStable();
+      c.confirmarBaixa(l);
+      await f.whenStable();
+      expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('Confirmar');
+    });
+
+    it('com uma baixa em curso a gaveta não fecha (X, clique fora e Esc)', () => {
+      const f = build([pessoa(1)]);
+      const c = f.componentInstance;
+      const fechou = jest.fn();
+      c.fechar.subscribe(fechou);
+      service.checkOut.mockReturnValue(new Subject());
+      c.confirmarBaixa(c.linhas()[0]);
+      f.detectChanges();
+      (f.nativeElement.querySelector('button[aria-label="Fechar"]') as HTMLButtonElement).click();
+      (f.nativeElement.querySelector('.ps-scrim') as HTMLElement).click();
+      expect(fechou).not.toHaveBeenCalled();
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.dispatchEvent(esc);
+      expect(esc.defaultPrevented).toBe(true); // o dashboard ignora o Esc já tratado
+    });
+
+    it('sem baixa em curso, X e clique fora fecham e o Esc segue para o dashboard', () => {
+      const f = build([pessoa(1)]);
+      const fechou = jest.fn();
+      f.componentInstance.fechar.subscribe(fechou);
+      (f.nativeElement.querySelector('button[aria-label="Fechar"]') as HTMLButtonElement).click();
+      expect(fechou).toHaveBeenCalledTimes(1);
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.dispatchEvent(esc);
+      expect(esc.defaultPrevented).toBe(false);
+    });
+
+    it('Ficha e Ligar cancelam a confirmação aberta sem levar o foco para a busca', async () => {
+      const f = build([pessoa(1), pessoa(2)]);
+      const c = f.componentInstance;
+      await f.whenStable();
+      const [l1, l2] = c.linhas();
+      c.pedirBaixa(l1);
+      await f.whenStable();
+      const fichaBtn = f.nativeElement.querySelector(`button[aria-label="Ver ficha de ${l2.pessoa.nome}"]`) as HTMLButtonElement;
+      fichaBtn.focus();
+      fichaBtn.click();
+      await f.whenStable();
+      expect(c.confirmandoBaixa()).toBeNull();
+      expect(document.activeElement).not.toBe(busca(f));
+      (TestBed.inject(InterfoneStore) as any).ativo.set(true);
+      c.pedirBaixa(l1);
+      c.ligar(l2);
+      expect((TestBed.inject(InterfoneStore) as any).ligar).toHaveBeenCalled();
+      expect(c.confirmandoBaixa()).toBeNull();
+    });
+
+    it('digitar na busca ou mudar um filtro cancela a confirmação aberta', () => {
+      const f = build([pessoa(1), pessoa(2, { data_hora_termino: h(-1) })]);
+      const c = f.componentInstance;
+      const [l] = c.linhas();
+      c.pedirBaixa(l);
+      c.aoDigitar('p');
+      expect(c.confirmandoBaixa()).toBeNull();
+      c.pedirBaixa(l);
+      c.definirTipo('prestador');
+      expect(c.confirmandoBaixa()).toBeNull();
+      c.pedirBaixa(l);
+      c.alternarSoAtrasados();
+      expect(c.confirmandoBaixa()).toBeNull();
+      c.pedirBaixaLote();
+      c.definirUnidade('Apto 2');
+      expect(c.confirmandoLote()).toBe(false);
+    });
+  });
 });
