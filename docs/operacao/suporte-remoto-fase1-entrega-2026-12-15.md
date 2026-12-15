@@ -71,3 +71,74 @@ e `...-fase1b-pedir-ajuda.md`.
 
 ### Outros detalhes vistos no teste
 - Modal "Registros do agente": o texto do log cobre o botão Fechar (não fecha).
+
+## IA no chat + tutorial em tempo real + listagem do Intelbras — publicada em 15/12 (af8325d4 + 14909287; agente agent-v2026.12.15.3)
+
+Plano: `docs/superpowers/plans/2026-12-15-suporte-ia-tutorial-e-listagem.md` (seção "Decisões" 1-10). SQL
+`prisma/sql/2026-12-15-suporte-ia.sql` (`ia_ativa`, `pediu_atendente_em`) aplicado no RDS antes do push.
+
+### O que entrou
+- **Listagem do SS 3530 corrigida.** Diagnóstico só leitura em produção (Boa Vista): o RPC2 `UserInfo` não existe nesse
+  firmware ("Method not found"); `AccessUser startFind` responde em JSON; `recordFinder.cgi?name=AccessUserInfo`
+  funciona (7 cadastros). A listagem passou a usar o recordFinder e a remoção usa `AccessUser.cgi?action=removeMulti`
+  em lotes de 10, tentando de novo um a um quando o lote falha.
+- **Varredura de fantasmas mais segura** (achados da revisão final):
+  - só considera IDs no formato da Prestare (`morador_`, `visitante_`, `prestador_servico_`, `pessoa_`) e PINs nossos —
+    cadastros feitos pelo instalador no aparelho nunca são tocados;
+  - a varredura horária só remove um rosto que aparece como sobra em **duas varreduras com pelo menos 30 min de
+    diferença** (protege quem acabou de ser cadastrado) ⇒ a primeira remoção real acontece na 2ª varredura após o
+    agente se atualizar;
+  - o "Corrigir" do CRM só remove quem não existe mais no banco; o resto aparece como "aguardando confirmação: N" e
+    sai pela varredura horária;
+  - remoções parciais entram na auditoria.
+- **IA de suporte no chat "Pedir ajuda"** (Bedrock, mesma configuração da PRESTARE IA): responde primeiro, consulta
+  uma base de conhecimento própria de suporte (RAG separado do RAG por condomínio), lê o estado técnico da portaria
+  (agente/aparelhos, sem dados de moradores) e pode iniciar um passo a passo. "Falar com atendente" (botão ou pedido
+  à IA) desliga a IA naquela conversa; a operadora assumir também. IA desligada ou sem configuração ⇒ a conversa
+  segue só com humano (`ia_ativa=0`).
+- **Tutorial em tempo real no console**: 7 roteiros (cadastrar visitante, liberar visitante com PIN, receber
+  encomenda, entregador chegou, registrar ocorrência, dar baixa na saída, cadastrar prestador). O console destaca o
+  próximo botão com um balão; o porteiro clica; "Não achei" e "Parar". O balão nunca cobre a Guarita nem o interfone.
+- **CRM, aba Atendimento**: mensagens da IA identificadas, selos "IA atendendo" × "Pediu atendente" × "Em atendimento",
+  e o texto da IA junto com "Iniciou o passo a passo: X".
+- Modal "Registros do agente" agora fecha.
+
+### Testado em produção (Playwright, Boa Vista, 15/12 ~19h30)
+- Agente atualizado pelo CRM de 2026.12.15.2 para **2026.12.15.3** (~3 min, contando o cache de versão da API).
+- **Conferir cadastros** (só leitura) agora funciona no SS 3530: "No aparelho: 7 · esperadas: 1 · faltando: 0 · sobrando: 6".
+- **Chat com a IA** (porteiro João Junior): "como eu cadastro um visitante?" → resposta em ~3 s e o passo a passo
+  "Cadastrar um visitante" começou sozinho. Os 7 passos foram percorridos: menu Visitantes destacado → botão
+  Cadastrar visitante → nome (avançou ao digitar) → documento → apartamento → foto → "Cadastrar e liberar" destacado;
+  "Concluir" e o formulário **cancelado sem salvar**. Selo "Ajuda 1" contou a mensagem da IA.
+- Pergunta técnica ("o facial está funcionando?") → a IA consultou o estado real (agente e facial online, sem erros) e
+  sugeriu causas (foto, cadastro, iluminação) e chamar atendente.
+- **Falar com atendente** → aviso "Um atendente da Prestare foi chamado", botão some, a IA não responde mais; CRM mostrou
+  "IA atendendo" → "Pediu atendente" → Assumir → "Em atendimento"; mensagens da IA identificadas e a linha
+  "Iniciou o passo a passo: Cadastrar um visitante"; resposta da operadora e Resolver com causa "Dúvida de uso".
+- Regressão: tela de Ocorrências do console normal (chamados automáticos de facial offline fechando sozinhos).
+- **Corrigido no mesmo dia** (14909287): a IA escrevia markdown (`**negrito**`) e o console mostrava os asteriscos — agora
+  regra no prompt + limpeza antes de gravar.
+- Não testado em produção: "Corrigir" (remove/regrava rostos) e a remoção real pela varredura horária (acontece sozinha
+  na 2ª varredura após a atualização do agente).
+
+### Achado em produção (dados do Boa Vista)
+No facial do Boa Vista há 4 cadastros de pessoas que **não existem mais no banco** (fantasmas reais: `morador_772`,
+`morador_798`, `morador_40`, `pessoa_2000018`). Eles devem sair sozinhos na 2ª varredura horária depois que o agente
+se atualizar.
+
+### Decisões do controlador (para o dono conferir)
+1. Catálogo de roteiros com os mesmos ids na API e no console (teste garante).
+2. Listagem pelo recordFinder com teto; se a lista pode ter vindo cortada ⇒ falha visível, nunca remoção.
+3. Confirmação em duas varreduras (≥ 30 min) antes de remover; "Corrigir" manual só remove quem não existe no banco.
+4. Filtro de IDs da Prestare também vale para excluir aparelho/limpar condomínio no Dahua (instalador preservado).
+5. IA responde no máximo 1 vez por mensagem, até 30 respostas por conversa, teto de 20 s; falha ⇒ mensagem padrão e
+   chama humano.
+6. A IA não executa ações do catálogo nesta entrega (só lê o estado e guia).
+
+### Pendências menores (não bloqueiam)
+- Pessoa revogada cuja linha ainda existe no banco sai do facial só pela varredura em dois tempos (~2 h).
+- "Limpar terminais" do CRM ainda apaga PINs de 6 dígitos criados pelo instalador no Dahua (anterior a esta entrega).
+- `atual()` (conversa resolvida recente) conta não lidas só da operadora.
+- Balão do tutorial quando a âncora some no meio do passo fica no canto; varredura de recuperação após reinício do
+  agente; embedding continua após o teto de 5 s; sessão do step 1 do login do diagnóstico sem logout em falha;
+  contador de falhas seguidas no Gemini; teste de paridade do dicionário de roteiros no CRM.
