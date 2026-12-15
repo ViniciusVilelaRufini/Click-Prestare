@@ -25,6 +25,8 @@ export class DeliveryRegistroComponent implements OnDestroy {
   /** Faciais que o console pode chamar (só com o interfone ativo). */
   readonly faciais = signal<FacialParaLigar[]>([]);
   private ultimoNomeIA: string | null = null;
+  /** Último nome que esta tela escreveu no "Nome" do cadastro rápido (M5). */
+  private ultimoNomeRapidoIA: string | null = null;
   /** Chamada cujo vínculo a API recusou: o próximo envio vai sem `id_chamada_interfone`. */
   private chamadaRejeitada: number | null = null;
   private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
@@ -69,6 +71,22 @@ export class DeliveryRegistroComponent implements OnDestroy {
         if (atual === '' || atual === this.ultimoNomeIA) {
           this.store.buscaEntregadorRegistro.set(nome);
           this.ultimoNomeIA = nome;
+        }
+      });
+    });
+    // M5: a busca com o nome da IA não achou ninguém → o nome já fica no "Nome" do cadastro rápido (sem abrir).
+    effect(() => {
+      const nome = this.interfone.nomeOuvidoHospedado();
+      const nenhum = this.store.entregadoresParaRegistro().length === 0;
+      untracked(() => {
+        const s = this.store;
+        if (!nome || !nenhum || s.entregadorDoRegistro() || s.cadastrandoNoRegistro()) return;
+        if (s.buscaEntregadorRegistro() !== nome) return; // a busca não é a da IA
+        const atual = s.cadastroRapido.nome;
+        // Mesma regra da busca: nunca sobre o que o porteiro digitou.
+        if (atual === '' || atual === this.ultimoNomeRapidoIA) {
+          s.cadastroRapido.nome = nome;
+          this.ultimoNomeRapidoIA = nome;
         }
       });
     });

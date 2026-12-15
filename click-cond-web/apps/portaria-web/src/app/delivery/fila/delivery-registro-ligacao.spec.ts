@@ -294,6 +294,51 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     expect(itf.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
   });
 
+  describe('M5: nome ouvido no cadastro rápido', () => {
+    it('a busca da IA não acha ninguém: o nome vai para o "Nome" do cadastro rápido, sem abrir', () => {
+      montar();
+      store.entregadores.set([{ id: 5, nome: 'Zé', status: 'ATIVO', veiculos: [] } as never]);
+      itf.nomeOuvidoHospedado.set('Carlos');
+      fixture.detectChanges();
+      expect(store.cadastroRapido.nome).toBe('Carlos');
+      expect(store.cadastrandoNoRegistro()).toBe(false);
+      botao('Cadastrar novo entregador')!.click();
+      fixture.detectChanges();
+      return fixture.whenStable().then(() => {
+        expect((el.querySelector('input[name="rapidoNome"]') as HTMLInputElement).value).toBe('Carlos');
+      });
+    });
+
+    it('a busca acha o entregador: o cadastro rápido fica vazio', () => {
+      montar();
+      store.entregadores.set([{ id: 5, nome: 'Carlos Souza', status: 'ATIVO', veiculos: [] } as never]);
+      itf.nomeOuvidoHospedado.set('Carlos');
+      fixture.detectChanges();
+      expect(store.cadastroRapido.nome).toBe('');
+    });
+
+    it('o que o porteiro digitou no cadastro rápido não é sobrescrito; o nome refinado pela IA, sim', () => {
+      montar();
+      itf.nomeOuvidoHospedado.set('Carlos');
+      fixture.detectChanges();
+      itf.nomeOuvidoHospedado.set('Carlos Silva');
+      fixture.detectChanges();
+      expect(store.cadastroRapido.nome).toBe('Carlos Silva');
+      store.cadastroRapido.nome = 'Carlos S.';
+      itf.nomeOuvidoHospedado.set('Carlos Silveira');
+      fixture.detectChanges();
+      expect(store.cadastroRapido.nome).toBe('Carlos S.');
+    });
+
+    it('a busca não é a da IA (o porteiro digitou): o cadastro rápido não recebe o nome', () => {
+      montar();
+      store.buscaEntregadorRegistro.set('Jo');
+      itf.nomeOuvidoHospedado.set('Carlos');
+      fixture.detectChanges();
+      expect(store.cadastroRapido.nome).toBe('');
+    });
+  });
+
   it('busca digitada pelo porteiro não é sobrescrita pelo nome da IA', () => {
     montar();
     store.buscaEntregadorRegistro.set('Jo');
