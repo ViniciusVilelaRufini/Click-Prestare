@@ -40,4 +40,41 @@ describe('buscarUnidades', () => {
     ];
     expect(ids('a106', u)).toEqual([2, 1]);
   });
+
+  it('ignora ap/apartamento, inclusive colado', () => {
+    expect(ids('ap 106')).toEqual([1, 2]);
+    expect(ids('ap106')).toEqual([1, 2]);
+    expect(ids('apartamento 106')).toEqual([1, 2]);
+  });
+  it('ignora bl/blc com ponto', () => {
+    expect(ids('Bl A 106')).toEqual([1]);
+    expect(ids('bl. a 106')).toEqual([1]);
+    expect(ids('blc a 106')).toEqual([1]);
+  });
+  it('bloco numérico: o último número é o apto', () => {
+    const u = [
+      { id: 1, bloco: 'Bloco 1', apto: '101' },
+      { id: 2, bloco: 'Bloco 2', apto: '101' },
+    ];
+    expect(ids('1 101', u)).toEqual([1]);
+    expect(ids('bloco 1 101', u)).toEqual([1]);
+  });
+  it('apto com letra: 101a casa 101A', () => {
+    const u = [{ id: 9, bloco: 'Bloco 1', apto: '101A' }];
+    expect(ids('101a', u)).toEqual([9]);
+    expect(ids('106a')).toEqual([1]);
+  });
+  it('bloco guardado só como "A"', () => {
+    expect(ids('a 106', [{ id: 1, bloco: 'A', apto: '106' }])).toEqual([1]);
+  });
+  it('acento e maiúscula nos dados', () => {
+    expect(ids('condominio 1', [{ id: 4, bloco: 'BLOCO CONDOMÍNIO', apto: '01' }])).toEqual([4]);
+  });
+  it('bloco digitado não casa unidade sem bloco', () => {
+    expect(ids('a 7')).toEqual([]);
+  });
+  it('aceita hífen: b-101', () => expect(ids('b-101')).toEqual([3]));
+  it('"0" sozinho não quebra', () => {
+    expect(() => buscarUnidades('0', unidades)).not.toThrow();
+  });
 });

@@ -12,38 +12,53 @@ function limpar(s: string): string {
 
 const semZeros = (n: string) => n.replace(/^0+(?=\d)/, '');
 
-// Nome do bloco sem a palavra "bloco" ("Bloco A" -> "a").
-function nomeBloco(bloco: string | null): string {
-  if (!bloco) return '';
-  return limpar(bloco).split(' ').filter((p) => p !== 'bloco').join(' ');
+// Palavras que só enfeitam: "bloco", "bl", "apto", "ap"...
+const RUIDO = new Set(['bloco', 'bl', 'blc', 'apto', 'apt', 'ap', 'apart', 'apartamento']);
+
+// Quebra em fichas, separando letras de números ("ap101" -> ap, 101).
+function fichas(texto: string): string[] {
+  return limpar(texto)
+    .replace(/(\d)([a-z])/g, '$1 $2')
+    .replace(/([a-z])(\d)/g, '$1 $2')
+    .split(' ')
+    .filter((p) => p && !RUIDO.has(p))
+    .map(semZeros);
 }
 
-// Separa o texto digitado em nome de bloco e número, em qualquer ordem.
-function analisar(texto: string): { bloco: string; numero: string } {
-  const partes = limpar(texto).replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').split(' ');
-  const bloco: string[] = [];
-  let numero = '';
-  for (const p of partes) {
-    if (!p || p === 'bloco' || p === 'apto' || p === 'apt') continue;
-    if (/^\d+$/.test(p)) numero = semZeros(p);
-    else bloco.push(p);
-  }
-  return { bloco: bloco.join(' '), numero };
+// Nome do bloco sem a palavra "bloco" ("Bloco A" -> "a").
+function nomeBloco(bloco: string | null): string {
+  return bloco ? fichas(bloco).join(' ') : '';
+}
+
+// Leituras possíveis do que foi digitado: bloco + número do apto.
+function leituras(texto: string): { bloco: string; numero: string }[] {
+  const f = fichas(texto);
+  let li = -1;
+  f.forEach((t, i) => { if (/^\d/.test(t)) li = i; });
+  if (li < 0) return f.length ? [{ bloco: f.join(' '), numero: '' }] : [];
+  const antes = f.slice(0, li);
+  const depois = f.slice(li + 1);
+  const r = [{ bloco: [...antes, ...depois].join(' '), numero: f[li] }];
+  // Letras coladas depois do número podem fazer parte do apto ("101a").
+  if (depois.length) r.push({ bloco: antes.join(' '), numero: f[li] + depois.join('') });
+  return r;
 }
 
 // Busca unidades por bloco e/ou número; exatas primeiro, depois por prefixo.
 export function buscarUnidades(texto: string, unidades: UnidadeDelivery[], limite = 8): UnidadeDelivery[] {
-  const { bloco, numero } = analisar(texto);
-  if (!bloco && !numero) return [];
-  const exatas: UnidadeDelivery[] = [];
-  const prefixo: UnidadeDelivery[] = [];
+  const ls = leituras(texto);
+  const exatas = new Set<UnidadeDelivery>();
+  const prefixo = new Set<UnidadeDelivery>();
   for (const u of unidades) {
     const nb = nomeBloco(u.bloco);
-    if (bloco && !(nb && nb.startsWith(bloco))) continue;
     const apto = semZeros(limpar(u.apto).replace(/ /g, ''));
-    if (numero && !apto.startsWith(numero)) continue;
-    const exata = (!bloco || nb === bloco) && (!numero || apto === numero);
-    (exata ? exatas : prefixo).push(u);
+    for (const { bloco, numero } of ls) {
+      if (bloco && !(nb && nb.startsWith(bloco))) continue;
+      if (numero && !apto.startsWith(numero)) continue;
+      if ((!bloco || nb === bloco) && (!numero || apto === numero)) exatas.add(u);
+      else prefixo.add(u);
+    }
   }
-  return [...exatas, ...prefixo].slice(0, limite);
+  const resto = [...prefixo].filter((u) => !exatas.has(u));
+  return [...exatas, ...resto].slice(0, limite);
 }
