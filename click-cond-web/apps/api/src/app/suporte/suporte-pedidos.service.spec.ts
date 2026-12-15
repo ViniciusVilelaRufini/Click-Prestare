@@ -299,6 +299,16 @@ describe('SuportePedidosService', () => {
       await servico.concluir('p1', { ok: true, dados: { regravadas: 3, removidas: 2 } });
       expect(auditoria.registrar.mock.calls[0][0].descricao).toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão Social (3 regravados, 2 removidos)');
     });
+    it('conferencia.corrigir que falhou no meio audita o erro com as contagens', async () => {
+      const { tabela, servico, auditoria } = montar();
+      tabela.findFirst.mockResolvedValue(linha({
+        acao: 'conferencia.corrigir', status: 'falhou', erro: 'falha ao remover as sobras',
+        resultado: JSON.stringify({ regravadas: 4, removidas: 0, revogadas: 1 }),
+      }));
+      await servico.concluir('p1', { ok: false, erro: 'falha ao remover as sobras', dados: { regravadas: 4, removidas: 0, revogadas: 1 } });
+      expect(auditoria.registrar.mock.calls[0][0].descricao)
+        .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão Social (falhou: falha ao remover as sobras; 4 regravados, 0 removidos, 1 revogados)');
+    });
     it('marcarEntregue move pendente para entregue com o prazo da ação', async () => {
       const { tabela, servico } = montar();
       tabela.findFirst.mockResolvedValue({ id: 'p1', acao: 'rede.procurar' });

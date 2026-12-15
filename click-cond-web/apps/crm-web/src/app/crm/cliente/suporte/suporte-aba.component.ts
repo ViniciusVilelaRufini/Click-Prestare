@@ -269,6 +269,14 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
     return typeof total === 'number' ? Math.max(0, total - this.faltandoConferencia(p).length) : 0;
   }
 
+  /** Conferência que falhou no meio mas já tinha contado/corrigido algo: mostra os números junto do erro. */
+  conferenciaComDados(p: PedidoSuporte): boolean {
+    if (!p.acao.startsWith('conferencia.')) return false;
+    const r = p.resultado;
+    if (!r || typeof r !== 'object') return false;
+    return ['noAparelho', 'esperadas', 'regravadas', 'removidas', 'revogadas'].some((k) => typeof r[k] === 'number' && r[k] > 0);
+  }
+
   /** Falha de abertura sem confirmação: a porta pode ter aberto. */
   aberturaIncerta(p: PedidoSuporte): boolean {
     return p.acao === 'aparelho.abrir_porta_teste' && p.resultado?.incerto === true;

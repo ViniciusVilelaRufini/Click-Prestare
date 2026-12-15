@@ -43,6 +43,10 @@ describe('CATALOGO_SUPORTE', () => {
       .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (2 regravados, 1 removidos)');
     expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 0, removidas: 0, recargaCompleta: true }))
       .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (recarga completa iniciada, 0 removidos)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'concluido', 'Portão', null, { regravadas: 2, removidas: 1, revogadas: 3 }))
+      .toBe('Suporte Prestare corrigiu os cadastros do aparelho Portão (2 regravados, 1 removidos, 3 revogados)');
+    expect(descricaoAuditoria('conferencia.corrigir', 'falhou', 'Portão', 'falha ao remover as sobras', { regravadas: 2, removidas: 0, revogadas: 0 }))
+      .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão (falhou: falha ao remover as sobras; 2 regravados, 0 removidos)');
     expect(descricaoAuditoria('conferencia.corrigir', 'falhou', 'Portão', 'agente offline'))
       .toBe('Suporte Prestare pediu a correção dos cadastros do aparelho Portão (falhou: agente offline)');
   });

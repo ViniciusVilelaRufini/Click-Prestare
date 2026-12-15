@@ -8,6 +8,8 @@
  *
  * Mocks, sem banco e sem aparelho.
  */
+import { nomeDoLockMysql } from '../common/lock-distribuido';
+
 let FacialService: any;
 
 describe('FacialService.conferirDispositivo', () => {
@@ -35,7 +37,10 @@ describe('FacialService.conferirDispositivo', () => {
     ...over,
   });
 
-  type Linha = { id: number; nome: string; face_id: string | null; face_sync_status?: string | null; tipo?: string; is_prestador?: number };
+  type Linha = {
+    id: number; nome: string; face_id: string | null; face_sync_status?: string | null; tipo?: string; is_prestador?: number;
+    tipo_pessoa?: string; visitas?: any[];
+  };
 
   /** findMany que respeita os filtros usados (face_id in / not null, face_sync_status). */
   const tabela = (linhas: Linha[]) =>
@@ -54,6 +59,7 @@ describe('FacialService.conferirDispositivo', () => {
     moradores?: Linha[];
     visitantes?: Linha[];
     prestadores?: Linha[];
+    pessoas?: Linha[];
     regras?: any[];
     areasComReserva?: number[];
     lockOcupado?: boolean;
@@ -80,11 +86,12 @@ describe('FacialService.conferirDispositivo', () => {
       moradores: { findMany: tabela(o.moradores ?? []) },
       visitantes: { findMany: tabela(o.visitantes ?? []) },
       prestadores_servico: { findMany: tabela(o.prestadores ?? []) },
-      pessoas: { findMany: tabela([]) },
+      pessoas: { findMany: tabela(o.pessoas ?? []) },
     };
     if (o.lockOcupado) {
       // GET_LOCK devolve 0: outra conferência/varredura está com o aparelho.
-      prisma.$transaction = jest.fn(async (fn: any) => fn({ $queryRaw: jest.fn(async () => [{ ok: 0 }]) }));
+      prisma.queryRawDoLock = jest.fn(async () => [{ ok: 0 }]);
+      prisma.$transaction = jest.fn(async (fn: any) => fn({ $queryRaw: prisma.queryRawDoLock }));
     }
     const client: any = {
       listUserIds: jest.fn(async () => {
@@ -159,6 +166,79 @@ describe('FacialService.conferirDispositivo', () => {
     expect(sync.prestador).toHaveBeenCalledWith(5, expect.objectContaining({ deviceIds: [7] }));
     expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), ['morador_99']);
     expect(r).toMatchObject({ regravadas: 2, removidas: 1, recargaCompleta: false });
+  });
+
+  it('faltante que o sync tira (sem direito) conta como revogada, não regravada; skipped não conta', async () => {
+    const { svc, sync } = build({
+      idsNoAparelho: ['morador_1'],
+      moradores: [M(1, 'Ana'), M(2, 'Bruno')],
+      visitantes: [{ id: 3, nome: 'Visita vencida', face_id: 'visitante_3', face_sync_status: 'synced', is_prestador: 0 }],
+      prestadores: [{ id: 5, nome: 'Zelador', face_id: 'prestador_servico_5', face_sync_status: 'synced' }],
+    });
+    sync.visitante.mockResolvedValue({ ok: true, removed: true, reason: 'nao_autorizado' } as any);
+    sync.prestador.mockResolvedValue({ skipped: true, reason: 'no_facial_devices' } as any);
+
+    const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+    expect(r).toMatchObject({ regravadas: 1, revogadas: 1 });
+  });
+
+  it('remoção das sobras falhou: segue regravando e devolve as contagens com o erro', async () => {
+    const { svc, client, sync } = build({ idsNoAparelho: ['morador_1', 'morador_99'], moradores: [M(1, 'Ana'), M(2, 'Bruno')] });
+    client.removeUsers.mockRejectedValue(new Error('aparelho ocupado'));
+
+    const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+    expect(sync.morador).toHaveBeenCalledWith(2, expect.objectContaining({ deviceIds: [7] }));
+    expect(r).toMatchObject({ regravadas: 1, removidas: 0, sobrandoTotal: 1 });
+    expect(r.erro).toContain('aparelho ocupado');
+  });
+
+  describe('pessoas (modelagem Pessoas/Visitas)', () => {
+    const antes = process.env.PESSOAS_MIGRATION_ENABLED;
+    beforeEach(() => (process.env.PESSOAS_MIGRATION_ENABLED = 'true'));
+    afterEach(() => {
+      if (antes === undefined) delete process.env.PESSOAS_MIGRATION_ENABLED;
+      else process.env.PESSOAS_MIGRATION_ENABLED = antes;
+    });
+    const visita = (is_prestador: number) => ({
+      id: 100 + is_prestador, liberado: 1, bloqueado: 0, is_prestador,
+      data_hora_inicio: new Date(Date.now() - 3600_000), data_hora_termino: new Date(Date.now() + 3600_000),
+    });
+
+    it('categoria vem da visita ativa (como no syncPessoa), não de tipo_pessoa', async () => {
+      const { svc, sync } = build({
+        idsNoAparelho: ['morador_1'],
+        moradores: [M(1, 'Ana')],
+        pessoas: [
+          // Cadastro "de costume" visitante, mas hoje veio como prestador: esperado no facial só de prestador.
+          { id: 8, nome: 'Eletricista', face_id: 'pessoa_8', face_sync_status: 'synced', tipo_pessoa: 'visitante', visitas: [visita(1)] },
+          // Cadastro de prestador, visita comum hoje: não esperado.
+          { id: 9, nome: 'Amigo', face_id: 'pessoa_9', face_sync_status: 'synced', tipo_pessoa: 'prestador', visitas: [visita(0)] },
+          // Sem visita ativa: cai no tipo_pessoa.
+          { id: 10, nome: 'Antigo', face_id: 'pessoa_10', face_sync_status: 'synced', tipo_pessoa: 'prestador', visitas: [] },
+        ],
+        regras: [{ permitir_morador: 1, permitir_visitante: 0, permitir_prestador: 1, permitir_funcionario: 0 }],
+      });
+
+      const r = await svc.conferirDispositivo(7, { corrigir: false });
+
+      expect(r.faltando).toEqual([
+        { face_id: 'pessoa_8', nome: 'Eletricista', tipo: 'prestador' },
+        { face_id: 'pessoa_10', nome: 'Antigo', tipo: 'prestador' },
+      ]);
+      expect(sync.pessoa).not.toHaveBeenCalled();
+    });
+  });
+
+  it('sem banco → erro, sem listar', async () => {
+    const { svc, client, prisma } = build({ idsNoAparelho: ['morador_1'] });
+    prisma.isConnected = false;
+
+    const r = await svc.conferirDispositivo(7, { corrigir: true });
+
+    expect(r.erro).toBe('banco indisponível');
+    expect(client.listUserIds).not.toHaveBeenCalled();
   });
 
   it("face_sync_status = 'error' não é esperada nem regravada", async () => {
@@ -315,11 +395,12 @@ describe('FacialService.conferirDispositivo', () => {
   });
 
   it('conferência já em andamento no aparelho → erro, sem listar nem mudar nada', async () => {
-    const { svc, client, sync } = build({ lockOcupado: true, idsNoAparelho: ['morador_99'], moradores: [M(1, 'Ana')] });
+    const { svc, client, sync, prisma } = build({ lockOcupado: true, idsNoAparelho: ['morador_99'], moradores: [M(1, 'Ana')] });
 
     const r = await svc.conferirDispositivo(7, { corrigir: true });
 
     expect(r.erro).toBe('conferência em andamento neste aparelho');
+    expect(prisma.queryRawDoLock.mock.calls[0][1]).toBe(nomeDoLockMysql('facial:conferir:7'));
     expect(client.listUserIds).not.toHaveBeenCalled();
     expect(client.removeUsers).not.toHaveBeenCalled();
     expect(sync.morador).not.toHaveBeenCalled();
@@ -345,8 +426,32 @@ describe('FacialService.conferirDispositivo', () => {
 
       await svc.tickFantasmas();
 
+      expect(prisma.queryRawDoLock.mock.calls[0][1]).toBe(nomeDoLockMysql('facial:conferir:7'));
       expect(client.listUserIds).not.toHaveBeenCalled();
       expect(client.removeUsers).not.toHaveBeenCalled();
+    });
+
+    it('lock que lança (ex.: pool esgotado) conta como falha do aparelho, sem remover nada', async () => {
+      const { svc, client, prisma } = build({ idsNoAparelho: ['morador_99'] });
+      prisma.facial_Devices.findMany = jest.fn(async () => [DEVICE()]);
+      prisma.$transaction = jest.fn(async () => {
+        throw new Error('Timed out fetching a new connection from the connection pool');
+      });
+      const estado = { definir: jest.fn(async () => undefined), listarPorPrefixo: jest.fn(async () => []), remover: jest.fn() };
+      (svc as any)._estado = estado;
+
+      await svc.tickFantasmas();
+
+      expect(client.listUserIds).not.toHaveBeenCalled();
+      expect(client.removeUsers).not.toHaveBeenCalled();
+      expect(estado.definir).toHaveBeenCalledWith(
+        'facial:fantasmas:1',
+        expect.objectContaining({
+          terminaisVarridos: 0,
+          terminaisComFalha: [expect.objectContaining({ id: 7, erro: expect.stringContaining('connection pool') })],
+        }),
+        expect.any(Number),
+      );
     });
 
     it('a varredura segue sem regravar quem falta (só remove sobras)', async () => {

@@ -204,7 +204,10 @@ export interface ResultadoConferencia {
   sobrando: string[];
   faltandoTotal: number;
   sobrandoTotal: number;
+  /** Faltantes que o sync gravou de novo neste facial. */
   regravadas: number;
+  /** Faltantes que o sync, ao reavaliar, tirou por não terem mais direito (visita vencida, sem foto…). */
+  revogadas: number;
   removidas: number;
   recargaCompleta: boolean;
   erro?: string;
@@ -7181,9 +7184,22 @@ export class FacialService {
       this.prisma.visitantes.findMany({ where: onde, select: { id: true, nome: true, face_id: true, is_prestador: true } }),
       this.prisma.prestadores_servico.findMany({ where: onde, select: { id: true, nome: true, face_id: true } }),
       pessoasMigrationEnabled(this.prisma)
-        ? this.prisma.pessoas.findMany({ where: onde, select: { id: true, nome: true, face_id: true, tipo_pessoa: true } })
+        ? this.prisma.pessoas.findMany({
+            where: onde,
+            select: { id: true, nome: true, face_id: true, tipo_pessoa: true, visitas: true },
+          })
         : Promise.resolve([] as any[]),
     ]);
+    // Pessoa: a categoria vem da visita ativa (Visitas.is_prestador), como em pushPessoaToDevices —
+    // tipo_pessoa é só o cadastro "de costume"; sem visita ativa, cai nele.
+    const ctxPessoas = pessoas.length
+      ? contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(pessoas.flatMap((p: any) => p.visitas ?? [])))
+      : null;
+    const categoriaDaPessoa = (p: any): CategoriaPessoa => {
+      const ativa = ctxPessoas ? this.resolverVisitaAtivaPessoa(p, ctxPessoas) : null;
+      const ehPrestador = ativa ? ativa.is_prestador === 1 : p.tipo_pessoa === 'prestador';
+      return ehPrestador ? 'prestador' : 'visitante';
+    };
     const todas = [
       ...moradores.map((m: any) => ({
         fonte: 'morador' as const, id: m.id, face_id: m.face_id, nome: m.nome,
@@ -7195,8 +7211,7 @@ export class FacialService {
       })),
       ...prestadores.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id, nome: p.nome, tipo: 'funcionario' as CategoriaPessoa })),
       ...pessoas.map((p: any) => ({
-        fonte: 'pessoa' as const, id: p.id, face_id: p.face_id, nome: p.nome,
-        tipo: (p.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante') as CategoriaPessoa,
+        fonte: 'pessoa' as const, id: p.id, face_id: p.face_id, nome: p.nome, tipo: categoriaDaPessoa(p),
       })),
     ];
     return todas.filter((p) => !!p.face_id && this.categoriaAutorizada(permitidas, p.tipo));
@@ -7216,9 +7231,10 @@ export class FacialService {
   ): Promise<ResultadoConferencia> {
     const vazio = (erro?: string): ResultadoConferencia => ({
       noAparelho: 0, esperadas: 0, faltando: [], sobrando: [], faltandoTotal: 0, sobrandoTotal: 0,
-      regravadas: 0, removidas: 0, recargaCompleta: false, ...(erro ? { erro } : {}),
+      regravadas: 0, revogadas: 0, removidas: 0, recargaCompleta: false, ...(erro ? { erro } : {}),
     });
     if (FACIAL_DISABLED) return vazio('integração facial desligada');
+    if (!this.prisma.isConnected) return vazio('banco indisponível');
     const device: any = await this.prisma.facial_Devices.findUnique({ where: { id: Number(deviceId) } });
     if (!device || device.ativo !== 1) return vazio('aparelho não encontrado ou desativado');
     if (device.tipo !== 'facial' || !FABRICANTES_COM_LISTAGEM.includes(device.fabricante)) return vazio('aparelho sem listagem');
@@ -7262,6 +7278,7 @@ export class FacialService {
       faltandoTotal: faltando.length,
       sobrandoTotal: fantasmas.length,
       regravadas: 0,
+      revogadas: 0,
       removidas: 0,
       recargaCompleta: false,
     };
@@ -7303,7 +7320,9 @@ export class FacialService {
           : p.fonte === 'visitante' ? await this.syncVisitante(p.id, optsSync)
           : p.fonte === 'prestador' ? await this.syncPrestadorServico(p.id, optsSync)
           : await this.syncPessoa(p.id, optsSync);
-        if (res?.ok === true) r.regravadas++;
+        // ok com `removed`: o sync reavaliou e tirou a pessoa (sem direito) — não é regravação.
+        if (res?.ok === true && res?.removed) r.revogadas++;
+        else if (res?.ok === true && !res?.skipped) r.regravadas++;
       } catch (e: any) {
         // A função de envio já marca o status da pessoa: loga e segue.
         this.logger.warn(`Conferência device ${device.id}: regravar ${p.face_id} falhou: ${e?.message ?? e}`);

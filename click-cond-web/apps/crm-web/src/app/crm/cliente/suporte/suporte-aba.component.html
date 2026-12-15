@@ -104,6 +104,9 @@
         @if (aberturaIncerta(r.pedido)) {
           <p class="text-sm font-medium text-amber-700" data-testid="abertura-incerta">Pode ter aberto — confira com a portaria antes de repetir</p>
         }
+        @if (conferenciaComDados(r.pedido)) {
+          <ng-container *ngTemplateOutlet="conferencia; context: { $implicit: r.pedido }" />
+        }
       } @else {
         @switch (r.pedido.acao) {
           @case ('aparelho.foto') {
@@ -214,7 +217,7 @@
       @if (p.resultado?.recargaCompleta) {
         <p>Aparelho vazio: recarga completa iniciada.</p>
       } @else {
-        <p data-testid="conferencia-correcao">Regravados: {{ p.resultado?.regravadas ?? 0 }} · removidos: {{ p.resultado?.removidas ?? 0 }}</p>
+        <p data-testid="conferencia-correcao">Regravados: {{ p.resultado?.regravadas ?? 0 }} · removidos: {{ p.resultado?.removidas ?? 0 }} · revogados: {{ p.resultado?.revogadas ?? 0 }}</p>
       }
     }
     @if (faltandoConferencia(p).length) {

@@ -189,12 +189,18 @@ const FRASES: Record<string, { pedido: string; concluido: string }> = {
   'conferencia.corrigir': { pedido: 'pediu a correção dos cadastros do aparelho', concluido: 'corrigiu os cadastros do aparelho' },
 };
 
-/** Contagens da correção, para a frase de auditoria: " (N regravados, M removidos)". */
-function complementoCorrecao(dados: unknown): string {
-  const d = dados && typeof dados === 'object' ? (dados as Record<string, unknown>) : {};
+/**
+ * Contagens da correção para a frase de auditoria: "N regravados, M removidos" (+ ", R revogados"
+ * só quando houve). null quando o resultado não traz contagens (falha antes de corrigir).
+ */
+function contagensCorrecao(dados: unknown): string | null {
+  if (!dados || typeof dados !== 'object') return null;
+  const d = dados as Record<string, unknown>;
+  if (typeof d['regravadas'] !== 'number' && d['recargaCompleta'] !== true) return null;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   const regravados = d['recargaCompleta'] === true ? 'recarga completa iniciada' : `${n(d['regravadas'])} regravados`;
-  return ` (${regravados}, ${n(d['removidas'])} removidos)`;
+  const revogados = n(d['revogadas']) > 0 ? `, ${n(d['revogadas'])} revogados` : '';
+  return `${regravados}, ${n(d['removidas'])} removidos${revogados}`;
 }
 
 /** Frase pt-BR para o log de auditoria (nome do aparelho entra só nas ações de aparelho). */
@@ -210,12 +216,11 @@ export function descricaoAuditoria(
   const alvo = /^(aparelho|conferencia)\./.test(acao) && nomeAparelho ? ` ${nomeAparelho}` : '';
   if (!f) return `Suporte Prestare: ${acao} (${fase})`;
   if (fase === 'pedido') return `Suporte Prestare ${f.pedido}${alvo}`;
-  if (fase === 'concluido') {
-    const extra = acao === 'conferencia.corrigir' ? complementoCorrecao(dados) : '';
-    return `Suporte Prestare ${f.concluido}${alvo}${extra}`;
-  }
+  const contagens = acao === 'conferencia.corrigir' ? contagensCorrecao(dados) : null;
+  if (fase === 'concluido') return `Suporte Prestare ${f.concluido}${alvo}${contagens ? ` (${contagens})` : ''}`;
   const motivo = erro ? `: ${String(erro).slice(0, 120)}` : '';
-  return `Suporte Prestare ${f.pedido}${alvo} (falhou${motivo})`;
+  // Falha parcial (ex.: remoção das sobras falhou, regravações feitas): as contagens vão junto.
+  return `Suporte Prestare ${f.pedido}${alvo} (falhou${motivo}${contagens ? `; ${contagens}` : ''})`;
 }
 
 /** Normaliza `args` pelo esquema do catálogo: chaves desconhecidas saem, número limitado, lista só com opções, texto aparado. */

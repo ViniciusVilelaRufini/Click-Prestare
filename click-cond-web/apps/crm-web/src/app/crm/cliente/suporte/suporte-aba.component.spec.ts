@@ -249,7 +249,7 @@ describe('SuporteAbaComponent', () => {
 
   describe('conferência dos cadastros', () => {
     const CONF = {
-      noAparelho: 58, esperadas: 60, faltandoTotal: 2, sobrandoTotal: 0, regravadas: 0, removidas: 0, recargaCompleta: false,
+      noAparelho: 58, esperadas: 60, faltandoTotal: 2, sobrandoTotal: 0, regravadas: 0, revogadas: 0, removidas: 0, recargaCompleta: false,
       faltando: [
         { face_id: 'morador_2', nome: 'Bruno Lima', tipo: 'morador' },
         { face_id: 'visitante_9', nome: 'Carla <b>Souza</b>', tipo: 'visitante' },
@@ -301,10 +301,10 @@ describe('SuporteAbaComponent', () => {
     it('correção mostra regravados e removidos; recarga completa avisa', () => {
       montar();
       fixture.componentInstance.resultados.set({
-        a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, regravadas: 2, removidas: 1 } }),
+        a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, regravadas: 2, removidas: 1, revogadas: 1 } }),
       });
       fixture.detectChanges();
-      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 2 · removidos: 1');
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 2 · removidos: 1 · revogados: 1');
       fixture.componentInstance.resultados.set({
         a: pedido('concluido', { acao: 'conferencia.corrigir', id_device: 7, resultado: { ...CONF, noAparelho: 0, recargaCompleta: true } }),
       });
@@ -312,13 +312,28 @@ describe('SuporteAbaComponent', () => {
       expect(el().textContent).toContain('Aparelho vazio: recarga completa iniciada.');
     });
 
-    it('conferência com erro mostra o erro', () => {
+    it('conferência com erro e sem números mostra só o erro', () => {
       montar();
+      const vazio = { ...CONF, noAparelho: 0, esperadas: 0, faltando: [], faltandoTotal: 0 };
       fixture.componentInstance.resultados.set({
-        k: pedido('falhou', { acao: 'conferencia.ver', id_device: 7, erro: 'conferência em andamento neste aparelho', resultado: CONF }),
+        k: pedido('falhou', { acao: 'conferencia.ver', id_device: 7, erro: 'conferência em andamento neste aparelho', resultado: vazio }),
       });
       fixture.detectChanges();
       expect(el().textContent).toContain('conferência em andamento neste aparelho');
+      expect(el().querySelector('[data-testid="conferencia-contagem"]')).toBeNull();
+    });
+
+    it('correção que falhou no meio mostra o erro e as contagens', () => {
+      montar();
+      fixture.componentInstance.resultados.set({
+        k: pedido('falhou', {
+          acao: 'conferencia.corrigir', id_device: 7, erro: 'falha ao remover as sobras: aparelho ocupado',
+          resultado: { ...CONF, regravadas: 2, sobrandoTotal: 1 },
+        }),
+      });
+      fixture.detectChanges();
+      expect(el().textContent).toContain('falha ao remover as sobras: aparelho ocupado');
+      expect(el().querySelector('[data-testid="conferencia-correcao"]')!.textContent!.trim()).toBe('Regravados: 2 · removidos: 0 · revogados: 0');
     });
   });
 });
