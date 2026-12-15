@@ -217,4 +217,59 @@ describe('NaPortariaExpandidaComponent — modo "Dar baixa"', () => {
     expect(c.linhas().map((l) => l.pessoa.id).sort()).toEqual([2, 3]);
     expect(c.mensagem()?.texto).toBe('1 saída registrada; 1 falhou. Tente de novo.');
   });
+  describe('a confirmação não é pulada (revisão 15/12)', () => {
+    const botao = (f: any, rotulo: string) =>
+      [...f.nativeElement.querySelectorAll('button')].find((b: HTMLButtonElement) => b.textContent.trim().startsWith(rotulo)) as HTMLButtonElement;
+
+    it('clique duplo em "Dar baixa": o segundo clique (no Confirmar) não registra; depois de 400 ms, registra', () => {
+      jest.useFakeTimers();
+      const f = build([pessoa(1)]);
+      (f.nativeElement.querySelector('button[aria-label="Dar baixa de P1"]') as HTMLButtonElement).click();
+      f.detectChanges();
+      botao(f, 'Confirmar').click();
+      expect(service.checkOut).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(400);
+      botao(f, 'Confirmar').click();
+      expect(service.checkOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('clique duplo em "Dar baixa nos atrasados" não registra o lote', () => {
+      jest.useFakeTimers();
+      const f = build([pessoa(1, { data_hora_termino: h(-1) })]);
+      botao(f, 'Dar baixa nos atrasados').click();
+      f.detectChanges();
+      botao(f, 'Confirmar baixa').click();
+      expect(service.checkOut).not.toHaveBeenCalled();
+      expect(f.componentInstance.confirmandoLote()).toBe(true);
+      jest.advanceTimersByTime(400);
+      botao(f, 'Confirmar baixa').click();
+      expect(service.checkOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('Enter segurado: a repetição não abre nem confirma; um Enter novo depois de 400 ms confirma', () => {
+      jest.useFakeTimers();
+      const f = build([pessoa(1)]);
+      const c = f.componentInstance;
+      busca(f).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true }));
+      expect(c.confirmandoBaixa()).toBeNull();
+      busca(f).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      expect(c.confirmandoBaixa()).toBe(1);
+      f.detectChanges();
+      jest.advanceTimersByTime(1_000);
+      const repeticao = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true });
+      botao(f, 'Confirmar').dispatchEvent(repeticao);
+      expect(repeticao.defaultPrevented).toBe(true); // o navegador não gera o clique
+      expect(service.checkOut).not.toHaveBeenCalled();
+      botao(f, 'Confirmar').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+      expect(service.checkOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('o Confirmar não fica onde estava o "Dar baixa" (o último botão da linha é o Cancelar)', () => {
+      const f = build([pessoa(1)]);
+      (f.nativeElement.querySelector('button[aria-label="Dar baixa de P1"]') as HTMLButtonElement).click();
+      f.detectChanges();
+      const botoes = [...f.nativeElement.querySelectorAll('li button')] as HTMLButtonElement[];
+      expect(botoes[botoes.length - 1].textContent?.trim()).toBe('Cancelar');
+    });
+  });
 });

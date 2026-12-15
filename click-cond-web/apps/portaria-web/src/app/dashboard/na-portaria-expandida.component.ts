@@ -11,6 +11,8 @@ import { LinhaNaPortaria, TipoNaPortaria, duracaoCurta, filtrarNaPortaria, linha
 
 /** Recarga da lista com o painel aberto (a mesma cadência do card do dashboard). */
 const RECARGA_MS = 30_000;
+/** Depois de abrir uma confirmação, o Confirmar ignora cliques/Enter por este tempo (clique duplo não pula a confirmação). */
+const TRAVA_CONFIRMAR_MS = 400;
 
 /**
  * Painel expandido "Na portaria agora" (01/12): todos no local, com foto, tipo, unidade de destino, hora
@@ -85,10 +87,12 @@ const RECARGA_MS = 30_000;
                 Registrar a saída de <b>{{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa' : 'pessoas' }}</b> que
                 {{ atrasados().length === 1 ? 'passou' : 'passaram' }} do horário liberado?
               </p>
-              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
-              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-lote (click)="confirmarBaixaLote()" [disabled]="processando() !== null">
+              <!-- Confirmar antes do Cancelar: o segundo clique de um clique duplo cai no Cancelar, não no Confirmar. -->
+              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-lote (click)="aoConfirmarLote()"
+                      (keydown.enter)="aoEnterConfirmar($event)" [disabled]="processando() !== null">
                 {{ processando() === 'lote' ? 'Registrando…' : 'Confirmar baixa (' + atrasados().length + ')' }}
               </button>
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
             } @else {
               <p class="text-sm flex-1 min-w-[220px]">
                 <span class="ps-dot ps-dot-danger inline-block mr-1.5 align-middle"></span>
@@ -155,10 +159,12 @@ const RECARGA_MS = 30_000;
                   <div class="flex items-center gap-1.5 flex-wrap justify-end ml-auto">
                     @if (confirmandoBaixa() === l.pessoa.id) {
                       <span class="ps-cap">Registrar a saída?</span>
-                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
-                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa (click)="confirmarBaixa(l)" [disabled]="processando() !== null">
+                      <!-- Confirmar antes do Cancelar: o segundo clique de um clique duplo cai no Cancelar, não no Confirmar. -->
+                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-confirmar-baixa (click)="aoConfirmar(l)"
+                              (keydown.enter)="aoEnterConfirmar($event, l)" [disabled]="processando() !== null">
                         {{ processando() === l.pessoa.id ? 'Registrando…' : 'Confirmar' }}
                       </button>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="cancelarConfirmacao()" [disabled]="processando() !== null">Cancelar</button>
                     } @else {
                       <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="verFicha(l)" [attr.aria-label]="'Ver ficha de ' + l.pessoa.nome">Ficha</button>
                       @if (podeLigar(l)) {
@@ -254,6 +260,8 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     return ids;
   }
 
+  /** Quando a confirmação (linha ou lote) abriu: o Confirmar só vale depois de TRAVA_CONFIRMAR_MS. */
+  private confirmacaoAbertaEm = 0;
   private recarga?: ReturnType<typeof setInterval>;
   private timerMensagem?: ReturnType<typeof setTimeout>;
 
@@ -279,7 +287,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
 
   /** Modo baixa: Enter na busca com exatamente um resultado pede a confirmação dessa pessoa (não registra direto). */
   aoEnter(ev: Event): void {
-    if (!this.baixa()) return;
+    if (!this.baixa() || (ev as KeyboardEvent).repeat) return;
     const achados = this.filtradas();
     if (achados.length !== 1 || this.processando() !== null || achados[0].pessoa.id == null) return;
     ev.preventDefault();
@@ -361,8 +369,32 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (l.pessoa.id == null) return;
     this.confirmandoLote.set(false);
     this.confirmandoBaixa.set(l.pessoa.id);
+    this.confirmacaoAbertaEm = Date.now();
     // O botão clicado some (vira a confirmação): no modo baixa o foco vai para o Confirmar.
     if (this.baixa()) this.focarSeletor('[data-confirmar-baixa]');
+  }
+
+  private confirmacaoRecente(): boolean {
+    return Date.now() - this.confirmacaoAbertaEm < TRAVA_CONFIRMAR_MS;
+  }
+
+  /** Clique no Confirmar da linha: o segundo clique de um clique duplo em "Dar baixa" não conta. */
+  aoConfirmar(l: LinhaNaPortaria): void {
+    if (this.confirmacaoRecente()) return;
+    this.confirmarBaixa(l);
+  }
+
+  aoConfirmarLote(): void {
+    if (this.confirmacaoRecente()) return;
+    void this.confirmarBaixaLote();
+  }
+
+  /** Enter no Confirmar: o clique do navegador é suprimido; Enter segurado (repeat) não confirma. */
+  aoEnterConfirmar(ev: Event, l?: LinhaNaPortaria): void {
+    ev.preventDefault();
+    if ((ev as KeyboardEvent).repeat) return;
+    if (l) this.aoConfirmar(l);
+    else this.aoConfirmarLote();
   }
 
   /** A mesma ação do botão "Baixa" de hoje: registra a saída da visita (check-out). */
@@ -395,6 +427,7 @@ export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
     if (!this.atrasados().length) return;
     this.confirmandoBaixa.set(null);
     this.confirmandoLote.set(true);
+    this.confirmacaoAbertaEm = Date.now();
     if (this.baixa()) this.focarSeletor('[data-confirmar-lote]');
   }
 
