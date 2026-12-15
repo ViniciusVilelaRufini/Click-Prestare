@@ -94,6 +94,14 @@ const TRANSICOES_SEM_RETIRADA: Partial<Record<DeliveryStatus, readonly DeliveryS
   AUTORIZADA: ['CANCELADA'],
   RETIRADA_NA_PORTARIA: ['CANCELADA'],
 };
+/**
+ * Só a portaria (operador, com motivo): desfaz registro feito por engano (duplicado) mesmo depois
+ * de liberada / na portaria. Fica fora de TRANSICOES para as rotinas do sistema não herdarem.
+ */
+const TRANSICOES_DA_PORTARIA: Partial<Record<DeliveryStatus, readonly DeliveryStatus[]>> = {
+  AUTORIZADA: ['CANCELADA'],
+  RETIRADA_NA_PORTARIA: ['CANCELADA'],
+};
 /** Aviso AGENDADA sem chegada é cancelado este tempo depois da previsão (ou da criação, sem previsão). */
 export const AVISO_SEM_CHEGADA_MS = 24 * 3_600_000;
 export const MOTIVO_SEM_CHEGADA = 'Sem chegada';
@@ -404,8 +412,10 @@ export class DeliveryService {
         ...(take ? { take } : {}),
       });
       const chamadas = await this.chamadasDasEntregas(linhas as any[]);
+      const semApp = await this.unidadesSemApp(linhas as any[]);
       return (await this.comPapelNosEventos(linhas as any[])).map(({ pedidosPortao, ...a }) => ({
         ...a,
+        ...(semApp && a.status === 'AGUARDANDO_AUTORIZACAO' && { sem_app: semApp.has(Number(a.id_apartamento)) }),
         pedido_portao: pedidoNaLista(pedidosPortao),
         entrada_interfone: a.id_chamada_interfone ? (chamadas.get(Number(a.id_chamada_interfone)) ?? { foto: null, portao: null }) : null,
       }));
@@ -456,7 +466,10 @@ export class DeliveryService {
 
     const statusNovo = dto.status as DeliveryStatus;
     const statusAtual = atendimento.status as DeliveryStatus;
-    if (!TRANSICOES[statusAtual]?.includes(statusNovo)) {
+    if (
+      !TRANSICOES[statusAtual]?.includes(statusNovo) &&
+      !(isOperador(user) && TRANSICOES_DA_PORTARIA[statusAtual]?.includes(statusNovo))
+    ) {
       throw new ConflictException(`Transição inválida: ${statusAtual} para ${dto.status}.`);
     }
     if (['RECUSADA', 'CANCELADA'].includes(statusNovo) && !dto.motivo?.trim()) {
@@ -667,6 +680,28 @@ export class DeliveryService {
       this.logger.warn(`Delivery: fotos das chamadas do interfone não lidas: ${e?.message ?? e}`);
     }
     return mapa;
+  }
+
+  /**
+   * Unidades dos atendimentos AGUARDANDO_AUTORIZACAO em que nenhum morador vinculado tem aparelho
+   * (fcm_token): ninguém recebe o pedido, a portaria deve interfonar. Uma consulta só. Sem
+   * AGUARDANDO ou falha na consulta → null (a lista sai sem `sem_app`).
+   */
+  private async unidadesSemApp(linhas: any[]): Promise<Set<number> | null> {
+    const aptos = [...new Set(linhas.filter((a) => a.status === 'AGUARDANDO_AUTORIZACAO').map((a) => Number(a.id_apartamento)))];
+    if (!aptos.length) return null;
+    try {
+      const vinculos = (await this.prisma.apartamentos_Users.findMany({
+        where: { id_apto: { in: aptos } },
+        select: { id_apto: true, user: { select: { fcm_token: true } } },
+      })) as any[];
+      const comApp = new Set<number>();
+      for (const v of vinculos) if (v.user?.fcm_token) comApp.add(Number(v.id_apto));
+      return new Set(aptos.filter((id) => !comApp.has(id)));
+    } catch (e: any) {
+      this.logger.warn(`Delivery: unidades sem app não calculadas: ${e?.message ?? e}`);
+      return null;
+    }
   }
 
   /** Acrescenta `autor_papel` a cada evento dos atendimentos (ver papelDoAutor). */
