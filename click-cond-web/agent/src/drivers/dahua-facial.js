@@ -917,7 +917,11 @@ async function removerUsuario(device, cmd) {
   );
   // 200 com "Error" no corpo é recusa: não pode contar como removido, senão
   // a nuvem dá o acesso por encerrado com o rosto ainda no aparelho.
-  const r = okFromCgi(res);
+  let r = okFromCgi(res);
+  // Retentativa de lote (cmd.estrito): corpo que não é "OK" (HTML de login) não confirma nada.
+  if (r.ok && cmd.estrito && !/^\s*OK\b/i.test(String(res.raw || ''))) {
+    r = { ok: false, statusCode: res.status, error: 'resposta não interpretável do aparelho' };
+  }
   // PIN/QR: a credencial sai inteira — cartão (QR) que tenha sobrado com o ID.
   if (r.ok) {
     await removerCartoesNaRemocao(device, cmd.faceId);
@@ -1034,18 +1038,18 @@ async function listarUsuarios(device) {
     return {
       ok: false,
       statusCode: res.status,
-      error: `Falha ao listar usuários (recordFinder AccessUserInfo): status ${res.status} ${trecho(res)}`,
+      error: `Falha ao listar usuários (recordFinder AccessUserInfo): status ${res.status} ${mascararTexto(trecho(res))}`,
     };
   }
   const raw = String(res.raw || '');
   const regs = parseDahuaINI(raw);
-  const achou = raw.match(/^\s*(?:found|totalCount)=(\d+)\s*$/im);
-  const declarado = achou ? Number(achou[1]) : null;
+  const achados = [...raw.matchAll(/^\s*(?:found|totalCount)=(\d+)\s*$/gim)].map((m) => Number(m[1]));
+  const declarado = achados.length ? Math.max(...achados) : null;
   if (declarado === null && regs.length === 0) {
     return {
       ok: false,
       statusCode: res.status,
-      error: `Resposta não interpretável do aparelho ao listar usuários (recordFinder AccessUserInfo): ${trecho(res)}`,
+      error: `Resposta não interpretável do aparelho ao listar usuários (recordFinder AccessUserInfo): ${mascararTexto(trecho(res))}`,
     };
   }
   if (regs.length >= LIMITE_LISTAGEM_USUARIOS || (declarado !== null && declarado > regs.length)) {
@@ -1068,40 +1072,63 @@ async function listarUsuarios(device) {
 const LOTE_REMOCAO = 10;
 const MAX_REMOCAO_POR_COMANDO = 100; // cabe no prazo de 20 s do despacho
 
+const ORCAMENTO_REMOCAO_MS = 18000;
+const FOLGA_PRAZO_MS = 2000;
+
 async function removerUsuarios(device, cmd) {
-  const todos = [...new Set((cmd.faceIds || []).map(String))];
+  const todos = [...new Set((cmd.faceIds || []).filter(Boolean).map(String))];
   if (todos.length === 0) {
-    return { ok: true };
+    return { ok: true, removidos: 0, falharam: [] };
   }
   const limitado = todos.length > MAX_REMOCAO_POR_COMANDO;
   const userIds = limitado ? todos.slice(0, MAX_REMOCAO_POR_COMANDO) : todos;
   for (const id of userIds) memoriaCadastros.esquecer(device.id, id);
+  const restante = cmd && typeof cmd._prazoRestanteMs === 'function' ? cmd._prazoRestanteMs() : null;
+  const fim = Date.now() + (restante === null ? ORCAMENTO_REMOCAO_MS : Math.max(0, restante - FOLGA_PRAZO_MS));
+  const estourou = () => Date.now() >= fim;
   let removidos = 0;
+  const falharam = [];
+  const parcial = (error) => ({ ok: false, removidos, falharam, error });
   for (let i = 0; i < userIds.length; i += LOTE_REMOCAO) {
     const lote = userIds.slice(i, i + LOTE_REMOCAO);
+    if (estourou()) return parcial('prazo; o restante fica para a próxima rodada');
     const query = lote.map((id, k) => `UserIDList[${k}]=${encodeURIComponent(id)}`).join('&');
-    const res = await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=removeMulti&${query}`);
+    let res;
+    try {
+      res = await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=removeMulti&${query}`);
+    } catch (e) {
+      // Timeout/queda: devolve a contagem em vez de lançar (ela chega à nuvem).
+      return parcial(`Falha ao remover lote de usuários (${removidos} removidos antes): ${mascararTexto((e && e.message) || e)}`);
+    }
     // Sucesso do CGI Dahua = corpo "OK"; 200 com "Error"/HTML não confirma nada.
     let r = okFromCgi(res);
     if (r.ok && !/^\s*OK\b/i.test(String(res.raw || ''))) {
-      r = { ok: false, error: `resposta não interpretável do aparelho: ${trecho(res)}` };
+      r = { ok: false, error: `resposta não interpretável do aparelho: ${mascararTexto(trecho(res))}` };
     }
-    if (!r.ok) {
-      return {
-        ok: false,
-        removidos,
-        statusCode: res.status,
-        error: `Falha ao remover lote de usuários (${removidos} removidos antes): ${r.error || `status ${res.status} ${trecho(res)}`}`,
-      };
+    if (r.ok) {
+      removidos += lote.length;
+      // PIN/QR (varredura de fantasmas): credencial órfã sai com o cartão (QR).
+      for (const id of lote) await removerCartoesNaRemocao(device, id);
+      continue;
     }
-    removidos += lote.length;
-    // PIN/QR (varredura de fantasmas): credencial órfã sai com o cartão (QR).
-    for (const id of lote) await removerCartoesNaRemocao(device, id);
+    // Lote recusado: tenta um a um (removerUsuario trata "ausente = removido").
+    for (const id of lote) {
+      if (estourou()) return parcial('prazo; o restante fica para a próxima rodada');
+      let um;
+      try {
+        um = await removerUsuario(device, { faceId: id, estrito: true });
+      } catch (e) {
+        return parcial(`Falha ao remover ${mascararId(id)} (${removidos} removidos antes): ${mascararTexto((e && e.message) || e)}`);
+      }
+      if (um && um.ok) removidos += 1;
+      else falharam.push(id);
+    }
   }
-  if (limitado) {
-    return { ok: false, removidos, error: `lote limitado a ${MAX_REMOCAO_POR_COMANDO}; o restante fica para a próxima rodada` };
+  if (falharam.length > 0) {
+    return parcial(`${falharam.length} usuário(s) não removido(s) pelo aparelho`);
   }
-  return { ok: true, removidos };
+  if (limitado) return parcial(`lote limitado a ${MAX_REMOCAO_POR_COMANDO}; o restante fica para a próxima rodada`);
+  return { ok: true, removidos, falharam: [] };
 }
 
 /** " — <mensagem de erro do RPC2>" quando o aparelho mandou uma, senão ''. */

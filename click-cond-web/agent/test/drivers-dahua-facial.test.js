@@ -119,6 +119,18 @@ test('list_users: found maior que os registros lidos → ok:false', async () => 
   assert.match(r.error, /possivelmente incompleta/);
 });
 
+test('list_users: total declarado = o MAIOR found/totalCount da resposta', async () => {
+  const { r } = await listarCom(ini(['morador_1', 'morador_2'], 2) + 'totalCount=9' + String.fromCharCode(13,10));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /possivelmente incompleta/);
+});
+
+test('list_users: erro de resposta não interpretável mascara credencial (PIN) no trecho', async () => {
+  const { r } = await listarCom('Falha pin 123456 token');
+  assert.equal(r.ok, false);
+  assert.ok(!r.error.includes('123456'), r.error);
+});
+
 test('list_users: HTML de login, corpo vazio ou erro → ok:false, NUNCA lista vazia com ok:true', async () => {
   for (const [texto, status] of [['<html><body>login</body></html>', 200], ['', 200], ['Error\r\nBad Request!\r\n', 400], ['Method not found!', 200]]) {
     const { r } = await listarCom(texto, status);
@@ -141,7 +153,7 @@ test('remove_users: vários lotes de 10 pelo CGI (sem RPC2), ids codificados', a
     const ids = Array.from({ length: 25 }, (_, i) => `pessoa_${i}`);
     ids[3] = 'a b&c';
     const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
-    assert.deepEqual(r, { ok: true, removidos: 25 });
+    assert.deepEqual(r, { ok: true, removidos: 25, falharam: [] });
     const lotes = ap.chamadas.filter(removeUsuario);
     assert.deepEqual(lotes.map((c) => idsDe(c.url).length), [10, 10, 5]);
     assert.ok(!ap.chamadas.some((c) => c.url === '/RPC2'));
@@ -151,15 +163,72 @@ test('remove_users: vários lotes de 10 pelo CGI (sem RPC2), ids codificados', a
   }
 });
 
-test('remove_users: falha no meio para no primeiro lote ruim e informa removidos', async () => {
+test('remove_users: lote recusado → refaz um a um e segue com os próximos lotes', async () => {
+  let recusou = false;
+  const ap = await aparelhoRemocao((url) => {
+    if (removeUsuario({ url }) && idsDe(url).length > 1 && !recusou) {
+      recusou = true;
+      return { texto: 'Error\r\nBad Request!\r\n', status: 400 };
+    }
+    return null;
+  });
+  try {
+    const ids = Array.from({ length: 25 }, (_, i) => `pessoa_${i}`);
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
+    assert.deepEqual(r, { ok: true, removidos: 25, falharam: [] });
+    const unitarias = ap.chamadas.filter((c) => removeUsuario(c) && idsDe(c.url).length === 1);
+    assert.equal(unitarias.length, 10);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove_users: id que nem sozinho sai vai em falharam; os demais seguem', async () => {
+  const ap = await aparelhoRemocao((url) => (removeUsuario({ url }) && idsDe(url).includes('ruim') ? { texto: 'Error\r\nBad Request!\r\n', status: 400 } : null));
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['a', 'ruim', 'b'] });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.falharam, ['ruim']);
+    assert.equal(r.removidos, 2);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove_users: queda de socket no lote → ok:false com removidos (não lança)', async () => {
   let n = 0;
-  const ap = await aparelhoRemocao((url) => (removeUsuario({ url }) && ++n === 2 ? { texto: 'Error\r\nBad Request!\r\n', status: 400 } : null));
+  const ap = await aparelhoRemocao((url) => (removeUsuario({ url }) && ++n === 2 ? { derrubar: true } : null));
   try {
     const ids = Array.from({ length: 25 }, (_, i) => `pessoa_${i}`);
     const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ids });
     assert.equal(r.ok, false);
     assert.equal(r.removidos, 10);
-    assert.equal(ap.chamadas.filter(removeUsuario).length, 2);
+    assert.ok(r.error);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove_users: prazo estourado → ok:false "prazo", sem chamar o aparelho', async () => {
+  const ap = await aparelhoRemocao(() => null);
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['a', 'b'], _prazoRestanteMs: () => 1500 });
+    assert.equal(r.ok, false);
+    assert.equal(r.removidos, 0);
+    assert.match(r.error, /prazo; o restante fica para a próxima rodada/);
+    assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove_users: ids vazios/falsy são ignorados', async () => {
+  const ap = await aparelhoRemocao(() => null);
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['', null, undefined, 'a'] });
+    assert.equal(r.ok, true);
+    assert.equal(r.removidos, 1);
+    assert.deepEqual(idsDe(ap.chamadas.find(removeUsuario).url), ['a']);
   } finally {
     await ap.fechar();
   }
@@ -172,7 +241,7 @@ test('remove_users: corpo não interpretável (HTML, vazio) → ok:false, nunca 
       const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: ['morador_1'] });
       assert.equal(r.ok, false, texto);
       assert.equal(r.removidos, 0);
-      assert.match(r.error, /não interpretável/);
+      assert.deepEqual(r.falharam, ['morador_1']);
     } finally {
       await ap.fechar();
     }
