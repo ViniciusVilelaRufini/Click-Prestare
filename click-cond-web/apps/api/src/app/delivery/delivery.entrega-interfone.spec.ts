@@ -371,6 +371,14 @@ describe('delivery — entrega do interfone x entrega registrada pela portaria c
     },
   );
 
+  it('M9: chamada ligada à entrega da unidade 101 mas o portão abriu para a 102 → 101 fica como está, sem AUTORIZADA', async () => {
+    const k = montarPortao({ atendimentos: [registrada(1)] });
+    expect(await k.delivery.registrarEntregaDoInterfone(pelaPortaria({ idApartamento: 102 }))).toEqual({ id: 1, criado: false });
+    expect(k.tabela('deliveryAtendimentos')).toHaveLength(1);
+    expect(k.tabela('deliveryAtendimentos')[0]).toMatchObject({ status: 'CHEGOU', id_apartamento: 101 });
+    expect(k.tabela('deliveryEventos')).toHaveLength(0);
+  });
+
   it('M9: já ligada à chamada mas em outro status (recusada, concluída) fica como está', async () => {
     const k = montarPortao({ atendimentos: [registrada(1, { status: 'RECUSADA' })] });
     expect(await k.delivery.registrarEntregaDoInterfone(pelaPortaria())).toEqual({ id: 1, criado: false });

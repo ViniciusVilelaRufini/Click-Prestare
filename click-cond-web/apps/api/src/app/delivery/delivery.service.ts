@@ -892,7 +892,7 @@ export class DeliveryService {
       // Onda final (M9): registrada pela portaria com esta chamada ligada e ainda esperando (CHEGOU/AGUARDANDO); a
       // chamada abriu o portão ("Cadastrar e abrir portão") → AUTORIZADA pelo mesmo caminho e evento de sempre. Só a
       // primeira vez muda (o status no where): a mesma chamada de novo não duplica nada.
-      if (EM_ATENDIMENTO.includes(existente.status) && !existente.id_pedido_portao) {
+      if (EM_ATENDIMENTO.includes(existente.status) && !existente.id_pedido_portao && Number(existente.id_apartamento) === d.idApartamento) {
         await this.autorizarPeloInterfone(existente, d.idChamada, d, nome, empresa, agora);
       }
       return { id: Number(existente.id), criado: false };
