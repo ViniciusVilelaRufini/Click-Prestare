@@ -48,12 +48,12 @@ describe('Layout em telas menores', () => {
     expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.ps-tabela-cards[\s\S]*attr\(data-label\)/);
   });
 
-  it('atalhos do painel (5): 3 colunas até 1380px (3+2 em 1366) e 1 coluna no celular', () => {
-    expect(css).toMatch(/@media \(max-width: 1380px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/);
-    expect(css).toMatch(/@media \(max-width: 620px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
+  it('atalhos do painel (5): sem override em 1380px e 1 coluna (grid-column auto) no celular', () => {
+    expect(css).not.toMatch(/@media \(max-width: 1380px\)\s*\{\s*\.ps-qbar/);
+    expect(css).toMatch(/@media \(max-width: 620px\)\s*\{\s*\.ps-qbar\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);\s*\}\s*\.ps-qb:nth-child\(n\)\s*\{\s*grid-column:\s*auto;/);
   });
 
-  it('atalhos do painel (5): 6 colunas acima de 1380px, 3 + 2 sem buraco', () => {
+  it('atalhos do painel (5): 6 colunas em qualquer largura acima de 620px, 3 + 2 sem buraco', () => {
     expect(css).toMatch(/\.ps-qbar\s*\{[^}]*grid-template-columns:\s*repeat\(6, minmax\(0, 1fr\)\)/);
     expect(css).toMatch(/\.ps-qb:nth-child\(-n\+3\)\s*\{\s*grid-column:\s*span 2/);
     expect(css).toMatch(/\.ps-qb:nth-child\(n\+4\)\s*\{\s*grid-column:\s*span 3/);
