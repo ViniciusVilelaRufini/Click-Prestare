@@ -3,7 +3,7 @@ import { of } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
 import { DeliveryApi } from '../delivery.service';
 import { DeliveryStore } from '../delivery.store';
-import { DeliveryApiStub, TOKEN_SINDICO } from '../delivery.testing';
+import { DeliveryApiStub, TOKEN_SINDICO, INTERFONE_INATIVO } from '../delivery.testing';
 import { DeliveryRegistroComponent } from './delivery-registro.component';
 
 describe('DeliveryRegistroComponent', () => {
@@ -34,6 +34,7 @@ describe('DeliveryRegistroComponent', () => {
         DeliveryStore,
         { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Síndico' }), token: TOKEN_SINDICO } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
+        ...INTERFONE_INATIVO,
       ],
     });
     store = TestBed.inject(DeliveryStore);
@@ -265,6 +266,7 @@ describe('DeliveryStore.abrirRegistro', () => {
         DeliveryStore,
         { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Síndico' }), token: TOKEN_SINDICO } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
+        ...INTERFONE_INATIVO,
       ],
     });
     const store = TestBed.inject(DeliveryStore);

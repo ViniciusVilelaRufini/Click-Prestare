@@ -1,4 +1,7 @@
+import { signal } from '@angular/core';
 import { of } from 'rxjs';
+import { InterfoneApi } from '../interfone/interfone.api';
+import { InterfoneStore } from '../interfone/interfone.store';
 import { DeliveryAtendimento, DeliveryEntregador } from './delivery.model';
 
 /** JWT sem assinatura com `typeAccess: 'Sindico'`: é o que o papel.ts lê (varredura 30/11: o turno não prova papel). */
@@ -33,3 +36,34 @@ export class DeliveryApiStub {
   lerConfigEntrega = jest.fn(() => of({ habilitado: false, inicio: null, fim: null }));
   salvarConfigEntrega = jest.fn();
 }
+
+/** InterfoneStore falso com o módulo desligado (o Entregador chegou não mostra a ligação). */
+export function interfoneFalso(ativo = false) {
+  return {
+    ativo: signal(ativo),
+    donoDaHospedagem: signal<'liberar' | 'delivery' | null>(null),
+    chamadaHospedada: signal<unknown>(null),
+    nomeOuvidoHospedado: signal<string | null>(null),
+    idChamadaHospedadaParaVinculo: signal<number | null>(null),
+    estado: signal('em_chamada'),
+    mudo: signal(false),
+    abrindo: signal(false),
+    podeAbrir: signal(true),
+    emChamada: signal<unknown>(null),
+    discando: signal(false),
+    atendendo: signal<unknown>(null),
+    ligarFacialNoDelivery: jest.fn(() => Promise.resolve()),
+    devolverAoPainelGlobal: jest.fn(),
+    concluirHospedagemDelivery: jest.fn(),
+    espelharVideo: jest.fn(),
+    abrir: jest.fn(),
+    alternarMudo: jest.fn(),
+    encerrar: jest.fn(),
+  };
+}
+
+/** Providers do interfone para specs que montam o formulário "Entregador chegou". */
+export const INTERFONE_INATIVO = [
+  { provide: InterfoneStore, useValue: interfoneFalso() },
+  { provide: InterfoneApi, useValue: { faciaisParaLigar: () => of([]) } },
+];

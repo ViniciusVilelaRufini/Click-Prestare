@@ -3,7 +3,7 @@ import { of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { DeliveryApi } from './delivery.service';
 import { DeliveryStore } from './delivery.store';
-import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO, INTERFONE_INATIVO } from './delivery.testing';
 import { DeliveryEntregadoresComponent } from './entregadores/delivery-entregadores.component';
 import { DeliveryFilaComponent } from './fila/delivery-fila.component';
 
@@ -24,6 +24,7 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
           useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Noturno' }), token: papel === 'sindico' ? TOKEN_SINDICO : null },
         },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
+        ...INTERFONE_INATIVO,
       ],
     });
     api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;

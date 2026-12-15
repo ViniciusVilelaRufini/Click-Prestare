@@ -494,7 +494,11 @@ export class DeliveryStore {
     });
   }
 
-  registrarEntrega(): void {
+  /**
+   * `idChamadaInterfone`: chamada do facial ligada pelo formulário (vira `id_chamada_interfone`).
+   * `aoRegistrar`: roda quando a API aceita a entrega (o formulário solta a hospedagem da ligação).
+   */
+  registrarEntrega(opcoes: { idChamadaInterfone?: number | null; aoRegistrar?: () => void } = {}): void {
     // O [disabled] só vale depois do próximo render: o clique duplo passaria.
     if (this.salvandoRegistro()) return;
     const r = this.registro;
@@ -520,8 +524,10 @@ export class DeliveryStore {
       plataforma: r.plataforma.trim() || undefined,
       observacao: r.observacao.trim() || undefined,
       modo_entrega: r.modo_entrega,
+      ...(opcoes.idChamadaInterfone ? { id_chamada_interfone: opcoes.idChamadaInterfone } : {}),
     }).subscribe({
       next: (criado) => {
+        opcoes.aoRegistrar?.();
         this.salvandoRegistro.set(false);
         this.registrando.set(false);
         const u = this.unidadesRegistro().find((x) => x.id === Number(r.id_apartamento));

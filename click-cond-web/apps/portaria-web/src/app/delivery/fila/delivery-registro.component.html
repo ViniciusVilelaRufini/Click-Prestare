@@ -1,9 +1,35 @@
-<form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.registrarEntrega()" data-testid="delivery-registrar">
+<form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="registrar()" data-testid="delivery-registrar">
   <div class="flex items-center justify-between">
     <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Entregador chegou</h2>
-    <button type="button" (click)="store.fecharRegistro()" class="ps-btn ps-btn-ghost ps-btn-sm">Cancelar</button>
+    <button type="button" (click)="cancelar()" class="ps-btn ps-btn-ghost ps-btn-sm">Cancelar</button>
   </div>
   <p class="text-xs text-slate-500">Preencha e o sistema já pede a autorização ao morador, libera a subida ou deixa na portaria, conforme a escolha.</p>
+
+  @if (interfone.ativo() && faciais().length) {
+    <div class="space-y-2 border border-slate-200 p-3" data-testid="ligar-facial">
+      @if (modoLigacao()) {
+        <p class="ps-label">Ligação com o facial</p>
+      } @else {
+        <div class="flex flex-wrap gap-2">
+          @for (f of faciais(); track f.id) {
+            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="!f.registrado || interfoneOcupado()" (click)="ligar(f)">Ligar para o facial · {{ f.nome }}</button>
+          }
+        </div>
+      }
+      <div class="relative border border-slate-200" [class.hidden]="!modoLigacao()">
+        <video #videoLigacao autoplay playsinline muted class="aspect-video w-full object-contain"></video>
+      </div>
+      @if (modoLigacao()) {
+        <div class="flex flex-wrap gap-2">
+          @if (interfone.estado() === 'em_chamada') {
+            <button type="button" class="ps-btn ps-btn-sm flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">{{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}</button>
+          }
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="interfone.estado() !== 'em_chamada'" (click)="interfone.alternarMudo()">{{ interfone.mudo() ? 'Tirar mudo' : 'Mudo' }}</button>
+          <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="interfone.encerrar()">Encerrar</button>
+        </div>
+      }
+    </div>
+  }
 
   <div>
     <span class="ps-label mb-1.5 block">Unidade *</span>

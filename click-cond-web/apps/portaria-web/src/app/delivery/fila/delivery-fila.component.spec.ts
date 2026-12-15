@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../../auth/auth.service';
 import { DeliveryApi } from '../delivery.service';
 import { DeliveryStore } from '../delivery.store';
-import { ATENDIMENTOS, DeliveryApiStub } from '../delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, INTERFONE_INATIVO } from '../delivery.testing';
 import { DeliveryFilaComponent } from './delivery-fila.component';
 
 describe('DeliveryFilaComponent', () => {
@@ -16,6 +16,7 @@ describe('DeliveryFilaComponent', () => {
         DeliveryStore,
         { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno: 'Síndico' }) } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
+        ...INTERFONE_INATIVO,
       ],
     });
     if (lista) (TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub).listAtivos.mockReturnValue(of(lista));
@@ -307,6 +308,15 @@ describe('DeliveryFilaComponent', () => {
       expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
       expect(painel.textContent).not.toContain('Liberar aqui não abre o portão');
       expect(botaoCom(painel, 'Entregador saiu')).toBeTruthy();
+    });
+
+    it('origem da portaria com entrada_interfone diz "Atendido pelo interfone: <portão>"', () => {
+      const fixture = montar();
+      store.selecionar({ ...doInterfone, origem: 'portaria' });
+      fixture.detectChanges();
+      const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
+      expect(painel.textContent).toContain('Atendido pelo interfone: Portão social');
+      expect(painel.textContent).not.toContain('Liberado pelo interfone');
     });
 
     it('sem foto (retenção): sem imagem, o resto aparece', () => {

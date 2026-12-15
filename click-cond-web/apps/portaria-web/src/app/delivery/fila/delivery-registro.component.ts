@@ -1,5 +1,7 @@
-import { Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, OnDestroy, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { InterfoneApi, FacialParaLigar } from '../../interfone/interfone.api';
+import { InterfoneStore } from '../../interfone/interfone.store';
 import { DeliveryStore } from '../delivery.store';
 import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
 import { unidadeExata } from '../shared/unidade-busca';
@@ -12,8 +14,13 @@ import { unidadeExata } from '../shared/unidade-busca';
   imports: [FormsModule, UnidadeLabelPipe],
   templateUrl: './delivery-registro.component.html',
 })
-export class DeliveryRegistroComponent {
+export class DeliveryRegistroComponent implements OnDestroy {
   readonly store = inject(DeliveryStore);
+  readonly interfone = inject(InterfoneStore);
+  private readonly interfoneApi = inject(InterfoneApi);
+  /** Faciais que o console pode chamar (só com o interfone ativo). */
+  readonly faciais = signal<FacialParaLigar[]>([]);
+  private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
   readonly plataformas = ['iFood', 'Rappi', '99Food', 'Mercado Livre', 'Shopee', 'Amazon'];
   /** Posição da opção destacada na lista de unidades (-1 = nenhuma). */
   readonly destaque = signal(-1);
@@ -30,6 +37,71 @@ export class DeliveryRegistroComponent {
     effect(() => {
       this.store.aberturasRegistro();
       this.campoUnidade()?.nativeElement.focus();
+    });
+    // O <video> do formulário espelha o stream do painel global (o áudio continua lá).
+    effect(() => {
+      const el = this.videoLigacao()?.nativeElement ?? null;
+      untracked(() => this.interfone.espelharVideo(el));
+    });
+    // A IA ouviu o nome do entregador: vai para a busca, sem trocar quem o porteiro já escolheu.
+    effect(() => {
+      const nome = this.interfone.nomeOuvidoHospedado();
+      untracked(() => {
+        if (nome && !this.store.entregadorDoRegistro()) this.store.buscaEntregadorRegistro.set(nome);
+      });
+    });
+    effect(() => {
+      const ativo = this.interfone.ativo();
+      untracked(() => this.carregarFaciais(ativo));
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.interfone.espelharVideo(null);
+    this.soltarLigacao();
+  }
+
+  private carregarFaciais(ativo: boolean): void {
+    if (!ativo) {
+      this.faciais.set([]);
+      return;
+    }
+    this.interfoneApi.faciaisParaLigar().subscribe({
+      next: (lista) => this.faciais.set(Array.isArray(lista) ? lista : []),
+      error: () => this.faciais.set([]),
+    });
+  }
+
+  /** A ligação desta tela está de pé (vídeo e botões no formulário). */
+  modoLigacao(): boolean {
+    return this.interfone.donoDaHospedagem() === 'delivery' && !!this.interfone.chamadaHospedada();
+  }
+
+  interfoneOcupado(): boolean {
+    return !!this.interfone.emChamada() || this.interfone.discando() || this.interfone.atendendo() !== null;
+  }
+
+  ligar(f: FacialParaLigar): void {
+    if (!f.registrado || this.interfoneOcupado()) return;
+    void this.interfone.ligarFacialNoDelivery(f.id, f.nome);
+  }
+
+  /** Devolve a ligação ao painel global (não encerra), só se ela é desta tela. */
+  private soltarLigacao(): void {
+    if (this.interfone.donoDaHospedagem() === 'delivery') this.interfone.devolverAoPainelGlobal(null);
+  }
+
+  cancelar(): void {
+    this.soltarLigacao();
+    this.store.fecharRegistro();
+  }
+
+  /** Registra; com ligação do facial feita aqui, a entrega fica ligada à chamada (se ela ainda existir). */
+  registrar(): void {
+    const id = this.interfone.idChamadaHospedadaParaVinculo();
+    this.store.registrarEntrega({
+      idChamadaInterfone: id,
+      aoRegistrar: () => this.interfone.concluirHospedagemDelivery(),
     });
   }
 

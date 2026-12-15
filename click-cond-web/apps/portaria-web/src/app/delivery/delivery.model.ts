@@ -123,6 +123,8 @@ export interface RegistrarEntregaDelivery {
   plataforma?: string;
   observacao?: string;
   modo_entrega: 'UNIDADE' | 'PORTARIA';
+  /** Ligação ao facial feita pelo "Entregador chegou": a entrega fica ligada à chamada (foto e portão no detalhe). */
+  id_chamada_interfone?: number;
 }
 
 /** Unidade do condomínio para o seletor (o mesmo cadastro usado em Encomendas). */

@@ -9,7 +9,7 @@ import { InterfoneStore } from '../interfone/interfone.store';
 import { AuthService } from '../auth/auth.service';
 import { ThemeService } from '../shared/theme.service';
 import { DeliveryApi } from './delivery.service';
-import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO, INTERFONE_INATIVO } from './delivery.testing';
 import { DeliveryPageComponent } from './delivery-page.component';
 import { DeliveryStore } from './delivery.store';
 
@@ -33,6 +33,7 @@ describe('DeliveryPageComponent', () => {
         { provide: ThemeService, useValue: { isLight: signal(false), toggleTheme: jest.fn() } },
         { provide: InterfoneStore, useValue: { ativo: signal(false) } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
+        ...INTERFONE_INATIVO,
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(DeliveryPageComponent);
