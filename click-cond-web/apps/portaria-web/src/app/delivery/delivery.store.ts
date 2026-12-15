@@ -59,8 +59,10 @@ export class DeliveryStore {
   readonly relacaoRetirada = signal('');
   readonly erroRetirada = signal<string | null>(null);
 
-  /** Painel "Registrar entrega" (entregador chegou sem aviso do morador). */
+  /** Painel "Entregador chegou" (entregador chegou sem aviso do morador). */
   readonly registrando = signal(false);
+  /** Conta as aberturas do painel de registro: o formulário põe o foco na Unidade a cada uma. */
+  readonly aberturasRegistro = signal(0);
   readonly unidadesRegistro = signal<UnidadeDelivery[]>([]);
   readonly buscaEntregadorRegistro = signal('');
   /** Texto digitado na busca de unidade do registro. */
@@ -350,6 +352,7 @@ export class DeliveryStore {
     this.buscaUnidade.set('');
     this.erroRegistro.set(null);
     this.registrando.set(true);
+    this.aberturasRegistro.update((n) => n + 1);
     if (!this.unidadesRegistro().length) {
       this.api.listUnidades().subscribe({
         next: (lista) => this.unidadesRegistro.set([...lista].sort((a, b) =>

@@ -62,3 +62,15 @@ export function buscarUnidades(texto: string, unidades: UnidadeDelivery[], limit
   const resto = [...prefixo].filter((u) => !exatas.has(u));
   return [...exatas, ...resto].slice(0, limite);
 }
+
+/** A única unidade com bloco e número iguais ao digitado ("a1" entre A1, A10…A14); null se nenhuma ou várias. */
+export function unidadeExata(texto: string, unidades: UnidadeDelivery[]): UnidadeDelivery | null {
+  const ls = leituras(texto).filter((l) => l.numero);
+  if (!ls.length) return null;
+  const achadas = unidades.filter((u) => {
+    const nb = nomeBloco(u.bloco);
+    const apto = semZeros(limpar(u.apto).replace(/ /g, ''));
+    return ls.some(({ bloco, numero }) => nb === bloco && apto === numero);
+  });
+  return achadas.length === 1 ? achadas[0] : null;
+}

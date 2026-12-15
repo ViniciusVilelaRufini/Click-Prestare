@@ -74,6 +74,104 @@ describe('DeliveryRegistroComponent', () => {
     expect(store.registro.id_apartamento).toBe(2);
   });
 
+  it('título diz "Entregador chegou"', () => {
+    expect(el.querySelector('h2')!.textContent!.trim()).toBe('Entregador chegou');
+  });
+
+  it('o campo Unidade ganha foco quando o formulário abre', () => {
+    expect(document.activeElement).toBe(el.querySelector('input[aria-label="Unidade"]'));
+  });
+
+  it('abrir de novo com o formulário já aberto devolve o foco à Unidade', () => {
+    (el.querySelector('input[name="registroObservacao"]') as HTMLInputElement).focus();
+    store.abrirRegistro();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(el.querySelector('input[aria-label="Unidade"]'));
+  });
+
+  it('Enter sem destaque escolhe a correspondência exata única mesmo com outras sugestões (A1 entre A10…A14)', () => {
+    store.unidadesRegistro.set([
+      { id: 1, bloco: 'Bloco A', apto: '1' },
+      ...[10, 11, 12, 13, 14].map((n) => ({ id: n, bloco: 'Bloco A', apto: String(n) })),
+    ]);
+    fixture.detectChanges();
+    const input = digitar('a1');
+    expect(el.querySelectorAll('[role="option"]').length).toBeGreaterThan(1);
+    const ev = tecla(input, 'Enter');
+    expect(ev.defaultPrevented).toBe(true);
+    expect(store.registro.id_apartamento).toBe(1);
+  });
+
+  it('Enter sem destaque e sem correspondência exata não escolhe nada', () => {
+    store.unidadesRegistro.set([10, 11].map((n) => ({ id: n, bloco: 'Bloco A', apto: String(n) })));
+    fixture.detectChanges();
+    const input = digitar('a1');
+    const ev = tecla(input, 'Enter');
+    expect(ev.defaultPrevented).toBe(true);
+    expect(store.registro.id_apartamento).toBeNull();
+  });
+
+  describe('Enter no entregador não envia o formulário', () => {
+    const ATIVO = (id: number, nome: string) => ({ id, nome, status: 'ATIVO', veiculos: [] }) as any;
+    const buscaEntregador = () => el.querySelector('input[name="registroBuscaEntregador"]') as HTMLInputElement;
+    const digitarEntregador = (valor: string) => {
+      const input = buscaEntregador();
+      input.value = valor;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      return input;
+    };
+
+    it('busca com um só entregador livre: Enter escolhe ele', () => {
+      store.entregadores.set([ATIVO(7, 'Zeca'), ATIVO(8, 'Ana'), { ...ATIVO(9, 'Zeca Bloqueado'), status: 'BLOQUEADO' }]);
+      fixture.detectChanges();
+      const ev = tecla(digitarEntregador('zeca'), 'Enter');
+      expect(ev.defaultPrevented).toBe(true);
+      expect(store.registro.id_entregador).toBe(7);
+      expect(store.salvandoRegistro()).toBe(false);
+    });
+
+    it('busca com mais de um entregador livre: Enter não escolhe nem envia', () => {
+      const api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;
+      store.entregadores.set([ATIVO(7, 'Zeca'), ATIVO(8, 'Zeca Silva')]);
+      fixture.detectChanges();
+      const ev = tecla(digitarEntregador('zeca'), 'Enter');
+      expect(ev.defaultPrevented).toBe(true);
+      expect(store.registro.id_entregador).toBeNull();
+      expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+    });
+
+    it('cadastro rápido: Enter salva o entregador em vez de enviar o formulário', async () => {
+      const api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;
+      api.criarEntregador.mockReturnValue(of({ id: 50, nome: 'Novo', status: 'ATIVO', veiculos: [] }));
+      botao('Cadastrar novo entregador')!.click();
+      fixture.detectChanges();
+      await fixture.whenStable(); // o ngModel dentro do <form> se registra de forma assíncrona
+      const nome = el.querySelector('input[name="rapidoNome"]') as HTMLInputElement;
+      nome.value = 'Novo';
+      nome.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      const ev = tecla(nome, 'Enter');
+      expect(ev.defaultPrevented).toBe(true);
+      expect(api.criarEntregador).toHaveBeenCalledWith(expect.objectContaining({ nome: 'Novo' }));
+      expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+      expect(store.registro.id_entregador).toBe(50);
+    });
+
+    it('cadastro rápido: Enter no telefone e na placa também salva', () => {
+      const api = TestBed.inject(DeliveryApi) as unknown as DeliveryApiStub;
+      botao('Cadastrar novo entregador')!.click();
+      fixture.detectChanges();
+      for (const nome of ['rapidoTelefone', 'rapidoPlaca']) {
+        const ev = tecla(el.querySelector(`input[name="${nome}"]`) as HTMLInputElement, 'Enter');
+        expect(ev.defaultPrevented).toBe(true);
+      }
+      // sem nome: o próprio cadastro avisa, nada é enviado
+      expect(store.erroRegistro()).toBe('Informe o nome do entregador.');
+      expect(api.registrarNaPortaria).not.toHaveBeenCalled();
+    });
+  });
+
   it('Trocar volta para a busca', () => {
     store.escolherUnidade(1);
     fixture.detectChanges();

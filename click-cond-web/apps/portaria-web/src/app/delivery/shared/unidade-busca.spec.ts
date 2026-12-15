@@ -1,4 +1,4 @@
-import { buscarUnidades } from './unidade-busca';
+import { buscarUnidades, unidadeExata } from './unidade-busca';
 import { UnidadeDelivery } from '../delivery.model';
 
 const unidades: UnidadeDelivery[] = [
@@ -76,5 +76,26 @@ describe('buscarUnidades', () => {
   it('aceita hífen: b-101', () => expect(ids('b-101')).toEqual([3]));
   it('"0" sozinho não quebra', () => {
     expect(() => buscarUnidades('0', unidades)).not.toThrow();
+  });
+});
+
+describe('unidadeExata', () => {
+  const blocoA: UnidadeDelivery[] = [
+    { id: 1, bloco: 'Bloco A', apto: '1' },
+    ...[10, 11, 12, 13, 14].map((n) => ({ id: n, bloco: 'Bloco A', apto: String(n) })),
+  ];
+
+  it('acha a única unidade com bloco e número iguais ao digitado', () => {
+    expect(unidadeExata('a1', blocoA)?.id).toBe(1);
+    expect(unidadeExata('A 01', blocoA)?.id).toBe(1);
+    expect(unidadeExata('a106', unidades)?.id).toBe(1);
+    expect(unidadeExata('7', unidades)?.id).toBe(5);
+  });
+
+  it('sem número, sem bloco quando o prédio tem blocos, ou com mais de uma: nada', () => {
+    expect(unidadeExata('a', blocoA)).toBeNull();
+    expect(unidadeExata('106', unidades)).toBeNull();
+    expect(unidadeExata('a2', blocoA)).toBeNull();
+    expect(unidadeExata('', blocoA)).toBeNull();
   });
 });

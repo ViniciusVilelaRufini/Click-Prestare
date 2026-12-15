@@ -1,9 +1,10 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DeliveryStore } from '../delivery.store';
 import { UnidadeLabelPipe } from '../../shared/unidade-label.pipe';
+import { unidadeExata } from '../shared/unidade-busca';
 
-/** Formulário "Registrar entrega": entregador que chegou sem aviso do morador. */
+/** Formulário "Entregador chegou": entregador que chegou sem aviso do morador. */
 @Component({
   selector: 'app-delivery-registro',
   standalone: true,
@@ -20,6 +21,15 @@ export class DeliveryRegistroComponent {
   readonly outraAberta = signal(false);
   readonly classeOpcao = 'ps-btn ps-btn-sec ps-btn-sm';
   readonly classeSelecionada = 'outline outline-2 [outline-color:var(--ink)]';
+  private readonly campoUnidade = viewChild<ElementRef<HTMLInputElement>>('campoUnidade');
+
+  constructor() {
+    // Foco na Unidade sempre que o formulário abre (botão ou ?registrar=1) e ao voltar para a busca.
+    effect(() => {
+      this.store.aberturasRegistro();
+      this.campoUnidade()?.nativeElement.focus();
+    });
+  }
 
   /** "Outra" fica marcada quando o valor não é nenhum dos botões. */
   ehOutra(): boolean {
@@ -51,7 +61,10 @@ export class DeliveryRegistroComponent {
     return `registro-unidade-op-${i}`;
   }
 
-  /** ↑/↓ movem o destaque; Enter escolhe a destacada (ou a única) sem enviar o formulário. */
+  /**
+   * ↑/↓ movem o destaque; Enter escolhe a destacada, a única sugestão ou a correspondência exata única
+   * (A1 entre A10…A14), sem enviar o formulário.
+   */
   teclaUnidade(ev: KeyboardEvent): void {
     const lista = this.store.sugestoesUnidade();
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
@@ -61,8 +74,22 @@ export class DeliveryRegistroComponent {
       this.destaque.set((this.destaque() + passo + lista.length) % lista.length);
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
-      const alvo = lista[this.destaque()] ?? (lista.length === 1 ? lista[0] : null);
+      const alvo = lista[this.destaque()]
+        ?? (lista.length === 1 ? lista[0] : unidadeExata(this.store.buscaUnidade(), this.store.unidadesRegistro()));
       if (alvo) this.escolherUnidade(alvo.id);
     }
+  }
+
+  /** Enter na busca de entregador: escolhe se só um livre aparece; nunca envia o formulário. */
+  enterEntregador(ev: Event): void {
+    ev.preventDefault();
+    const livres = this.store.entregadoresParaRegistro().filter((e) => e.status !== 'BLOQUEADO');
+    if (livres.length === 1) this.store.escolherEntregadorRegistro(livres[0].id);
+  }
+
+  /** Enter no cadastro rápido salva o entregador (não envia a entrega pela metade). */
+  enterCadastroRapido(ev: Event): void {
+    ev.preventDefault();
+    this.store.cadastrarEntregadorNoRegistro();
   }
 }

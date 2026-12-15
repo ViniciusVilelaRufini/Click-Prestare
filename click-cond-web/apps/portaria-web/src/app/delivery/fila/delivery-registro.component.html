@@ -1,6 +1,6 @@
 <form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.registrarEntrega()" data-testid="delivery-registrar">
   <div class="flex items-center justify-between">
-    <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Registrar entrega</h2>
+    <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Entregador chegou</h2>
     <button type="button" (click)="store.fecharRegistro()" class="ps-btn ps-btn-ghost ps-btn-sm">Cancelar</button>
   </div>
   <p class="text-xs text-slate-500">Preencha e o sistema já pede a autorização ao morador, libera a subida ou deixa na portaria, conforme a escolha.</p>
@@ -14,7 +14,7 @@
       </div>
     } @else {
       <span class="ps-field">
-        <input [ngModel]="store.buscaUnidade()" (ngModelChange)="digitarUnidade($event)" (keydown)="teclaUnidade($event)"
+        <input #campoUnidade [ngModel]="store.buscaUnidade()" (ngModelChange)="digitarUnidade($event)" (keydown)="teclaUnidade($event)"
           name="registroBuscaUnidade" aria-label="Unidade" placeholder="Digite bloco e número — ex.: A106" autocomplete="off"
           role="combobox" aria-autocomplete="list" aria-controls="registro-unidade-lista" [attr.aria-expanded]="store.sugestoesUnidade().length > 0"
           [attr.aria-activedescendant]="destaque() >= 0 ? idOpcao(destaque()) : null">
@@ -44,16 +44,17 @@
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="store.escolherEntregadorRegistro(null)">Trocar</button>
           </div>
         } @else if (store.cadastrandoNoRegistro()) {
-          <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome"></span></label>
-          <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone"></span></label>
-          <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome" (keydown.enter)="enterCadastroRapido($event)"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone" (keydown.enter)="enterCadastroRapido($event)"></span></label>
+          <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <div class="flex gap-2">
             <button type="button" class="ps-btn ps-btn-sm" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(false)">Voltar à lista</button>
           </div>
         } @else {
           <span class="ps-field">
-            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa ou telefone">
+            <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa ou telefone"
+              aria-label="Buscar entregador" (keydown.enter)="enterEntregador($event)">
           </span>
           <div class="max-h-48 overflow-y-auto border border-slate-200">
             @for (e of store.entregadoresParaRegistro(); track e.id) {
