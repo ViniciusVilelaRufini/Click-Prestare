@@ -28,6 +28,10 @@
  *   node index.js
  */
 
+// Buffer dos console.* para o suporte remoto (agente.registros): instalado antes
+// de qualquer log; `bufferInstalado()` o devolve a quem atende o pedido.
+require('./core/registros').instalarBuffer();
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
