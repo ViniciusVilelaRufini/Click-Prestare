@@ -116,30 +116,38 @@ async function dahuaLogin(device, timeoutMs = lanTimeoutMs) {
   }
   const ha = md5(`${user}:${p.realm}:${pass}`).toUpperCase();
   const loginHash = md5(`${user}:${p.random}:${ha}`).toUpperCase();
-  const s2 = await request(`${base}/RPC2_Login`, {
-    method: 'POST',
-    timeout: timeoutMs,
-    headers: { Cookie: `DWebClientSessionID=${session}` },
-    json: {
-      method: 'global.login',
-      params: {
-        userName: user,
-        password: loginHash,
-        clientType: 'Web3.0',
-        loginType: 'Direct',
-        authorityType: 'Default',
-        passwordType: 'Default',
+  // A etapa 2 pode falhar DEPOIS de o aparelho criar a sessão (timeout, login
+  // negado): quem chama precisa do id para tentar encerrá-la (`err.sessao`).
+  let s2;
+  try {
+    s2 = await request(`${base}/RPC2_Login`, {
+      method: 'POST',
+      timeout: timeoutMs,
+      headers: { Cookie: `DWebClientSessionID=${session}` },
+      json: {
+        method: 'global.login',
+        params: {
+          userName: user,
+          password: loginHash,
+          clientType: 'Web3.0',
+          loginType: 'Direct',
+          authorityType: 'Default',
+          passwordType: 'Default',
+        },
+        id: 2,
+        session,
       },
-      id: 2,
-      session,
-    },
-  });
-  const d2 = parseJson(s2);
-  if (!d2.result) {
-    const msg = (d2.error && d2.error.message) || 'login negado';
-    const e = new Error(`Dahua: ${msg} (confira usuário/senha do aparelho)`);
-    e.statusCode = s2.status;
-    throw e;
+    });
+    const d2 = parseJson(s2);
+    if (!d2.result) {
+      const msg = (d2.error && d2.error.message) || 'login negado';
+      const e = new Error(`Dahua: ${msg} (confira usuário/senha do aparelho)`);
+      e.statusCode = s2.status;
+      throw e;
+    }
+  } catch (err) {
+    if (err && typeof err === 'object') err.sessao = session;
+    throw err;
   }
   return session;
 }
@@ -1900,13 +1908,20 @@ async function reiniciarAparelho(device) {
 // (uma falha não derruba as outras) e o conjunto respeita um orçamento menor
 // que o prazo do comando (20 s no agente / 25 s na nuvem).
 
-const ORCAMENTO_DIAG_LISTAGEM_MS = 17000;
+// Prazo do comando no agente = 20 s. Sondagens: 13 s; o resto reserva o
+// `global.logout` e o `stopFind` (cada um com no máximo 3 s). Fim duro: 19 s.
+const ORCAMENTO_DIAG_LISTAGEM_MS = 13000;
+const LIMITE_DURO_DIAG_LISTAGEM_MS = 19000;
+const TIMEOUT_LIMPEZA_MS = 3000;
 const AMOSTRA_LISTAGEM = 5;
 const PAGINA_LISTAGEM = 100;
 const ID_SEM_USUARIO = 'FFFFFF';
 
 async function diagListagem(device) {
-  const fim = Date.now() + ORCAMENTO_DIAG_LISTAGEM_MS;
+  const inicio = Date.now();
+  const fim = inicio + ORCAMENTO_DIAG_LISTAGEM_MS;
+  // Timeout da limpeza (logout/stopFind): nunca passa do fim duro; 0 = sem tempo, não tenta.
+  const limpeza = () => Math.min(TIMEOUT_LIMPEZA_MS, inicio + LIMITE_DURO_DIAG_LISTAGEM_MS - Date.now());
   const pedir = (method, caminho, opts = {}) => {
     const timeout = Math.min(lanTimeoutMs, fim - Date.now());
     if (timeout < 500) throw new Error('sem tempo restante no diagnóstico');
@@ -1931,8 +1946,8 @@ async function diagListagem(device) {
     }
   };
   const dados = {};
-  dados.rpc2_sessao = await forma(() => listagemRpc2ComSessao(device, pedir, fim));
-  dados.cgi_startfind = await forma(() => listagemCgiStartFind(device, pedir));
+  dados.rpc2_sessao = await forma(() => listagemRpc2ComSessao(device, pedir, fim, limpeza));
+  dados.cgi_startfind = await forma(() => listagemCgiStartFind(device, pedir, limpeza));
   dados.recordfinder = await forma(() => listagemRecordFinder(pedir));
   return { ok: true, dados };
 }
@@ -1942,8 +1957,30 @@ function falhaListagem(prefixo, res) {
 }
 
 /** (a) RPC2 com sessão: login em duas etapas, getCount/getMulti e `global.logout` SEMPRE no fim. */
-async function listagemRpc2ComSessao(device, pedir, fim) {
-  const session = await dahuaLogin(device, Math.max(500, Math.min(lanTimeoutMs, fim - Date.now())));
+async function listagemRpc2ComSessao(device, pedir, fim, limpeza) {
+  // Encerra a sessão (best-effort): sessão esquecida estoura o limite de conexões do aparelho.
+  const encerrar = async (session) => {
+    const timeout = limpeza();
+    if (timeout < 200) return;
+    try {
+      await lanRequest(device, 'POST', '/RPC2', {
+        timeout,
+        headers: { Cookie: `DWebClientSessionID=${session}` },
+        json: { method: 'global.logout', params: null, id: 5, session },
+      });
+    } catch (e) {
+      console.log(`[agente] ${device.nome}: diag_listagem não encerrou a sessão RPC2 (${(e && e.message) || e})`);
+    }
+  };
+  let session;
+  try {
+    // Duas etapas, cada uma com o seu timeout: metade do que resta para as duas caberem.
+    session = await dahuaLogin(device, Math.max(500, Math.min(lanTimeoutMs, Math.floor((fim - Date.now()) / 2))));
+  } catch (err) {
+    // A etapa 2 pode ter falhado depois de o aparelho criar a sessão.
+    if (err && err.sessao) await encerrar(err.sessao);
+    throw err;
+  }
   try {
     const chamar = async (corpo, prefixo) => {
       const res = await pedir('POST', '/RPC2', {
@@ -1970,22 +2007,12 @@ async function listagemRpc2ComSessao(device, pedir, fim) {
     if (!Array.isArray(lista)) throw new Error(`UserInfo.getMulti não interpretável: ${trecho(m.res)}`);
     return { total, ids: lista.map((u) => u && u.UserID) };
   } finally {
-    // Sessão aberta e esquecida estoura o limite de conexões do aparelho. Fora
-    // do orçamento (curto) e sem mudar o resultado se falhar.
-    try {
-      await lanRequest(device, 'POST', '/RPC2', {
-        timeout: 3000,
-        headers: { Cookie: `DWebClientSessionID=${session}` },
-        json: { method: 'global.logout', params: null, id: 5, session },
-      });
-    } catch (e) {
-      console.log(`[agente] ${device.nome}: diag_listagem não encerrou a sessão RPC2 (${(e && e.message) || e})`);
-    }
+    await encerrar(session);
   }
 }
 
 /** (b) AccessUser.cgi startFind → doFind (Token/Offset/Count) → stopFind. */
-async function listagemCgiStartFind(device, pedir) {
+async function listagemCgiStartFind(device, pedir, limpeza) {
   const inicio = await pedir('GET', '/cgi-bin/AccessUser.cgi?action=startFind');
   if (!ok2xxCgi(inicio)) throw falhaListagem('startFind', inicio);
   const kv = suporte.lerChaves(inicio.raw);
@@ -2003,7 +2030,10 @@ async function listagemCgiStartFind(device, pedir) {
   } finally {
     // Fecha o cursor de busca (não altera dado nenhum); falha aqui não muda o resultado.
     try {
-      await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=stopFind&Token=${encodeURIComponent(token)}`, { timeout: 3000 });
+      const timeout = limpeza();
+      if (timeout >= 200) {
+        await lanRequest(device, 'GET', `/cgi-bin/AccessUser.cgi?action=stopFind&Token=${encodeURIComponent(token)}`, { timeout });
+      }
     } catch {
       /* cursor expira sozinho */
     }

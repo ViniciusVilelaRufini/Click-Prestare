@@ -43,6 +43,8 @@ test.beforeEach(() => {
   estado.dahua.semStartFind = false;
   estado.dahua.semRecordFinderUsuarios = false;
   estado.dahua.sessoesAbertas = 0;
+  estado.dahua.loginCriaSessaoENega = false;
+  estado.dahua.atrasoMs = 0;
   estado.dahua.logouts = 0;
   estado.dahua.usuarios.clear();
   estado.hik.reboots = 0;
@@ -173,6 +175,28 @@ test('dahua diag_listagem: login RPC2 recusado (senha errada) → forma com erro
   assert.equal(r.dados.rpc2_sessao.ok, false);
   assert.ok(r.dados.rpc2_sessao.erro);
   assert.equal(estado.dahua.sessoesAbertas, 0);
+});
+
+test('dahua diag_listagem: etapa 2 do login falha depois de o aparelho criar a sessão → tenta o logout dela', async () => {
+  cadastrar(2);
+  estado.dahua.loginCriaSessaoENega = true;
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  assert.equal(r.dados.rpc2_sessao.ok, false);
+  assert.equal(estado.dahua.logouts, 1);
+  assert.equal(estado.dahua.sessoesAbertas, 0);
+  assert.equal(r.dados.cgi_startfind.ok, true);
+});
+
+test('dahua diag_listagem: aparelho que não responde → termina em até 19 s (cabe nos 20 s do agente)', async () => {
+  cadastrar(2);
+  estado.dahua.atrasoMs = 12000;
+  const t0 = Date.now();
+  const r = await dahua.executar(dDahua, { type: 'diag_listagem' });
+  const gasto = Date.now() - t0;
+  estado.dahua.atrasoMs = 0;
+  assert.equal(r.ok, true);
+  for (const f of FORMAS) assert.equal(r.dados[f].ok, false, f);
+  assert.ok(gasto <= 19000, `levou ${gasto} ms`);
 });
 
 test('dahua diag_listagem: aparelho vazio → ok com total 0 e amostra vazia', async () => {

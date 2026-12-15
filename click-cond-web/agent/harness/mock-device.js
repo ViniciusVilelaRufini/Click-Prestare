@@ -487,6 +487,7 @@ estado.dahua = {
   // sessão derruba o socket ("socket hang up"). `false` aqui só serve a testes
   // legados que chamam o RPC2 sem login.
   rpc2ExigeSessao: false,
+  loginCriaSessaoENega: false, // etapa 2 do login cria a sessão mas responde erro (sessão vazada se ninguém encerrar)
   sessoesAbertas: 0, // logins RPC2 sem o `global.logout` correspondente
   logouts: 0,
   semStartFind: false, // AccessUser.cgi startFind recusa (400)
@@ -789,6 +790,10 @@ function servidorDahua(porta, onStream) {
           }
           const ha = md5(`${USER}:Login to SS:${PASS}`).toUpperCase();
           const esperado = md5(`${USER}:123456:${ha}`).toUpperCase();
+          if (estado.dahua.loginCriaSessaoENega) {
+            estado.dahua.sessoesAbertas++;
+            return json({ result: false, error: { message: 'sessao criada, login negado' } });
+          }
           if (p.params.password !== esperado) {
             return json({ result: false, error: { message: 'senha invalida' } });
           }
