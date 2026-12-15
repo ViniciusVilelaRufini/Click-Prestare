@@ -44,6 +44,9 @@ export class CrmStore {
   readonly loading = signal(true);
   readonly erro = signal<string | null>(null);
 
+  /** Incrementa quando o operador age no Atendimento: o shell atualiza o selo do menu na hora. */
+  readonly atendimentoMudou = signal(0);
+
   // ── Seleção cross-aba ──
   readonly clienteSelecionado = signal<CrmCliente | null>(null);
   /** Aba do drawer pedida por quem abre o cliente (ex.: Atendimento -> 'suporte'); o drawer consome e limpa. */

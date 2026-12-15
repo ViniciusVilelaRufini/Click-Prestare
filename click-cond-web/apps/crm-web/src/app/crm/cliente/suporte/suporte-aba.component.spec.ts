@@ -192,4 +192,54 @@ describe('SuporteAbaComponent', () => {
     jest.advanceTimersByTime(6000);
     http.expectNone('/api/crm/clientes/1/suporte/pedidos/p1');
   });
+
+  describe('resultados legíveis', () => {
+    const mostrar = (acao: string, resultado: unknown, id_device: number | null = null) => {
+      montar();
+      fixture.componentInstance.resultados.set({ k: pedido('concluido', { acao, id_device, resultado }) });
+      fixture.detectChanges();
+    };
+
+    it('ping mostra uma frase só', () => {
+      mostrar('aparelho.ping', { online: true, mensagem: 'Aparelho respondeu normalmente.' }, 7);
+      const p = el().querySelector('[data-testid="resultado-ping"]')!;
+      expect(p.textContent!.trim()).toBe('Aparelho respondeu.');
+    });
+
+    it('ping sem resposta mostra o motivo', () => {
+      mostrar('aparelho.ping', { online: false, motivo: 'tempo esgotado' }, 7);
+      expect(el().querySelector('[data-testid="resultado-ping"]')!.textContent!.trim()).toBe('Sem resposta: tempo esgotado');
+    });
+
+    it('atualizar o agente nunca mostra null', () => {
+      mostrar('agente.atualizar', null);
+      expect(el().textContent).toContain('Pedido de atualização enviado ao agente.');
+      expect(el().textContent).not.toContain('null');
+    });
+
+    it('procurar na rede lista os achados e os avisos, sem JSON cru', () => {
+      mostrar('rede.procurar', {
+        achados: [
+          { mac: 'aa', ip: '192.168.3.175', porta: 80, fabricante: 'intelbras', modelo: 'SS 3530 MF FACE W', numero_serie: 'K3LJ3400209RH', id_dispositivo: 1 },
+          { mac: 'bb', ip: '192.168.3.176', porta: 80, fabricante: 'dahua', modelo: 'X', numero_serie: null, id_dispositivo: null },
+        ],
+        avisos: [{ id_dispositivo: 1, nome: 'Portão', tipo: 'ip', de: '10.0.0.1', para: '10.0.0.2', em: '2026-12-15T10:00:00Z' }],
+      });
+      const linhas = Array.from(el().querySelectorAll('[data-testid="achado-rede"]'));
+      expect(linhas.length).toBe(2);
+      expect(linhas[0].textContent).toContain('192.168.3.175');
+      expect(linhas[0].textContent).toContain('intelbras SS 3530 MF FACE W');
+      expect(linhas[0].textContent).toContain('K3LJ3400209RH');
+      expect(linhas[0].textContent).toContain('já cadastrado');
+      expect(linhas[1].textContent).not.toContain('já cadastrado');
+      expect(el().querySelector('[data-testid="aviso-rede"]')!.textContent).toContain('Portão: IP mudou de 10.0.0.1 para 10.0.0.2');
+      expect(el().querySelector('pre')).toBeNull();
+      expect(el().textContent).not.toContain('"achados"');
+    });
+
+    it('resultado sem dados não renderiza nada', () => {
+      mostrar('aparelho.sincronizar', null);
+      expect(el().querySelector('pre')).toBeNull();
+    });
+  });
 });

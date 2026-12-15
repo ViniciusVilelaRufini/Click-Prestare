@@ -91,6 +91,14 @@ describe('Ajuda (botão + painel)', () => {
     http.verify();
   });
 
+  it('o aviso "Mensagem enviada" some quando a última mensagem é da operadora', async () => {
+    await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+    expect(q('ajuda-enviada')).not.toBeNull();
+    TestBed.resetTestingModule();
+    await abrirPainel({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'operadora', 'olá')], nao_lidas: 1 });
+    expect(q('ajuda-enviada')).toBeNull();
+  });
+
   it('primeira mensagem faz POST / com rota e erros; as seguintes, POST /:id/mensagens', async () => {
     await abrirPainel();
     TestBed.inject(ColetorErros).registrar('GET /api/x → 500');

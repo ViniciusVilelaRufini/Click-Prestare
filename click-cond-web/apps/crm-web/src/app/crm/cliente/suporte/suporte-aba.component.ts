@@ -220,6 +220,27 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Uma frase só: respondeu, ou sem resposta com o motivo. */
+  textoPing(p: PedidoSuporte): string {
+    const r = p.resultado;
+    if (r?.online) return 'Aparelho respondeu.';
+    const motivo = r?.motivo || r?.mensagem;
+    return motivo ? `Sem resposta: ${motivo}` : 'Sem resposta.';
+  }
+
+  achadosRede(p: PedidoSuporte): any[] {
+    return Array.isArray(p.resultado?.achados) ? p.resultado.achados : [];
+  }
+
+  avisosRede(p: PedidoSuporte): any[] {
+    return Array.isArray(p.resultado?.avisos) ? p.resultado.avisos : [];
+  }
+
+  textoAviso(a: any): string {
+    const o = a?.tipo === 'porta' ? 'porta' : 'IP';
+    return `${a?.nome ?? 'Aparelho'}: ${o} mudou de ${a?.de} para ${a?.para}`;
+  }
+
   resultadoJson(p: PedidoSuporte): string {
     try {
       return JSON.stringify(p.resultado, null, 2);

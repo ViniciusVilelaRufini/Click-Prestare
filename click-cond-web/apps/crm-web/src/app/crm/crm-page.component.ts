@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -165,13 +165,20 @@ export class CrmPageComponent implements OnInit, OnDestroy {
   atendimentosAbertos = signal(0);
   private atendTimer?: ReturnType<typeof setInterval>;
 
+  constructor() {
+    // Operador abriu/respondeu/resolveu no Atendimento: atualiza o selo sem esperar o intervalo.
+    effect(() => {
+      if (this.store.atendimentoMudou() > 0) this.atualizarAtendimentos();
+    });
+  }
+
   ngOnInit(): void {
     this.store.carregarTudo();
     this.store.iniciarHealthPolling();
     this.atualizarNaoLidasWa();
     this.waTimer = setInterval(() => this.atualizarNaoLidasWa(), 30_000);
     this.atualizarAtendimentos();
-    this.atendTimer = setInterval(() => this.atualizarAtendimentos(), 30_000);
+    this.atendTimer = setInterval(() => this.atualizarAtendimentos(), 15_000);
   }
 
   private atualizarAtendimentos(): void {

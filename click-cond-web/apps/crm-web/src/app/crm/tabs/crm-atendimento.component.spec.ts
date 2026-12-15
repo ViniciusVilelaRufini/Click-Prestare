@@ -21,7 +21,7 @@ const DETALHE = (id: number, textos: string[] = ['preciso de ajuda'], status = '
 
 describe('CrmAtendimentoComponent', () => {
   let api: Record<string, jest.Mock>;
-  let store: { clientes: ReturnType<typeof signal>; abrirCliente: jest.Mock; abaPedidaDrawer: ReturnType<typeof signal<string | null>> };
+  let store: { clientes: ReturnType<typeof signal>; abrirCliente: jest.Mock; abaPedidaDrawer: ReturnType<typeof signal<string | null>>; atendimentoMudou: ReturnType<typeof signal<number>> };
 
   function render() {
     api = {
@@ -33,7 +33,7 @@ describe('CrmAtendimentoComponent', () => {
       atendimentoAssumir: jest.fn(() => of({})),
       atendimentoResolver: jest.fn(() => of({})),
     };
-    store = { clientes: signal([{ id: 3, nome: 'Boa Vista' }]), abrirCliente: jest.fn(), abaPedidaDrawer: signal<string | null>(null) };
+    store = { clientes: signal([{ id: 3, nome: 'Boa Vista' }]), abrirCliente: jest.fn(), abaPedidaDrawer: signal<string | null>(null), atendimentoMudou: signal(0) };
     TestBed.configureTestingModule({
       imports: [CrmAtendimentoComponent],
       providers: [
@@ -105,6 +105,26 @@ describe('CrmAtendimentoComponent', () => {
     expect(el.querySelector('[data-mensagens]')!.textContent).toContain('<img src=x onerror=alert(1)> oi');
     expect(el.querySelector('[data-mensagens] img')).toBeNull();
     expect(api['atendimentoLidas']).toHaveBeenCalledWith(2);
+    expect(store.atendimentoMudou()).toBe(1);
+  });
+
+  it('assumir, responder e resolver avisam o menu para atualizar o selo', () => {
+    const { clicar, digitar } = render();
+    clicar('[data-conversa="2"]');
+    let antes = store.atendimentoMudou();
+    clicar('[data-assumir]');
+    expect(store.atendimentoMudou()).toBeGreaterThan(antes);
+    antes = store.atendimentoMudou();
+    digitar('[data-texto]', 'ok');
+    clicar('[data-enviar]');
+    expect(store.atendimentoMudou()).toBeGreaterThan(antes);
+    antes = store.atendimentoMudou();
+    clicar('[data-resolver]');
+    digitar('[data-causa]', 'outro');
+    digitar('[data-como]', 'Reiniciei o agente');
+    clicar('[data-confirmar]');
+    expect(store.atendimentoMudou()).toBeGreaterThan(antes);
+    antes = store.atendimentoMudou();
   });
 
   it('com conversa aberta, a consulta a cada 3 s também recarrega as mensagens', () => {
