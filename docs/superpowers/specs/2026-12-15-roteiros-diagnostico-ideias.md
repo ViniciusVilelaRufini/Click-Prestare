@@ -59,6 +59,23 @@ Legenda da última coluna: **sozinho** = o roteiro pode corrigir sem humano; **p
 | 22 | **Agente offline** (nenhum aparelho responde) | último contato do agente; se caiu todo mundo junto | pede: porteiro conferir se o PC está ligado e com internet |
 | 23 | **Agente desatualizado** | versão × última publicada; estado da atualização | sozinho: atualizar agora |
 
+## Retroalimentação (pedido do dono, 15/12)
+
+O sistema aprende com cada resolução e cada falha, **sempre com revisão humana antes de mudar comportamento**:
+
+- **Registro de cada execução de roteiro:** quais verificações rodaram, o que encontraram, qual correção foi
+  feita, se resolveu, e se o mesmo problema **voltou** em até 7 dias (resolução que não segurou conta como falha).
+- **Placar por roteiro e por passo:** taxa de resolução, correção que mais resolve, passo que nunca encontra nada
+  (candidato a sair), tempo até resolver.
+- **Padrões:** mesmo condomínio, mesmo aparelho, mesmo modelo/firmware ou mesmo horário repetindo — vira alerta
+  para a Prestare agir na causa (ex.: lote de faciais com relógio que desanda).
+- **Quando o roteiro falha e uma pessoa resolve:** o "como resolvi" da operadora vira sugestão de passo novo, de
+  roteiro novo ou de artigo no RAG de suporte. A Prestare aprova antes de entrar; nada muda sozinho.
+- **Avaliação de quem pediu ajuda** (resolveu? sim/não) entra no placar.
+
+Base de dados desde a Fase 1: `suporte_pedidos` (ações e resultados) e as conversas do "Pedir ajuda"; para isso
+valer, o "Resolver" da aba Atendimento deve pedir **causa** (lista curta) e **como foi resolvido** (texto curto).
+
 ## Primeiro lote sugerido
 
 1 (facial offline), 2 (morador não entra), 4 (excluído ainda entra — segurança), 6 (PIN/QR), 8 (cadastro não

@@ -405,6 +405,10 @@ contador no menu. Ao abrir uma conversa: chat, o contexto da abertura, botões *
 drawer do condomínio na aba Suporte da seção 7). Consulta a cada 3 s (o CRM não usa socket). Rotas em
 `/crm/suporte/conversas...` com `CrmAdminGuard`.
 
+**Resolver pede causa e como foi resolvido** (decisão do dono, 15/12): lista curta de causas + texto curto,
+gravados na conversa (`causa`, `como_resolveu`). É a base da retroalimentação dos roteiros de diagnóstico
+(`2026-12-15-roteiros-diagnostico-ideias.md`).
+
 **Privacidade.** O conteúdo da conversa é entre quem abriu e a Prestare: não aparece nas ocorrências nem para
 moradores. Abertura e resolução vão para a auditoria do condomínio (sem o texto). Retenção: 180 dias após
 resolvida, depois apaga.

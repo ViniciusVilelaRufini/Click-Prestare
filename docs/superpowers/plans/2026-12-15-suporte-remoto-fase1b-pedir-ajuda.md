@@ -23,6 +23,7 @@
 - Texto sem promessa de prazo: "Mensagem enviada — o suporte da Prestare vai responder aqui".
 - Auditoria do condomínio: abertura e resolução, **sem o texto** (`acao: 'SUPORTE_REMOTO'`, `modulo: 'suporte-conversa'`). A ação `SUPORTE_REMOTO` é criada no plano 1A, Task 4; se o 1B rodar antes, criar aqui.
 - Retenção: conversa e mensagens apagadas 180 dias após `resolvida_em`.
+- Resolver exige **causa** (uma de `CAUSAS_SUPORTE` = `aparelho_facial`, `agente_local`, `internet_rede`, `cadastro_foto`, `regra_acesso`, `app_conta`, `interfone`, `console`, `duvida_de_uso`, `outro`) e **como foi resolvido** (texto 5–500 caracteres) — base da retroalimentação dos roteiros (decisão do dono, 15/12). Colunas `causa varchar(32) NULL` e `como_resolveu varchar(500) NULL` em `suporte_conversas`.
 - Fora: IA, guia de navegação, anexo, pedido de controle de tela, avaliação, aviso por WhatsApp/e-mail.
 
 ## Review Focus
@@ -51,7 +52,8 @@
   - `mensagens(idConversa: number, depoisDe?: number): Promise<Mensagem[]>` (ordem por `id`, máx. 200)
   - `enviar(idConversa: number, autor: { tipo: 'porteiro' | 'sindico' | 'operadora'; id: number; nome: string }, texto: string): Promise<Mensagem>` — valida tamanho e ritmo; mensagem da operadora em conversa `aberta` não muda o status.
   - `marcarLidas(idConversa: number, lado: 'console' | 'operadora'): Promise<void>` (marca `lida_em` das mensagens do **outro** lado)
-  - `assumir(idConversa: number, op: { id: number; nome: string })`, `resolver(idConversa: number, op: { id: number; nome: string })`
+  - `assumir(idConversa: number, op: { id: number; nome: string })`, `resolver(idConversa: number, op: { id: number; nome: string }, r: { causa: CausaSuporte; como_resolveu: string })`
+  - `CAUSAS_SUPORTE` (readonly, valores da Global Constraints) e `type CausaSuporte`
   - `listarParaCrm(filtro: { status?: 'abertas' | 'resolvidas'; limite?: number }): Promise<ConversaResumo[]>` (abertas primeiro, depois `atualizada_em` desc; resumo com nome do condomínio, quem abriu, `contexto.rota`, esperando desde, não lidas pela operadora)
   - `limparAntigas(agora = new Date()): Promise<number>` (agendado a cada 6 h com `executarComLock`, padrão de `areas-sociais.service.ts:175`)
   - Erros: `BadRequestException('mensagem vazia ou longa demais')`, `HttpException('muitas mensagens, aguarde um minuto', 429)`, `BadRequestException('conversa resolvida')` ao enviar em conversa resolvida.
@@ -63,7 +65,8 @@
   - mesma pessoa, outro condomínio → conversas diferentes; outro porteiro, mesmo condomínio → conversas diferentes.
   - corrida: `create` feito e a releitura encontra duas abertas → mantém a de menor id, apaga a outra e devolve a de menor id.
   - `enviar` com `'   '` ou 2001 caracteres → 400; 21ª mensagem em 60 s → 429; em conversa resolvida → 400.
-  - `assumir` → `em_atendimento`, `atendente_*` gravados; `resolver` → `resolvida`, `resolvida_em`; depois disso, `abrirOuAtual` cria conversa nova.
+  - `assumir` → `em_atendimento`, `atendente_*` gravados; `resolver` → `resolvida`, `resolvida_em`, `causa`, `como_resolveu`; depois disso, `abrirOuAtual` cria conversa nova.
+  - `resolver` sem causa, com causa fora da lista ou com `como_resolveu` < 5 ou > 500 caracteres → 400, nada muda.
   - `contexto` com mais de 8 KB é cortado (erros primeiro) antes de gravar.
   - `limparAntigas` apaga só `resolvida_em < agora − 180 d`.
 - [ ] **Step 3: Rodar** `npx jest -c apps/api/jest.config.cts apps/api/src/app/suporte-conversas` → FAIL. **Step 4: Implementar.** **Step 5: Rodar** → PASS.
@@ -125,10 +128,10 @@
 
 **Interfaces:**
 - Consumes: Task 1, Task 2 (`avisarConsole`).
-- Produces: `GET /crm/suporte/conversas?status=abertas|resolvidas&limite=`, `GET /crm/suporte/conversas/contagem` (→ `{ abertas, nao_lidas }`), `GET /crm/suporte/conversas/:id` (conversa + contexto + mensagens), `POST /crm/suporte/conversas/:id/mensagens`, `POST /crm/suporte/conversas/:id/assumir`, `POST /crm/suporte/conversas/:id/resolver`, `POST /crm/suporte/conversas/:id/lidas`.
+- Produces: `GET /crm/suporte/conversas?status=abertas|resolvidas&limite=`, `GET /crm/suporte/conversas/contagem` (→ `{ abertas, nao_lidas }`), `GET /crm/suporte/conversas/:id` (conversa + contexto + mensagens), `POST /crm/suporte/conversas/:id/mensagens`, `POST /crm/suporte/conversas/:id/assumir`, `POST /crm/suporte/conversas/:id/resolver` (corpo `{ causa, como_resolveu }`), `GET /crm/suporte/causas`, `POST /crm/suporte/conversas/:id/lidas`.
 
 - [ ] **Step 1: Testes da API (falham)**: resposta da operadora chama `avisarConsole`; `resolver` grava auditoria no condomínio da conversa, sem texto; operador sai do token (`sub`, `nome`).
-- [ ] **Step 2: Testes da tela (falham)**: lista abertas primeiro com condomínio, quem abriu, tela, tempo esperando; consulta a cada 3 s e para ao destruir; "Assumir" e "Resolver" chamam as rotas e atualizam o status; "Abrir Suporte do condomínio" só aparece se a aba Suporte existir no drawer (`SubAba` inclui `'suporte'`) e abre o drawer nela; texto com HTML aparece literal.
+- [ ] **Step 2: Testes da tela (falham)**: lista abertas primeiro com condomínio, quem abriu, tela, tempo esperando; consulta a cada 3 s e para ao destruir; "Assumir" chama a rota; "Resolver" abre um formulário com a lista de causas e o campo "Como foi resolvido" e só envia com os dois preenchidos; "Abrir Suporte do condomínio" só aparece se a aba Suporte existir no drawer (`SubAba` inclui `'suporte'`) e abre o drawer nela; texto com HTML aparece literal.
 - [ ] **Step 3: Rodar** os dois specs → FAIL. **Step 4: Implementar.** **Step 5: Rodar** → PASS; `npx nx test api`, `npx nx test crm-web`, `npx nx build crm-web` → verdes.
 - [ ] **Step 6: Commit** — `feat(crm): aba Atendimento para o chat de suporte`
 
