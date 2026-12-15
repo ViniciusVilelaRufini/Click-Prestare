@@ -45,7 +45,7 @@ export class DeliveryDetalheComponent {
   /** "Liberar subida" aparece (primária ou secundária): explica quando usar. */
   readonly dicaLiberar = computed(() => {
     const acoes = this.acoes();
-    return !!acoes && (acoes.primaria === 'AUTORIZADA' || acoes.secundarias.includes('AUTORIZADA'));
+    return !this.dicaAutorizar() && !!acoes && (acoes.primaria === 'AUTORIZADA' || acoes.secundarias.includes('AUTORIZADA'));
   });
   /** Formulário de motivo: só aparece enquanto o atendimento aberto ainda aceita a ação. */
   readonly confirmandoMotivo = computed<ComMotivo | null>(() => {
@@ -85,7 +85,7 @@ export class DeliveryDetalheComponent {
 
   /** Entregador já conhecido: o seletor só volta por "Trocar entregador". */
   identificado(a: DeliveryAtendimento): boolean {
-    return !!a.entregador || this.store.entregadorSelecionadoId() != null;
+    return !!a.entregador;
   }
 
   desabilitada(status: DeliveryStatus): boolean {

@@ -54,6 +54,48 @@ describe('DeliveryFilaComponent', () => {
     expect(store.filtroStatus()).toBe('CHEGOU');
     expect(card.getAttribute('aria-pressed')).toBe('true');
     expect(fixture.nativeElement.textContent).not.toContain('Mercado');
+    card.click();
+    fixture.detectChanges();
+    expect(store.filtroStatus()).toBe('');
+    expect(card.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('detalhe: sem entregador prévio, escolher no select mantém o select visível com a escolha', () => {
+    const fixture = montar();
+    store.entregadores.set([{ id: 7, nome: 'Zeca', status: 'ATIVO', veiculos: [] }] as any);
+    store.selecionar({ ...ATENDIMENTOS[1], status: 'CHEGOU', entregador: null } as any);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const sel = el.querySelector('app-delivery-detalhe select') as HTMLSelectElement;
+    expect(sel).not.toBeNull();
+    store.entregadorSelecionadoId.set(7);
+    fixture.detectChanges();
+    expect(el.querySelector('app-delivery-detalhe select')).not.toBeNull();
+    expect(store.entregadorSelecionadoId()).toBe(7);
+    expect(el.textContent).not.toContain('Trocar entregador');
+  });
+
+  it('detalhe: "Trocar entregador" mostra o select e a nova escolha continua visível', () => {
+    const fixture = montar();
+    store.entregadores.set([{ id: 7, nome: 'Zeca', status: 'ATIVO', veiculos: [] }] as any);
+    store.selecionar({ ...ATENDIMENTOS[0], entregador: { ...ATENDIMENTOS[0].entregador!, status: 'ATIVO' } } as any);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    botaoCom(el, 'Trocar entregador').click();
+    fixture.detectChanges();
+    store.entregadorSelecionadoId.set(7);
+    fixture.detectChanges();
+    expect(el.querySelector('app-delivery-detalhe select')).not.toBeNull();
+    expect(store.entregadorSelecionadoId()).toBe(7);
+  });
+
+  it('detalhe: Liberar subida desabilitado mostra só a dica do bloqueio, não a de uso', () => {
+    const fixture = montar();
+    store.selecionar({ ...ATENDIMENTOS[1], status: 'CHEGOU', entregador: null } as any);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="dica-autorizar"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="dica-liberar"]')).toBeNull();
   });
 
   it('painel mostra linha do tempo e desabilita autorizar com entregador bloqueado', () => {
