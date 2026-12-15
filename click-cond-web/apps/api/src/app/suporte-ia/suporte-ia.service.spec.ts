@@ -1,5 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { MAX_RESPOSTAS_IA, SuporteIaService, TEXTO_FALHA_IA, TEXTO_LIMITE_IA, resumoTecnico } from './suporte-ia.service';
+import {
+  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA, resumoTecnico,
+} from './suporte-ia.service';
+import { TEXTO_ATENDENTE_CHAMADO } from '../suporte-conversas/suporte-conversas.service';
 
 const conversa = (o: any = {}) => ({
   id: 42, id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 5, aberta_por_nome: 'Carlos Porteiro',
@@ -35,7 +38,7 @@ function montar() {
   };
   const ia: any = { isConfigured: true, gerarComFerramentas: jest.fn(async () => resposta('Claro! Vá em Visitantes.')) };
   const suporte: any = { estado: jest.fn(async () => ESTADO_COMPLETO) };
-  const rag: any = { buscar: jest.fn(async () => ['Como usar > Cadastrar\nDashboard > Liberar visitante']) };
+  const rag: any = { buscar: jest.fn(async () => ['Como usar > Cadastrar\nDashboard > Liberar visitante']), aquecer: jest.fn(async () => undefined) };
   const servico = new SuporteIaService(conversas, ia, suporte, rag);
   return { conversas, ia, suporte, rag, servico };
 }
@@ -52,6 +55,33 @@ describe('SuporteIaService', () => {
     const { servico, conversas } = montar();
     servico.onModuleInit();
     expect(conversas.definirRespondedor).toHaveBeenCalledWith(expect.any(Function));
+    servico.onModuleDestroy();
+  });
+
+  it(`aquece o índice do RAG ${AQUECER_RAG_MS / 1000} s depois de subir (erro engolido); destroy cancela`, async () => {
+    jest.useFakeTimers();
+    try {
+      const { servico, rag } = montar();
+      rag.aquecer.mockRejectedValue(new Error('bedrock fora'));
+      servico.onModuleInit();
+      jest.advanceTimersByTime(AQUECER_RAG_MS - 1);
+      expect(rag.aquecer).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(rag.aquecer).toHaveBeenCalledTimes(1);
+      const outro = montar();
+      outro.servico.onModuleInit();
+      outro.servico.onModuleDestroy();
+      jest.advanceTimersByTime(AQUECER_RAG_MS);
+      expect(outro.rag.aquecer).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('modelo chamado sem thinking, com 1024 tokens e sinal de cancelamento', async () => {
+    const { servico, ia } = montar();
+    await servico.responder(42);
+    expect(ia.gerarComFerramentas.mock.calls[0][3]).toEqual({ semThinking: true, maxTokens: 1024, signal: expect.any(AbortSignal) });
   });
 
   it('responde quando a conversa está aberta com a IA ativa: grava como IA e avisa o console', async () => {
@@ -157,13 +187,28 @@ describe('SuporteIaService', () => {
     expect(conversas.gravarDaIa.mock.invocationCallOrder[0]).toBeLessThan(conversas.pedirAtendente.mock.invocationCallOrder[0]);
   });
 
-  it('falha da IA → mensagem padrão e IA desligada (sem resposta da IA)', async () => {
+  it('1ª falha da IA: aviso temporário e a IA continua ligada; 2ª seguida: mensagem padrão e IA desligada', async () => {
     const { servico, conversas, ia } = montar();
     ia.gerarComFerramentas.mockRejectedValue(new Error('Bedrock 503'));
     await expect(servico.responder(42)).resolves.toBe('falha');
-    expect(conversas.gravarDaIa).not.toHaveBeenCalled();
+    expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: TEXTO_FALHA_TEMPORARIA_IA, tipo: 'texto', dados: null });
+    expect(conversas.pedirAtendente).not.toHaveBeenCalled();
+    expect(conversas.avisarConsole).toHaveBeenCalledTimes(1);
+    await expect(servico.responder(42)).resolves.toBe('falha');
     expect(conversas.pedirAtendente).toHaveBeenCalledWith(42, TEXTO_FALHA_IA);
-    expect(conversas.avisarConsole).toHaveBeenCalled();
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(1);
+  });
+
+  it('resposta boa entre duas falhas zera a contagem', async () => {
+    const { servico, conversas, ia } = montar();
+    ia.gerarComFerramentas
+      .mockRejectedValueOnce(new Error('x'))
+      .mockResolvedValueOnce(resposta('ok'))
+      .mockRejectedValueOnce(new Error('y'));
+    await servico.responder(42);
+    await servico.responder(42);
+    await servico.responder(42);
+    expect(conversas.pedirAtendente).not.toHaveBeenCalled();
   });
 
   it('resposta vazia ou laço sem fim de ferramentas contam como falha', async () => {
@@ -174,19 +219,48 @@ describe('SuporteIaService', () => {
     m.ia.gerarComFerramentas.mockResolvedValue(resposta('', [{ name: 'estado_portaria', args: {} }]));
     await expect(m.servico.responder(42)).resolves.toBe('falha');
     expect(m.ia.gerarComFerramentas).toHaveBeenCalledTimes(4);
-    expect(m.conversas.pedirAtendente).toHaveBeenCalledWith(42, TEXTO_FALHA_IA);
+    expect(m.conversas.gravarDaIa).toHaveBeenCalledWith(42, expect.objectContaining({ texto: TEXTO_FALHA_TEMPORARIA_IA }));
   });
 
-  it('passou do teto de tempo → falha (a resposta atrasada não é gravada)', async () => {
+  it('passou do teto de tempo → aborta a chamada ao modelo e a resposta atrasada não é gravada', async () => {
     const { servico, conversas, ia } = montar();
     servico.tetoMs = 20;
     let soltar: (v: any) => void = () => undefined;
     ia.gerarComFerramentas.mockReturnValue(new Promise((r) => (soltar = r)));
     await expect(servico.responder(42)).resolves.toBe('falha');
+    const sinal: AbortSignal = ia.gerarComFerramentas.mock.calls[0][3].signal;
+    expect(sinal.aborted).toBe(true);
     soltar(resposta('atrasada'));
     await new Promise((r) => setImmediate(r));
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(1);
+    expect(conversas.gravarDaIa.mock.calls[0][1].texto).toBe(TEXTO_FALHA_TEMPORARIA_IA);
+  });
+
+  it('chamar_atendente sem frase final: só a mensagem de atendente chamado (não a de falha)', async () => {
+    const { servico, conversas, ia } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'chamar_atendente', args: { motivo: 'portão travado' } }]))
+      .mockResolvedValueOnce(resposta(''));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
     expect(conversas.gravarDaIa).not.toHaveBeenCalled();
-    expect(conversas.pedirAtendente).toHaveBeenCalledWith(42, TEXTO_FALHA_IA);
+    expect(conversas.pedirAtendente).toHaveBeenCalledWith(42);
+    expect(conversas.pedirAtendente).not.toHaveBeenCalledWith(42, TEXTO_FALHA_IA);
+    expect(conversas.avisarConsole).toHaveBeenCalled();
+    expect(TEXTO_ATENDENTE_CHAMADO).toContain('Um atendente da Prestare foi chamado');
+  });
+
+  it('base lenta: a busca no RAG tem prazo próprio e a resposta sai sem trechos', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const { servico, rag, ia } = montar();
+      rag.buscar.mockReturnValue(new Promise(() => undefined));
+      const p = servico.responder(42);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await expect(p).resolves.toBe('respondeu');
+      expect(ia.gerarComFerramentas.mock.calls[0][2]).toContain('(nenhum trecho encontrado)');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('operadora assumiu durante a resposta: nada é gravado nem desligado de novo', async () => {
@@ -235,7 +309,7 @@ describe('SuporteIaService', () => {
     const { servico, ia, conversas } = montar();
     conversas.mensagens.mockResolvedValue([
       msg(1, 'porteiro', 'como recebo encomenda?'),
-      msg(2, 'ia', 'Vou te mostrar.', { tipo: 'guia', dados: '{"roteiro_id":"receber-encomenda"}' }),
+      msg(2, 'ia', 'Vou te mostrar.', { tipo: 'guia', dados: { roteiro_id: 'receber-encomenda' } }),
       msg(3, 'porteiro', 'não achei o botão'),
     ]);
     await servico.responder(42);

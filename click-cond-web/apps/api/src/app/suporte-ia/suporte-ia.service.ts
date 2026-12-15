@@ -1,8 +1,6 @@
-import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { IaClient } from '../chat-ia/ia.client';
 import type { ChamadaFerramenta, ConteudoGemini, DeclaracaoFerramenta } from '../chat-ia/gemini.client';
-import { comLock } from '../common/lock-distribuido';
-import { PrismaService } from '../prisma/prisma.service';
 import { SuporteService } from '../suporte/suporte.service';
 import { Conversa, Mensagem, SuporteConversasService } from '../suporte-conversas/suporte-conversas.service';
 import { ROTEIROS_SUPORTE, roteiroPorId } from './roteiros';
@@ -16,8 +14,18 @@ export const MAX_VOLTAS = 4;
 export const HISTORICO = 20;
 /** Teto de uma resposta inteira (Global Constraints). */
 export const TETO_MS = 20_000;
+/** Teto da busca na base (o índice pode estar sendo calculado): passou disso, responde sem trechos. */
+export const TETO_RAG_MS = 5_000;
+/** Aquecimento do índice do RAG depois de subir (fora do caminho da 1ª pergunta). */
+export const AQUECER_RAG_MS = 10_000;
+/** Saída curta e sem raciocínio estendido: cabe no teto de 20 s com até 4 voltas. */
+export const OPCOES_MODELO = { semThinking: true, maxTokens: 1024 } as const;
 
+/** 2ª falha seguida na mesma conversa: transfere para humano e desliga a IA. */
 export const TEXTO_FALHA_IA = 'Não consegui responder agora — um atendente da Prestare vai te responder.';
+/** 1ª falha (provável lentidão passageira): avisa e a IA continua ligada. */
+export const TEXTO_FALHA_TEMPORARIA_IA =
+  'Não consegui responder agora. Mande a mensagem de novo daqui a pouco ou clique em "Falar com atendente".';
 export const TEXTO_LIMITE_IA = 'Esta conversa passou do limite do assistente — um atendente da Prestare vai continuar daqui.';
 
 export type ResultadoResposta = 'desligada' | 'ocupada' | 'inativa' | 'nada' | 'limite' | 'respondeu' | 'descartada' | 'falha';
@@ -102,31 +110,47 @@ interface Saida {
  * pode iniciar um passo a passo na tela ou chamar um atendente. Não executa ações no sistema.
  */
 @Injectable()
-export class SuporteIaService implements OnModuleInit {
+export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SuporteIaService.name);
   /** Teto de uma resposta (exposto para teste). */
   tetoMs = TETO_MS;
-  /** Respostas em curso neste processo: mensagem nova no meio pede UMA volta a mais (sem fila de locks). */
+  /**
+   * Respostas em curso neste processo: mensagem nova no meio pede UMA volta a mais. Sem lock no banco de
+   * propósito: GET_LOCK numa transação prenderia uma conexão do pool durante toda a chamada ao modelo (a API
+   * já caiu por pool esgotado com locks por job). O EB roda uma instância; o `gravarDaIa` reconfere a
+   * conversa antes de gravar.
+   */
   private readonly emCurso = new Map<number, { deNovo: boolean }>();
+  /** Falhas seguidas por conversa (zera quando a IA responde). */
+  private readonly falhasSeguidas = new Map<number, number>();
+  private aquecimento?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly conversas: SuporteConversasService,
     private readonly ia: IaClient,
     private readonly suporte: SuporteService,
     private readonly rag: SuporteIaRag,
-    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   onModuleInit(): void {
     // O módulo das conversas não importa este (evita ciclo): ele só chama o respondedor registrado.
     this.conversas.definirRespondedor((id) => this.responder(id));
+    // Índice do RAG calculado logo depois de subir, para a 1ª pergunta não pagar os embeddings no teto.
+    this.aquecimento = setTimeout(() => {
+      if (!iaDeSuporteLigada() || !this.ia.isConfigured) return;
+      this.rag.aquecer().catch(() => undefined);
+    }, AQUECER_RAG_MS);
+    (this.aquecimento as any)?.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.aquecimento) clearTimeout(this.aquecimento);
   }
 
   /**
-   * Responde a conversa se houver mensagem do console sem resposta. Uma resposta por vez por conversa:
-   * no processo, o gatilho que chega durante uma resposta só pede uma volta a mais (que roda se houver
-   * mensagem que a IA não viu); entre instâncias, GET_LOCK — quem entra depois vê que a última mensagem já
-   * é da IA. Várias mensagens seguidas do porteiro recebem UMA resposta.
+   * Responde a conversa se houver mensagem do console sem resposta. Uma resposta por vez por conversa: o
+   * gatilho que chega durante uma resposta só pede uma volta a mais (que roda se houver mensagem que a IA
+   * não viu). Várias mensagens seguidas do porteiro recebem UMA resposta.
    */
   async responder(idConversa: number): Promise<ResultadoResposta> {
     if (!iaDeSuporteLigada() || !this.ia.isConfigured) return 'desligada';
@@ -138,11 +162,11 @@ export class SuporteIaService implements OnModuleInit {
     const marca = { deNovo: false };
     this.emCurso.set(idConversa, marca);
     try {
-      let r = await this.responderComLock(idConversa);
+      let r = await this.responderAgora(idConversa);
       // Chegou mensagem enquanto a IA respondia: responde de novo só se houver mensagem que ela não viu.
       while (marca.deNovo && r.consideradoAte !== null) {
         marca.deNovo = false;
-        r = await this.responderComLock(idConversa, r.consideradoAte);
+        r = await this.responderAgora(idConversa, r.consideradoAte);
       }
       return r.resultado;
     } finally {
@@ -150,17 +174,10 @@ export class SuporteIaService implements OnModuleInit {
     }
   }
 
-  private async responderComLock(idConversa: number, desde?: number) {
-    const r = await comLock(this.prisma as any, `suporte-ia:${idConversa}`, () => this.responderAgora(idConversa, desde), {
-      esperaSegundos: Math.ceil(this.tetoMs / 1000) + 5,
-      duracaoMaximaMs: this.tetoMs + 15_000,
-    });
-    return r.obtido ? r.valor : { resultado: 'ocupada' as ResultadoResposta, consideradoAte: null };
-  }
 
   /**
-   * `desde`: id da última mensagem que a resposta anterior já levou em conta (volta extra no mesmo processo).
-   * Sem ele, responde se a última mensagem da conversa é do console (vale entre instâncias).
+   * `desde`: id da última mensagem que a resposta anterior já levou em conta (volta extra).
+   * Sem ele, responde se a última mensagem da conversa é do console.
    */
   private async responderAgora(
     idConversa: number,
@@ -198,13 +215,30 @@ export class SuporteIaService implements OnModuleInit {
     }
 
     let saida: Saida;
-    const controle = { cancelado: false };
+    const controle = { cancelado: false, abortar: new AbortController() };
     try {
       saida = await this.comTeto(this.gerar(conversa, mensagens.slice(-HISTORICO), controle), controle);
     } catch (e: any) {
-      this.logger.warn(`IA de suporte falhou (conversa ${idConversa}): ${e?.message ?? e}`);
-      await this.transferir(conversa, TEXTO_FALHA_IA);
+      const falhas = (this.falhasSeguidas.get(idConversa) ?? 0) + 1;
+      this.logger.warn(`IA de suporte falhou (conversa ${idConversa}, ${falhas}ª seguida): ${e?.message ?? e}`);
+      if (falhas >= 2) {
+        this.falhasSeguidas.delete(idConversa);
+        await this.transferir(conversa, TEXTO_FALHA_IA);
+        return 'falha';
+      }
+      // 1ª falha: avisa e continua ligada (lentidão passageira não tira a IA da conversa para sempre).
+      this.falhasSeguidas.set(idConversa, falhas);
+      const aviso = await this.conversas.gravarDaIa(idConversa, { texto: TEXTO_FALHA_TEMPORARIA_IA, tipo: 'texto', dados: null }).catch(() => null);
+      if (aviso) this.conversas.avisarConsole(conversa);
       return 'falha';
+    }
+    this.falhasSeguidas.delete(idConversa);
+
+    // chamar_atendente sem frase final: só o caminho do atendente (mensagem de sistema), nada da IA.
+    if (!saida.texto && !saida.roteiroId && saida.chamarAtendente) {
+      const r = await this.conversas.pedirAtendente(idConversa).catch(() => null);
+      if (r?.mensagem) this.conversas.avisarConsole(conversa);
+      return 'respondeu';
     }
 
     const roteiro = saida.roteiroId ? roteiroPorId(saida.roteiroId) : null;
@@ -231,12 +265,16 @@ export class SuporteIaService implements OnModuleInit {
     }
   }
 
-  /** Estourou o teto: rejeita e marca `controle.cancelado` (o laço para antes da próxima chamada ao modelo). */
-  private comTeto<T>(p: Promise<T>, controle: { cancelado: boolean }): Promise<T> {
+  /**
+   * Estourou o teto: rejeita, marca `controle.cancelado` (o laço para antes da próxima chamada) e aborta a
+   * chamada ao modelo em curso (o Bedrock não segue gerando depois do prazo).
+   */
+  private comTeto<T>(p: Promise<T>, controle: Controle): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const prazo = new Promise<never>((_, rej) => {
       timer = setTimeout(() => {
         controle.cancelado = true;
+        controle.abortar.abort();
         rej(new Error(`sem resposta em ${this.tetoMs} ms`));
       }, this.tetoMs);
       (timer as any)?.unref?.();
@@ -245,7 +283,7 @@ export class SuporteIaService implements OnModuleInit {
   }
 
   /** Laço de ferramentas (como o do chat-ia): no máximo MAX_VOLTAS chamadas ao modelo. */
-  private async gerar(conversa: Conversa, historico: Mensagem[], controle: { cancelado: boolean }): Promise<Saida> {
+  private async gerar(conversa: Conversa, historico: Mensagem[], controle: Controle): Promise<Saida> {
     const contents = this.paraTurnos(historico);
     if (!contents.length) throw new Error('histórico sem pergunta');
     const pergunta = historico
@@ -253,16 +291,16 @@ export class SuporteIaService implements OnModuleInit {
       .slice(-3)
       .map((m) => m.texto)
       .join('\n');
-    const trechos = await this.rag.buscar(pergunta);
+    const trechos = await this.buscarComTeto(pergunta);
     const instrucao = this.instrucao(conversa, trechos);
     const saida: Saida = { texto: '', roteiroId: null, chamarAtendente: false };
 
     for (let volta = 0; volta < MAX_VOLTAS; volta++) {
       if (controle.cancelado) throw new Error('cancelado pelo teto');
-      const r = await this.ia.gerarComFerramentas(contents, FERRAMENTAS, instrucao);
+      const r = await this.ia.gerarComFerramentas(contents, FERRAMENTAS, instrucao, { ...OPCOES_MODELO, signal: controle.abortar.signal });
       if (!r.chamadas?.length) {
         saida.texto = (r.texto ?? '').trim();
-        if (!saida.texto && !saida.roteiroId) throw new Error('resposta vazia');
+        if (!saida.texto && !saida.roteiroId && !saida.chamarAtendente) throw new Error('resposta vazia');
         return saida;
       }
       // Turno do modelo VERBATIM (thought_signature / tool_use id) — ver chat-ia.service.
@@ -274,6 +312,20 @@ export class SuporteIaService implements OnModuleInit {
       contents.push({ role: 'user', parts: partes });
     }
     throw new Error(`limite de ${MAX_VOLTAS} voltas de ferramenta`);
+  }
+
+  /** Busca na base com prazo próprio: índice ainda calculando não come o teto da resposta. */
+  private async buscarComTeto(pergunta: string): Promise<string[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const prazo = new Promise<string[]>((res) => {
+      timer = setTimeout(() => res([]), TETO_RAG_MS);
+      (timer as any)?.unref?.();
+    });
+    try {
+      return await Promise.race([this.rag.buscar(pergunta), prazo]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async executar(chamada: ChamadaFerramenta, conversa: Conversa, saida: Saida): Promise<unknown> {
@@ -365,12 +417,21 @@ ${base}`;
   }
 }
 
-function lerRoteiro(dados: string | null): string | null {
-  if (!dados) return null;
-  try {
-    const id = JSON.parse(dados)?.roteiro_id;
-    return typeof id === 'string' ? id : null;
-  } catch {
-    return null;
+interface Controle {
+  cancelado: boolean;
+  abortar: AbortController;
+}
+
+/** `dados` chega como objeto (paraMensagem); string JSON também é aceita. */
+function lerRoteiro(dados: unknown): string | null {
+  let obj: any = dados;
+  if (typeof dados === 'string') {
+    try {
+      obj = JSON.parse(dados);
+    } catch {
+      return null;
+    }
   }
+  const id = obj && typeof obj === 'object' ? obj.roteiro_id : null;
+  return typeof id === 'string' ? id : null;
 }

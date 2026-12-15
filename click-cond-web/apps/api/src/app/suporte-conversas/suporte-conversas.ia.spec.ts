@@ -105,7 +105,7 @@ describe('SuporteConversasService + IA de suporte', () => {
       conversas.findFirst.mockResolvedValue(linha());
       const r = await servico.pedirAtendente(42, undefined, AGORA);
       expect(conversas.updateMany.mock.calls[0][0]).toMatchObject({
-        where: { id: 42, status: { in: ['aberta', 'em_atendimento'] } },
+        where: { id: 42, status: 'aberta', pediu_atendente_em: null },
         data: { ia_ativa: 0, pediu_atendente_em: AGORA },
       });
       expect(mensagens.create.mock.calls[0][0].data).toMatchObject({
@@ -128,6 +128,15 @@ describe('SuporteConversasService + IA de suporte', () => {
       expect(mensagens.create).not.toHaveBeenCalled();
       expect(conversas.updateMany).not.toHaveBeenCalled();
       expect(r.mensagem).toBeNull();
+    });
+
+    it('clique duplo simultâneo: quem perde o update condicional não grava mensagem', async () => {
+      const { conversas, mensagens, servico } = montar();
+      conversas.findFirst.mockResolvedValue(linha());
+      conversas.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+      const [a, b] = await Promise.all([servico.pedirAtendente(42, undefined, AGORA), servico.pedirAtendente(42, undefined, AGORA)]);
+      expect(mensagens.create).toHaveBeenCalledTimes(1);
+      expect([a.mensagem, b.mensagem].filter(Boolean)).toHaveLength(1);
     });
 
     it('conversa já em atendimento: só desliga a IA, sem mensagem', async () => {
@@ -171,6 +180,30 @@ describe('SuporteConversasService + IA de suporte', () => {
       conversas.findFirst.mockResolvedValue(linha());
       await servico.gravarDaIa(42, { texto: 'a'.repeat(5000) });
       expect(mensagens.create.mock.calls[0][0].data.texto.length).toBe(2000);
+    });
+  });
+
+  describe('dados da mensagem saem como objeto', () => {
+    it('mensagens(): JSON vira objeto; vazio ou inválido vira null', async () => {
+      const { mensagens, servico } = montar();
+      mensagens.findMany.mockResolvedValue([
+        { id: 3, autor_tipo: 'ia', tipo: 'guia', dados: '{"roteiro_id":"receber-encomenda"}' },
+        { id: 2, autor_tipo: 'porteiro', tipo: 'texto', dados: null },
+        { id: 1, autor_tipo: 'ia', tipo: 'texto', dados: '{quebrado' },
+      ]);
+      const r = await servico.mensagens(42);
+      expect(r.map((m) => m.dados)).toEqual([null, null, { roteiro_id: 'receber-encomenda' }]);
+      mensagens.findMany.mockResolvedValue([{ id: 4, dados: '[1,2]' }]);
+      expect((await servico.mensagens(42, 3))[0].dados).toBeNull();
+    });
+
+    it('gravarDaIa e enviar devolvem dados como objeto', async () => {
+      const { conversas, servico } = montar();
+      conversas.findFirst.mockResolvedValue(linha());
+      const g = await servico.gravarDaIa(42, { texto: 'x', tipo: 'guia', dados: { roteiro_id: 'dar-baixa-saida' } });
+      expect(g!.dados).toEqual({ roteiro_id: 'dar-baixa-saida' });
+      const e = await servico.enviar(42, { tipo: 'porteiro', id: 5, nome: 'Carlos' }, 'oi');
+      expect(e.dados).toBeNull();
     });
   });
 

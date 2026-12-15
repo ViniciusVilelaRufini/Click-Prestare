@@ -106,6 +106,11 @@ export class SuporteIaRag {
     return this.indice;
   }
 
+  /** Calcula o índice agora (aquecimento depois de subir). Lança se falhar; quem chama engole. */
+  async aquecer(): Promise<void> {
+    await this.indexar();
+  }
+
   /** Top K pedaços por cosseno. Nunca lança: sem índice/embedding devolve []. */
   async buscar(pergunta: string, k = TOP_K): Promise<string[]> {
     const texto = String(pergunta ?? '').trim().slice(0, 2000);
