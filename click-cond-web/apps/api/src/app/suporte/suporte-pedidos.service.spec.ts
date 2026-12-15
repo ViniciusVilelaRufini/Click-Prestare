@@ -1,0 +1,177 @@
+import { SuportePedidosService } from './suporte-pedidos.service';
+
+const AGORA = new Date('2026-12-15T12:00:00.000Z');
+
+function montar() {
+  const tabela = {
+    create: jest.fn(async ({ data }: any) => ({ ...data })),
+    findFirst: jest.fn(async (): Promise<any> => null),
+    findMany: jest.fn(async (): Promise<any[]> => []),
+    findUnique: jest.fn(async (): Promise<any> => null),
+    updateMany: jest.fn(async (): Promise<any> => ({ count: 1 })),
+    deleteMany: jest.fn(async (): Promise<any> => ({ count: 0 })),
+  };
+  const prisma: any = { suporte_Pedidos: tabela };
+  return { tabela, servico: new SuportePedidosService(prisma) };
+}
+
+const solicitante = { tipo: 'operadora' as const, id: 7, nome: 'Ana' };
+
+describe('SuportePedidosService', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: AGORA });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  describe('criar', () => {
+    it('grava pendente, expira em 120 s e usa id hex de 32', async () => {
+      const { tabela, servico } = montar();
+      const { pedido, reaproveitado } = await servico.criar({
+        idCondominio: 1, acao: 'agente.registros', args: { linhas: 10 }, solicitante, canal: 'crm',
+      });
+      expect(reaproveitado).toBe(false);
+      const data = tabela.create.mock.calls[0][0].data;
+      expect(data.status).toBe('pendente');
+      expect(data.id).toMatch(/^[0-9a-f]{32}$/);
+      expect(data.expira_em.getTime() - data.criado_em.getTime()).toBe(120_000);
+      expect(data.args).toBe('{"linhas":10}');
+      expect(data.solicitante_nome).toBe('Ana');
+      expect(pedido.args).toEqual({ linhas: 10 });
+    });
+
+    it('devolve o pedido em curso igual, sem criar outro', async () => {
+      const { tabela, servico } = montar();
+      tabela.findFirst.mockResolvedValue({ id: 'abc', args: null, resultado: null, status: 'entregue' });
+      const r = await servico.criar({ idCondominio: 1, acao: 'agente.reiniciar', solicitante, canal: 'crm' });
+      expect(r.reaproveitado).toBe(true);
+      expect(r.pedido.id).toBe('abc');
+      expect(tabela.create).not.toHaveBeenCalled();
+      expect(tabela.findFirst.mock.calls[0][0].where).toMatchObject({
+        id_condominio: 1, acao: 'agente.reiniciar', id_device: null, status: { in: ['pendente', 'entregue'] },
+      });
+    });
+  });
+
+  describe('pegarParaAgente', () => {
+    it('entrega só quem ganhou o updateMany e calcula ttl_ms', async () => {
+      const { tabela, servico } = montar();
+      tabela.findMany.mockResolvedValue([
+        { id: 'a', acao: 'agente.registros', args: '{"linhas":5}' },
+        { id: 'b', acao: 'agente.reiniciar', args: null },
+        { id: 'c', acao: 'agente.fila_ver', args: null },
+      ]);
+      tabela.updateMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 })
+        .mockResolvedValueOnce({ count: 1 });
+      const r = await servico.pegarParaAgente(1);
+      expect(r).toEqual([
+        { id: 'a', acao: 'agente.registros', args: { linhas: 5 }, ttl_ms: 57_000 },
+        { id: 'c', acao: 'agente.fila_ver', args: null, ttl_ms: 57_000 },
+      ]);
+      expect(tabela.updateMany.mock.calls[0][0]).toEqual({
+        where: { id: 'a', status: 'pendente' },
+        data: { status: 'entregue', entregue_em: AGORA, expira_em: new Date(AGORA.getTime() + 60_000) },
+      });
+      expect(tabela.updateMany.mock.calls[1][0].data.expira_em).toEqual(new Date(AGORA.getTime() + 360_000));
+    });
+
+    it('só busca ações de executor agente', async () => {
+      const { tabela, servico } = montar();
+      await servico.pegarParaAgente(1, 2);
+      const args = tabela.findMany.mock.calls[0][0];
+      expect(args.take).toBe(2);
+      expect(args.where.status).toBe('pendente');
+      const acoes: string[] = args.where.acao.in;
+      expect(acoes).toEqual(expect.arrayContaining(['agente.registros', 'agente.reiniciar', 'agente.fila_ver']));
+      expect(acoes).not.toContain('aparelho.ping');
+      expect(acoes).not.toContain('agente.estado');
+    });
+  });
+
+  describe('registrarResultado', () => {
+    it('false quando não está entregue ou é de outro condomínio (nada atualizado)', async () => {
+      const { tabela, servico } = montar();
+      tabela.updateMany.mockResolvedValue({ count: 0 });
+      expect(await servico.registrarResultado(2, 'x', { ok: true })).toBe(false);
+      expect(tabela.updateMany.mock.calls[0][0].where).toEqual({ id: 'x', id_condominio: 2, status: 'entregue' });
+    });
+
+    it('ok grava concluido com resultado em JSON', async () => {
+      const { tabela, servico } = montar();
+      expect(await servico.registrarResultado(1, 'x', { ok: true, dados: { n: 1 } })).toBe(true);
+      const data = tabela.updateMany.mock.calls[0][0].data;
+      expect(data).toMatchObject({ status: 'concluido', resultado: '{"n":1}', concluido_em: AGORA });
+    });
+
+    it('falha grava falhou com erro cortado em 500', async () => {
+      const { tabela, servico } = montar();
+      await servico.registrarResultado(1, 'x', { ok: false, erro: 'e'.repeat(900) });
+      const data = tabela.updateMany.mock.calls[0][0].data;
+      expect(data.status).toBe('falhou');
+      expect(data.erro).toHaveLength(500);
+    });
+  });
+
+  describe('concluir', () => {
+    it('grava o resultado sem exigir condomínio', async () => {
+      const { tabela, servico } = montar();
+      await servico.concluir('x', { ok: true, dados: [1] });
+      const arg = tabela.updateMany.mock.calls[0][0];
+      expect(arg.where).toEqual({ id: 'x', status: { in: ['pendente', 'entregue'] } });
+      expect(arg.data).toMatchObject({ status: 'concluido', resultado: '[1]' });
+    });
+  });
+
+  describe('obter e listar', () => {
+    it('obter parseia args/resultado e respeita o condomínio', async () => {
+      const { tabela, servico } = montar();
+      tabela.findFirst.mockResolvedValue({ id: 'x', args: '{"a":1}', resultado: '{"b":2}' });
+      const p = await servico.obter(1, 'x');
+      expect(p).toMatchObject({ args: { a: 1 }, resultado: { b: 2 } });
+      expect(tabela.findFirst.mock.calls[0][0].where).toEqual({ id: 'x', id_condominio: 1 });
+    });
+
+    it('listar ordena do mais novo e limita', async () => {
+      const { tabela, servico } = montar();
+      tabela.findMany.mockResolvedValue([{ id: 'x', args: null, resultado: null }]);
+      expect(await servico.listar(1, 10)).toHaveLength(1);
+      expect(tabela.findMany.mock.calls[0][0]).toMatchObject({
+        where: { id_condominio: 1 }, orderBy: { criado_em: 'desc' }, take: 10,
+      });
+    });
+  });
+
+  describe('expirarVencidos', () => {
+    it('pendente vira "agente offline" e entregue vira "sem resposta do agente"', async () => {
+      const { tabela, servico } = montar();
+      tabela.updateMany.mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 1 });
+      expect(await servico.expirarVencidos(AGORA)).toBe(3);
+      const [pend, entr] = tabela.updateMany.mock.calls.map((c: any) => c[0]);
+      expect(pend.where).toEqual({ status: 'pendente', expira_em: { lt: AGORA } });
+      expect(pend.data).toMatchObject({ status: 'expirado', erro: 'agente offline' });
+      expect(entr.where).toEqual({ status: 'entregue', expira_em: { lt: AGORA } });
+      expect(entr.data).toMatchObject({ status: 'expirado', erro: 'sem resposta do agente' });
+    });
+  });
+
+  describe('limpar', () => {
+    it('apaga com mais de 90 dias e descarta resultado de registros com mais de 7', async () => {
+      const { tabela, servico } = montar();
+      await servico.limpar(AGORA);
+      expect(tabela.deleteMany).toHaveBeenCalledWith({
+        where: { criado_em: { lt: new Date(AGORA.getTime() - 90 * 86_400_000) } },
+      });
+      expect(tabela.updateMany).toHaveBeenCalledWith({
+        where: {
+          acao: 'agente.registros',
+          criado_em: { lt: new Date(AGORA.getTime() - 7 * 86_400_000) },
+          resultado: { not: null },
+        },
+        data: { resultado: null, erro: 'descartado' },
+      });
+    });
+  });
+});

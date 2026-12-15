@@ -1,0 +1,184 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import { executarComLock } from '../common/lock-distribuido';
+import { CATALOGO_SUPORTE, PRAZO_ENTREGA_MS, PRAZO_EXECUCAO_MS } from './suporte-catalogo';
+
+/** Linha de Suporte_Pedidos com `args` e `resultado` já lidos do JSON. */
+export interface PedidoSuporte {
+  id: string;
+  id_condominio: number;
+  id_device: number | null;
+  acao: string;
+  args: any;
+  status: string;
+  resultado: any;
+  erro: string | null;
+  solicitante_tipo: string;
+  solicitante_id: number | null;
+  solicitante_nome: string;
+  canal: string;
+  criado_em: Date;
+  entregue_em: Date | null;
+  concluido_em: Date | null;
+  expira_em: Date;
+}
+
+export interface ResultadoPedido {
+  ok: boolean;
+  erro?: string;
+  dados?: unknown;
+}
+
+const DIA_MS = 86_400_000;
+const FOLGA_TTL_MS = 3_000;
+const MAX_ERRO = 500;
+const EM_CURSO = ['pendente', 'entregue'];
+
+function lerJson(texto: unknown): any {
+  if (texto === null || texto === undefined || texto === '') return null;
+  if (typeof texto !== 'string') return texto;
+  try {
+    return JSON.parse(texto);
+  } catch {
+    return null;
+  }
+}
+
+function paraPedido(linha: any): PedidoSuporte {
+  return { ...linha, args: lerJson(linha.args), resultado: lerJson(linha.resultado) };
+}
+
+@Injectable()
+export class SuportePedidosService implements OnModuleInit {
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Os timers só nascem aqui (os testes não chamam onModuleInit). */
+  onModuleInit(): void {
+    setInterval(() => void executarComLock(this.prisma, 'suporte:expirar', async () => { await this.expirarVencidos(); }), 60_000).unref?.();
+    setInterval(() => void executarComLock(this.prisma, 'suporte:limpar', () => this.limpar()), 6 * 60 * 60 * 1000).unref?.();
+  }
+
+  /** Só grava; quem chama valida permissão. Pedido igual em curso é reaproveitado. */
+  async criar(entrada: {
+    idCondominio: number;
+    acao: string;
+    idDevice?: number | null;
+    args?: object | null;
+    solicitante: { tipo: 'operadora'; id: number; nome: string };
+    canal: 'crm';
+  }): Promise<{ pedido: PedidoSuporte; reaproveitado: boolean }> {
+    const idDevice = entrada.idDevice ?? null;
+    const emCurso = await this.prisma.suporte_Pedidos.findFirst({
+      where: { id_condominio: entrada.idCondominio, acao: entrada.acao, id_device: idDevice, status: { in: EM_CURSO } },
+      orderBy: { criado_em: 'desc' },
+    });
+    if (emCurso) return { pedido: paraPedido(emCurso), reaproveitado: true };
+
+    const criadoEm = new Date();
+    const linha = await this.prisma.suporte_Pedidos.create({
+      data: {
+        id: randomBytes(16).toString('hex'),
+        id_condominio: entrada.idCondominio,
+        id_device: idDevice,
+        acao: entrada.acao,
+        args: entrada.args ? JSON.stringify(entrada.args) : null,
+        status: 'pendente',
+        solicitante_tipo: entrada.solicitante.tipo,
+        solicitante_id: entrada.solicitante.id,
+        solicitante_nome: entrada.solicitante.nome,
+        canal: entrada.canal,
+        criado_em: criadoEm,
+        expira_em: new Date(criadoEm.getTime() + PRAZO_ENTREGA_MS),
+      },
+    });
+    return { pedido: paraPedido(linha), reaproveitado: false };
+  }
+
+  /**
+   * Entrega única: o updateMany condicionado a `pendente` decide quem ganhou
+   * (duas buscas simultâneas do agente não levam o mesmo pedido).
+   */
+  async pegarParaAgente(idCondominio: number, max = 3): Promise<Array<{ id: string; acao: string; args: object | null; ttl_ms: number }>> {
+    const acoesAgente = CATALOGO_SUPORTE.filter(a => a.executor === 'agente').map(a => a.id);
+    const agora = new Date();
+    const candidatos = await this.prisma.suporte_Pedidos.findMany({
+      where: { id_condominio: idCondominio, status: 'pendente', acao: { in: acoesAgente }, expira_em: { gt: agora } },
+      orderBy: { criado_em: 'asc' },
+      take: max,
+    });
+    const entregues: Array<{ id: string; acao: string; args: object | null; ttl_ms: number }> = [];
+    for (const c of candidatos) {
+      const prazo = PRAZO_EXECUCAO_MS[c.acao];
+      if (!prazo) continue;
+      const r = await this.prisma.suporte_Pedidos.updateMany({
+        where: { id: c.id, status: 'pendente' },
+        data: { status: 'entregue', entregue_em: agora, expira_em: new Date(agora.getTime() + prazo) },
+      });
+      if (r.count === 1) entregues.push({ id: c.id, acao: c.acao, args: lerJson(c.args), ttl_ms: prazo - FOLGA_TTL_MS });
+    }
+    return entregues;
+  }
+
+  /** false se não existe, é de outro condomínio ou não está `entregue`. */
+  async registrarResultado(idCondominio: number, id: string, r: ResultadoPedido): Promise<boolean> {
+    const res = await this.prisma.suporte_Pedidos.updateMany({
+      where: { id, id_condominio: idCondominio, status: 'entregue' },
+      data: this.dadosDoResultado(r),
+    });
+    return res.count === 1;
+  }
+
+  /** Para executores `nuvem` e `fila_aparelho`, que não passam pelo agente. */
+  async concluir(id: string, r: ResultadoPedido): Promise<void> {
+    await this.prisma.suporte_Pedidos.updateMany({
+      where: { id, status: { in: EM_CURSO } },
+      data: this.dadosDoResultado(r),
+    });
+  }
+
+  async obter(idCondominio: number, id: string): Promise<PedidoSuporte | null> {
+    const linha = await this.prisma.suporte_Pedidos.findFirst({ where: { id, id_condominio: idCondominio } });
+    return linha ? paraPedido(linha) : null;
+  }
+
+  async listar(idCondominio: number, limite = 50): Promise<PedidoSuporte[]> {
+    const linhas = await this.prisma.suporte_Pedidos.findMany({
+      where: { id_condominio: idCondominio },
+      orderBy: { criado_em: 'desc' },
+      take: limite,
+    });
+    return linhas.map(paraPedido);
+  }
+
+  async expirarVencidos(agora = new Date()): Promise<number> {
+    const pendentes = await this.prisma.suporte_Pedidos.updateMany({
+      where: { status: 'pendente', expira_em: { lt: agora } },
+      data: { status: 'expirado', erro: 'agente offline', concluido_em: agora },
+    });
+    const entregues = await this.prisma.suporte_Pedidos.updateMany({
+      where: { status: 'entregue', expira_em: { lt: agora } },
+      data: { status: 'expirado', erro: 'sem resposta do agente', concluido_em: agora },
+    });
+    return pendentes.count + entregues.count;
+  }
+
+  async limpar(agora = new Date()): Promise<void> {
+    await this.prisma.suporte_Pedidos.deleteMany({ where: { criado_em: { lt: new Date(agora.getTime() - 90 * DIA_MS) } } });
+    // Registros do agente podem conter dados sensíveis: o conteúdo não fica além de 7 dias.
+    await this.prisma.suporte_Pedidos.updateMany({
+      where: { acao: 'agente.registros', criado_em: { lt: new Date(agora.getTime() - 7 * DIA_MS) }, resultado: { not: null } },
+      data: { resultado: null, erro: 'descartado' },
+    });
+  }
+
+  private dadosDoResultado(r: ResultadoPedido) {
+    return {
+      status: r.ok ? 'concluido' : 'falhou',
+      resultado: r.dados === undefined ? null : JSON.stringify(r.dados),
+      erro: r.ok ? null : (r.erro ?? 'falhou').slice(0, MAX_ERRO),
+      concluido_em: new Date(),
+    };
+  }
+}
