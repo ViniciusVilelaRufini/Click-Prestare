@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { SKIP_AUDIT_KEY } from '../common/interceptors/skip-audit.decorator';
 import { SuporteConversasController } from './suporte-conversas.controller';
 import { SuporteConversasService } from './suporte-conversas.service';
 
@@ -25,6 +26,10 @@ function montar() {
 }
 
 describe('SuporteConversasController', () => {
+  it('@SkipAudit no controller: o interceptor global não grava texto/contexto no audit_logs', () => {
+    expect(Reflect.getMetadata(SKIP_AUDIT_KEY, SuporteConversasController)).toBe(true);
+  });
+
   it('token de morador → 403', async () => {
     const { ctrl } = montar();
     await expect(ctrl.abrir(3, { texto: 'oi' }, morador)).rejects.toBeInstanceOf(ForbiddenException);

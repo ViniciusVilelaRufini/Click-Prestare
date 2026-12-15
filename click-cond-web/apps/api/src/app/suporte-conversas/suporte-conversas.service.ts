@@ -144,7 +144,12 @@ export class SuporteConversasService implements OnModuleInit {
 
   /** O timer só nasce aqui (os testes não chamam onModuleInit). */
   onModuleInit(): void {
-    setInterval(() => void executarComLock(this.prisma, 'suporte-conversas:limpar', async () => { await this.limparAntigas(); }), 6 * 60 * 60 * 1000).unref?.();
+    // Retenção: warm-up de 3 min + tick de 1 h; intervaloMinimoMs (persistido) garante 1 execução a cada 6 h
+    // no cluster, mesmo com deploys frequentes zerando os timers.
+    const limpar = () =>
+      void executarComLock(this.prisma, 'suporte-conversas:limpar', async () => { await this.limparAntigas(); }, { intervaloMinimoMs: 6 * 3600_000 });
+    setTimeout(limpar, 3 * 60_000).unref?.();
+    setInterval(limpar, 3600_000).unref?.();
   }
 
   private procurarAtual(idCondominio: number, quem: Abridor) {
@@ -154,9 +159,24 @@ export class SuporteConversasService implements OnModuleInit {
     });
   }
 
-  async atual(idCondominio: number, quem: Abridor): Promise<Conversa | null> {
+  /**
+   * Conversa em andamento; se não há, a resolvida há menos de 24 h cujas respostas da operadora o console
+   * ainda não leu (quem recarregou o console depois do "resolvido" ainda vê a última resposta). Depois do
+   * POST /lidas volta a ser null.
+   */
+  async atual(idCondominio: number, quem: Abridor, agora = new Date()): Promise<Conversa | null> {
     const linha = await this.procurarAtual(idCondominio, quem);
-    return linha ? paraConversa(linha) : null;
+    if (linha) return paraConversa(linha);
+    const resolvida = await this.prisma.suporte_Conversas.findFirst({
+      where: {
+        id_condominio: idCondominio, aberta_por_tipo: quem.tipo, aberta_por_id: quem.id,
+        status: 'resolvida',
+        resolvida_em: { gte: new Date(agora.getTime() - DIA_MS) },
+        mensagens: { some: { autor_tipo: 'operadora', lida_em: null } },
+      },
+      orderBy: { id: 'desc' },
+    });
+    return resolvida ? paraConversa(resolvida) : null;
   }
 
   /** Abre a conversa ou volta para a atual (acrescentando a mensagem). Find + create sob lock: duas abas = uma conversa. */
@@ -212,7 +232,12 @@ export class SuporteConversasService implements OnModuleInit {
   async mensagens(idConversa: number, depoisDe?: number): Promise<Mensagem[]> {
     const where: any = { id_conversa: idConversa };
     if (depoisDe !== undefined && depoisDe !== null) where.id = { gt: depoisDe };
-    return this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 });
+    if (depoisDe !== undefined && depoisDe !== null) {
+      return this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 });
+    }
+    // Sem cursor: as 200 mais recentes (em ordem cronológica), não as 200 mais antigas.
+    const recentes = await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'desc' }, take: 200 });
+    return recentes.reverse();
   }
 
   async enviar(idConversa: number, autor: AutorMensagem, texto: string): Promise<Mensagem> {

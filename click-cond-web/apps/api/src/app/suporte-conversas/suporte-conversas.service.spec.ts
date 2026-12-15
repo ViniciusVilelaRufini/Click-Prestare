@@ -173,6 +173,39 @@ describe('SuporteConversasService', () => {
       const { servico } = montar();
       expect(await servico.atual(3, porteiro)).toBeNull();
     });
+    it('sem aberta, devolve a resolvida há < 24 h com resposta da operadora não lida pelo console', async () => {
+      const { conversas, servico } = montar();
+      conversas.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 8, status: 'resolvida', contexto: null });
+      const c = await servico.atual(3, porteiro);
+      expect(c?.id).toBe(8);
+      const q = conversas.findFirst.mock.calls[1][0];
+      expect(q.where).toMatchObject({
+        id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 5, status: 'resolvida',
+        resolvida_em: { gte: new Date(AGORA.getTime() - DIA_MS) },
+        mensagens: { some: { autor_tipo: 'operadora', lida_em: null } },
+      });
+      expect(q.orderBy).toEqual({ id: 'desc' });
+    });
+    it('com aberta, nem consulta a resolvida', async () => {
+      const { conversas, servico } = montar();
+      conversas.findFirst.mockResolvedValue({ id: 3, contexto: null });
+      await servico.atual(3, porteiro);
+      expect(conversas.findFirst).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('retenção (onModuleInit)', () => {
+    it('warm-up de 3 min e depois tick de 1 h (o lock com intervalo de 6 h limita a execução)', async () => {
+      const { servico } = montar();
+      const limpar = jest.spyOn(servico, 'limparAntigas').mockResolvedValue(0);
+      servico.onModuleInit();
+      await jest.advanceTimersByTimeAsync(3 * 60_000 - 1000);
+      expect(limpar).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(limpar).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(3600_000);
+      expect(limpar.mock.calls.length).toBeGreaterThanOrEqual(1);
+    });
   });
 
   describe('mensagens', () => {
@@ -183,10 +216,12 @@ describe('SuporteConversasService', () => {
         where: { id_conversa: 5, id: { gt: 30 } }, orderBy: { id: 'asc' }, take: 200,
       });
     });
-    it('sem depoisDe não filtra por id', async () => {
+    it('sem depoisDe não filtra por id e devolve as 200 MAIS RECENTES em ordem cronológica', async () => {
       const { mensagens, servico } = montar();
-      await servico.mensagens(5);
-      expect(mensagens.findMany.mock.calls[0][0].where).toEqual({ id_conversa: 5 });
+      mensagens.findMany.mockResolvedValue([{ id: 9 }, { id: 8 }, { id: 7 }]);
+      const r = await servico.mensagens(5);
+      expect(mensagens.findMany.mock.calls[0][0]).toMatchObject({ where: { id_conversa: 5 }, orderBy: { id: 'desc' }, take: 200 });
+      expect(r.map((m: any) => m.id)).toEqual([7, 8, 9]);
     });
   });
 

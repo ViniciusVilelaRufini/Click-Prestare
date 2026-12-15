@@ -3,6 +3,7 @@ import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
 import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
+import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Abridor, AutorMensagem, SuporteConversasService } from './suporte-conversas.service';
 
@@ -10,6 +11,8 @@ import { Abridor, AutorMensagem, SuporteConversasService } from './suporte-conve
  * "Pedir ajuda" do console: conversa entre quem abriu (porteiro ou síndico) e a Prestare.
  * Só o abridor enxerga a conversa; qualquer outro token (morador, outro porteiro) não passa.
  */
+/** @SkipAudit: o interceptor global gravaria o corpo (texto, contexto) no audit_logs do condomínio; a abertura é auditada à mão. */
+@SkipAudit()
 @Controller('condominios/:idCondominio/suporte/conversas')
 export class SuporteConversasController {
   constructor(
