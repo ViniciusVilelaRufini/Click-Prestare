@@ -8,6 +8,9 @@ const CATALOGO = [
   { id: 'agente.registros', titulo: 'Registros do agente', alvo: 'agente', natureza: 'le', confirmacao: 'nenhuma' },
   { id: 'agente.reiniciar', titulo: 'Reiniciar o agente', alvo: 'agente', natureza: 'age', confirmacao: 'simples' },
   { id: 'aparelho.foto', titulo: 'Foto da câmera do aparelho', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
+  { id: 'aparelho.info', titulo: 'Informações do aparelho', alvo: 'aparelho', natureza: 'le', confirmacao: 'nenhuma' },
+  { id: 'aparelho.relogio_acertar', titulo: 'Acertar o relógio do aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'simples' },
+  { id: 'aparelho.reiniciar', titulo: 'Reiniciar o aparelho', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
   { id: 'aparelho.abrir_porta_teste', titulo: 'Abrir a porta (teste)', alvo: 'aparelho', natureza: 'age', confirmacao: 'digitar_nome' },
 ];
 
@@ -235,6 +238,41 @@ describe('SuporteAbaComponent', () => {
       expect(el().querySelector('[data-testid="aviso-rede"]')!.textContent).toContain('Portão: IP mudou de 10.0.0.1 para 10.0.0.2');
       expect(el().querySelector('pre')).toBeNull();
       expect(el().textContent).not.toContain('"achados"');
+    });
+
+    it('informações do aparelho: modelo, firmware, série e hora com desvio', () => {
+      mostrar('aparelho.info', { modelo: 'DHI-ASI', firmware: null, numero_serie: 'SN1', hora_aparelho: '2026-12-15T15:00:05Z', desvio_s: 5 }, 7);
+      const t = el().querySelector('[data-testid="resultado-info"]')!.textContent!;
+      expect(t).toContain('Modelo: DHI-ASI');
+      expect(t).toContain('Firmware: —');
+      expect(t).toContain('Nº de série: SN1');
+      expect(t).toContain('Hora do aparelho: 12:00:05 (+5 s)');
+    });
+
+    it('relógio acertado mostra a hora de São Paulo e quanto estava fora', () => {
+      mostrar('aparelho.relogio_acertar', { acertado_para: '2026-12-15T15:30:10Z', desvio_antes_s: -42 }, 7);
+      expect(el().querySelector('[data-testid="resultado-relogio"]')!.textContent!.trim())
+        .toBe('Relógio acertado para 12:30:10 (estava 42 s fora)');
+    });
+
+    it('reiniciar mostra a espera; provável acrescenta a queda de conexão', () => {
+      mostrar('aparelho.reiniciar', { reiniciando: true }, 7);
+      expect(el().querySelector('[data-testid="resultado-reiniciar"]')!.textContent!.trim())
+        .toBe('Reiniciando — o aparelho volta em cerca de 1 minuto');
+      fixture.componentInstance.resultados.set({ k: pedido('concluido', { acao: 'aparelho.reiniciar', id_device: 7, resultado: { reiniciando: true, provavel: true } }) });
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="resultado-reiniciar"]')!.textContent)
+        .toContain('(o aparelho derrubou a conexão ao reiniciar)');
+    });
+
+    it('reiniciar pede o nome do aparelho; relógio pede confirmação simples; info é direto', () => {
+      montar(estado({ aparelhos: [{ ...estado().aparelhos[0], acoes: [
+        { id: 'aparelho.info', disponivel: true }, { id: 'aparelho.relogio_acertar', disponivel: true }, { id: 'aparelho.reiniciar', disponivel: false, motivo: 'marca não validada' },
+      ] }] }));
+      expect(botao('Reiniciar')!.disabled).toBe(true);
+      expect(el().textContent).toContain('marca não validada');
+      botao('Informações')!.click();
+      expect(http.expectOne((r) => r.method === 'POST').request.body).toEqual({ acao: 'aparelho.info', id_device: 7 });
     });
 
     it('resultado sem dados não renderiza nada', () => {

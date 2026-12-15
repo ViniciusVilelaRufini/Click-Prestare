@@ -220,6 +220,9 @@ describe('tempo de espera por tipo de comando', () => {
     ['list_users', 25_000],
     ['remove_users', 25_000],
     ['interfone_config', 25_000],
+    ['info', 15_000],
+    ['relogio_acertar', 15_000],
+    ['reiniciar', 15_000],
   ] as const)('%s espera %i ms (base padrão de 15 s)', (type, ms) => {
     expect(criar().timeoutDoComando(type)).toBe(ms);
   });

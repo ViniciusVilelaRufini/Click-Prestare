@@ -73,6 +73,8 @@ export const VERSAO_AGENTE_COM_INTERFONE_CONFIG = '2026.11.28';
  * segurança, nada é aplicado no aparelho.
  */
 export const VERSAO_AGENTE_COM_INTERFONE_COPIA = '2026.12.02';
+/** Primeira versão do agente com `info`, `relogio_acertar` e `reiniciar` (suporte remoto, fase 2). */
+export const VERSAO_AGENTE_COM_SUPORTE_APARELHO = '2026.12.15.1';
 /**
  * Folga descontada do `ttl_ms` entregue ao agente: o trajeto do poll até o
  * agente e do resultado de volta. Sem ela o agente poderia executar um
@@ -917,7 +919,11 @@ export type AgentCommandType =
   | 'interfone_copia'
   | 'interfone_restaurar'
   // PIN no facial: lê/ajusta o "modo de verificação" do terminal (Dahua: AccessControl[0].Method).
-  | 'modo_verificacao';
+  | 'modo_verificacao'
+  // Suporte remoto (fase 2): informações, acerto do relógio e reinício do aparelho.
+  | 'info'
+  | 'relogio_acertar'
+  | 'reiniciar';
 
 /**
  * Fator sobre a base (AGENT_COMMAND_TIMEOUT_MS) por tipo de comando.
@@ -957,6 +963,9 @@ const FATOR_TIMEOUT_POR_TIPO: Record<AgentCommandType, number> = {
   interfone_copia: 5 / 3,
   interfone_restaurar: 5 / 3,
   modo_verificacao: 1,
+  info: 1,
+  relogio_acertar: 1,
+  reiniciar: 1,
 };
 
 /** Contato da lista telefônica do facial (comando `interfone_config`). */
@@ -1084,6 +1093,8 @@ export interface AgentResult {
   porUsuario?: boolean;
   /** `modo_verificacao` (Dahua): o modo do terminal aceita senha/cartão? */
   aceitaSenhaCartao?: boolean;
+  /** `info`/`relogio_acertar`/`reiniciar`: dados do resultado (campos ausentes = null). */
+  dados?: unknown;
 }
 
 /**

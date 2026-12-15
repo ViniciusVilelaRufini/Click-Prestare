@@ -19,6 +19,9 @@ const ROTULOS: Record<string, string> = {
   'aparelho.ping': 'Ping',
   'aparelho.foto': 'Foto',
   'aparelho.abrir_porta_teste': 'Abrir porta',
+  'aparelho.info': 'Informações',
+  'aparelho.relogio_acertar': 'Acertar relógio',
+  'aparelho.reiniciar': 'Reiniciar',
 };
 
 interface Confirmacao {
@@ -239,6 +242,39 @@ export class SuporteAbaComponent implements OnInit, OnDestroy {
   textoAviso(a: any): string {
     const o = a?.tipo === 'porta' ? 'porta' : 'IP';
     return `${a?.nome ?? 'Aparelho'}: ${o} mudou de ${a?.de} para ${a?.para}`;
+  }
+
+  /** Hora HH:MM:SS de São Paulo a partir de um ISO; '—' quando ausente ou inválido. */
+  private horaSP(iso: unknown): string {
+    const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (!Number.isFinite(t)) return '—';
+    return new Date(t).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour12: false });
+  }
+
+  private texto(v: unknown): string {
+    return typeof v === 'string' && v.trim() ? v : '—';
+  }
+
+  /** Linhas do resultado de `aparelho.info`; campo ausente vira '—'. */
+  linhasInfo(p: PedidoSuporte): string[] {
+    const r = p.resultado ?? {};
+    const d = typeof r.desvio_s === 'number' ? ` (${r.desvio_s > 0 ? '+' : ''}${r.desvio_s} s)` : '';
+    return [
+      `Modelo: ${this.texto(r.modelo)}`,
+      `Firmware: ${this.texto(r.firmware)}`,
+      `Nº de série: ${this.texto(r.numero_serie)}`,
+      `Hora do aparelho: ${this.horaSP(r.hora_aparelho)}${d}`,
+    ];
+  }
+
+  textoRelogio(p: PedidoSuporte): string {
+    const r = p.resultado ?? {};
+    const x = typeof r.desvio_antes_s === 'number' ? ` (estava ${Math.abs(r.desvio_antes_s)} s fora)` : '';
+    return `Relógio acertado para ${this.horaSP(r.acertado_para)}${x}`;
+  }
+
+  textoReiniciar(p: PedidoSuporte): string {
+    return `Reiniciando — o aparelho volta em cerca de 1 minuto${p.resultado?.provavel ? ' (o aparelho derrubou a conexão ao reiniciar)' : ''}`;
   }
 
   resultadoJson(p: PedidoSuporte): string {

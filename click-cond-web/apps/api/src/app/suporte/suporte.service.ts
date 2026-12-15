@@ -1,6 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AgentBridgeService } from '../facial/agent-bridge.service';
+import { AgentBridgeService, AgentCommandType } from '../facial/agent-bridge.service';
+import { compararVersoesAgente } from '../facial/agent-version.service';
+import { familiaDoFabricante } from '../facial/fabricantes';
 import { DescobertaService } from '../facial/descoberta.service';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -81,7 +83,7 @@ export class SuporteService {
     const agenteOnline = this.agenteOnline(telemetria);
 
     const acoesAgente = CATALOGO_SUPORTE.filter(a => a.alvo !== 'aparelho').map(a =>
-      this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: true }),
+      this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: true, versaoAgente: telemetria?.versao ?? null }),
     );
     const aparelhos = (devices as any[]).map(d => {
       const t = telemetria?.dispositivos?.find(x => x.id === d.id);
@@ -99,7 +101,7 @@ export class SuporteService {
         ultimoErro: t?.ultimo_erro ?? null,
         relogioDesvioS: t?.relogio_desvio_s ?? null,
         acoes: CATALOGO_SUPORTE.filter(a => a.alvo === 'aparelho').map(a =>
-          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1, aparelhoTipo: d.tipo }),
+          this.disponibilidade(a, { condominioAtivo, agenteOnline, falaSuporte, aparelhoAtivo: d.ativo === 1, aparelhoTipo: d.tipo, aparelhoFabricante: d.fabricante, versaoAgente: telemetria?.versao ?? null }),
         ),
       };
     });
@@ -128,7 +130,7 @@ export class SuporteService {
 
   private disponibilidade(
     a: AcaoSuporte,
-    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean; aparelhoTipo?: string },
+    c: { condominioAtivo: boolean; agenteOnline: boolean; falaSuporte: boolean | null; aparelhoAtivo: boolean; aparelhoTipo?: string; aparelhoFabricante?: string; versaoAgente?: string | null },
   ): DisponibilidadeAcao {
     const nao = (motivo: string) => ({ id: a.id, disponivel: false, motivo });
     if (!c.condominioAtivo) return nao('condomínio desativado');
@@ -137,7 +139,20 @@ export class SuporteService {
     // agente.estado só lê o que a nuvem já sabe; as demais ações dependem do agente.
     if (a.id !== 'agente.estado' && !c.agenteOnline) return nao('agente offline');
     if (a.executor === 'agente' && c.falaSuporte !== true) return nao('atualize o agente');
+    if (a.alvo === 'aparelho' && !this.marcaLiberada(a, c.aparelhoFabricante)) return nao('marca não validada');
+    if (!this.versaoAtende(a, c.versaoAgente)) return nao('atualize o agente');
     return { id: a.id, disponivel: true };
+  }
+
+  /** Ação com `marcas` só vale para o aparelho cuja família de protocolo está na lista. */
+  private marcaLiberada(a: AcaoSuporte, fabricante?: string | null): boolean {
+    if (!a.marcas?.length) return true;
+    const familia = familiaDoFabricante(fabricante);
+    return !!familia && (a.marcas as string[]).includes(familia);
+  }
+
+  private versaoAtende(a: AcaoSuporte, versao?: string | null): boolean {
+    return !a.versaoMinimaAgente || (!!versao && compararVersoesAgente(versao, a.versaoMinimaAgente) >= 0);
   }
 
   async pedir(
@@ -155,11 +170,12 @@ export class SuporteService {
       if (typeof entrada.idDevice !== 'number') throw new BadRequestException('aparelho obrigatório');
       const d = await this.prisma.facial_Devices.findFirst({
         where: { id: entrada.idDevice, id_condominio: idCondominio },
-        select: { id: true, ativo: true, nome: true, tipo: true },
+        select: { id: true, ativo: true, nome: true, tipo: true, fabricante: true },
       });
       if (!d) throw new NotFoundException('aparelho não encontrado');
       if (d.ativo !== 1) throw new BadRequestException('aparelho desativado');
       if (acao.id === 'aparelho.foto' && (d as any).tipo !== 'facial') throw new BadRequestException('aparelho sem câmera');
+      if (!this.marcaLiberada(acao, (d as any).fabricante)) throw new BadRequestException('marca não validada');
       idDevice = d.id;
       nomeAparelho = (d as any).nome ?? null;
     }
@@ -171,6 +187,9 @@ export class SuporteService {
     }
     if (acao.id !== 'agente.estado' && !this.agenteOnline(await this.bridge.getTelemetria(idCondominio))) {
       throw new BadRequestException('agente offline');
+    }
+    if (acao.versaoMinimaAgente && !this.versaoAtende(acao, (await this.bridge.getTelemetria(idCondominio))?.versao)) {
+      throw new BadRequestException('atualize o agente');
     }
     if (acao.executor === 'agente' && (await this.bridge.agenteFalaSuporte(idCondominio)) !== true) {
       throw new BadRequestException('atualize o agente');
@@ -259,8 +278,21 @@ export class SuporteService {
         });
         return { ok: r.ok, erro: r.erro, dados: { incerto: r.incerto === true } };
       }
+      case 'aparelho.info':
+        return this.comandoAparelho(pedido.id_device as number, 'info');
+      case 'aparelho.relogio_acertar':
+        return this.comandoAparelho(pedido.id_device as number, 'relogio_acertar');
+      case 'aparelho.reiniciar':
+        return this.comandoAparelho(pedido.id_device as number, 'reiniciar');
       default:
         return { ok: false, erro: 'ação sem executor' };
     }
+  }
+
+  /** Comando de suporte na fila do aparelho: devolve os `dados` do agente ou o motivo da falha. */
+  private async comandoAparelho(idDevice: number, type: AgentCommandType): Promise<ResultadoPedido> {
+    const r = await this.bridge.enqueue(idDevice, { type });
+    if (!r.ok) return { ok: false, erro: r.error ?? r.motivo ?? 'o aparelho não respondeu' };
+    return { ok: true, dados: r.dados ?? {} };
   }
 }

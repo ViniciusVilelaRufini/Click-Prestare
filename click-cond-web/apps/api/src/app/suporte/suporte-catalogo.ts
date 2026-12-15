@@ -5,6 +5,8 @@
  * ferramenta para a IA.
  */
 
+import { VERSAO_AGENTE_COM_SUPORTE_APARELHO } from '../facial/agent-bridge.service';
+
 export type ExecutorSuporte = 'agente' | 'fila_aparelho' | 'nuvem';
 
 export interface ArgSuporte {
@@ -133,6 +135,42 @@ export const CATALOGO_SUPORTE: readonly AcaoSuporte[] = [
     confirmacao: 'digitar_nome',
     executor: 'fila_aparelho',
   },
+  {
+    id: 'aparelho.info',
+    titulo: 'Informações do aparelho',
+    descricao: 'Lê do aparelho o modelo, o firmware, o número de série e a hora que ele marca.',
+    alvo: 'aparelho',
+    natureza: 'le',
+    quemPode: ['operadora'],
+    confirmacao: 'nenhuma',
+    versaoMinimaAgente: VERSAO_AGENTE_COM_SUPORTE_APARELHO,
+    marcas: ['dahua'],
+    executor: 'fila_aparelho',
+  },
+  {
+    id: 'aparelho.relogio_acertar',
+    titulo: 'Acertar o relógio do aparelho',
+    descricao: 'Acerta o relógio do aparelho pela hora do servidor e informa quanto ele estava fora.',
+    alvo: 'aparelho',
+    natureza: 'age',
+    quemPode: ['operadora'],
+    confirmacao: 'simples',
+    versaoMinimaAgente: VERSAO_AGENTE_COM_SUPORTE_APARELHO,
+    marcas: ['dahua'],
+    executor: 'fila_aparelho',
+  },
+  {
+    id: 'aparelho.reiniciar',
+    titulo: 'Reiniciar o aparelho',
+    descricao: 'Reinicia o aparelho; ele fica fora do ar por cerca de 1 minuto e não libera ninguém nesse intervalo.',
+    alvo: 'aparelho',
+    natureza: 'age',
+    quemPode: ['operadora'],
+    confirmacao: 'digitar_nome',
+    versaoMinimaAgente: VERSAO_AGENTE_COM_SUPORTE_APARELHO,
+    marcas: ['dahua'],
+    executor: 'fila_aparelho',
+  },
 ];
 
 /** Tempo máximo para o agente concluir cada pedido de nível de agente (depois disso vira 'expirado'). */
@@ -161,6 +199,9 @@ const FRASES: Record<string, { pedido: string; concluido: string }> = {
   'aparelho.ping': { pedido: 'pediu o teste de conexão do aparelho', concluido: 'testou a conexão do aparelho' },
   'aparelho.foto': { pedido: 'pediu uma foto do aparelho', concluido: 'tirou uma foto do aparelho' },
   'aparelho.abrir_porta_teste': { pedido: 'pediu a abertura de teste da porta do aparelho', concluido: 'abriu a porta de teste do aparelho' },
+  'aparelho.info': { pedido: 'pediu as informações do aparelho', concluido: 'consultou as informações do aparelho' },
+  'aparelho.relogio_acertar': { pedido: 'pediu o acerto do relógio do aparelho', concluido: 'acertou o relógio do aparelho' },
+  'aparelho.reiniciar': { pedido: 'pediu o reinício do aparelho', concluido: 'reiniciou o aparelho' },
 };
 
 /** Frase pt-BR para o log de auditoria (nome do aparelho entra só nas ações de aparelho). */

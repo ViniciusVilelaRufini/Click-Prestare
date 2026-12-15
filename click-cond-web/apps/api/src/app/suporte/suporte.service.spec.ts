@@ -9,8 +9,8 @@ const pedidoBase = (extra: any = {}) => ({
   expira_em: new Date('2026-12-15T12:02:00Z'), ...extra,
 });
 
-function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any; incerta?: boolean } = {}) {
-  const device = o.device === undefined ? { id: 20, ativo: 1, nome: 'Portão Social', tipo: 'facial' } : o.device;
+function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: boolean; device?: any; incerta?: boolean; versao?: string; enqueue?: any } = {}) {
+  const device = o.device === undefined ? { id: 20, ativo: 1, nome: 'Portão Social', tipo: 'facial', fabricante: 'dahua' } : o.device;
   const prisma: any = {
     condominios: { findUnique: jest.fn(async () => ({ ativo: o.ativo ?? 1 })) },
     facial_Devices: {
@@ -29,11 +29,12 @@ function montar(o: { ativo?: number; fala?: boolean | null; reaproveitado?: bool
     aberturaIncertaRecente: jest.fn(async () => o.incerta === true),
   };
   const bridge: any = {
-    getTelemetria: jest.fn(async () => ({ recebido_em: new Date().toISOString(), versao: '1', so: 'win', iniciado_em: 'x', eventos_pendentes: 0, dispositivos: [{ id: 20, ouvinte_ativo: true, ultimo_erro: 'e', relogio_desvio_s: 3 }] })),
+    getTelemetria: jest.fn(async () => ({ recebido_em: new Date().toISOString(), versao: o.versao ?? '1', so: 'win', iniciado_em: 'x', eventos_pendentes: 0, dispositivos: [{ id: 20, ouvinte_ativo: true, ultimo_erro: 'e', relogio_desvio_s: 3 }] })),
     agenteFalaSuporte: jest.fn(async () => (o.fala === undefined ? true : o.fala)),
     isDeviceOnline: jest.fn(() => true),
     isOnline: jest.fn(() => true),
     pedirVerificacaoDeAtualizacao: jest.fn(async () => undefined),
+    enqueue: jest.fn(async () => o.enqueue ?? { ok: true, dados: { reiniciando: true } }),
   };
   const descoberta: any = {
     pedirProcura: jest.fn(async () => undefined),
@@ -266,6 +267,64 @@ describe('SuporteService', () => {
       const e = await svc.estado(1);
       expect(e.acoesAgente.find(a => a.id === 'agente.reiniciar')?.motivo).toBe('agente offline');
       expect(e.aparelhos[0].acoes[0].motivo).toBe('aparelho desativado');
+    });
+  });
+
+  describe('ações de aparelho da fase 2', () => {
+    const VERSAO_OK = '2026.12.15.1';
+    it('estado: Hikvision/Control iD → marca não validada; versão antiga → atualize o agente', async () => {
+      const { svc, prisma } = montar({ versao: VERSAO_OK });
+      prisma.facial_Devices.findMany.mockResolvedValue([
+        { id: 20, nome: 'A', fabricante: 'Intelbras', modelo: null, ip: '1', tipo: 'facial', ativo: 1 },
+        { id: 21, nome: 'B', fabricante: 'hikvision', modelo: null, ip: '2', tipo: 'facial', ativo: 1 },
+        { id: 22, nome: 'C', fabricante: 'control_id', modelo: null, ip: '3', tipo: 'facial', ativo: 1 },
+      ]);
+      const e = await svc.estado(1);
+      const por = (i: number, id: string) => e.aparelhos.find(a => a.id === i)!.acoes.find(a => a.id === id)!;
+      expect(por(20, 'aparelho.reiniciar').disponivel).toBe(true);
+      expect(por(21, 'aparelho.info')).toMatchObject({ disponivel: false, motivo: 'marca não validada' });
+      expect(por(22, 'aparelho.relogio_acertar')).toMatchObject({ disponivel: false, motivo: 'marca não validada' });
+      const velho = montar({ versao: '2026.12.15' });
+      const ev = await velho.svc.estado(1);
+      expect(ev.aparelhos[0].acoes.find(a => a.id === 'aparelho.info')).toMatchObject({ disponivel: false, motivo: 'atualize o agente' });
+    });
+    it('reiniciar sem confirmado → 400', async () => {
+      const { svc, bridge } = montar({ versao: VERSAO_OK });
+      await expect(svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20 }, op)).rejects.toThrow('confirmação obrigatória');
+      expect(bridge.enqueue).not.toHaveBeenCalled();
+    });
+    it('marca não liberada ou agente antigo → 400 sem gravar', async () => {
+      const a = montar({ versao: VERSAO_OK, device: { id: 20, ativo: 1, nome: 'H', tipo: 'facial', fabricante: 'hikvision' } });
+      await expect(a.svc.pedir(1, { acao: 'aparelho.info', idDevice: 20 }, op)).rejects.toThrow('marca não validada');
+      const b = montar({ versao: '2026.12.15' });
+      await expect(b.svc.pedir(1, { acao: 'aparelho.info', idDevice: 20 }, op)).rejects.toThrow('atualize o agente');
+      expect(a.pedidos.criar).not.toHaveBeenCalled();
+      expect(b.pedidos.criar).not.toHaveBeenCalled();
+    });
+    it('reiniciar confirmado: enfileira {type:reiniciar}, conclui com os dados e audita o pedido', async () => {
+      const { svc, bridge, pedidos, auditoria } = montar({ versao: VERSAO_OK, enqueue: { ok: true, dados: { reiniciando: true, provavel: true } } });
+      await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'reiniciar' });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados: { reiniciando: true, provavel: true } });
+      expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ descricao: 'Suporte Prestare pediu o reinício do aparelho Portão Social' }));
+    });
+    it('info e relógio devolvem os dados do agente', async () => {
+      const dados = { modelo: 'DHI', firmware: null, numero_serie: 'X', hora_aparelho: '2026-12-15T12:00:00Z', desvio_s: 4 };
+      const { svc, bridge, pedidos } = montar({ versao: VERSAO_OK, enqueue: { ok: true, dados } });
+      await svc.pedir(1, { acao: 'aparelho.info', idDevice: 20 }, op);
+      await solta();
+      expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'info' });
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: true, dados });
+      await svc.pedir(1, { acao: 'aparelho.relogio_acertar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(bridge.enqueue).toHaveBeenCalledWith(20, { type: 'relogio_acertar' });
+    });
+    it('falha do agente → pedido falha com o erro (aparelho offline não trava)', async () => {
+      const { svc, pedidos } = montar({ versao: VERSAO_OK, enqueue: { ok: false, error: 'aparelho offline', motivo: 'sem_resposta' } });
+      await svc.pedir(1, { acao: 'aparelho.reiniciar', idDevice: 20, confirmado: true }, op);
+      await solta();
+      expect(pedidos.concluir).toHaveBeenCalledWith('p1', { ok: false, erro: 'aparelho offline' });
     });
   });
 });

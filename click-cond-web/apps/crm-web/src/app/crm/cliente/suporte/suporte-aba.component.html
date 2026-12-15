@@ -121,6 +121,17 @@
               {{ r.pedido.resultado?.incerto ? 'Comando enviado, mas não foi possível confirmar a abertura.' : 'Porta aberta.' }}
             </p>
           }
+          @case ('aparelho.info') {
+            <div class="space-y-0.5 text-sm" data-testid="resultado-info">
+              @for (l of linhasInfo(r.pedido); track $index) { <p>{{ l }}</p> }
+            </div>
+          }
+          @case ('aparelho.relogio_acertar') {
+            <p class="text-sm" data-testid="resultado-relogio">{{ textoRelogio(r.pedido) }}</p>
+          }
+          @case ('aparelho.reiniciar') {
+            <p class="text-sm" data-testid="resultado-reiniciar">{{ textoReiniciar(r.pedido) }}</p>
+          }
           @case ('agente.reiniciar') {
             <p class="text-sm">O agente está reiniciando e volta sozinho em instantes.</p>
           }

@@ -1,10 +1,25 @@
-import { CATALOGO_SUPORTE, acaoDoCatalogo, PRAZO_EXECUCAO_MS, PRAZO_ENTREGA_MS } from './suporte-catalogo';
+import { CATALOGO_SUPORTE, acaoDoCatalogo, descricaoAuditoria, PRAZO_EXECUCAO_MS, PRAZO_ENTREGA_MS } from './suporte-catalogo';
 
 describe('CATALOGO_SUPORTE', () => {
   it('ids únicos', () => expect(new Set(CATALOGO_SUPORTE.map(a => a.id)).size).toBe(CATALOGO_SUPORTE.length));
-  it('fase 1 tem exatamente estas ações', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
+  it('tem exatamente estas ações (fase 1 + aparelho da fase 2)', () => expect(CATALOGO_SUPORTE.map(a => a.id).sort()).toEqual([
     'agente.atualizar','agente.estado','agente.fila_ver','agente.registros','agente.reiniciar',
-    'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar'].sort()));
+    'aparelho.abrir_porta_teste','aparelho.foto','aparelho.ping','rede.procurar',
+    'aparelho.info','aparelho.relogio_acertar','aparelho.reiniciar'].sort()));
+  it('ações de aparelho da fase 2: só dahua, versão mínima, fila do aparelho', () => {
+    for (const id of ['aparelho.info', 'aparelho.relogio_acertar', 'aparelho.reiniciar']) {
+      expect(acaoDoCatalogo(id)).toMatchObject({ alvo: 'aparelho', marcas: ['dahua'], versaoMinimaAgente: '2026.12.15.1', executor: 'fila_aparelho' });
+    }
+    expect(acaoDoCatalogo('aparelho.reiniciar')!.confirmacao).toBe('digitar_nome');
+    expect(acaoDoCatalogo('aparelho.relogio_acertar')!.confirmacao).toBe('simples');
+    expect(acaoDoCatalogo('aparelho.info')!.natureza).toBe('le');
+  });
+  it('auditoria das ações da fase 2', () => {
+    expect(descricaoAuditoria('aparelho.reiniciar', 'concluido', 'Portão')).toBe('Suporte Prestare reiniciou o aparelho Portão');
+    expect(descricaoAuditoria('aparelho.relogio_acertar', 'concluido', 'Portão')).toBe('Suporte Prestare acertou o relógio do aparelho Portão');
+    expect(descricaoAuditoria('aparelho.info', 'concluido', 'Portão')).toBe('Suporte Prestare consultou as informações do aparelho Portão');
+    expect(descricaoAuditoria('aparelho.reiniciar', 'falhou', 'Portão', 'sem resposta')).toContain('(falhou: sem resposta)');
+  });
   it('toda ação "age" pede confirmação', () =>
     CATALOGO_SUPORTE.filter(a => a.natureza === 'age').forEach(a => expect(a.confirmacao).not.toBe('nenhuma')));
   it('abrir porta pede digitar o nome', () => expect(acaoDoCatalogo('aparelho.abrir_porta_teste')!.confirmacao).toBe('digitar_nome'));
