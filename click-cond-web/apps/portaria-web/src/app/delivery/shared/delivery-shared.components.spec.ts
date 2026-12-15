@@ -8,8 +8,8 @@ describe('componentes compartilhados de delivery', () => {
     fixture.componentRef.setInput('status', 'AGUARDANDO_AUTORIZACAO');
     fixture.detectChanges();
     const el: HTMLElement = fixture.nativeElement;
-    expect(el.textContent?.trim()).toBe('Aguardando autorização');
-    expect(el.querySelector('span')?.className).toContain('text-sky-700');
+    expect(el.textContent?.trim()).toBe('Aguardando morador');
+    expect(el.querySelector('span')?.className).toContain('text-slate-900');
   });
 
   it('host da linha do tempo renderiza como bloco', () => {

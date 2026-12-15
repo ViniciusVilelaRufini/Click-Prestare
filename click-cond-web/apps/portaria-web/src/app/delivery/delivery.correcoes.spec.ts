@@ -112,13 +112,13 @@ describe('Delivery — correções do teste em produção', () => {
       expect(el.querySelector('[data-testid="dica-autorizar"]')).toBeNull();
     });
 
-    it('não identificado: "Autorizar subida" desabilitado com a dica; "Pedir autorização" segue habilitado', () => {
+    it('não identificado: "Liberar subida" desabilitado com a dica; "Pedir autorização" segue habilitado', () => {
       const a = base({});
       const fx = montar([a]);
       store.selecionar(a);
       fx.detectChanges();
       const el: HTMLElement = fx.nativeElement;
-      expect(botao(el, 'Autorizar subida').disabled).toBe(true);
+      expect(botao(el, 'Liberar subida').disabled).toBe(true);
       expect(el.querySelector('[data-testid="dica-autorizar"]')!.textContent).toContain('Identifique um entregador ativo');
       expect(botao(el, 'Pedir autorização ao morador').disabled).toBe(false);
     });

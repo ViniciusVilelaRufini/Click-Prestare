@@ -60,7 +60,7 @@ describe('DeliveryFilaComponent', () => {
     fixture.detectChanges();
     const el: HTMLElement = fixture.nativeElement;
     expect(el.textContent).toContain('Porteiro');
-    expect(botaoCom(el, 'Autorizar subida').disabled).toBe(true);
+    expect(botaoCom(el, 'Liberar subida').disabled).toBe(true);
     expect(el.textContent).toContain('Entregador bloqueado: recuse a entrega');
     expect(el.textContent).not.toContain('Identifique um entregador ativo');
   });
@@ -146,7 +146,7 @@ describe('DeliveryFilaComponent', () => {
     expect(el.textContent).toContain('Recusada');
     expect(painel.textContent).toContain('Não pedi nada');
     expect(botaoCom(painel, 'Recusar entrega')).toBeUndefined();
-    expect(botaoCom(painel, 'Autorizar subida')).toBeUndefined();
+    expect(botaoCom(painel, 'Liberar subida')).toBeUndefined();
   });
 
   it('B5: aviso agendado mostra a previsão de chegada informada pelo morador', () => {
@@ -216,7 +216,7 @@ describe('DeliveryFilaComponent', () => {
       expect(painel.textContent).toContain('Entrou às 15:10');
       expect(painel.textContent).toContain('Saiu às 15:25');
       expect(painel.textContent).toContain('Autorizar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.');
-      expect(botaoCom(painel, 'Autorizar subida').disabled).toBe(false);
+      expect(botaoCom(painel, 'Liberar subida').disabled).toBe(false);
     });
 
     it('detalhe de entrega comum não mostra selfie, portão nem o aviso', () => {

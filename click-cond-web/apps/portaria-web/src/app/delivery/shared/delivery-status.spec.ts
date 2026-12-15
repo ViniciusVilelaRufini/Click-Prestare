@@ -1,16 +1,16 @@
-import { organizarAcoes, rotuloStatus, tomStatus, verboAcao, PROXIMOS_STATUS, STATUS_CARDS } from './delivery-status';
+import { CLASSES_TOM, organizarAcoes, rotuloCurto, rotuloStatus, tomStatus, verboAcao, PROXIMOS_STATUS, STATUS_CARDS } from './delivery-status';
 
 describe('delivery-status', () => {
   it('rotula em caixa de frase com acento', () => {
-    expect(rotuloStatus('AGUARDANDO_AUTORIZACAO')).toBe('Aguardando autorização');
+    expect(rotuloStatus('AGUARDANDO_AUTORIZACAO')).toBe('Aguardando morador');
     expect(rotuloStatus('CONCLUIDA')).toBe('Concluída');
-    expect(rotuloStatus('RETIRADA_NA_PORTARIA')).toBe('Na portaria – aguardando retirada');
+    expect(rotuloStatus('RETIRADA_NA_PORTARIA')).toBe('Na portaria');
   });
 
   it('associa tons e verbos', () => {
-    expect(tomStatus('CHEGOU')).toBe('amber');
-    expect(tomStatus('RECUSADA')).toBe('red');
-    expect(verboAcao('AUTORIZADA')).toBe('Autorizar subida');
+    expect(tomStatus('CHEGOU')).toBe('warn');
+    expect(tomStatus('RECUSADA')).toBe('danger');
+    expect(verboAcao('AUTORIZADA')).toBe('Liberar subida');
     expect(verboAcao('AGUARDANDO_AUTORIZACAO')).toBe('Pedir autorização ao morador');
   });
 
@@ -37,6 +37,33 @@ describe('delivery-status', () => {
       cancelar: false,
     });
     expect(organizarAcoes(PROXIMOS_STATUS.CHEGOU, 'UNIDADE').primaria).toBe('AUTORIZADA');
+  });
+
+  it('rotulo curto único para faixa e badge', () => {
+    expect(rotuloCurto('AUTORIZADA')).toBe('Liberada');
+    expect(rotuloStatus('AUTORIZADA')).toBe('Liberada');
+    expect(rotuloCurto('AGENDADA')).toBe('Agendada');
+  });
+
+  it('em Chegou (unidade) a primária é pedir autorização; liberar vira secundária', () => {
+    const p = ['AGUARDANDO_AUTORIZACAO', 'AUTORIZADA', 'RETIRADA_NA_PORTARIA', 'RECUSADA'] as const;
+    expect(organizarAcoes(p, 'UNIDADE', 'CHEGOU')).toEqual({
+      primaria: 'AGUARDANDO_AUTORIZACAO',
+      secundarias: ['AUTORIZADA', 'RETIRADA_NA_PORTARIA'],
+      recusar: true,
+      cancelar: false,
+    });
+    expect(organizarAcoes(p, 'PORTARIA', 'CHEGOU').primaria).toBe('RETIRADA_NA_PORTARIA');
+    expect(organizarAcoes(['AUTORIZADA', 'RETIRADA_NA_PORTARIA', 'RECUSADA'], 'UNIDADE', 'AGUARDANDO_AUTORIZACAO').primaria).toBe('AUTORIZADA');
+  });
+
+  it('cores só do tema, uma por tom', () => {
+    const todas = JSON.stringify(CLASSES_TOM);
+    expect(todas).not.toMatch(/sky|blue|indigo|cyan|violet|purple|fuchsia/);
+    expect(CLASSES_TOM['ink'].ponto).toBe('bg-[var(--ink)] animate-pulse');
+    expect(CLASSES_TOM['ok-anel'].ponto).toBe('bg-transparent ring-2 ring-inset ring-emerald-500');
+    const pontos = Object.values(CLASSES_TOM).map((c) => c.ponto);
+    expect(new Set(pontos).size).toBe(6);
   });
 
   it('M5: aguardando retirada tem card próprio', () => {

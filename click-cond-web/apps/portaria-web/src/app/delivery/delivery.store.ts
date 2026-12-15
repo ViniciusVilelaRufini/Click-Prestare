@@ -278,7 +278,7 @@ export class DeliveryStore {
     return !this.entregadorBloqueado(a);
   }
 
-  /** Por que "Autorizar subida" está desabilitado (null = habilitado). */
+  /** Por que "Liberar subida" está desabilitado (null = habilitado). */
   dicaAutorizar(a: DeliveryAtendimento): string | null {
     if (this.podeAutorizar(a)) return null;
     return 'Identifique um entregador ativo para autorizar a subida.';

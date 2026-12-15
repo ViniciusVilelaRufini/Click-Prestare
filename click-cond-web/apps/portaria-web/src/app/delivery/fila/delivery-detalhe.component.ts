@@ -24,7 +24,7 @@ export class DeliveryDetalheComponent {
   private readonly idSelecionado = computed(() => this.store.selecionado()?.id);
   readonly verbo = verboAcao;
   readonly relacoes = RELACOES_RETIRADA;
-  /** Dica do "Autorizar subida" desabilitado (só quando essa ação está entre as próximas). */
+  /** Dica do "Liberar subida" desabilitado (só quando essa ação está entre as próximas). */
   readonly dicaAutorizar = computed(() => {
     const a = this.store.selecionado();
     // Entregador bloqueado já tem a sua dica (dicaPedir): não mostrar duas ao mesmo tempo.
@@ -38,7 +38,7 @@ export class DeliveryDetalheComponent {
   });
   readonly acoes = computed(() => {
     const a = this.store.selecionado();
-    return a ? organizarAcoes(this.store.proximosStatus(a), a.modo_entrega) : null;
+    return a ? organizarAcoes(this.store.proximosStatus(a), a.modo_entrega, a.status) : null;
   });
   /** Formulário de motivo: só aparece enquanto o atendimento aberto ainda aceita a ação. */
   readonly confirmandoMotivo = computed<ComMotivo | null>(() => {
