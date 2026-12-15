@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { DeliveryAlertasService } from './delivery-alertas.service';
 import { DeliveryAtendimento } from './delivery.model';
@@ -10,11 +10,12 @@ import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing
 describe('DeliveryStore — registro com autorização', () => {
   let store: DeliveryStore;
   let api: DeliveryApiStub;
-  const alertas = { marcarAcaoLocal: jest.fn(), pendentes: () => 0 };
+  const alertas = { marcarAcaoLocal: jest.fn(), atualizarAgora: jest.fn(), pendentes: () => 0 };
   const criadoBase = { ...ATENDIMENTOS[0], id: 99, status: 'CHEGOU' as const, modo_entrega: 'UNIDADE' as const };
 
   beforeEach(() => {
     alertas.marcarAcaoLocal.mockClear();
+    alertas.atualizarAgora.mockClear();
     TestBed.configureTestingModule({
       providers: [
         DeliveryStore,
@@ -86,6 +87,66 @@ describe('DeliveryStore — registro com autorização', () => {
     expect(api.atualizarStatus).toHaveBeenCalledWith(99, 'AGUARDANDO_AUTORIZACAO', expect.anything());
   });
 
+  it('juntado ao aviso com PATCH ok diz o que foi feito, sem "Siga por ele"', () => {
+    registrar({ juntado_ao_aviso: true });
+    expect(store.aviso()).toBe('Chegada registrada para Bloco A · Apto 101 no aviso do morador e pedido enviado ao morador.');
+    store.abrirRegistro();
+    store.registro.id_apartamento = 10;
+    store.registro.id_entregador = 20;
+    store.registro.autorizacao = 'JA_AUTORIZOU';
+    registrar({ juntado_ao_aviso: true });
+    expect(store.aviso()).toBe('Chegada registrada para Bloco A · Apto 101 no aviso do morador e subida liberada.');
+  });
+
+  it('durante o PATCH do registro os botões do detalhe ficam desabilitados (carregando)', () => {
+    const patch = new Subject<DeliveryAtendimento>();
+    api.atualizarStatus.mockReturnValue(patch);
+    registrar();
+    expect(store.carregando()).toBe(true);
+    patch.next({ ...criadoBase, status: 'AGUARDANDO_AUTORIZACAO' } as DeliveryAtendimento);
+    patch.complete();
+    expect(store.carregando()).toBe(false);
+  });
+
+  it('PATCH do registro com erro também desliga o carregando', () => {
+    const patch = new Subject<DeliveryAtendimento>();
+    api.atualizarStatus.mockReturnValue(patch);
+    registrar();
+    expect(store.carregando()).toBe(true);
+    patch.error({ status: 500, error: { message: 'Falhou' } });
+    expect(store.carregando()).toBe(false);
+  });
+
+  it('depois do POST e do PATCH pede uma leitura já ao alerta (sucesso e erro)', () => {
+    registrar();
+    expect(alertas.atualizarAgora).toHaveBeenCalled();
+    alertas.atualizarAgora.mockClear();
+    api.atualizarStatus.mockReturnValue(throwError(() => ({ status: 409, error: { message: 'Já mudou' } })));
+    store.abrirRegistro();
+    store.registro.id_apartamento = 10;
+    store.registro.id_entregador = 20;
+    registrar();
+    expect(alertas.atualizarAgora).toHaveBeenCalled();
+    alertas.atualizarAgora.mockClear();
+    api.registrarNaPortaria.mockReturnValue(throwError(() => ({ status: 500 })));
+    store.abrirRegistro();
+    store.registro.id_apartamento = 10;
+    store.registro.id_entregador = 20;
+    store.registrarEntrega();
+    expect(alertas.atualizarAgora).toHaveBeenCalled();
+  });
+
+  it('ação do painel (PATCH) também pede uma leitura já ao alerta, no sucesso e no erro', () => {
+    store.selecionar({ ...ATENDIMENTOS[1], status: 'CHEGOU' } as DeliveryAtendimento);
+    store.atualizarStatus('RETIRADA_NA_PORTARIA');
+    expect(alertas.marcarAcaoLocal).toHaveBeenCalled();
+    expect(alertas.atualizarAgora).toHaveBeenCalledTimes(1);
+    api.atualizarStatus.mockReturnValue(throwError(() => ({ status: 500, error: { message: 'x' } })));
+    store.selecionar({ ...ATENDIMENTOS[1], status: 'CHEGOU' } as DeliveryAtendimento);
+    store.atualizarStatus('RETIRADA_NA_PORTARIA');
+    expect(alertas.atualizarAgora).toHaveBeenCalledTimes(2);
+  });
+
   it('avisa o serviço de alertas para não tocar o próprio som', () => {
     registrar();
     expect(alertas.marcarAcaoLocal).toHaveBeenCalled();
@@ -100,6 +161,9 @@ describe('DeliveryStore — registro com autorização', () => {
     const sem = { ...com, eventos: [{ ...com.eventos[0], mensagem: 'Outra coisa' }] } as DeliveryAtendimento;
     expect(store.observacaoPortaria(com)).toBe('Teste');
     expect(store.observacaoPortaria(sem)).toBeNull();
+    // registro que se juntou ao aviso do morador (API: MSG_CHEGADA_NA_PORTARIA)
+    const juntado = { ...com, eventos: [{ ...com.eventos[0], mensagem: 'Chegada registrada na portaria (aviso do morador): Caixa grande' }] } as DeliveryAtendimento;
+    expect(store.observacaoPortaria(juntado)).toBe('Caixa grande');
   });
 
   it('separa fila ativa das encerradas', () => {

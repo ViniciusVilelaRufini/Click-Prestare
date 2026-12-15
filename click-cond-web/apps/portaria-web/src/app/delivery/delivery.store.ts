@@ -19,7 +19,11 @@ import { buscarUnidades } from './shared/unidade-busca';
 
 export type AbaDelivery = 'fila' | 'hoje' | 'entregadores' | 'historico';
 
-const PREFIXO_OBSERVACAO_PORTARIA = 'Registrada na portaria (sem aviso do morador): ';
+/** Prefixos que a API põe no evento de chegada registrado pela portaria (sem aviso / juntado ao aviso do morador). */
+const PREFIXOS_OBSERVACAO_PORTARIA = [
+  'Registrada na portaria (sem aviso do morador): ',
+  'Chegada registrada na portaria (aviso do morador): ',
+];
 
 /** Estado da página de delivery; provido em `DeliveryPageComponent.providers`. */
 @Injectable()
@@ -139,7 +143,8 @@ export class DeliveryStore {
   observacaoPortaria(a: DeliveryAtendimento): string | null {
     const ev = a.eventos?.find((e) => e.status_novo === 'CHEGOU' && e.autor_papel === 'portaria');
     const m = ev?.mensagem ?? '';
-    return m.startsWith(PREFIXO_OBSERVACAO_PORTARIA) ? m.slice(PREFIXO_OBSERVACAO_PORTARIA.length) : null;
+    const prefixo = PREFIXOS_OBSERVACAO_PORTARIA.find((p) => m.startsWith(p));
+    return prefixo ? m.slice(prefixo.length) : null;
   }
 
   alternarFiltro(status: DeliveryStatus): void {
@@ -456,6 +461,7 @@ export class DeliveryStore {
         const para = u ? ` para ${rotuloUnidade(u.bloco, u.apto)}` : '';
         this.selecionarAoCarregar = criado?.id ?? null;
         if (criado && PROXIMOS_STATUS[criado.status]?.includes(statusSeguinte)) {
+          // A leitura do alerta fica para o fim do PATCH (o resumo já com o segundo passo).
           this.avancarRegistro(criado, statusSeguinte, para, r.id_entregador);
           return;
         }
@@ -465,10 +471,12 @@ export class DeliveryStore {
             : `Entrega registrada${para}.`,
         );
         this.carregarFila({ silencioso: true });
+        this.alertas.atualizarAgora();
       },
       error: (error) => {
         this.salvandoRegistro.set(false);
         this.erroRegistro.set(this.mensagemDe(error, 'Não foi possível registrar a entrega.'));
+        this.alertas.atualizarAgora();
       },
     });
   }
@@ -481,20 +489,26 @@ export class DeliveryStore {
       RETIRADA_NA_PORTARIA: ['e deixada na portaria.', 'deixar na portaria'],
     }[status as 'AGUARDANDO_AUTORIZACAO' | 'AUTORIZADA' | 'RETIRADA_NA_PORTARIA'];
     this.alertas.marcarAcaoLocal();
+    // Botões do detalhe desabilitados até o segundo passo terminar.
+    this.carregando.set(true);
     this.api.atualizarStatus(criado.id, status, this.corpoDoStatus(criado, status, idEntregador ?? undefined, '')).subscribe({
       next: (atualizado) => {
+        this.carregando.set(false);
         this.aviso.set(
           status === 'AGUARDANDO_AUTORIZACAO' && atualizado?.avisados === 0
             ? `Entrega registrada${para}, mas ninguém da unidade recebeu o pedido pelo app — interfone para o morador.`
             : criado.juntado_ao_aviso
-              ? `Chegada registrada${para} no aviso que o morador já tinha aberto. Siga por ele.`
+              ? `Chegada registrada${para} no aviso do morador ${ok}`
               : `Entrega registrada${para} ${ok}`,
         );
         this.carregarFila({ silencioso: true });
+        this.alertas.atualizarAgora();
       },
       error: (error) => {
+        this.carregando.set(false);
         this.erro.set(`Entrega registrada${para}, mas não foi possível ${falha}: ${this.mensagemDe(error, 'tente novamente')}. Use os botões do atendimento.`);
         this.carregarFila({ silencioso: true, manterErro: true });
+        this.alertas.atualizarAgora();
       },
     });
   }
@@ -612,11 +626,13 @@ export class DeliveryStore {
           }
           : s));
         this.carregarFila();
+        this.alertas.atualizarAgora();
       },
       error: (error) => {
         this.definirErro(error, 'Não foi possível atualizar o atendimento.');
         // Outra pessoa mudou o atendimento antes: a fila na tela está velha.
         if ((error as { status?: number })?.status === 409) this.carregarFila({ silencioso: true, manterErro: true });
+        this.alertas.atualizarAgora();
       },
     });
   }
