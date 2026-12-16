@@ -532,6 +532,24 @@ describe('RealtimeGateway — tela inteira do computador (ajudante do PC)', () =
       expect(m2.servico.encerrar).not.toHaveBeenCalled();
     });
 
+    it('já reconectou por outra réplica antes de este cair: sem "aguardando", sem marcar e sem graça', async () => {
+      const m = montar();
+      m.sessoes.set(12, sessaoPc());
+      const a = await ajudante(m, 'pc-a');
+      // A outra réplica aceitou o socket novo e gravou a marca antes de esta ver a queda.
+      await m.servico.marcarAjudante(12, true, { socket: 'pc-outra-replica' });
+      m.emitidos.length = 0;
+      m.servico.marcarAjudante.mockClear();
+      a.disconnect();
+      await m.gw.handleDisconnect(a);
+      expect(m.emitidos.filter((e) => e.evento === 'tela:estado')).toEqual([]);
+      expect(m.servico.marcarAjudante).not.toHaveBeenCalled();
+      // Mesmo que a marca suma depois, nenhuma graça foi aberta por esta réplica.
+      m.servico.estadoAjudante.mockResolvedValue(null);
+      await jest.advanceTimersByTimeAsync(GRACA_CONSOLE_MS * 2);
+      expect(m.servico.encerrar).not.toHaveBeenCalled();
+    });
+
     it('sessão já encerrada quando o ajudante cai: sem graça', async () => {
       const m = montar();
       m.sessoes.set(12, sessaoPc());

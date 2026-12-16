@@ -501,6 +501,10 @@ export class TelaPcNoSocket implements PcNaTela {
       if (!s || s.status !== 'ativa' || s.forma !== 'pc') return;
       // Outro socket desta réplica já é o ajudante (reconectou antes de este cair): nada a fazer.
       if (this.locaisNaSala(salaTelaPc(pc.sid)).some((id) => id !== client.id)) return;
+      // Reconectou por outra réplica antes de este cair: a marca já é do socket novo. Avisar "aguardando" aqui
+      // prenderia o aviso sobre a imagem ao vivo, e a graça não tem o que esperar.
+      const marca = await servico.estadoAjudante(pc.sid).catch(() => null);
+      if (marca?.conectado && marca.socket && marca.socket !== client.id) return;
       await servico.marcarAjudante(pc.sid, false, { socket: client.id });
       this.marcadoEm.delete(pc.sid);
       this.servidor()?.to(salaTela(pc.sid)).emit('tela:estado', this.estadoPc(s, 'aguardando'));
