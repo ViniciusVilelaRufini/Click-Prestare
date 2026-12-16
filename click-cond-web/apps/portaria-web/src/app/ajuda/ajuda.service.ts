@@ -7,6 +7,7 @@ import { AuthService } from '../auth/auth.service';
 import { pacotePrincipal } from '../core/versao-nova.service';
 import { ColetorErros, caminhoSemQuery } from './coletor-erros';
 import { GuiaService } from './guia/guia.service';
+import { ehPorteiro } from '../auth/papel';
 
 export interface ConversaSuporte {
   id: number;
@@ -29,6 +30,63 @@ export interface MensagemSuporte {
   dados?: string | { roteiro_id?: string } | Record<string, unknown> | null;
   criada_em: string;
   lida_em: string | null;
+}
+
+/** Espelho (só leitura) do que a API manda em `dados.execucao` da mensagem `diagnostico`. */
+export interface VerificacaoDiag {
+  codigo: string;
+  titulo: string;
+  estado: 'ok' | 'problema' | 'alerta' | 'nao_se_aplica' | 'nao_verificado';
+  texto: string;
+}
+export interface CorrecaoDiag {
+  id: string;
+  codigo: string;
+  titulo: string;
+  autonomia: 'sozinha' | 'confirmar' | 'guia' | 'escalar';
+  soSindico: boolean;
+  roteiroId?: string;
+  estado: 'oferecida' | 'aplicada' | 'falhou';
+  texto?: string;
+}
+export interface ExecucaoDiag {
+  id: string;
+  ficha: string;
+  rotulo: string;
+  verificacoes: VerificacaoDiag[];
+  achados: string[];
+  correcoes: CorrecaoDiag[];
+}
+
+/** Resultado mostrado no lugar do botão de uma correção. */
+export interface EstadoCorrecao {
+  fase: 'enviando' | 'feito' | 'falhou';
+  texto: string;
+}
+
+/** Execução de uma mensagem `diagnostico` (null se não for, ou se `dados` vier ilegível). */
+export function execucaoDaMensagem(m: MensagemSuporte): ExecucaoDiag | null {
+  if (m.tipo !== 'diagnostico') return null;
+  let dados: unknown = m.dados;
+  if (typeof dados === 'string') {
+    try {
+      dados = JSON.parse(dados);
+    } catch {
+      return null;
+    }
+  }
+  const e = dados && typeof dados === 'object' ? (dados as { execucao?: unknown }).execucao : null;
+  if (!e || typeof e !== 'object') return null;
+  const x = e as Partial<ExecucaoDiag>;
+  if (typeof x.id !== 'string' || !Array.isArray(x.verificacoes)) return null;
+  return {
+    id: x.id,
+    ficha: x.ficha ?? '',
+    rotulo: x.rotulo ?? '',
+    verificacoes: x.verificacoes.slice(0, 7),
+    achados: x.achados ?? [],
+    correcoes: Array.isArray(x.correcoes) ? x.correcoes : [],
+  };
 }
 
 interface RespostaAtual {
@@ -96,6 +154,13 @@ export class AjudaService {
     this.aberto() ? 0 : this.mensagens().filter(ehRespostaNaoLida).length,
   );
 
+  /** Resultado por id de correção: some o botão e impede o duplo clique. */
+  readonly estadoCorrecoes = signal<Record<string, EstadoCorrecao>>({});
+  /** "Resolveu?" por id de execução: 'enviando' enquanto o POST corre, depois a resposta. */
+  readonly resolveuPorExecucao = signal<Record<string, 'enviando' | 'sim' | 'nao'>>({});
+  /** Porteiro (turno que não é Síndico): correção `soSindico` não tem botão. */
+  readonly porteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));
+
   /** Id da conversa encerrada ainda com respostas por marcar como lidas (a conversa em si já é null). */
   private idEncerrada: number | null = null;
   /** Sessão (id + condomínio) a que o estado pertence; undefined = ainda não iniciado. */
@@ -126,6 +191,8 @@ export class AjudaService {
     this.encerrada.set(false);
     this.erro.set(null);
     this.enviando.set(false);
+    this.estadoCorrecoes.set({});
+    this.resolveuPorExecucao.set({});
     this.idEncerrada = null;
     this.disponivel.set(chave !== null && temCondominio);
     if (this.disponivel()) void this.carregar();
@@ -222,6 +289,55 @@ export class AjudaService {
   /** Começa o passo a passo de uma mensagem `guia` e fecha o painel para a tela ficar livre. */
   comecarGuia(m: MensagemSuporte): boolean {
     if (!this.guia.iniciar(roteiroDaMensagem(m))) return false;
+    this.fechar();
+    return true;
+  }
+
+  /** Botão `confirmar` do diagnóstico: um POST por correção, resultado no lugar do botão. */
+  async corrigir(c: CorrecaoDiag): Promise<void> {
+    const conv = this.conversa();
+    const base = this.base;
+    if (!conv || !base || this.estadoCorrecoes()[c.id]) return;
+    const g = this.geracao;
+    const por = (e: EstadoCorrecao) => this.estadoCorrecoes.update((m) => ({ ...m, [c.id]: e }));
+    por({ fase: 'enviando', texto: 'Aplicando…' });
+    try {
+      const r = await firstValueFrom(
+        this.http.post<{ ok: boolean; texto: string }>(`${base}/${conv.id}/correcoes/${encodeURIComponent(c.id)}`, {}),
+      );
+      if (g !== this.geracao) return;
+      por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });
+    } catch (e) {
+      if (g === this.geracao) por({ fase: 'falhou', texto: mensagemDoErro(e) });
+    }
+    if (g === this.geracao) void this.buscarNovas();
+  }
+
+  /** "Resolveu?" Sim/Não: uma resposta por execução. */
+  async responderResolveu(idExecucao: string, resolveu: boolean): Promise<void> {
+    const conv = this.conversa();
+    const base = this.base;
+    if (!conv || !base || this.resolveuPorExecucao()[idExecucao]) return;
+    const g = this.geracao;
+    const por = (v: 'enviando' | 'sim' | 'nao') => this.resolveuPorExecucao.update((m) => ({ ...m, [idExecucao]: v }));
+    por('enviando');
+    try {
+      await firstValueFrom(this.http.post(`${base}/${conv.id}/diagnosticos/${encodeURIComponent(idExecucao)}/resolveu`, { resolveu }));
+      if (g === this.geracao) por(resolveu ? 'sim' : 'nao');
+    } catch (e) {
+      if (g === this.geracao) {
+        this.resolveuPorExecucao.update((m) => {
+          const { [idExecucao]: _, ...resto } = m;
+          return resto;
+        });
+        this.erro.set(mensagemDoErro(e));
+      }
+    }
+  }
+
+  /** "Mostrar na tela" de uma correção `guia`: inicia o roteiro e fecha o painel. */
+  mostrarNaTela(c: CorrecaoDiag): boolean {
+    if (!this.guia.iniciar(c.roteiroId)) return false;
     this.fechar();
     return true;
   }

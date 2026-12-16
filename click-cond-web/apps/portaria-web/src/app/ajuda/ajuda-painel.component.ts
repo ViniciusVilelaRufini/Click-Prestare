@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, ElementRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { AjudaService, MensagemSuporte, roteiroDaMensagem } from './ajuda.service';
+import { AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem } from './ajuda.service';
 import { RoteiroGuia, roteiroGuiaPorId } from './guia/roteiros';
 
 /** Tempo máximo do aviso "Assistente está digitando…" depois da mensagem do porteiro. */
 export const DIGITANDO_MAX_MS = 25_000;
+/** Depois deste tempo sem resposta o aviso vira "Verificando…" (a IA está consultando as fichas). */
+export const VERIFICANDO_APOS_MS = 4_000;
 
 /** Painel de chat do suporte: 360 px à direita no desktop, tela cheia abaixo de 900 px. Texto sempre por interpolação. */
 @Component({
@@ -48,6 +50,45 @@ export const DIGITANDO_MAX_MS = 25_000;
                   (click)="ajuda.comecarGuia(m)"
                 >Começar o passo a passo</button>
               }
+              @if (execDe(m); as ex) {
+                <div class="mt-1.5 w-full rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] px-3 py-2 flex flex-col gap-1.5" data-teste="ajuda-diagnostico">
+                  <p class="text-[13px] font-semibold text-[var(--ink)] m-0" data-teste="ajuda-diag-titulo">{{ ex.rotulo }}</p>
+                  @for (v of ex.verificacoes; track v.codigo) {
+                    <p class="text-[12px] text-[var(--ink)] m-0 flex gap-1.5" data-teste="ajuda-diag-linha">
+                      <span class="shrink-0 font-semibold" [class.text-emerald-400]="v.estado === 'ok'" [class.text-red-400]="v.estado === 'problema'" [class.text-amber-400]="v.estado === 'alerta'" aria-hidden="true">{{ simbolo(v) }}</span>
+                      <span>{{ textoLinha(v) }}</span>
+                    </p>
+                  }
+                  @for (c of ex.correcoes; track c.id) {
+                    @if (estadoDe(c); as est) {
+                      <p class="text-[12px] text-[var(--ink)] m-0" data-teste="ajuda-correcao-resultado" role="status">{{ est.fase === 'feito' ? '✓ feito: ' : '' }}{{ est.texto }}</p>
+                    } @else if (c.estado === 'aplicada') {
+                      <p class="text-[12px] text-[var(--ink)] m-0" data-teste="ajuda-correcao-resultado">✓ feito: {{ c.texto || c.titulo }}</p>
+                    } @else if (c.estado === 'falhou') {
+                      <p class="text-[12px] text-red-400 m-0" data-teste="ajuda-correcao-resultado">{{ c.texto || 'Não consegui aplicar.' }}</p>
+                    } @else if (c.autonomia === 'confirmar') {
+                      @if (c.soSindico && ajuda.porteiro()) {
+                        <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-correcao-sindico">{{ c.titulo }}: o síndico faz isso</p>
+                      } @else {
+                        <button type="button" class="ps-btn ps-btn-sm self-start" data-teste="ajuda-correcao" (click)="ajuda.corrigir(c)">{{ c.titulo }}</button>
+                      }
+                    } @else if (c.autonomia === 'guia' && c.roteiroId) {
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm self-start" data-teste="ajuda-correcao-guia" [attr.aria-label]="'Mostrar na tela: ' + c.titulo" (click)="ajuda.mostrarNaTela(c)">Mostrar na tela</button>
+                    }
+                  }
+                  @if (ajuda.resolveuPorExecucao()[ex.id]; as r) {
+                    @if (r !== 'enviando') {
+                      <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-resolveu-ok">Obrigado pela resposta.</p>
+                    }
+                  } @else if (ex.correcoes.length || ex.verificacoes.length) {
+                    <div class="flex items-center gap-2 pt-1" data-teste="ajuda-resolveu">
+                      <span class="text-[12px] text-[var(--ink-muted)]">Resolveu?</span>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-teste="ajuda-resolveu-sim" (click)="ajuda.responderResolveu(ex.id, true)">Sim</button>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-teste="ajuda-resolveu-nao" (click)="ajuda.responderResolveu(ex.id, false)">Não</button>
+                    </div>
+                  }
+                </div>
+              }
               <span class="text-[11px] text-[var(--ink-subtle)] mt-0.5">Assistente Prestare (IA) · {{ m.criada_em | date: 'HH:mm' }}</span>
             </div>
           } @else {
@@ -65,7 +106,7 @@ export const DIGITANDO_MAX_MS = 25_000;
           }
         }
         @if (digitando()) {
-          <p class="text-[12px] italic text-[var(--ink-muted)] m-0" data-teste="ajuda-digitando" aria-live="polite">Assistente está digitando…</p>
+          <p class="text-[12px] italic text-[var(--ink-muted)] m-0" data-teste="ajuda-digitando" aria-live="polite">{{ verificando() ? 'Verificando…' : 'Assistente está digitando…' }}</p>
         } @else if (ajuda.conversa() && aguardandoResposta()) {
           <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-enviada">
             Mensagem enviada — o suporte da Prestare vai responder aqui
@@ -115,6 +156,8 @@ export class AjudaPainelComponent {
   protected readonly texto = signal('');
   /** "Assistente está digitando…": a última mensagem é do porteiro, a IA atende e ainda não passou DIGITANDO_MAX_MS. */
   protected readonly digitando = signal(false);
+  /** A última mensagem é do porteiro há mais de VERIFICANDO_APOS_MS sem resposta: o aviso vira "Verificando…". */
+  protected readonly verificando = signal(false);
   private readonly lista = viewChild<ElementRef<HTMLElement>>('lista');
   /** Prazo do aviso por id de mensagem: recarregar a lista não reinicia a contagem. */
   private prazoDigitando: { id: number; ate: number } | null = null;
@@ -134,14 +177,27 @@ export class AjudaPainelComponent {
       untracked(() => {
         if (!espera || !ultima) {
           this.digitando.set(false);
+          this.verificando.set(false);
           return;
         }
         if (this.prazoDigitando?.id !== ultima.id) this.prazoDigitando = { id: ultima.id, ate: Date.now() + DIGITANDO_MAX_MS };
         const resta = this.prazoDigitando.ate - Date.now();
         this.digitando.set(resta > 0);
-        if (resta <= 0) return;
-        const t = setTimeout(() => this.digitando.set(false), resta);
-        limpar(() => clearTimeout(t));
+        if (resta <= 0) {
+          this.verificando.set(false);
+          return;
+        }
+        const ateVerificar = this.prazoDigitando.ate - DIGITANDO_MAX_MS + VERIFICANDO_APOS_MS - Date.now();
+        this.verificando.set(ateVerificar <= 0);
+        const t = setTimeout(() => {
+          this.digitando.set(false);
+          this.verificando.set(false);
+        }, resta);
+        const t2 = ateVerificar > 0 ? setTimeout(() => this.verificando.set(true), ateVerificar) : null;
+        limpar(() => {
+          clearTimeout(t);
+          if (t2) clearTimeout(t2);
+        });
       });
     });
   }
@@ -159,6 +215,22 @@ export class AjudaPainelComponent {
   /** Roteiro do console de uma mensagem `guia` (id que o console não conhece → sem botão). */
   protected roteiroDe(m: MensagemSuporte): RoteiroGuia | null {
     return roteiroGuiaPorId(roteiroDaMensagem(m));
+  }
+
+  protected execDe(m: MensagemSuporte): ExecucaoDiag | null {
+    return execucaoDaMensagem(m);
+  }
+
+  protected simbolo(v: VerificacaoDiag): string {
+    return v.estado === 'ok' ? '✓' : v.estado === 'problema' ? '✗' : v.estado === 'alerta' ? '!' : '—';
+  }
+
+  protected textoLinha(v: VerificacaoDiag): string {
+    return v.estado === 'nao_verificado' ? `${v.titulo}: não consegui verificar` : v.texto || v.titulo;
+  }
+
+  protected estadoDe(c: CorrecaoDiag) {
+    return this.ajuda.estadoCorrecoes()[c.id] ?? null;
   }
 
   protected enter(e: Event): void {
