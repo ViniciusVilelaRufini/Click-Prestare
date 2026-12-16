@@ -380,6 +380,11 @@ model Condominios {
   /// prisma/sql/2026-12-16-suporte-tela.sql
   tela_acesso_direto         Int @default(1) @db.TinyInt
   diagnosticoEnvios          Diagnostico_Envios[]
+  /// Saúde do condomínio (16/12, entrega 4): 1 = a conferência noturna das fotos roda (padrão); o síndico
+  /// desliga em Configurações. prisma/sql/2026-12-16-diagnostico-saude-placar.sql
+  saude_varredura            Int @default(1) @db.TinyInt
+  saudeFotos                 Saude_Fotos[]
+  saudeVarreduras            Saude_Varreduras[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -2918,10 +2923,22 @@ model Diagnostico_Execucoes {
   /// tempo total da execução em milissegundos
   duracao_ms       Int
   criada_em        DateTime @default(now()) @db.DateTime(3)
+  /// 'chat' | 'painel' | 'chamado' (nulo nas linhas de antes da entrega 4)
+  origem           String?   @db.VarChar(12)
+  /// chamado automático (Ocorrencias.id) que pediu este diagnóstico
+  id_ocorrencia    Int?
+  /// códigos das verificações com estado 'problema', em ordem e sem repetir (CSV; chave do "mesmo achado")
+  problemas        String?   @db.VarChar(500)
+  /// o mesmo problema voltou em até 7 dias depois de dado como resolvido (conta como falha no placar)
+  voltou_em        DateTime? @db.DateTime(3)
+  /// execução que achou a volta (nulo quando quem achou foi a varredura do painel)
+  voltou_execucao  String?   @db.VarChar(32)
   condominio       Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_diagexec_cond")
 
   @@index([id_condominio, criada_em], map: "idx_diagexec_cond_criada")
   @@index([alvo_tipo, alvo_id], map: "idx_diagexec_alvo")
+  @@index([id_condominio, ficha, alvo_tipo, alvo_id, criada_em], map: "idx_diagexec_alvo_ficha")
+  @@index([id_ocorrencia], map: "idx_diagexec_ocorrencia")
   @@map("diagnostico_execucoes")
 }
 
@@ -2994,6 +3011,55 @@ model Diagnostico_Envios {
   @@index([alvo_tipo, alvo_id, tipo, criado_em], map: "idx_diagenv_alvo")
   @@index([id_condominio, tipo, criado_em], map: "idx_diagenv_cond")
   @@map("diagnostico_envios")
+}
+
+/// Saúde do condomínio (16/12, entrega 4): veredito atual da foto de cada pessoa, só de quem tem base de
+/// consentimento, pela `ref` (sha256 do valor de foto_pessoa): foto trocada = ref diferente = avalia de novo.
+/// Sem nome, sem foto. prisma/sql/2026-12-16-diagnostico-saude-placar.sql
+model Saude_Fotos {
+  id            Int         @id @default(autoincrement())
+  id_condominio Int
+  /// 'morador' | 'pessoa' | 'prestador' | 'visitante'
+  pessoa_tipo   String      @db.VarChar(12)
+  pessoa_id     Int
+  /// sha256 do valor de foto_pessoa avaliado
+  ref           String      @db.Char(64)
+  /// sha256 dos bytes (chave do cache fotos_avaliacao)
+  hash          String?     @db.Char(64)
+  /// 'boa' | 'ruim'
+  estado        String      @db.VarChar(8)
+  /// MotivoRosto quando ruim
+  motivo        String?     @db.VarChar(20)
+  avaliada_em   DateTime    @db.DateTime(3)
+  condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_saudefoto_cond")
+
+  @@unique([pessoa_tipo, pessoa_id], map: "uq_saudefoto_pessoa")
+  @@index([id_condominio, estado], map: "idx_saudefoto_cond")
+  @@map("saude_fotos")
+}
+
+/// Saúde do condomínio (16/12, entrega 4): uma linha por passada noturna da varredura de fotos por condomínio
+/// (rodízio, contagens, motivo da parada). Apagada depois de 180 dias. prisma/sql/2026-12-16-diagnostico-saude-placar.sql
+model Saude_Varreduras {
+  id              Int         @id @default(autoincrement())
+  id_condominio   Int
+  iniciada_em     DateTime    @db.DateTime(3)
+  terminada_em    DateTime?   @db.DateTime(3)
+  candidatas      Int         @default(0)
+  sem_base        Int         @default(0)
+  iguais          Int         @default(0)
+  avaliadas       Int         @default(0)
+  do_cache        Int         @default(0)
+  ruins           Int         @default(0)
+  nao_verificadas Int         @default(0)
+  voltas          Int         @default(0)
+  /// 'fim' | 'teto_passada' | 'teto_dia' | 'tempo' | 'erro'
+  parou           String?     @db.VarChar(16)
+  erro            String?     @db.VarChar(255)
+  condominio      Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_saudevar_cond")
+
+  @@index([id_condominio, iniciada_em], map: "idx_saudevar_cond")
+  @@map("saude_varreduras")
 }
 
 /// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,

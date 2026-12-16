@@ -197,3 +197,185 @@ describe('Tabela diagnostico_envios (entrega 3)', () => {
     );
   });
 });
+
+describe('Painel de saúde e placar (entregas 4 e 5)', () => {
+  const ARQ = path.join(RAIZ, 'prisma/sql/2026-12-16-diagnostico-saude-placar.sql');
+  const lerSql = (): string => fs.readFileSync(ARQ, 'utf8');
+
+  function create(sql: string, tabela: string): string {
+    const m = sql.match(
+      new RegExp(`CREATE TABLE IF NOT EXISTS \`${tabela}\` \\(([\\s\\S]*?)\\)\\s*ENGINE`),
+    );
+    if (!m) throw new Error(`CREATE TABLE IF NOT EXISTS ${tabela} não encontrado`);
+    return m[1];
+  }
+
+  describe('saude_fotos', () => {
+    const colunas: Array<[string, string, string]> = [
+      ['id', 'INT NOT NULL AUTO_INCREMENT', 'Int @id @default(autoincrement())'],
+      ['id_condominio', 'INT NOT NULL', 'Int'],
+      ['pessoa_tipo', 'VARCHAR(12) NOT NULL', 'String @db.VarChar(12)'],
+      ['pessoa_id', 'INT NOT NULL', 'Int'],
+      ['ref', 'CHAR(64) NOT NULL', 'String @db.Char(64)'],
+      ['hash', 'CHAR(64) NULL', 'String? @db.Char(64)'],
+      ['estado', 'VARCHAR(8) NOT NULL', 'String @db.VarChar(8)'],
+      ['motivo', 'VARCHAR(20) NULL', 'String? @db.VarChar(20)'],
+      ['avaliada_em', 'DATETIME(3) NOT NULL', 'DateTime @db.DateTime(3)'],
+    ];
+
+    it('o model tem @@map("saude_fotos"), as colunas, o único por pessoa e a FK em cascata', () => {
+      const bloco = bloco_model('Saude_Fotos');
+      expect(bloco).toContain('@@map("saude_fotos")');
+      for (const [nome, , tipoPrisma] of colunas) {
+        expect(campo_model(bloco, nome)).toContain(tipoPrisma);
+      }
+      expect(bloco).toMatch(/@@unique\(\[pessoa_tipo, pessoa_id\], map: "uq_saudefoto_pessoa"\)/);
+      expect(bloco).toMatch(/@@index\(\[id_condominio, estado\], map: "idx_saudefoto_cond"\)/);
+      expect(bloco).toMatch(/onDelete: Cascade, map: "fk_saudefoto_cond"/);
+      for (const proibido of ['nome', 'email', 'telefone', 'foto', 'cpf']) {
+        expect(bloco).not.toMatch(new RegExp(`^\\s+${proibido}\\s`, 'm'));
+      }
+      expect(SCHEMA).toMatch(/saudeFotos\s+Saude_Fotos\[\]/);
+    });
+
+    it('o SQL cria a tabela com IF NOT EXISTS, as colunas, o UNIQUE e a FK', () => {
+      const bloco = create(lerSql(), 'saude_fotos');
+      for (const [nome, tipoSql] of colunas) {
+        expect(coluna_sql(bloco, nome)).toContain(tipoSql);
+      }
+      expect(bloco).toMatch(/PRIMARY KEY \(`id`\)/);
+      expect(bloco).toMatch(/UNIQUE KEY `uq_saudefoto_pessoa` \(`pessoa_tipo`, `pessoa_id`\)/);
+      expect(bloco).toMatch(/KEY `idx_saudefoto_cond` \(`id_condominio`, `estado`\)/);
+      expect(bloco).toMatch(
+        /CONSTRAINT `fk_saudefoto_cond` FOREIGN KEY \(`id_condominio`\) REFERENCES `Condominios` \(`id`\) ON DELETE CASCADE/,
+      );
+    });
+  });
+
+  describe('saude_varreduras', () => {
+    const colunas: Array<[string, string, string]> = [
+      ['id', 'INT NOT NULL AUTO_INCREMENT', 'Int @id @default(autoincrement())'],
+      ['id_condominio', 'INT NOT NULL', 'Int'],
+      ['iniciada_em', 'DATETIME(3) NOT NULL', 'DateTime @db.DateTime(3)'],
+      ['terminada_em', 'DATETIME(3) NULL', 'DateTime? @db.DateTime(3)'],
+      ['candidatas', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['sem_base', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['iguais', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['avaliadas', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['do_cache', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['ruins', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['nao_verificadas', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['voltas', 'INT NOT NULL DEFAULT 0', 'Int @default(0)'],
+      ['parou', 'VARCHAR(16) NULL', 'String? @db.VarChar(16)'],
+      ['erro', 'VARCHAR(255) NULL', 'String? @db.VarChar(255)'],
+    ];
+
+    it('o model tem @@map("saude_varreduras"), as colunas, o índice e a FK em cascata', () => {
+      const bloco = bloco_model('Saude_Varreduras');
+      expect(bloco).toContain('@@map("saude_varreduras")');
+      for (const [nome, , tipoPrisma] of colunas) {
+        expect(campo_model(bloco, nome)).toContain(tipoPrisma);
+      }
+      expect(bloco).toMatch(/@@index\(\[id_condominio, iniciada_em\], map: "idx_saudevar_cond"\)/);
+      expect(bloco).toMatch(/onDelete: Cascade, map: "fk_saudevar_cond"/);
+      expect(SCHEMA).toMatch(/saudeVarreduras\s+Saude_Varreduras\[\]/);
+    });
+
+    it('o SQL cria a tabela com IF NOT EXISTS, as colunas e a FK', () => {
+      const bloco = create(lerSql(), 'saude_varreduras');
+      for (const [nome, tipoSql] of colunas) {
+        expect(coluna_sql(bloco, nome)).toContain(tipoSql);
+      }
+      expect(bloco).toMatch(/PRIMARY KEY \(`id`\)/);
+      expect(bloco).toMatch(/KEY `idx_saudevar_cond` \(`id_condominio`, `iniciada_em`\)/);
+      expect(bloco).toMatch(
+        /CONSTRAINT `fk_saudevar_cond` FOREIGN KEY \(`id_condominio`\) REFERENCES `Condominios` \(`id`\) ON DELETE CASCADE/,
+      );
+    });
+  });
+
+  describe('diagnostico_execucoes: colunas novas', () => {
+    const novas: Array<[string, string, string]> = [
+      ['origem', 'VARCHAR(12) NULL', 'String? @db.VarChar(12)'],
+      ['id_ocorrencia', 'INT NULL', 'Int?'],
+      ['problemas', 'VARCHAR(500) NULL', 'String? @db.VarChar(500)'],
+      ['voltou_em', 'DATETIME(3) NULL', 'DateTime? @db.DateTime(3)'],
+      ['voltou_execucao', 'VARCHAR(32) NULL', 'String? @db.VarChar(32)'],
+    ];
+
+    it('o model tem os 5 campos novos e os 2 índices novos', () => {
+      const bloco = bloco_model('Diagnostico_Execucoes');
+      for (const [nome, , tipoPrisma] of novas) {
+        expect(campo_model(bloco, nome)).toContain(tipoPrisma);
+      }
+      expect(bloco).toMatch(
+        /@@index\(\[id_condominio, ficha, alvo_tipo, alvo_id, criada_em\], map: "idx_diagexec_alvo_ficha"\)/,
+      );
+      expect(bloco).toMatch(/@@index\(\[id_ocorrencia\], map: "idx_diagexec_ocorrencia"\)/);
+    });
+
+    it('o SQL adiciona cada coluna e índice só se não existir (information_schema)', () => {
+      const sql = lerSql();
+      for (const [nome, tipoSql] of novas) {
+        expect(sql).toContain(
+          `TABLE_NAME = 'diagnostico_execucoes' AND COLUMN_NAME = '${nome}') = 0`,
+        );
+        expect(sql).toContain(
+          `'ALTER TABLE \`diagnostico_execucoes\` ADD COLUMN \`${nome}\` ${tipoSql}'`,
+        );
+      }
+      expect(sql).toContain(
+        "TABLE_NAME = 'diagnostico_execucoes' AND INDEX_NAME = 'idx_diagexec_alvo_ficha') = 0",
+      );
+      expect(sql).toContain(
+        "'ALTER TABLE `diagnostico_execucoes` ADD INDEX `idx_diagexec_alvo_ficha` (`id_condominio`, `ficha`, `alvo_tipo`, `alvo_id`, `criada_em`)'",
+      );
+      expect(sql).toContain(
+        "TABLE_NAME = 'diagnostico_execucoes' AND INDEX_NAME = 'idx_diagexec_ocorrencia') = 0",
+      );
+      expect(sql).toContain(
+        "'ALTER TABLE `diagnostico_execucoes` ADD INDEX `idx_diagexec_ocorrencia` (`id_ocorrencia`)'",
+      );
+    });
+  });
+
+  describe('Condominios.saude_varredura (interruptor do síndico)', () => {
+    it('o model tem saude_varredura Int @default(1) @db.TinyInt', () => {
+      const bloco = bloco_model('Condominios');
+      expect(campo_model(bloco, 'saude_varredura')).toContain('Int @default(1) @db.TinyInt');
+    });
+
+    it('o SQL adiciona a coluna com DEFAULT 1, só se não existir', () => {
+      const sql = lerSql();
+      expect(sql).toContain(
+        "TABLE_NAME = 'Condominios' AND COLUMN_NAME = 'saude_varredura') = 0",
+      );
+      expect(sql).toContain(
+        "'ALTER TABLE `Condominios` ADD COLUMN `saude_varredura` TINYINT NOT NULL DEFAULT 1'",
+      );
+    });
+  });
+
+  it('o SQL é idempotente: todo CREATE tem IF NOT EXISTS e todo ALTER está dentro de um IF(information_schema)', () => {
+    const sql = lerSql();
+    expect(sql).toMatch(/SET SESSION lock_wait_timeout = \d+;/);
+    // Sem comentários, para não contar texto explicativo.
+    const semComentario = sql
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('--'))
+      .join('\n');
+    const creates = semComentario.match(/CREATE TABLE[^\n]*/g) ?? [];
+    expect(creates.length).toBe(2);
+    for (const c of creates) expect(c).toContain('CREATE TABLE IF NOT EXISTS');
+    // Nenhum ALTER solto: todo ALTER aparece entre aspas simples (dentro do SET @sql = IF(...)).
+    const linhasAlter = semComentario.split('\n').filter((l) => /ALTER TABLE/.test(l));
+    expect(linhasAlter.length).toBe(8);
+    for (const l of linhasAlter) expect(l.trim().startsWith("'ALTER TABLE")).toBe(true);
+    const ifs = semComentario.match(/SET @sql = IF\(\(SELECT COUNT\(\*\) FROM information_schema\./g) ?? [];
+    expect(ifs.length).toBe(8);
+    expect((semComentario.match(/PREPARE stmt FROM @sql;/g) ?? []).length).toBe(8);
+    // Nada é apagado (o "ON DELETE CASCADE" da FK não conta).
+    expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN|INDEX)\b/i);
+    expect(sql).not.toMatch(/\bDELETE\s+FROM\b/i);
+  });
+});

@@ -80,8 +80,9 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Apaga execuções e envios a pessoas (diagnostico_envios) criados antes do prazo de retenção
-   * (RETENCAO_SUPORTE_DIAS). Uma falha nos envios não impede a limpeza das execuções.
+   * Apaga execuções, envios a pessoas (diagnostico_envios) e passadas da varredura de fotos (saude_varreduras)
+   * criados antes do prazo de retenção (RETENCAO_SUPORTE_DIAS). Uma falha nos envios ou nas passadas não impede o
+   * resto.
    */
   async limparAntigas(agora = new Date()): Promise<number> {
     const corte = new Date(agora.getTime() - RETENCAO_SUPORTE_DIAS * DIA_MS);
@@ -92,7 +93,13 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     } catch (e: any) {
       this.logger.warn(`Limpeza de diagnostico_envios falhou: ${e?.message ?? e}`);
     }
-    return r.count + envios;
+    let varreduras = 0;
+    try {
+      varreduras = (await this.prisma.saude_Varreduras.deleteMany({ where: { iniciada_em: { lt: corte } } })).count;
+    } catch (e: any) {
+      this.logger.warn(`Limpeza de saude_varreduras falhou: ${e?.message ?? e}`);
+    }
+    return r.count + envios + varreduras;
   }
 
   registrar(f: Ficha): void {

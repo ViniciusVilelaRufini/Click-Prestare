@@ -217,6 +217,32 @@ describe('DiagnosticoService', () => {
     expect(corte.toISOString()).toBe(new Date(AGORA.getTime() - 180 * 86_400_000).toISOString());
   });
 
+  it('limparAntigas apaga passadas da varredura (saude_varreduras) com mais de 180 dias', async () => {
+    const execucoes = { deleteMany: jest.fn(async () => ({ count: 2 })) };
+    const envios = { deleteMany: jest.fn(async () => ({ count: 3 })) };
+    const varreduras = { deleteMany: jest.fn(async () => ({ count: 4 })) };
+    const servico = new DiagnosticoService(
+      { diagnostico_Execucoes: execucoes, diagnostico_Envios: envios, saude_Varreduras: varreduras } as any,
+      {} as any,
+    );
+    await expect(servico.limparAntigas(AGORA)).resolves.toBe(9);
+    const corte: Date = (varreduras.deleteMany.mock.calls[0] as any)[0].where.iniciada_em.lt;
+    expect(corte.toISOString()).toBe(new Date(AGORA.getTime() - 180 * 86_400_000).toISOString());
+  });
+
+  it('limparAntigas: falha nas passadas da varredura não impede o resto', async () => {
+    const execucoes = { deleteMany: jest.fn(async () => ({ count: 2 })) };
+    const envios = { deleteMany: jest.fn(async () => ({ count: 3 })) };
+    const varreduras = { deleteMany: jest.fn(async () => { throw new Error('tabela ausente'); }) };
+    const servico = new DiagnosticoService(
+      { diagnostico_Execucoes: execucoes, diagnostico_Envios: envios, saude_Varreduras: varreduras } as any,
+      {} as any,
+    );
+    await expect(servico.limparAntigas(AGORA)).resolves.toBe(5);
+    expect(execucoes.deleteMany).toHaveBeenCalled();
+    expect(envios.deleteMany).toHaveBeenCalled();
+  });
+
   it('consultar devolve cópia da correção pública só do mesmo condomínio e dentro da validade', async () => {
     const { servico } = montar();
     const ex = await servico.executar('pessoa', ctx(), alvo);
