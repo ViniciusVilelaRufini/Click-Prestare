@@ -63,6 +63,17 @@ describe('ConfiguracoesPageComponent — acesso direto da Prestare à tela', () 
     expect(chave(el)?.getAttribute('aria-checked')).toBe('true');
   });
 
+  it('o texto de apoio cita o console e o computador da portaria, a faixa com Encerrar e o "Pedir ajuda"', () => {
+    const { fixture, el } = render(SINDICO);
+    http.expectOne({ method: 'GET', url: URL_ATUAL }).flush({ sessao: null, acesso_direto: false });
+    fixture.detectChanges();
+    const apoio = el.querySelector('[data-acesso-direto-apoio]')?.textContent ?? '';
+    expect(apoio).toContain('do console e do computador da portaria');
+    expect(apoio).toContain('botão Encerrar');
+    expect(apoio).toContain('auditoria');
+    expect(apoio).toContain('pelo chat "Pedir ajuda"');
+  });
+
   it('a Prestare vendo a tela não aciona a chave: a seção é bloqueada e o comando clicar é recusado', () => {
     const { fixture, el } = render(SINDICO);
     http.expectOne({ method: 'GET', url: URL_ATUAL }).flush({ sessao: null, acesso_direto: true });
