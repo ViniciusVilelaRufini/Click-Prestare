@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { SuporteConversasController } from './suporte-conversas.controller';
 
@@ -67,5 +67,15 @@ describe('SuporteConversasController: correções e "Resolveu?"', () => {
     expect(diagnostico.marcarResolveu).toHaveBeenLastCalledWith(EXEC, 3, false);
     diagnostico.execucaoDaConversa.mockResolvedValue(false);
     await expect(ctrl.resolveu(3, 1, EXEC, { resolveu: true }, porteiro)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('conversa arquivada → 409 em correção e em "Resolveu?", sem tocar no motor', async () => {
+    const { ctrl, servico, diagnostico } = montar();
+    servico.porId.mockResolvedValue(conv({ status: 'resolvida', arquivada_em: new Date() }));
+    await expect(ctrl.corrigir(3, 1, `${EXEC}.reenviar`, porteiro)).rejects.toBeInstanceOf(ConflictException);
+    await expect(ctrl.resolveu(3, 1, EXEC, { resolveu: true }, porteiro)).rejects.toBeInstanceOf(ConflictException);
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
+    expect(diagnostico.marcarResolveu).not.toHaveBeenCalled();
+    expect(servico.gravarSistema).not.toHaveBeenCalled();
   });
 });

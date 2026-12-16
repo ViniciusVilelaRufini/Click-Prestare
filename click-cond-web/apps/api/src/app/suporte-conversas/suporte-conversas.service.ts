@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { comLock, executarComLock } from '../common/lock-distribuido';
+import { RETENCAO_SUPORTE_DIAS } from '../common/retencao-suporte';
 
 export const CAUSAS_SUPORTE = [
   'aparelho_facial', 'agente_local', 'internet_rede', 'cadastro_foto', 'regra_acesso',
@@ -102,7 +103,7 @@ const MAX_POR_MINUTO = 20;
 const MAX_CONTEXTO_BYTES = 8192;
 const MAX_ERROS = 20;
 const MAX_ERRO_CHARS = 300;
-const RETENCAO_DIAS = 180;
+const RETENCAO_DIAS = RETENCAO_SUPORTE_DIAS;
 const CHAVES_CONTEXTO = ['rota', 'versao_console', 'navegador', 'erros', 'agente_online'];
 
 function lerJson(texto: unknown): any {
@@ -483,24 +484,33 @@ export class SuporteConversasService implements OnModuleInit {
    * nada. Conversa que a operadora já resolveu só ganha `arquivada_em` (o que ela escreveu em como_resolveu fica).
    */
   async arquivar(idConversa: number, agora = new Date()): Promise<{ conversa: Conversa; mensagem: Mensagem | null }> {
-    const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    let linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
     if (!linha) throw new NotFoundException('conversa não encontrada');
-    if (linha.arquivada_em) return { conversa: paraConversa(linha), mensagem: null };
-    const data: any =
-      linha.status === 'resolvida'
-        ? { arquivada_em: agora, ia_ativa: 0, atualizada_em: agora }
-        : {
-            status: 'resolvida', resolvida_em: agora, arquivada_em: agora, ia_ativa: 0, atualizada_em: agora,
-            como_resolveu: COMO_RESOLVEU_ARQUIVADA,
-          };
-    const r = await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa, arquivada_em: null }, data });
-    if (r.count !== 1) {
-      // Perdeu a corrida para outro pedido de arquivar: o outro já gravou a mensagem.
+    // Até 3 tentativas: o update é condicionado ao status lido (a operadora pode resolver no meio e o que ela
+    // escreveu em como_resolveu não pode ser sobrescrito).
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      if (linha.arquivada_em) return { conversa: paraConversa(linha), mensagem: null };
+      const data: any =
+        linha.status === 'resolvida'
+          ? { arquivada_em: agora, ia_ativa: 0, atualizada_em: agora }
+          : {
+              status: 'resolvida', resolvida_em: agora, arquivada_em: agora, ia_ativa: 0, atualizada_em: agora,
+              como_resolveu: COMO_RESOLVEU_ARQUIVADA,
+            };
+      const r = await this.prisma.suporte_Conversas.updateMany({
+        where: { id: idConversa, arquivada_em: null, status: linha.status },
+        data,
+      });
+      if (r.count === 1) {
+        const mensagem = await this.gravarSistema(idConversa, TEXTO_ARQUIVADA);
+        return { conversa: paraConversa({ ...linha, ...data }), mensagem };
+      }
+      // Perdeu a corrida: outro arquivar (já gravou a mensagem) ou o status mudou (relê e tenta de novo).
       const atual = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
-      return { conversa: paraConversa(atual ?? linha), mensagem: null };
+      if (!atual) throw new NotFoundException('conversa não encontrada');
+      linha = atual;
     }
-    const mensagem = await this.gravarSistema(idConversa, TEXTO_ARQUIVADA);
-    return { conversa: paraConversa({ ...linha, ...data }), mensagem };
+    return { conversa: paraConversa(linha), mensagem: null };
   }
 
   /** "Limpar tela": o console passa a esconder tudo até a última mensagem de agora. O histórico fica no banco (CRM). */
@@ -509,6 +519,14 @@ export class SuporteConversasService implements OnModuleInit {
     const id = ultima?.id ?? null;
     if (id !== null) await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { limpa_ate_id: id } });
     return { limpa_ate_id: id };
+  }
+
+  /** Quantas arquivadas a lista "Arquivadas" mostra (no máximo 20, como a lista). */
+  async contarArquivadas(idCondominio: number, quem: Abridor): Promise<number> {
+    const n = await this.prisma.suporte_Conversas.count({
+      where: { id_condominio: idCondominio, aberta_por_tipo: quem.tipo, aberta_por_id: quem.id, arquivada_em: { not: null } },
+    });
+    return Math.min(n, MAX_ARQUIVADAS);
   }
 
   /** As 20 últimas conversas arquivadas de quem abriu (lista "Arquivadas" do console). */

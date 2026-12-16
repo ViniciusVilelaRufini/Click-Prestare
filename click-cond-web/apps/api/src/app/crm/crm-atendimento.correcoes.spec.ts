@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { CrmAtendimentoController } from './crm-atendimento.controller';
 
 const ADMIN: any = { sub: 7, nome: 'Ana Operadora', role: 'crm_admin' };
@@ -40,5 +40,13 @@ describe('CrmAtendimentoController: confirmar correção', () => {
     const { ctl, servico } = montar();
     servico.porId.mockResolvedValue(null);
     await expect(ctl.corrigir(9, 'abc.x', ADMIN)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('conversa arquivada pela portaria → 409, sem corrigir nem gravar', async () => {
+    const { ctl, servico, diagnostico } = montar();
+    servico.porId.mockResolvedValue({ ...CONVERSA, status: 'resolvida', arquivada_em: new Date() });
+    await expect(ctl.corrigir(5, 'abc.reenviar', ADMIN)).rejects.toBeInstanceOf(ConflictException);
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
+    expect(servico.gravarSistema).not.toHaveBeenCalled();
   });
 });

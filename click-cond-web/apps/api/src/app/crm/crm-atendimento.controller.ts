@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, NotFoundException, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { CrmAdminGuard } from './crm-admin.guard';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
@@ -76,6 +76,8 @@ export class CrmAtendimentoController {
   @Post('conversas/:id/correcoes/:idCorrecao')
   async corrigir(@Param('id', ParseIntPipe) id: number, @Param('idCorrecao') idCorrecao: string, @ReqUser() user: JwtPayload) {
     const conversa = await this.conversa(id);
+    // A portaria arquivou a conversa: nenhuma correção sai dela (o console já não mostra os botões).
+    if (conversa.arquivada_em) throw new ConflictException('Conversa arquivada pela portaria.');
     const idExecucao = String(idCorrecao).split('.')[0];
     if (!(await this.diagnostico.execucaoDaConversa(idExecucao, conversa.id_condominio, id))) {
       throw new NotFoundException('Diagnóstico não encontrado.');

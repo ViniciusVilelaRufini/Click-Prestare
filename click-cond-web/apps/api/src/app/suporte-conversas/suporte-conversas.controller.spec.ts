@@ -16,6 +16,7 @@ function montar() {
   const servico: any = {
     abrirOuAtual: jest.fn(async () => ({ conversa: conv(), nova: true })),
     atual: jest.fn(async () => null),
+    contarArquivadas: jest.fn(async () => 0),
     porId: jest.fn(async () => conv()),
     mensagens: jest.fn(async () => []),
     enviar: jest.fn(async () => ({ id: 2 })),
@@ -87,9 +88,11 @@ describe('SuporteConversasController', () => {
     expect(auditoria.registrar).toHaveBeenCalledTimes(1);
   });
 
-  it('GET /atual devolve null sem conversa e conta não lidas da operadora', async () => {
+  it('GET /atual sem conversa devolve conversa null (com a contagem de arquivadas) e conta não lidas da operadora', async () => {
     const { ctrl, servico } = montar();
-    await expect(ctrl.atual(3, porteiro)).resolves.toBeNull();
+    servico.contarArquivadas.mockResolvedValue(4);
+    await expect(ctrl.atual(3, porteiro)).resolves.toEqual({ conversa: null, mensagens: [], nao_lidas: 0, arquivadas: 4 });
+    expect(servico.contarArquivadas).toHaveBeenCalledWith(3, expect.objectContaining({ tipo: 'funcionario_portaria', id: 5 }));
     servico.atual.mockResolvedValue(conv());
     servico.mensagens.mockResolvedValue([
       { id: 1, autor_tipo: 'porteiro', lida_em: null },
@@ -98,6 +101,7 @@ describe('SuporteConversasController', () => {
     ]);
     const r: any = await ctrl.atual(3, porteiro);
     expect(r.nao_lidas).toBe(1);
+    expect(r.arquivadas).toBe(4);
   });
 
   it('GET /atual conta também as respostas da IA não lidas', async () => {

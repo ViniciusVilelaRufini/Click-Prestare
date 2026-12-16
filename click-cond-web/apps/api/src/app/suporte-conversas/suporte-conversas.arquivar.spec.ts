@@ -80,6 +80,33 @@ describe('arquivar / limpar / arquivadas (service)', () => {
     expect(conv.arquivada_em).toBeInstanceOf(Date);
   });
 
+  it('arquivar condiciona o update ao status lido (corrida com o "resolver" da operadora)', async () => {
+    const { prisma, servico } = montar();
+    await servico.arquivar(1);
+    expect(prisma.suporte_Conversas.updateMany.mock.calls[0][0].where).toEqual({ id: 1, arquivada_em: null, status: 'aberta' });
+  });
+
+  it('a operadora resolve entre a leitura e o update: relê e arquiva mantendo o como_resolveu dela', async () => {
+    const { conv, prisma, servico } = montar();
+    const orig = prisma.suporte_Conversas.updateMany.getMockImplementation();
+    let primeira = true;
+    prisma.suporte_Conversas.updateMany.mockImplementation(async (arg: any) => {
+      if (primeira) {
+        primeira = false;
+        // A operadora encerrou no meio: o where com status 'aberta' não casa mais.
+        Object.assign(conv, { status: 'resolvida', como_resolveu: 'Reiniciei o agente', resolvida_em: new Date(0) });
+        return { count: 0 };
+      }
+      if (arg.where.status && arg.where.status !== conv.status) return { count: 0 };
+      return orig(arg);
+    });
+    const r = await servico.arquivar(1);
+    expect(conv.como_resolveu).toBe('Reiniciei o agente');
+    expect(conv.resolvida_em).toEqual(new Date(0));
+    expect(conv.arquivada_em).toBeInstanceOf(Date);
+    expect(r.mensagem).not.toBeNull();
+  });
+
   it('enviar em conversa arquivada → 409', async () => {
     const { servico } = montar();
     await servico.arquivar(1);
@@ -113,6 +140,17 @@ describe('arquivar / limpar / arquivadas (service)', () => {
     expect(r.nova).toBe(true);
     expect(r.conversa.id).toBe(2);
     expect(prisma.suporte_Conversas.findFirst.mock.calls[0][0].where.status).toEqual({ in: ['aberta', 'em_atendimento'] });
+  });
+
+  it('contarArquivadas conta as arquivadas do abridor (no máximo 20, como a lista)', async () => {
+    const { prisma, servico } = montar();
+    prisma.suporte_Conversas.count = jest.fn(async () => 3);
+    await expect(servico.contarArquivadas(3, quem)).resolves.toBe(3);
+    expect(prisma.suporte_Conversas.count.mock.calls[0][0].where).toEqual({
+      id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 5, arquivada_em: { not: null },
+    });
+    prisma.suporte_Conversas.count = jest.fn(async () => 57);
+    await expect(servico.contarArquivadas(3, quem)).resolves.toBe(20);
   });
 
   it('arquivadas: filtra por abridor, 20 últimas, resumo = 1a mensagem do porteiro até 80', async () => {

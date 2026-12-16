@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
@@ -81,14 +81,18 @@ export class SuporteConversasController {
     return { conversa, mensagens: await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id }) };
   }
 
+  /** Conversa atual (ou `conversa: null`) e `arquivadas`: o N do "Arquivadas (N)" do menu, sem outra chamada. */
   @Get('atual')
   async atual(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
     const quem = this.abridor(idCondominio, user);
-    const conversa = await this.servico.atual(idCondominio, quem);
-    if (!conversa) return null;
+    const [conversa, arquivadas] = await Promise.all([
+      this.servico.atual(idCondominio, quem),
+      this.servico.contarArquivadas(idCondominio, quem),
+    ]);
+    if (!conversa) return { conversa: null, mensagens: [], nao_lidas: 0, arquivadas };
     const mensagens = await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id });
     const nao_lidas = mensagens.filter((m) => (m.autor_tipo === 'operadora' || m.autor_tipo === 'ia') && !m.lida_em).length;
-    return { conversa, mensagens, nao_lidas };
+    return { conversa, mensagens, nao_lidas, arquivadas };
   }
 
   /** "Arquivadas (N)": as 20 últimas conversas arquivadas de quem está logado. */
@@ -206,6 +210,7 @@ export class SuporteConversasController {
   ) {
     const quem = this.abridor(idCondominio, user);
     const conversa = await this.minha(idCondominio, id, quem);
+    if (conversa.arquivada_em) throw new ConflictException('conversa arquivada');
     await this.execucaoOu404(idCorrecao, idCondominio, id);
     const r = await this.diagnostico.corrigir(idCorrecao, {
       idCondominio,
@@ -227,7 +232,8 @@ export class SuporteConversasController {
     @ReqUser() user: JwtPayload,
   ) {
     const quem = this.abridor(idCondominio, user);
-    await this.minha(idCondominio, id, quem);
+    const conversa = await this.minha(idCondominio, id, quem);
+    if (conversa.arquivada_em) throw new ConflictException('conversa arquivada');
     await this.execucaoOu404(idExecucao, idCondominio, id);
     await this.diagnostico.marcarResolveu(idExecucao, idCondominio, body?.resolveu === true);
     return { ok: true };
