@@ -1,0 +1,373 @@
+import { ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConsoleAberto,
+  MOTIVO_CHAVE_DESLIGADA,
+  PRESENCA_VAZIA,
+  SuporteTelaService,
+  TEXTO_COMECOU,
+  TEXTO_ENCERRADA,
+  TransicaoTela,
+} from './suporte-tela.service';
+
+const AGORA = new Date('2026-12-16T12:00:00.000Z');
+const MIN = 60_000;
+
+/** Casa um `where` simples do Prisma (igualdade e `{ in: [...] }`) com a linha. */
+function casa(linha: any, where: any = {}): boolean {
+  return Object.entries(where).every(([k, v]: [string, any]) => {
+    if (v && typeof v === 'object' && Array.isArray(v.in)) return v.in.includes(linha[k]);
+    return linha[k] === v;
+  });
+}
+
+/** Prisma falso em memória: só o que o serviço usa de suporte_Telas e Condominios. */
+function montar(opcoes: { acessoDireto?: number; consoles?: ConsoleAberto[]; semCondominio?: boolean } = {}) {
+  const telas: any[] = [];
+  let proximo = 1;
+  const condominio = { id: 3, tela_acesso_direto: opcoes.acessoDireto ?? 1 };
+  const suporte_Telas = {
+    findFirst: jest.fn(async ({ where }: any) => telas.find((t) => casa(t, where)) ?? null),
+    findMany: jest.fn(async ({ where }: any = {}) => telas.filter((t) => casa(t, where))),
+    create: jest.fn(async ({ data }: any) => {
+      const linha = {
+        id: proximo++, forma: 'console', id_conversa: null, alvo_id: null, operador_id: null, operador_nome: null,
+        status: 'pedida', controle: 0, criada_em: new Date(), inicio: null, teto_em: null, fim: null,
+        encerrada_por: null, motivo_fim: null, ...data,
+      };
+      telas.push(linha);
+      return { ...linha };
+    }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const alvo = telas.filter((t) => casa(t, where));
+      alvo.forEach((t) => Object.assign(t, data));
+      return { count: alvo.length };
+    }),
+  };
+  const condominios = {
+    findFirst: jest.fn(async ({ where }: any) => (opcoes.semCondominio || where.id !== condominio.id ? null : { ...condominio })),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      if (opcoes.semCondominio || where.id !== condominio.id) return { count: 0 };
+      Object.assign(condominio, data);
+      return { count: 1 };
+    }),
+  };
+  const prisma: any = { suporte_Telas, condominios };
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  const conversa = { id: 40, id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 5 };
+  const conversas: any = {
+    porId: jest.fn(async (id: number) => (id === 40 ? { ...conversa } : id === 41 ? { ...conversa, id: 41, id_condominio: 8 } : null)),
+    gravarSistema: jest.fn(async () => ({ id: 1 })),
+    avisarConsole: jest.fn(),
+  };
+  const consoles: ConsoleAberto[] = opcoes.consoles ?? [
+    { socketId: 'sock-porteiro', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos', rota: '/portaria', desde: AGORA.toISOString() },
+    { socketId: 'sock-sindico', tipo: 'sindico', id: 9, nome: 'Marta', rota: '/painel', desde: AGORA.toISOString() },
+  ];
+  const presenca = {
+    listar: jest.fn(async (id: number) => (id === 3 ? consoles : [])),
+    existe: jest.fn(async (id: number, s: string) => id === 3 && consoles.some((c) => c.socketId === s)),
+  };
+  const servico = new SuporteTelaService(prisma, auditoria, conversas, presenca);
+  const transicoes: TransicaoTela[] = [];
+  servico.transicoes$.subscribe((t) => transicoes.push(t));
+  return { telas, condominio, prisma, auditoria, conversas, presenca, servico, transicoes };
+}
+
+const porteiro = { tipo: 'funcionario_portaria' as const, id: 5, nome: 'Carlos' };
+const ana = { id: 7, nome: 'Ana' };
+const bia = { id: 8, nome: 'Bia' };
+
+describe('SuporteTelaService', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA }));
+  afterEach(() => jest.useRealTimers());
+
+  it('presença padrão (antes do gateway): nenhum console e nenhum socket', async () => {
+    await expect(PRESENCA_VAZIA.listar(3)).resolves.toEqual([]);
+    await expect(PRESENCA_VAZIA.existe(3, 'x')).resolves.toBe(false);
+  });
+
+  describe('pedirPeloConsole', () => {
+    it('cria a sessão pedida no próprio console, emite e audita', async () => {
+      const { servico, transicoes, auditoria, telas } = montar();
+      const s = await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+      expect(s).toMatchObject({
+        id: 1, id_condominio: 3, status: 'pedida', origem: 'porteiro', forma: 'console', controle: false,
+        alvo_tipo: 'funcionario_portaria', alvo_id: 5, alvo_nome: 'Carlos', alvo_socket: 'sock-porteiro', id_conversa: 40,
+      });
+      expect(telas).toHaveLength(1);
+      expect(transicoes).toEqual([
+        { sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'pedida', controle: false, operadora: null },
+      ]);
+      expect(auditoria.registrar.mock.calls[0][0]).toMatchObject({
+        id_condominio: 3, acao: 'SUPORTE_REMOTO', modulo: 'suporte-tela', entidade_id: 1,
+        autor_id: 5, autor_tipo: 'funcionario_portaria',
+      });
+    });
+
+    it('segundo pedido do mesmo console devolve a sessão aberta (uma por console)', async () => {
+      const { servico, telas, transicoes } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      const s = await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      expect(s.id).toBe(1);
+      expect(telas).toHaveLength(1);
+      expect(transicoes).toHaveLength(1);
+    });
+
+    it('socket que não está aberto, de outro condomínio ou de outra pessoa → 404', async () => {
+      const { servico } = montar();
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-nada')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(servico.pedirPeloConsole(4, porteiro, 'sock-porteiro')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-sindico')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('conversa de outro condomínio ou de outra pessoa → 404', async () => {
+      const { servico } = montar();
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 41)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(servico.pedirPeloConsole(3, { tipo: 'sindico', id: 9, nome: 'Marta' }, 'sock-sindico', 40)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 99)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('com a chave desligada o porteiro continua podendo pedir', async () => {
+      const { servico } = montar({ acessoDireto: 0 });
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-porteiro')).resolves.toMatchObject({ status: 'pedida' });
+    });
+  });
+
+  describe('abrirVisor', () => {
+    it('pedida → ativa com a operadora, teto de 60 min, mensagem de sistema no chat', async () => {
+      const { servico, transicoes, conversas, auditoria } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+      const s = await servico.abrirVisor(1, ana);
+      expect(s).toMatchObject({ status: 'ativa', operador_id: 7, operador_nome: 'Ana', controle: false });
+      expect(s.inicio).toEqual(AGORA);
+      expect(s.teto_em).toEqual(new Date(AGORA.getTime() + 60 * MIN));
+      expect(transicoes[1]).toEqual({ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana' });
+      expect(conversas.gravarSistema).toHaveBeenCalledWith(40, TEXTO_COMECOU);
+      expect(conversas.avisarConsole).toHaveBeenCalled();
+      expect(auditoria.registrar.mock.calls[1][0]).toMatchObject({ autor_id: 7, autor_tipo: 'crm_admin', modulo: 'suporte-tela' });
+    });
+
+    it('a mesma operadora reabre o visor (F5) sem nova transição', async () => {
+      const { servico, transicoes } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.abrirVisor(1, ana);
+      await expect(servico.abrirVisor(1, ana)).resolves.toMatchObject({ status: 'ativa' });
+      expect(transicoes).toHaveLength(2);
+    });
+
+    it('outra operadora numa sessão ativa de outra pessoa → 409', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.abrirVisor(1, ana);
+      await expect(servico.abrirVisor(1, bia)).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('sessão encerrada → 409; inexistente → 404', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.encerrar(1, 'porteiro', 'encerrada pela portaria');
+      await expect(servico.abrirVisor(1, ana)).rejects.toBeInstanceOf(ConflictException);
+      await expect(servico.abrirVisor(99, ana)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('iniciarPelaPrestare', () => {
+    it('cria a sessão já ativa, origem prestare', async () => {
+      const { servico, transicoes, auditoria } = montar();
+      const s = await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro');
+      expect(s).toMatchObject({ status: 'ativa', origem: 'prestare', operador_id: 7, operador_nome: 'Ana', alvo_id: 5, alvo_nome: 'Carlos' });
+      expect(transicoes).toEqual([{ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana' }]);
+      expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    });
+
+    it('chave do síndico desligada → 403 com a mensagem; nada é criado', async () => {
+      const { servico, telas } = montar({ acessoDireto: 0 });
+      const erro: any = await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro').catch((e) => e);
+      expect(erro).toBeInstanceOf(ForbiddenException);
+      expect(erro.message).toBe('o síndico desligou o acesso direto');
+      expect(telas).toHaveLength(0);
+    });
+
+    it('chave desligada mas o porteiro pediu: entra na sessão pedida', async () => {
+      const { servico, telas } = montar({ acessoDireto: 0 });
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await expect(servico.iniciarPelaPrestare(3, ana, 'sock-porteiro')).resolves.toMatchObject({ id: 1, status: 'ativa', origem: 'porteiro' });
+      expect(telas).toHaveLength(1);
+    });
+
+    it('console já com sessão ativa de outra operadora → 409; da mesma → devolve a sessão', async () => {
+      const { servico } = montar();
+      await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro');
+      await expect(servico.iniciarPelaPrestare(3, bia, 'sock-porteiro')).rejects.toBeInstanceOf(ConflictException);
+      await expect(servico.iniciarPelaPrestare(3, ana, 'sock-porteiro')).resolves.toMatchObject({ id: 1 });
+    });
+
+    it('condomínio inexistente, console fechado ou conversa de outro condomínio → 404', async () => {
+      await expect(montar({ semCondominio: true }).servico.iniciarPelaPrestare(3, ana, 'sock-porteiro')).rejects.toBeInstanceOf(NotFoundException);
+      const { servico } = montar();
+      await expect(servico.iniciarPelaPrestare(3, ana, 'sock-nada')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(servico.iniciarPelaPrestare(3, ana, 'sock-porteiro', 41)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('encerrar', () => {
+    it('encerra, emite com motivo, audita e avisa o chat; a segunda vez não faz nada', async () => {
+      const { servico, transicoes, conversas, auditoria } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+      await servico.abrirVisor(1, ana);
+      const s = await servico.encerrar(1, 'porteiro', 'encerrada pela portaria', porteiro);
+      expect(s).toMatchObject({ status: 'encerrada', encerrada_por: 'porteiro', motivo_fim: 'encerrada pela portaria' });
+      expect(s.fim).toEqual(AGORA);
+      expect(transicoes[2]).toEqual({
+        sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'encerrada', controle: false, operadora: 'Ana', motivo: 'encerrada pela portaria',
+      });
+      expect(conversas.gravarSistema).toHaveBeenLastCalledWith(40, TEXTO_ENCERRADA);
+      const nAuditorias = auditoria.registrar.mock.calls.length;
+      await expect(servico.encerrar(1, 'operadora', 'de novo', ana)).resolves.toMatchObject({ status: 'encerrada', encerrada_por: 'porteiro' });
+      expect(transicoes).toHaveLength(3);
+      expect(auditoria.registrar.mock.calls.length).toBe(nAuditorias);
+    });
+
+    it('depois de encerrar o console pode pedir de novo (nova sessão)', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.encerrar(1, 'porteiro', 'x');
+      await expect(servico.pedirPeloConsole(3, porteiro, 'sock-porteiro')).resolves.toMatchObject({ id: 2, status: 'pedida' });
+    });
+
+    it('sessão inexistente → 404', async () => {
+      await expect(montar().servico.encerrar(9, 'operadora', 'x', ana)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('sinal, controle e continuar (só a operadora da sessão ativa)', () => {
+    async function ativa() {
+      const m = montar();
+      await m.servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await m.servico.abrirVisor(1, ana);
+      return m;
+    }
+
+    it('ligarControle liga e desliga, emite e audita; repetir não emite', async () => {
+      const { servico, transicoes, auditoria } = await ativa();
+      await expect(servico.ligarControle(1, ana, true)).resolves.toMatchObject({ controle: true });
+      expect(transicoes[2]).toMatchObject({ status: 'ativa', controle: true, operadora: 'Ana' });
+      expect(auditoria.registrar.mock.calls.at(-1)[0].descricao).toMatch(/ligou o controle/);
+      await servico.ligarControle(1, ana, true);
+      expect(transicoes).toHaveLength(3);
+      await expect(servico.ligarControle(1, ana, false)).resolves.toMatchObject({ controle: false });
+      expect(transicoes[3]).toMatchObject({ controle: false });
+      expect(auditoria.registrar.mock.calls.at(-1)[0].descricao).toMatch(/desligou o controle/);
+    });
+
+    it('outra operadora → 409 em sinal, controle e continuar', async () => {
+      const { servico } = await ativa();
+      await expect(servico.sinal(1, bia)).rejects.toBeInstanceOf(ConflictException);
+      await expect(servico.ligarControle(1, bia, true)).rejects.toBeInstanceOf(ConflictException);
+      await expect(servico.continuar(1, bia)).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('sessão ainda pedida → 409 (abrir o visor antes)', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await expect(servico.ligarControle(1, ana, true)).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('continuar renova o teto em 60 min a partir de agora', async () => {
+      const { servico } = await ativa();
+      jest.setSystemTime(new Date(AGORA.getTime() + 50 * MIN));
+      const s = await servico.continuar(1, ana);
+      expect(s.teto_em).toEqual(new Date(AGORA.getTime() + 110 * MIN));
+    });
+  });
+
+  describe('tick', () => {
+    it('pedida sem resposta há mais de 15 min expira', async () => {
+      const { servico, transicoes } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      jest.setSystemTime(new Date(AGORA.getTime() + 14 * MIN));
+      await servico.tick();
+      expect((await servico.porId(1))!.status).toBe('pedida');
+      jest.setSystemTime(new Date(AGORA.getTime() + 16 * MIN));
+      await servico.tick();
+      const s = (await servico.porId(1))!;
+      expect(s).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor' });
+      expect(transicoes.at(-1)).toMatchObject({ status: 'encerrada', motivo: s.motivo_fim });
+    });
+
+    it('ativa sem sinal do visor há 10 min encerra; com sinal recente continua', async () => {
+      const { servico } = montar();
+      await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro');
+      jest.setSystemTime(new Date(AGORA.getTime() + 8 * MIN));
+      await servico.sinal(1, ana);
+      jest.setSystemTime(new Date(AGORA.getTime() + 17 * MIN));
+      await servico.tick();
+      expect((await servico.porId(1))!.status).toBe('ativa');
+      jest.setSystemTime(new Date(AGORA.getTime() + 19 * MIN));
+      await servico.tick();
+      expect((await servico.porId(1))!).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor' });
+    });
+
+    it('ativa acima do teto encerra mesmo com sinal', async () => {
+      const { servico } = montar();
+      await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro');
+      for (let m = 5; m <= 60; m += 5) {
+        jest.setSystemTime(new Date(AGORA.getTime() + m * MIN));
+        await servico.sinal(1, ana);
+      }
+      await servico.tick();
+      expect((await servico.porId(1))!.status).toBe('ativa');
+      jest.setSystemTime(new Date(AGORA.getTime() + 61 * MIN));
+      await servico.sinal(1, ana).catch(() => undefined);
+      await servico.tick();
+      expect((await servico.porId(1))!).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor' });
+    });
+  });
+
+  describe('chave do síndico', () => {
+    const sindico = { tipo: 'sindico' as const, id: 9, nome: 'Marta' };
+
+    it('desligar grava, audita e encerra só as sessões abertas de origem prestare', async () => {
+      const { servico, condominio, auditoria, telas } = montar({
+        consoles: [
+          { socketId: 'a', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' },
+          { socketId: 'b', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' },
+        ],
+      });
+      await servico.iniciarPelaPrestare(3, ana, 'a');
+      await servico.pedirPeloConsole(3, porteiro, 'b');
+      await servico.abrirVisor(2, bia);
+      const r = await servico.definirAcessoDireto(3, false, sindico);
+      expect(r).toEqual({ acesso_direto: false });
+      expect(condominio.tela_acesso_direto).toBe(0);
+      expect(telas[0]).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor', motivo_fim: MOTIVO_CHAVE_DESLIGADA });
+      expect(telas[1].status).toBe('ativa');
+      expect(auditoria.registrar.mock.calls.some((c: any) => /desligou/.test(c[0].descricao) && c[0].autor_tipo === 'user')).toBe(true);
+      await expect(servico.acessoDireto(3)).resolves.toBe(false);
+    });
+
+    it('ligar de novo grava 1; condomínio inexistente → 404', async () => {
+      const { servico, condominio } = montar({ acessoDireto: 0 });
+      await expect(servico.definirAcessoDireto(3, true, sindico)).resolves.toEqual({ acesso_direto: true });
+      expect(condominio.tela_acesso_direto).toBe(1);
+      await expect(servico.definirAcessoDireto(4, true, sindico)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  it('listarAbertas devolve pedidas e ativas do condomínio', async () => {
+    const { servico } = montar({
+      consoles: [
+        { socketId: 'a', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' },
+        { socketId: 'b', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' },
+        { socketId: 'c', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' },
+      ],
+    });
+    await servico.pedirPeloConsole(3, porteiro, 'a');
+    await servico.iniciarPelaPrestare(3, ana, 'b');
+    await servico.pedirPeloConsole(3, porteiro, 'c');
+    await servico.encerrar(3, 'porteiro', 'x');
+    const l = await servico.listarAbertas(3);
+    expect(l.map((s) => [s.id, s.status])).toEqual([[1, 'pedida'], [2, 'ativa']]);
+  });
+});

@@ -374,6 +374,11 @@ model Condominios {
   /// Suporte remoto (15/12): conversas "Pedir ajuda" do console com a Prestare.
   suporteConversas           Suporte_Conversas[]
   diagnosticoExecucoes       Diagnostico_Execucoes[]
+  /// Suporte remoto (16/12): sessões de tela (a Prestare vê/controla o console).
+  suporteTelas               Suporte_Telas[]
+  /// Chave do síndico: 1 = a Prestare pode abrir a tela do console sem o porteiro pedir (padrão).
+  /// prisma/sql/2026-12-16-suporte-tela.sql
+  tela_acesso_direto         Int @default(1) @db.TinyInt
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -2917,6 +2922,47 @@ model Diagnostico_Execucoes {
   @@index([id_condominio, criada_em], map: "idx_diagexec_cond_criada")
   @@index([alvo_tipo, alvo_id], map: "idx_diagexec_alvo")
   @@map("diagnostico_execucoes")
+}
+
+/// Suporte remoto (16/12): sessão de tela. A Prestare vê (e, se ligar, controla) o console do porteiro.
+/// Uma 'pedida' ou 'ativa' por console (alvo_socket). A gravação nunca vai ao banco: a API só repassa.
+/// prisma/sql/2026-12-16-suporte-tela.sql
+model Suporte_Telas {
+  id            Int         @id @default(autoincrement())
+  id_condominio Int
+  /// 'console' (forma A) | 'pc' (forma B)
+  forma         String      @default("console") @db.VarChar(8)
+  /// 'porteiro' (pediu pelo chat) | 'prestare' (entrou direto)
+  origem        String      @db.VarChar(12)
+  /// conversa "Pedir ajuda" ligada à sessão (mensagens de sistema)
+  id_conversa   Int?
+  /// quem está no console: 'funcionario_portaria' | 'sindico'
+  alvo_tipo     String      @db.VarChar(24)
+  alvo_id       Int?
+  alvo_nome     String      @db.VarChar(120)
+  /// socket.io id do console alvo
+  alvo_socket   String      @db.VarChar(64)
+  /// crm_admins.id da operadora que abriu o visor
+  operador_id   Int?
+  operador_nome String?     @db.VarChar(120)
+  /// 'pedida' | 'ativa' | 'encerrada'
+  status        String      @default("pedida") @db.VarChar(12)
+  /// 1 = a operadora pode clicar e digitar
+  controle      Int         @default(0) @db.TinyInt
+  criada_em     DateTime    @default(now()) @db.DateTime(3)
+  /// quando ficou 'ativa'
+  inicio        DateTime?   @db.DateTime(3)
+  /// teto da sessão ativa (60 min, renovável por "continuar")
+  teto_em       DateTime?   @db.DateTime(3)
+  fim           DateTime?   @db.DateTime(3)
+  /// 'porteiro' | 'operadora' | 'servidor'
+  encerrada_por String?     @db.VarChar(12)
+  motivo_fim    String?     @db.VarChar(120)
+  condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_suptela_cond")
+
+  @@index([id_condominio, status], map: "idx_suptela_cond_status")
+  @@index([status], map: "idx_suptela_status")
+  @@map("suporte_telas")
 }
 
 /// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,

@@ -24,6 +24,8 @@ import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
 import { CrmAtendimentoController } from './crm-atendimento.controller';
 import { SuporteConversasModule } from '../suporte-conversas/suporte-conversas.module';
 import { DiagnosticoModule } from '../diagnostico/diagnostico.module';
+import { CrmSuporteTelaController } from './crm-suporte-tela.controller';
+import { SuporteTelaModule } from '../suporte-tela/suporte-tela.module';
 
 @Module({
   imports: [
@@ -53,8 +55,10 @@ import { DiagnosticoModule } from '../diagnostico/diagnostico.module';
     SuporteConversasModule,
     // Confirmar correção do diagnóstico pelo CRM.
     DiagnosticoModule,
+    // Sessões de tela (ver/controlar o console do porteiro).
+    SuporteTelaModule,
   ],
-  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController],
+  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController, CrmSuporteTelaController],
   providers: [
     CrmService,
     CrmCondominiosService,
