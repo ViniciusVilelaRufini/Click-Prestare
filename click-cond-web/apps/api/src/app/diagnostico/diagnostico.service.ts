@@ -7,7 +7,8 @@ import { RETENCAO_SUPORTE_DIAS } from '../common/retencao-suporte';
 // Catálogo puro (sem Nest): o passo a passo "só síndico" vale também para a correção de guia.
 import { roteiroPorId } from '../suporte-ia/roteiros';
 import {
-  Alvo, ContextoFicha, CorrecaoOferecida, CorrecaoPublica, Execucao, Ficha, ResultadoFicha,
+  Alvo, ContextoFicha, CorrecaoOferecida, CorrecaoPublica, Execucao, Ficha, QuemAge, ResultadoFicha, Verificacao,
+  problemasDe,
 } from './diagnostico.tipos';
 
 const TETO_FICHA_MS = 30_000;
@@ -17,6 +18,12 @@ const TEXTO_MUDOU = 'A situação mudou; peça o diagnóstico de novo.';
 /** Folga para relógio do banco um pouco à frente do da API (criada_em no "futuro" além disso = linha suspeita). */
 const FOLGA_RELOGIO_MS = 2 * 60_000;
 const DIA_MS = 86_400_000;
+/** "Voltou": o mesmo problema reaparece até 7 dias depois de dado como resolvido (R10). */
+const JANELA_VOLTOU_MS = 7 * DIA_MS;
+/** Prazo de cada consulta best-effort do motor (marcar "voltou"). */
+const PRAZO_CONSULTA_MS = 4_000;
+/** Execução do painel só pode ser anexada a uma conversa até 15 min depois de criada (R6). */
+const JANELA_ANEXAR_MS = 15 * 60_000;
 
 interface EntradaCorrecao {
   idExecucao: string;
@@ -131,6 +138,7 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
       entradas.push({ idExecucao: id, idCondominio: ctx.idCondominio, alvo, oferecida: c, publica, todas: publicas, venceEm });
     }
     const duracaoMs = Date.now() - inicio;
+    const problemas = problemasDe(resultado.verificacoes);
     const execucao: Execucao = {
       id,
       ficha,
@@ -159,10 +167,156 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
         achados: JSON.stringify(execucao.achados),
         correcoes: JSON.stringify(publicas),
         duracao_ms: duracaoMs,
+        origem: ctx.origem ?? (ctx.idConversa ? 'chat' : null),
+        id_ocorrencia: ctx.idOcorrencia ?? null,
+        problemas,
       },
     });
     for (const e of entradas) this.correcoes.set(e.publica.id, e);
+    // "Voltou em 7 dias" (R10): best-effort, com prazo, sem atrasar a resposta e sem nunca derrubar o executar.
+    if (problemas) {
+      const criadaEm = new Date(inicio);
+      void comPrazo(
+        () => this.marcarVoltas({ id, idCondominio: ctx.idCondominio, ficha, alvo, problemas, criadaEm }),
+        PRAZO_CONSULTA_MS,
+      ).then((r) => {
+        if (r === PRAZO) this.logger.warn(`Marcar "voltou" da execução ${id} demorou demais.`);
+      }, (err: any) => this.logger.warn(`Marcar "voltou" da execução ${id} falhou: ${err?.message ?? err}`));
+    }
     return execucao;
+  }
+
+  /** E1 "dada como resolvida" (R10): o porteiro respondeu "Resolveu" ou alguma correção foi aplicada. */
+  dadaComoResolvida(linha: { resolveu: number | null; correcoes: string }): boolean {
+    if (linha.resolveu === 1) return true;
+    return lerCorrecoes(linha.correcoes).some((c) => c?.estado === 'aplicada');
+  }
+
+  /**
+   * R10, no motor: a execução nova (E2) achou um problema que uma execução anterior (E1) do mesmo condomínio,
+   * ficha e alvo (alvo nulo casa só com nulo) deu como resolvido nos 7 dias antes. Marca `voltou_em` em E1.
+   * Só compara pelos códigos das verificações (`problemas`); linhas antigas sem `problemas` ficam de fora.
+   * Nunca lança: erro vira 0 com aviso no log.
+   */
+  async marcarVoltas(nova: {
+    id: string; idCondominio: number; ficha: string; alvo: Alvo; problemas: string; criadaEm: Date;
+  }): Promise<number> {
+    try {
+      const codigos = separarProblemas(nova.problemas);
+      if (!codigos.size) return 0;
+      return await this.marcarVoltasDe(
+        { idCondominio: nova.idCondominio, ficha: nova.ficha, alvo: nova.alvo, ate: nova.criadaEm, excetoId: nova.id },
+        (ps) => [...separarProblemas(ps)].some((c) => codigos.has(c)),
+        { voltou_em: nova.criadaEm, voltou_execucao: nova.id },
+      );
+    } catch (err: any) {
+      this.logger.warn(`Marcar "voltou" falhou: ${err?.message ?? err}`);
+      return 0;
+    }
+  }
+
+  /**
+   * R10, na varredura: o painel ainda mostra o problema `codigo` (ex.: 'foto', 'online:12') para este alvo; a E1
+   * dada como resolvida nos 7 dias antes de `agora` ganha `voltou_em = agora` (sem `voltou_execucao`). Nunca lança.
+   */
+  async marcarVoltaDoPainel(idCondominio: number, ficha: string, alvo: Alvo, codigo: string, agora = new Date()): Promise<number> {
+    try {
+      const alvoCodigo = String(codigo ?? '').trim();
+      if (!alvoCodigo) return 0;
+      return await this.marcarVoltasDe(
+        { idCondominio, ficha, alvo, ate: agora },
+        (ps) => separarProblemas(ps).has(alvoCodigo),
+        { voltou_em: agora, voltou_execucao: null },
+      );
+    } catch (err: any) {
+      this.logger.warn(`Marcar "voltou" pelo painel falhou: ${err?.message ?? err}`);
+      return 0;
+    }
+  }
+
+  private async marcarVoltasDe(
+    busca: { idCondominio: number; ficha: string; alvo: Alvo; ate: Date; excetoId?: string },
+    cruza: (problemas: string) => boolean,
+    data: { voltou_em: Date; voltou_execucao: string | null },
+  ): Promise<number> {
+    const desde = new Date(busca.ate.getTime() - JANELA_VOLTOU_MS);
+    const candidatas: Array<{ id: string; resolveu: number | null; correcoes: string; problemas: string | null }> =
+      await this.prisma.diagnostico_Execucoes.findMany({
+        where: {
+          id_condominio: busca.idCondominio,
+          ficha: busca.ficha,
+          alvo_tipo: busca.alvo.tipo,
+          alvo_id: busca.alvo.id ?? null,
+          criada_em: { gte: desde, lt: busca.ate },
+          voltou_em: null,
+          problemas: { not: null },
+          ...(busca.excetoId ? { id: { not: busca.excetoId } } : {}),
+        },
+        select: { id: true, resolveu: true, correcoes: true, problemas: true },
+        take: 50,
+      });
+    let marcadas = 0;
+    for (const c of candidatas) {
+      if (!c.problemas || !cruza(c.problemas) || !this.dadaComoResolvida(c)) continue;
+      const r = await this.prisma.diagnostico_Execucoes.updateMany({
+        where: { id: c.id, id_condominio: busca.idCondominio, voltou_em: null },
+        data,
+      });
+      marcadas += r.count;
+    }
+    return marcadas;
+  }
+
+  /**
+   * R6: liga a execução feita pelo botão Resolver do painel à conversa do "Pedir ajuda" que o console acabou de
+   * abrir. Só se a linha é deste condomínio, foi criada por este `quem` há menos de 15 min e ainda não tem conversa.
+   * Devolve a execução pública (sem `detalhe`, que não vai ao banco) ou null.
+   */
+  async anexarConversa(idExecucao: string, idCondominio: number, idConversa: number, quem: QuemAge): Promise<Execucao | null> {
+    if (typeof idExecucao !== 'string' || !/^[0-9a-f]{32}$/.test(idExecucao)) return null;
+    const desde = new Date(Date.now() - JANELA_ANEXAR_MS);
+    const r = await this.prisma.diagnostico_Execucoes.updateMany({
+      where: {
+        id: idExecucao,
+        id_condominio: idCondominio,
+        id_conversa: null,
+        solicitante_tipo: quem.tipo,
+        solicitante_id: quem.id ?? null,
+        criada_em: { gte: desde },
+      },
+      data: { id_conversa: idConversa },
+    });
+    if (r.count !== 1) return null;
+    const linha: any = await this.prisma.diagnostico_Execucoes.findFirst({
+      where: { id: idExecucao, id_condominio: idCondominio },
+      select: { id: true, ficha: true, alvo_rotulo: true, verificacoes: true, achados: true, correcoes: true, duracao_ms: true },
+    });
+    if (!linha) return null;
+    return {
+      id: linha.id,
+      ficha: linha.ficha,
+      rotulo: linha.alvo_rotulo ?? '',
+      verificacoes: lerLista<Verificacao>(linha.verificacoes).map((v) => ({
+        codigo: v.codigo, titulo: v.titulo, estado: v.estado, texto: v.texto,
+      })),
+      achados: lerLista<string>(linha.achados).filter((a) => typeof a === 'string'),
+      correcoes: lerCorrecoes(linha.correcoes),
+      duracaoMs: linha.duracao_ms ?? 0,
+    };
+  }
+
+  /**
+   * R7: a regra de sempre fechou o chamado automático (o aparelho voltou): as execuções ligadas a ele, ainda sem
+   * resposta, ficam como "resolveu". Nunca sobrescreve um "não resolveu" e nunca fecha chamado.
+   */
+  async marcarResolvidaPorChamado(idsOcorrencia: number[], idCondominio: number): Promise<number> {
+    const ids = [...new Set((idsOcorrencia ?? []).filter((i) => Number.isInteger(i) && i > 0))];
+    if (!ids.length) return 0;
+    const r = await this.prisma.diagnostico_Execucoes.updateMany({
+      where: { id_ocorrencia: { in: ids }, id_condominio: idCondominio, resolveu: null },
+      data: { resolveu: 1 },
+    });
+    return r.count;
   }
 
   async corrigir(idCorrecao: string, ctx: ContextoFicha): Promise<RespostaCorrecao> {
@@ -435,6 +589,36 @@ function correcaoPublica(idExecucao: string, c: CorrecaoOferecida): CorrecaoPubl
     ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
     estado: 'oferecida',
   };
+}
+
+const PRAZO = Symbol('prazo');
+
+/** Corre `fn` contra um prazo; devolve PRAZO se estourar (a promessa original segue, sem ninguém esperar). */
+async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<T | typeof PRAZO> {
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<typeof PRAZO>((res) => {
+    relogio = setTimeout(() => res(PRAZO), ms);
+    (relogio as any)?.unref?.();
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(fn), prazo]);
+  } finally {
+    if (relogio) clearTimeout(relogio);
+  }
+}
+
+/** Códigos de uma coluna `problemas` (CSV). */
+function separarProblemas(csv: string | null | undefined): Set<string> {
+  return new Set(String(csv ?? '').split(',').map((c) => c.trim()).filter(Boolean));
+}
+
+function lerLista<T>(json: unknown): T[] {
+  try {
+    const j = typeof json === 'string' ? JSON.parse(json) : json;
+    return Array.isArray(j) ? j.filter((x) => x !== null && x !== undefined) : [];
+  } catch {
+    return [];
+  }
 }
 
 function lerCorrecoes(json: unknown): CorrecaoPublica[] {
