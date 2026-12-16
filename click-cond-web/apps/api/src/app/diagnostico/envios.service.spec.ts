@@ -206,6 +206,20 @@ describe('EnviosService', () => {
     expect(await s.liberadoEm('aviso_sindico', alvo, 1, ref102)).toEqual(new Date(AGORA.getTime() + 6 * 3600_000));
   });
 
+  it('ultimoEnviado: só enviado, dentro da janela, por alvo', async () => {
+    const { prisma } = bancoFalso();
+    const s = new EnviosService(prisma);
+    const alvo = { tipo: 'usuario' as const, id: 40 };
+    expect(await s.ultimoEnviado('push_teste', alvo, 1)).toBeNull();
+    await s.enviar('push_teste', alvo, porteiro, async () => ({ resultado: 'falhou', texto: 'x' }));
+    expect(await s.ultimoEnviado('push_teste', alvo, 1)).toBeNull();
+    await s.enviar('push_teste', alvo, porteiro, enviado());
+    expect(await s.ultimoEnviado('push_teste', alvo, 1)).toEqual(AGORA);
+    expect(await s.ultimoEnviado('push_teste', { tipo: 'usuario', id: 41 }, 1)).toBeNull();
+    jest.setSystemTime(AGORA.getTime() + 10 * 60_000 + 1);
+    expect(await s.ultimoEnviado('push_teste', alvo, 1)).toBeNull();
+  });
+
   it('fotoPedida some quando a foto muda', async () => {
     const { prisma } = bancoFalso();
     const s = new EnviosService(prisma);

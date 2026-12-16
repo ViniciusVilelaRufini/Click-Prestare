@@ -16,6 +16,10 @@ import { FichaAparelhos } from './fichas/ficha-aparelhos';
 import { FichaConvite } from './fichas/ficha-convite';
 import { FichaEntrega } from './fichas/ficha-entrega';
 import { FichaLogin } from './fichas/ficha-login';
+import { FichaApp } from './fichas/ficha-app';
+import { MoradoresModule } from '../moradores/moradores.module';
+import { MoradoresService } from '../moradores/moradores.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { EncomendasService } from '../encomendas/encomendas.service';
 import { AuthModule } from '../auth/auth.module';
@@ -30,8 +34,9 @@ import { AgentVersionService } from '../facial/agent-version.service';
     { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
     { provide: ConsentimentosService, useValue: { autorizouBiometria: async () => true } },
     { provide: ConsentimentosTerceirosService, useValue: { autorizouBiometria: async () => true } },
+    { provide: NotificationsService, useValue: { testarAparelhosDoUsuario: jest.fn(), enviarParaUsuario: jest.fn() } },
   ],
-  exports: [PrismaService, AuditoriaService, ConsentimentosService, ConsentimentosTerceirosService],
+  exports: [PrismaService, AuditoriaService, ConsentimentosService, ConsentimentosTerceirosService, NotificationsService],
 })
 class G {}
 
@@ -52,8 +57,10 @@ class FakeSuporte {}
 class FakeEncomendas {}
 @Module({ providers: [{ provide: AuthService, useValue: {} }], exports: [AuthService] })
 class FakeAuth {}
+@Module({ providers: [{ provide: MoradoresService, useValue: { enviarLinkAcesso: jest.fn() } }], exports: [MoradoresService] })
+class FakeMoradores {}
 
-it('o DiagnosticoModule resolve as dependências e registra as 5 fichas', async () => {
+it('o DiagnosticoModule resolve as dependências e registra as fichas', async () => {
   const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
     .overrideModule(FacialModule)
     .useModule(FakeFacial)
@@ -63,6 +70,8 @@ it('o DiagnosticoModule resolve as dependências e registra as 5 fichas', async 
     .useModule(FakeEncomendas)
     .overrideModule(AuthModule)
     .useModule(FakeAuth)
+    .overrideModule(MoradoresModule)
+    .useModule(FakeMoradores)
     .compile();
   await m.init();
   const diag: any = m.get(DiagnosticoService);
@@ -72,6 +81,8 @@ it('o DiagnosticoModule resolve as dependências e registra as 5 fichas', async 
   expect(diag.fichas.get('convite')).toBe(m.get(FichaConvite));
   expect(diag.fichas.get('entrega')).toBe(m.get(FichaEntrega));
   expect(diag.fichas.get('login')).toBe(m.get(FichaLogin));
+  expect(diag.fichas.get('app')).toBe(m.get(FichaApp));
+  expect((m.get(FichaApp) as any).moradores).toBe(m.get(MoradoresService, { strict: false }));
   expect((m.get(FichaConvite) as any).agente).toBe(m.get(AgentBridgeService, { strict: false }));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));

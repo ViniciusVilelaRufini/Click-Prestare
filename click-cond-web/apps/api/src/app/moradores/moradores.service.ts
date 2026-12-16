@@ -62,8 +62,8 @@ export interface CreateMoradorDto {
 /** Recusa da edição quando a unidade da linha e a anterior da tela são vínculos diferentes (sai com a mensagem, não a genérica). */
 class UnidadeDaTelaDivergente extends BadRequestException {}
 
-/** Campos da conta (Users) que decidem o caminho do "Enviar Acesso". */
-const SELECAO_CONTA_ENVIO = {
+/** Campos da conta (Users) que decidem o caminho do "Enviar Acesso" (a ficha `app` da IA de diagnóstico usa os mesmos). */
+export const SELECAO_CONTA_ENVIO = {
   id: true,
   email: true,
   login: true,
@@ -75,7 +75,7 @@ const SELECAO_CONTA_ENVIO = {
   _count: { select: { devices: true, sindicos: true, sindicosCondominios: true, funcionarios: true } },
 } as const;
 
-type ContaEnvioAcesso = {
+export type ContaEnvioAcesso = {
   id?: number;
   email?: string | null;
   login?: string | null;

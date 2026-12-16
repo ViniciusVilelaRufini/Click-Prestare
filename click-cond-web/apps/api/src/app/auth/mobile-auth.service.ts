@@ -229,6 +229,11 @@ const MAX_APARELHOS_POR_USUARIO = 5;
 
 export { mascararLogin };
 
+/** Descrição fixa do `LOGIN_FALHA` do app em audit_logs (a ficha `app` da IA de diagnóstico conta por ela). */
+export const DESCRICAO_LOGIN_FALHA_APP = 'Tentativa de login com senha incorreta no app';
+/** Início da descrição do `LOGIN` do app em audit_logs ("Login no app (morador)"). */
+export const PREFIXO_LOGIN_APP = 'Login no app';
+
 @Injectable()
 export class MobileAuthService {
   constructor(
@@ -311,7 +316,7 @@ export class MobileAuthService {
       acao,
       modulo: 'auth',
       entidade_id: conta.id ?? undefined,
-      descricao: acao === 'LOGIN' ? `Login no app (${papel})` : 'Tentativa de login com senha incorreta no app',
+      descricao: acao === 'LOGIN' ? `${PREFIXO_LOGIN_APP} (${papel})` : DESCRICAO_LOGIN_FALHA_APP,
       detalhes: acao === 'LOGIN' ? { metodo: 'senha', app: true } : { metodo: 'senha', app: true, login: mascararLogin(login) },
     }).catch(() => undefined);
   }

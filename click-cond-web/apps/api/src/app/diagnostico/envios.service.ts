@@ -58,6 +58,23 @@ export class EnviosService {
     return new Date(Math.max(...bloqueios.map((b) => b.liberaEm.getTime())));
   }
 
+  /** Último envio `enviado` ao alvo (ou à `ref`, no aviso) dentro da janela do tipo; null = nenhum. Lança se o banco falhar. */
+  async ultimoEnviado(tipo: TipoEnvio, alvo: AlvoEnvio, idCondominio: number, ref?: string | null): Promise<Date | null> {
+    const porRef = tipo === 'aviso_sindico' && !!ref;
+    const linha = await this.prisma.diagnostico_Envios.findFirst({
+      where: {
+        id_condominio: idCondominio,
+        tipo,
+        resultado: 'enviado',
+        criado_em: { gte: new Date(Date.now() - JANELA_ENVIO_MS[tipo]) },
+        ...(porRef ? { ref: ref! } : { alvo_tipo: alvo.tipo, alvo_id: alvo.id }),
+      },
+      orderBy: { criado_em: 'desc' },
+      select: { criado_em: true },
+    });
+    return linha?.criado_em ?? null;
+  }
+
   /**
    * "Foto a refazer": o último pedido `foto_nova` enviado ao morador neste condomínio para a foto de agora.
    * Quando a foto muda (app, console, importação), a `ref` deixa de bater e o estado some sozinho.

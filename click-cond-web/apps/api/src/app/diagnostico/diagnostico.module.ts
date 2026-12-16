@@ -8,18 +8,21 @@ import { FichaAparelhos } from './fichas/ficha-aparelhos';
 import { FichaConvite } from './fichas/ficha-convite';
 import { FichaEntrega } from './fichas/ficha-entrega';
 import { FichaLogin } from './fichas/ficha-login';
+import { FichaApp } from './fichas/ficha-app';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { AuthModule } from '../auth/auth.module';
 import { FacialModule } from '../facial/facial.module';
 import { SuporteModule } from '../suporte/suporte.module';
+import { MoradoresModule } from '../moradores/moradores.module';
 
 /**
- * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule e ConsentimentosModule
- * são globais. FacialModule e SuporteModule não importam este: sem ciclo.
+ * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule, ConsentimentosModule,
+ * NotificationsModule e MailModule são globais. FacialModule, SuporteModule e MoradoresModule (R11) não
+ * importam este: sem ciclo.
  */
 @Module({
-  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule],
-  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin],
+  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule],
+  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp],
   exports: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {
@@ -30,6 +33,7 @@ export class DiagnosticoModule implements OnModuleInit {
     private readonly fichaConvite: FichaConvite,
     private readonly fichaEntrega: FichaEntrega,
     private readonly fichaLogin: FichaLogin,
+    private readonly fichaApp: FichaApp,
   ) {}
 
   onModuleInit(): void {
@@ -38,5 +42,6 @@ export class DiagnosticoModule implements OnModuleInit {
     this.diagnostico.registrar(this.fichaConvite);
     this.diagnostico.registrar(this.fichaEntrega);
     this.diagnostico.registrar(this.fichaLogin);
+    this.diagnostico.registrar(this.fichaApp);
   }
 }
