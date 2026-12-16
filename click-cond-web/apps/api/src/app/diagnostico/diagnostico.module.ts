@@ -2,6 +2,7 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { DiagnosticoService } from './diagnostico.service';
 import { FotoQualidadeService } from './foto-qualidade.service';
 import { BuscaAlvoService } from './busca-alvo.service';
+import { EnviosService } from './envios.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
 import { FichaAparelhos } from './fichas/ficha-aparelhos';
 import { FichaConvite } from './fichas/ficha-convite';
@@ -18,8 +19,8 @@ import { SuporteModule } from '../suporte/suporte.module';
  */
 @Module({
   imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule],
-  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin],
-  exports: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService],
+  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin],
+  exports: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {
   constructor(

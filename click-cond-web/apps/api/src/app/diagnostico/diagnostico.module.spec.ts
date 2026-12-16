@@ -10,6 +10,7 @@ import { SuporteModule } from '../suporte/suporte.module';
 import { SuporteService } from '../suporte/suporte.service';
 import { DiagnosticoModule } from './diagnostico.module';
 import { DiagnosticoService } from './diagnostico.service';
+import { EnviosService } from './envios.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
 import { FichaAparelhos } from './fichas/ficha-aparelhos';
 import { FichaConvite } from './fichas/ficha-convite';
@@ -74,5 +75,7 @@ it('o DiagnosticoModule resolve as dependências e registra as 5 fichas', async 
   expect((m.get(FichaConvite) as any).agente).toBe(m.get(AgentBridgeService, { strict: false }));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
+  // Entrega 3: o serviço de envios a pessoas sai exportado para as fichas e a IA.
+  expect(m.get(EnviosService)).toBeInstanceOf(EnviosService);
   await m.close();
 });
