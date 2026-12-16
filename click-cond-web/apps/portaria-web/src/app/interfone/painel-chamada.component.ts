@@ -219,7 +219,7 @@ const CLASSES_FAIXA =
     @if (store.ativo() && temAvisoSolto()) {
       <div
         class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
-        [style.right.px]="colunaAberta() ? 396 : null"
+        [style.right]="colunaAberta() ? 'calc(396px + var(--ajuda-coluna, 0px))' : 'calc(1rem + var(--ajuda-coluna, 0px))'"
         data-teste="avisos-interfone"
         data-guia-livre
       >

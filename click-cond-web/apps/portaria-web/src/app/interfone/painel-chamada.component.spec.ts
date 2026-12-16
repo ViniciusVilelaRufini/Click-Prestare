@@ -515,7 +515,7 @@ describe('PainelChamadaComponent', () => {
       store.erro.set('Falhou.');
       await fixture.whenStable();
       const avisos = fixture.nativeElement.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
-      expect(avisos.style.right).toBe('396px'); // à esquerda da coluna, não por cima dela
+      expect(avisos.getAttribute('style')).toContain('396px + var(--ajuda-coluna'); // à esquerda da coluna, não por cima dela
       tela.virar(1024);
       await fixture.whenStable();
       expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
