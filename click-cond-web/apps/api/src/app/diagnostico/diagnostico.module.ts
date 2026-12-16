@@ -6,6 +6,8 @@ import { SaudeService } from './saude.service';
 import { SaudeController } from './saude.controller';
 import { SaudeVarreduraService } from './saude-varredura.service';
 import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
+import { PlacarService } from './placar.service';
+import { CrmDiagnosticoController } from './crm-diagnostico.controller';
 import { BuscaAlvoService } from './busca-alvo.service';
 import { EnviosService } from './envios.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
@@ -31,8 +33,8 @@ import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
  */
 @Module({
   imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
-  controllers: [FotoNaHoraController, SaudeController],
-  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
+  controllers: [FotoNaHoraController, SaudeController, CrmDiagnosticoController],
+  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
   exports: [DiagnosticoService, FotoQualidadeService, SaudeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {

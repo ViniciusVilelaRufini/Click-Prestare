@@ -3053,7 +3053,7 @@ model Saude_Varreduras {
   ruins           Int         @default(0)
   nao_verificadas Int         @default(0)
   voltas          Int         @default(0)
-  /// 'fim' | 'teto_passada' | 'teto_dia' | 'tempo' | 'erro'
+  /// 'fim' | 'teto' | 'tempo' | 'teto_dia' | 'desligada' | 'erro'
   parou           String?     @db.VarChar(16)
   erro            String?     @db.VarChar(255)
   condominio      Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_saudevar_cond")
