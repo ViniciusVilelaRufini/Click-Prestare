@@ -84,9 +84,37 @@ export function rotuloDe(el: Element | null): string {
  *
  * Base de tempo: a mais nova entre o snapshot e os eventos que chegaram com ele. Tudo até ali entra na hora; o que
  * vem depois entra no ritmo do console, sem acumular atraso do tempo que o snapshot levou para chegar.
+ *
+ * Nunca congelar em silêncio: o que mostra que o replay saiu do compasso do console chama `aoDivergir` (o visor pede
+ * um snapshot novo):
+ *  - aviso do rrweb de nó que não existe / mutação que falhou (o replay já não é a tela do console);
+ *  - exceção ao aplicar um evento — o relógio do rrweb (rafCheck) não tem try/catch: uma exceção lá mata o laço e
+ *    todo evento seguinte fica na fila para sempre. A ação é embrulhada para o laço seguir;
+ *  - vigia: ação do relógio vencida há mais de ATRASO_MAX_MS (o laço parou por outro motivo).
  */
+/** Ação do relógio do rrweb vencida há mais do que isto, em duas vistorias seguidas: o replay parou. */
+export const ATRASO_MAX_MS = 3_000;
+export const VIGIA_MS = 2_000;
+/** Avisos do rrweb que querem dizer "o replay não é mais a tela do console". */
+const AVISOS_DIVERGENCIA = [
+  'Node with id', 'Exception in mutation', 'parent could not remove child', 'Timeout in the loop', 'An error occurred',
+];
+
+interface AcaoTimer {
+  delay: number;
+  doAction: () => void;
+}
+interface TimerRrweb {
+  actions: AcaoTimer[];
+  addAction(a: AcaoTimer): void;
+}
+
 export class ReplayVivo implements ReplayVivoLike {
+  aoDivergir: ((motivo: string) => void) | null = null;
   private replayer: Replayer | null = null;
+  private inicioLive = 0;
+  private vigia?: ReturnType<typeof setInterval>;
+  private suspeita: AcaoTimer | null = null;
   private host: HTMLElement | null = null;
   private largura = 1280;
   private altura = 720;
@@ -108,9 +136,15 @@ export class ReplayVivo implements ReplayVivoLike {
       root: host,
       liveMode: true,
       mouseTail: false,
-      showWarning: false,
       triggerFocus: false,
       UNSAFE_replayCanvas: false,
+      // Avisos ligados só para o logger daqui: nó que não existe ou mutação que falhou viram pedido de snapshot.
+      showWarning: true,
+      logger: { log: () => undefined, warn: (...args: unknown[]) => this.aoAviso(args) },
+      // Ao vivo, evento que chega atrás do relógio do replay (lote atrasado: o console ficou ocupado desenhando a
+      // rota nova) é aplicado como "sync". Com o DOM virtual do rrweb (padrão), a mutação sync vai para uma árvore
+      // que só é descarregada no play() — que o modo ao vivo nunca chama: o iframe congelava na tela antiga.
+      useVirtualDom: false,
       insertStyleRules: ['[data-tela-bloqueado], .rr-block { background: #1f2937 !important; }'],
     });
     this.replayer = r;
@@ -121,13 +155,77 @@ export class ReplayVivo implements ReplayVivoLike {
         this.aplicarEscala();
       }
     });
+    this.protegerRelogio(r);
     r.startLive(base);
-    for (const e of [...snapshot, ...seguintes]) r.addEvent(e as any);
+    this.inicioLive = performance.now();
+    for (const e of [...snapshot, ...seguintes]) this.adicionar(e);
     this.aplicarEscala();
+    this.vigia = setInterval(() => this.vistoriar(), VIGIA_MS);
   }
 
   adicionar(evento: EventoTela): void {
-    this.replayer?.addEvent(evento as any);
+    const r = this.replayer;
+    if (!r) return;
+    try {
+      r.addEvent(evento as any);
+    } catch (err) {
+      // Evento atrás do relógio é aplicado aqui mesmo (sync): o erro chega nesta chamada.
+      this.divergir(`erro ao aplicar evento: ${(err as Error)?.message ?? err}`);
+    }
+  }
+
+  /** Embrulha as ações do relógio do rrweb: uma exceção não mata mais o laço (e avisa a divergência). */
+  private protegerRelogio(r: Replayer): void {
+    const timer = (r as unknown as { timer?: TimerRrweb }).timer;
+    if (!timer || typeof timer.addAction !== 'function') return;
+    const original = timer.addAction.bind(timer);
+    timer.addAction = (a: AcaoTimer) =>
+      original({
+        ...a,
+        doAction: () => {
+          try {
+            a.doAction();
+          } catch (err) {
+            if (this.replayer === r) this.divergir(`erro ao aplicar evento: ${(err as Error)?.message ?? err}`);
+          }
+        },
+      });
+  }
+
+  /** Vigia: a primeira ação do relógio vencida há mais de ATRASO_MAX_MS em duas vistorias seguidas = parado. */
+  private vistoriar(): void {
+    const r = this.replayer;
+    const timer = (r as unknown as { timer?: TimerRrweb } | null)?.timer;
+    // Aba escondida: o navegador segura o requestAnimationFrame e o atraso é esperado.
+    if (!r || !timer || typeof document === 'undefined' || document.visibilityState === 'hidden') {
+      this.suspeita = null;
+      return;
+    }
+    const primeira = timer.actions?.[0] ?? null;
+    const vencida = !!primeira && performance.now() - this.inicioLive - primeira.delay > ATRASO_MAX_MS;
+    if (!vencida) {
+      this.suspeita = null;
+      return;
+    }
+    if (this.suspeita === primeira) {
+      this.suspeita = null;
+      this.divergir('replay parado');
+      return;
+    }
+    this.suspeita = primeira;
+  }
+
+  private aoAviso(args: unknown[]): void {
+    const texto = args.find((a): a is string => typeof a === 'string' && a !== '[replayer]') ?? '';
+    if (AVISOS_DIVERGENCIA.some((p) => texto.startsWith(p))) this.divergir(texto.trim().slice(0, 120));
+  }
+
+  private divergir(motivo: string): void {
+    try {
+      this.aoDivergir?.(motivo);
+    } catch {
+      /* o visor cuida */
+    }
   }
 
   ajustar(largura: number, altura: number): void {
@@ -161,6 +259,9 @@ export class ReplayVivo implements ReplayVivoLike {
   }
 
   destruir(): void {
+    clearInterval(this.vigia);
+    this.vigia = undefined;
+    this.suspeita = null;
     try {
       this.replayer?.destroy();
     } catch {

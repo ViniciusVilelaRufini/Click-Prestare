@@ -123,6 +123,14 @@ export class TelaSocketService {
     return r;
   }
 
+  /**
+   * Pede ao console um snapshot completo novo (o replay divergiu). É o mesmo `tela:entrar` (entrar de novo na sala
+   * não muda nada; o servidor confere a sessão e manda `tela:snapshot-pedido` ao console), sem mexer nas salas.
+   */
+  pedirSnapshot(sid: number): Promise<RespostaTela> {
+    return this.pedir('tela:entrar', { sid });
+  }
+
   /** Sai da sala. Sem sala aberta, fecha o socket. A sessão continua: o servidor encerra por falta de sinal. */
   sair(sid: number): void {
     this.salas.delete(sid);

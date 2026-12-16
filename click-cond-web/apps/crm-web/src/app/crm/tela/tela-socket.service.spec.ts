@@ -75,6 +75,19 @@ describe('TelaSocketService', () => {
     expect(falso.emitidos).toContainEqual({ evento: 'tela:comando', dados: { sid: 7, tipo: 'clicar', alvo: 12 } });
   });
 
+  it('pedir snapshot novo: tela:entrar de novo (o servidor pede ao console), sem tirar a sala se falhar', async () => {
+    const svc = servico();
+    await svc.entrar(7);
+    falso.respostas['tela:entrar'] = 'timeout';
+    expect(await svc.pedirSnapshot(7)).toEqual({ ok: false, erro: 'O servidor não respondeu.' });
+    expect(falso.emitidos.filter((e) => e.evento === 'tela:entrar')).toHaveLength(2);
+    falso.respostas['tela:entrar'] = { ok: true };
+    falso.s.disparar('connect'); // primeira conexão
+    falso.s.disparar('connect'); // reconexão: a sala 7 continua aberta
+    await new Promise((r) => setTimeout(r, 0));
+    expect(falso.emitidos.filter((e) => e.evento === 'tela:entrar')).toHaveLength(3);
+  });
+
   it('reconexão entra de novo nas salas abertas e avisa o visor', async () => {
     const svc = servico();
     const avisos: any[] = [];

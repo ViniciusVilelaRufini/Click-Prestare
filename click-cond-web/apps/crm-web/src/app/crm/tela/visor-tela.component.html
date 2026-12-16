@@ -7,7 +7,7 @@
         @if (fase() === 'ao_vivo') {
           <span class="inline-flex items-center gap-1 text-emerald-600" data-ao-vivo><span class="status-dot-live" aria-hidden="true"></span>ao vivo</span>
         }
-        <span data-modo-texto>{{ controle() ? 'Controlando: seus cliques e o que digitar vão para o console' : 'Vendo: clique na tela para destacar um ponto para o porteiro' }}</span>
+        <span data-modo-texto>{{ controle() ? 'Controlando: seus cliques e o que digitar vão para o console' : 'Vendo (só destacar): clique na tela para destacar um ponto para o porteiro' }}</span>
         @if (textoTeto()) {
           <span data-teto>· termina às {{ textoTeto() }}</span>
         }
@@ -15,8 +15,10 @@
     </div>
 
     <div class="seg" role="group" aria-label="Modo do visor">
-      <button type="button" class="seg-item" data-modo-ver [class.is-active]="!controle()" [disabled]="mudandoControle()" (click)="definirControle(false)">Ver</button>
-      <button type="button" class="seg-item" data-modo-controlar [class.is-active]="controle()" [disabled]="mudandoControle()" (click)="definirControle(true)">Controlar</button>
+      <button type="button" class="seg-item" data-modo-ver [class.is-active]="!controle()" [disabled]="mudandoControle()"
+        title="Só ver: o clique destaca um ponto para o porteiro, sem clicar no console" (click)="definirControle(false)">Ver</button>
+      <button type="button" class="seg-item" data-modo-controlar [class.is-active]="controle()" [disabled]="mudandoControle()"
+        title="O visor abre controlando: seus cliques vão para o console (portão, porta e Sair continuam bloqueados)" (click)="definirControle(true)">Controlar</button>
     </div>
     @if (controle()) {
       <button type="button" class="btn-ghost btn-sm press" data-destacar [class.ring-2]="destacarProximo()" [attr.aria-pressed]="destacarProximo()"

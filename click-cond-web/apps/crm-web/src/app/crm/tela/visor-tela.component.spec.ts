@@ -22,7 +22,7 @@ const SNAP = JSON.stringify([
 
 describe('VisorTelaComponent', () => {
   let api: Record<string, jest.Mock>;
-  let socket: { entrar: jest.Mock; sair: jest.Mock; comando: jest.Mock; on: jest.Mock };
+  let socket: { entrar: jest.Mock; sair: jest.Mock; comando: jest.Mock; on: jest.Mock; pedirSnapshot: jest.Mock };
   let ouvintes: Record<string, (d: any) => void>;
   let replay: Record<string, jest.Mock>;
   let visivel: DocumentVisibilityState;
@@ -40,6 +40,7 @@ describe('VisorTelaComponent', () => {
     socket = {
       entrar: jest.fn(async () => entrada ?? { ok: true, estado: { sid: 7, status: 'ativa', controle: sessao.controle, operadora: 'Ana' } }),
       sair: jest.fn(),
+      pedirSnapshot: jest.fn(async () => ({ ok: true })),
       comando: jest.fn(async () => ({ ok: true })),
       on: jest.fn((ev: string, cb: (d: any) => void) => {
         ouvintes[ev] = cb;
@@ -125,9 +126,64 @@ describe('VisorTelaComponent', () => {
     expect(q('[data-camada]')).toBeNull();
   });
 
+  it('abre já em Controlar: ao aparecer a tela liga o controle (uma vez só); clique vira clicar', async () => {
+    const { clicar, snapshot, q } = await render();
+    await snapshot();
+    expect(api.controle).toHaveBeenCalledTimes(1);
+    expect(api.controle).toHaveBeenCalledWith(7, true);
+    expect(q('[data-modo-controlar]').classList).toContain('is-active');
+    expect(q('[data-modo-texto]').textContent).toContain('Controlando');
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 });
+    expect(socket.comando).toHaveBeenLastCalledWith({ sid: 7, tipo: 'clicar', alvo: 42 });
+    // Snapshot novo (remontagem) não liga de novo quem passou para Ver.
+    await clicar('[data-modo-ver]');
+    await snapshot();
+    expect(api.controle).toHaveBeenCalledTimes(2);
+    expect(api.controle).toHaveBeenLastCalledWith(7, false);
+  });
+
+  it('abre em Controlar: já ligado não chama a API; recusa do servidor deixa em Ver com o aviso', async () => {
+    const r1 = await render({ ...SESSAO, controle: true });
+    await r1.snapshot();
+    expect(api.controle).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const r2 = await render();
+    api.controle.mockReturnValue(throwError(() => ({ status: 0 })));
+    await r2.snapshot();
+    expect(r2.q('[data-modo-ver]').classList).toContain('is-active');
+    expect(r2.q('[data-aviso]').textContent).toContain('Não foi possível ligar o controle; o visor ficou em Ver.');
+  });
+
+  it('replay divergiu (nó que não existe, erro, relógio parado): pede snapshot novo, no máximo um a cada 10 s', async () => {
+    const { snapshot } = await render();
+    await snapshot();
+    const divergir = (replay as any).aoDivergir as (m: string) => void;
+    expect(typeof divergir).toBe('function');
+    divergir('replay parado');
+    divergir('Node with id 9 not found');
+    expect(socket.pedirSnapshot).toHaveBeenCalledTimes(1);
+    expect(socket.pedirSnapshot).toHaveBeenCalledWith(7);
+    await jest.advanceTimersByTimeAsync(10_000);
+    divergir('replay parado');
+    expect(socket.pedirSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('snapshot com pedaço perdido não segura os eventos para sempre: descarta, aplica e pede outro', async () => {
+    const { snapshot } = await render();
+    await snapshot();
+    ouvintes['tela:snapshot']({ sid: 7, parte: 0, total: 2, dados: '[' });
+    ouvintes['tela:eventos']({ sid: 7, lote: [{ type: 3, timestamp: 2000, data: {} }] });
+    expect(replay.adicionar).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(15_001);
+    ouvintes['tela:eventos']({ sid: 7, lote: [{ type: 3, timestamp: 2100, data: {} }] });
+    expect(replay.adicionar.mock.calls.map((c) => c[0].timestamp)).toEqual([2000, 2100]);
+    expect(socket.pedirSnapshot).toHaveBeenCalledWith(7);
+  });
+
   it('modo ver: clique vira destacar no nó sob o ponto', async () => {
     const { clicar, snapshot } = await render();
     await snapshot();
+    await clicar('[data-modo-ver]');
     await clicar('[data-camada]', { clientX: 30, clientY: 40 });
     expect(replay.alvoEm).toHaveBeenCalledWith(30, 40);
     expect(socket.comando).toHaveBeenCalledWith({ sid: 7, tipo: 'destacar', alvo: 42 });
@@ -136,6 +192,7 @@ describe('VisorTelaComponent', () => {
   it('modo controlar: liga o controle, clique vira clicar e o botão Destacar vale para o próximo clique', async () => {
     const { clicar, snapshot, q } = await render();
     await snapshot();
+    await clicar('[data-modo-ver]');
     await clicar('[data-modo-controlar]');
     expect(api.controle).toHaveBeenCalledWith(7, true);
     expect(q('[data-modo-controlar]').classList).toContain('is-active');
@@ -251,6 +308,7 @@ describe('VisorTelaComponent', () => {
   it('o comando leva o rótulo do alvo (para a auditoria), no destacar e no clicar', async () => {
     const { clicar, snapshot } = await render();
     await snapshot();
+    await clicar('[data-modo-ver]');
     replay.alvoEm.mockReturnValue({ id: 42, campo: null, rotulo: 'Abrir cadastro' });
     await clicar('[data-camada]', { clientX: 5, clientY: 6 });
     expect(socket.comando).toHaveBeenLastCalledWith({ sid: 7, tipo: 'destacar', alvo: 42, rotulo: 'Abrir cadastro' });

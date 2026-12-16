@@ -18,6 +18,10 @@ const MAX_PENDENTES = 5_000;
 /** Sem snapshot neste tempo, o visor avisa que o console não está enviando a tela. */
 export const ESPERA_SNAPSHOT_MS = 20_000;
 export const TEXTO_SEM_TELA = 'O console não está enviando a tela.';
+/** Intervalo mínimo entre dois pedidos de snapshot novo por divergência do replay. */
+export const PEDIDO_SNAPSHOT_MS = 10_000;
+/** Snapshot em pedaços que não completa neste tempo (pedaço perdido): descarta e pede outro. */
+export const ESPERA_PARTES_MS = 15_000;
 
 type Fase = 'conectando' | 'aguardando' | 'ao_vivo' | 'encerrada' | 'erro';
 
@@ -111,6 +115,9 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
   private timerSemTela?: ReturnType<typeof setTimeout>;
   private naSala = false;
   private destruido = false;
+  private ultimoPedidoSnapshot = -Infinity;
+  /** O visor abre controlando: liga o controle uma vez, na primeira vez que a tela aparece. */
+  private controleInicialPedido = false;
   private ultimoDigitado = new Map<number, string>();
 
   private readonly aoVisivel = () => {
@@ -166,6 +173,14 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
   private aoEventos(lote: unknown): void {
     if (this.fase() === 'encerrada' || this.fase() === 'erro') return;
     const lista = lerEventos(lote);
+    if (this.montador.emAndamento && Date.now() - this.montador.desde > ESPERA_PARTES_MS && this.replay && !this.montando) {
+      // Um pedaço do snapshot se perdeu: sem isto os eventos ficariam guardados para sempre e o visor parado.
+      this.montador.descartar();
+      const guardados = this.pendentes;
+      this.pendentes = [];
+      if (this.fase() === 'ao_vivo') for (const e of guardados) this.replay.adicionar(e);
+      this.pedirSnapshotNovo();
+    }
     if (!this.replay || this.montando || this.montador.emAndamento || this.fase() !== 'ao_vivo') {
       this.pendentes.push(...lista);
       if (this.pendentes.length > MAX_PENDENTES) this.pendentes.splice(0, this.pendentes.length - MAX_PENDENTES);
@@ -184,6 +199,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     try {
       if (!this.replay) this.replay = await this.criarReplay();
       if (this.destruido || this.fase() === 'encerrada' || this.fase() === 'erro') return;
+      this.replay.aoDivergir = () => this.pedirSnapshotNovo();
       const depois = this.pendentes;
       this.pendentes = [];
       this.replay.montar(this.hostRef.nativeElement, eventos, depois);
@@ -191,11 +207,25 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
       this.semTela.set(false);
       this.fase.set('ao_vivo');
       this.ajustar();
+      this.ligarControleAoAbrir();
     } catch {
       this.aviso.set('Não foi possível mostrar a tela do console.');
     } finally {
       this.montando = false;
     }
+  }
+
+  /**
+   * O replay divergiu da tela do console (nó que não existe, erro ao aplicar, relógio parado, pedaço perdido): pede
+   * um snapshot completo novo (`tela:entrar` de novo faz o servidor mandar `tela:snapshot-pedido` ao console).
+   * No máximo um a cada PEDIDO_SNAPSHOT_MS.
+   */
+  private pedirSnapshotNovo(): void {
+    if (this.destruido || !this.naSala || this.fase() !== 'ao_vivo') return;
+    const agora = Date.now();
+    if (agora - this.ultimoPedidoSnapshot < PEDIDO_SNAPSHOT_MS) return;
+    this.ultimoPedidoSnapshot = agora;
+    void this.socket.pedirSnapshot(this.sessao.id);
   }
 
   private ajustar(): void {
@@ -293,7 +323,14 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
 
   // ------------------------------------------------------------ barra
 
-  definirControle(ligado: boolean): void {
+  /** Abre já em Controlar (pedido do dono); se o servidor recusar, fica em Ver com o aviso. Só na primeira montagem. */
+  private ligarControleAoAbrir(): void {
+    if (this.controleInicialPedido) return;
+    this.controleInicialPedido = true;
+    if (!this.controle()) this.definirControle(true, 'Não foi possível ligar o controle; o visor ficou em Ver.');
+  }
+
+  definirControle(ligado: boolean, erroPadrao = 'Não foi possível mudar o modo.'): void {
     if (this.mudandoControle() || this.controle() === ligado || this.fase() === 'encerrada' || this.fase() === 'erro') return;
     this.mudandoControle.set(true);
     this.aviso.set('');
@@ -308,7 +345,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
       },
       error: (e) => {
         this.mudandoControle.set(false);
-        this.aviso.set(erroTela(e, 'Não foi possível mudar o modo.'));
+        this.aviso.set(erroTela(e, erroPadrao));
       },
     });
   }

@@ -18,6 +18,8 @@ export interface AlvoReplay {
 
 /** Replay ao vivo da tela do console (rrweb). A implementação real fica em replay-vivo.ts, carregada sob demanda. */
 export interface ReplayVivoLike {
+  /** O replay saiu do compasso do console (nó que não existe, erro ao aplicar, relógio parado): pedir snapshot novo. */
+  aoDivergir?: ((motivo: string) => void) | null;
   /** Monta (ou remonta) a tela a partir de um snapshot completo e dos eventos que chegaram depois dele. */
   montar(host: HTMLElement, snapshot: EventoTela[], depois: EventoTela[]): void;
   adicionar(evento: EventoTela): void;

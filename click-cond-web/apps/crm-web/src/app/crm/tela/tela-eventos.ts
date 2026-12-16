@@ -63,9 +63,17 @@ export interface PedacoSnapshot {
 export class MontadorSnapshot {
   private total = 0;
   private partes = new Map<number, string>();
+  /** Quando começou o snapshot em andamento (Date.now()). */
+  desde = 0;
 
   get emAndamento(): boolean {
     return this.total > 0;
+  }
+
+  /** Joga fora o snapshot incompleto (pedaço perdido). */
+  descartar(): void {
+    this.total = 0;
+    this.partes = new Map();
   }
 
   receber(p: PedacoSnapshot): string | null {
@@ -75,6 +83,7 @@ export class MontadorSnapshot {
     if (total !== this.total || this.partes.has(parte)) {
       this.total = total;
       this.partes = new Map();
+      this.desde = Date.now();
     }
     this.partes.set(parte, dados);
     if (this.partes.size < this.total) return null;
