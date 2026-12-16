@@ -84,7 +84,9 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`, console em `
   - Só porteiro do console ou síndico do condomínio (mesma regra do `abridor` do `SuporteConversasController`). Morador, CRM e outro condomínio → 403.
   - Não recebe id de pessoa e não grava a imagem. Grava só o cache `fotos_avaliacao` (hash dos bytes + veredito), como já fazem as fichas: é o "só o veredito" do spec 8.1.
   - `@SkipAudit()`, `@Throttle({ medium: { limit: 30, ttl: 60_000 } })`, log só com o motivo.
-  - Spec 8.1: roda no momento da coleta, com a pessoa presente, independente da caixa de declaração. **Exceção:** o formulário que indica menor de 18 (data de nascimento preenchida e menor) não chama a conferência (Pergunta 1 ao dono).
+  - Spec 8.1: roda no momento da coleta, com a pessoa presente, independente da caixa de declaração.
+  - **Exceção (decisão do dono 1, 16/12):** quando o formulário indica menor de 18 (data de nascimento preenchida e menor), a foto **não** vai à conferência automática. A tela mostra "Menor de idade: sem conferência automática; confira a foto você mesmo".
+  - O servidor também recusa: o corpo ganha `menor?: boolean`, e `menor: true` → 400 sem chamar `avaliar`. É uma defesa a mais caso a tela erre.
 - **R2. Tamanho:** o console manda o mesmo dataURL que vai salvar quando ele tem até 1,5 MB decodificado (o `compressImage` já gera até 1200 px). Maior que isso → reduz só para a conferência (1024 px, JPEG 0,85); nesse caso o cache não casa com a foto salva, aceito. A rota fica no teto padrão de 2 MB (`limite-corpo.ts` não muda). O servidor recusa mais de 1,5 MB decodificado com `nao_verificado` "foto grande demais para conferir".
   - O `StorageService.uploadDataUrl` grava os bytes do dataURL sem recomprimir (`storage.service.ts`, `Buffer.from(rawBase64)` → `PutObject`). Por isso a foto conferida na hora já entra no cache e a varredura não paga de novo. Conferir isso na Task 4.
 - **R3. Tetos do Rekognition** (custo ~US$ 0,001 por imagem; o teto é em imagens, não em dinheiro). Só conta chamada real (cache por hash não conta). Contado **antes** de chamar, no `FotoQualidadeService`, com `EstadoCompartilhado.incrementarSeAbaixo`:
@@ -133,7 +135,11 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`, console em `
   - Paradas: teto por passada (150), teto do dia (R3), 6 min de relógio. Concorrência 2.
   - Limpeza na mesma passada: linhas de `saude_fotos` de pessoa que não existe mais, sem foto ou sem base.
   - "Voltou" do painel (R10) na mesma passada.
-  - Grava `saude_varreduras` (contagens, motivo da parada). Liga e desliga por `SAUDE_VARREDURA` (padrão ligado; `0` desliga). Pergunta 2 ao dono.
+  - Grava `saude_varreduras` (contagens, motivo da parada).
+  - **Ligada para todos os condomínios com facial** (decisão do dono 2, 16/12). Dois interruptores:
+    - `SAUDE_VARREDURA=0` no env: interruptor geral da Prestare (padrão ligado);
+    - coluna nova `Condominios.saude_varredura` (TINYINT, padrão 1): **o síndico desliga em Configurações** (R16).
+  - Condomínio com `saude_varredura=0` não é escolhido no rodízio.
   - Sync e credencial com erro não precisam da varredura: o painel lê ao vivo e o `tickSyncRetry` já refaz os pendentes. A varredura **não** chama sync nenhum.
 - **R6. Resolver.**
   - `POST condominios/:idCondominio/saude/resolver` `{ tipo, alvo_tipo, alvo_id }` (porteiro ou síndico; `@Throttle` 20/min).
@@ -162,8 +168,11 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`, console em `
   - **Resolvido:** `diagnostico_execucoes` com `id_ocorrencia` dos ids e `resolveu` nulo → `resolveu=1` (o problema sumiu). **Nunca** fecha chamado: quem fecha é a regra existente (spec 8.3).
 - **R8. Nota no chamado** = `OcorrenciasService.createMessageDoSistema` com `origem:'diagnostico'`, `autorRotulo:'Diagnóstico Prestare'` e opção nova `notificar:false` (sem push: não acordar o síndico de madrugada por uma nota técnica).
   - Texto curto em pt-BR, sem dado pessoal: o que verificou (✓/✗ por linha), o que tentou e o próximo passo (do achado), mais "Este chamado fecha sozinho quando o aparelho voltar."
-  - Sem síndico nem autor (422) → `warn`, sem nota. A execução fica ligada por `id_ocorrencia` e o CRM mostra no modal do chamado (Task 12).
-  - Pergunta 3 ao dono: a nota fica visível ao síndico no app.
+  - Sem síndico nem autor (422) → `warn`, sem nota. A execução fica ligada por `id_ocorrencia` e o CRM mostra no modal do chamado (Task 13).
+  - **Visível ao síndico e à Prestare** (decisão do dono 3, 16/12):
+    - o síndico vê no chat da ocorrência no app e no console;
+    - a Prestare vê no CRM (chat do chamado e bloco "Diagnóstico automático");
+    - o texto da nota é escrito para o síndico ler: português simples e o próximo passo que ele ou o porteiro podem fazer.
 - **R9. Chave do achado = códigos das verificações com `estado='problema'`**, em ordem e sem repetir, gravados na coluna nova `problemas` (CSV, até 500 caracteres; ex.: `foto,gravacao` ou `online:12`).
   - Frases livres não servem (têm nome e mudam de texto).
   - Para agregar no placar, `online:12` → `online` (`codigoBase`), com o id guardado à parte para o padrão por aparelho.
@@ -195,6 +204,17 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`, console em `
   - tela nova `/saude` ("Saúde do condomínio", grupo "Principal" do menu, porteiro e síndico), mais o card de resumo no Dashboard (formato `ps-kpi`);
   - selo "Foto a refazer" na lista de Moradores, que vem do endpoint do painel (fecha a R12 da Entrega 3).
   - Tema Prestare Dark e classes `ps-*` existentes; texto sempre por interpolação.
+- **R16. Interruptor da varredura nas Configurações** (decisão do dono 2).
+  - Coluna `Condominios.saude_varredura TINYINT NOT NULL DEFAULT 1`. Todo condomínio começa ligado.
+  - Rotas, no mesmo padrão do "QR no app" (`credenciais/credenciais.controller.ts:48-56`, `credenciais.service.ts:286-308`):
+    - `GET condominios/:id/saude/varredura` → `{ ligada, ultimaVarreduraEm }`, para porteiro e síndico;
+    - `PATCH condominios/:id/saude/varredura` `{ ligada: boolean }`, **só síndico** (`isSindicoEstrito`; o porteiro leva 403).
+  - Auditoria `CONFIG` no módulo `saude`, com "Síndico desligou (ou ligou) a conferência noturna das fotos".
+  - **Desligar** apaga as linhas de `saude_fotos` do condomínio: nenhum veredito fica guardado.
+    - O grupo `foto_ruim` some do painel, que mostra "Conferência noturna das fotos desligada pelo síndico (Configurações)".
+    - Os outros grupos (ao vivo) continuam.
+  - **Religar:** a próxima noite avalia de novo. O cache por hash (`fotos_avaliacao`) evita pagar de novo pelas imagens já conferidas.
+  - Não mexe na conferência na hora nem na ficha que o porteiro pede: o interruptor é só da varredura noturna. O texto da tela diz isso.
 - **R15. Módulos:** `DiagnosticoModule` passa a importar `OcorrenciasModule`, que não importa nada (`ocorrencias/ocorrencias.module.ts`), então não há ciclo.
   - Os controllers novos (`SaudeController`, `FotoNaHoraController`, `CrmDiagnosticoController`) ficam no `DiagnosticoModule`. O do CRM usa `CrmAdminGuard`, que é importável sem módulo.
   - O endpoint `conversas/diagnostico` fica no `SuporteConversasController`, que já tem `DiagnosticoService`.
@@ -206,6 +226,7 @@ As das Entregas 1, 2 e 3, e mais:
   - a varredura e o painel só avaliam no Rekognition foto de quem tem base: morador com aceite vigente, não revogado, maior de idade ou menor com termo; terceiro com declaração aceita e maior de idade;
   - quem não tem base aparece como `aguardando_aceite` (só morador que nunca respondeu), sem a foto avaliada;
   - a conferência na hora roda na coleta (R1), sem guardar a imagem.
+- **Interruptor do síndico** (R16): com a varredura desligada no condomínio, nenhuma foto dele é avaliada à noite e nenhum veredito fica guardado.
 - **Custo com teto** (R3), contado antes de chamar o Rekognition. Teto estourado vira `nao_verificado`, nunca "foto boa".
 - **Nada atrasa o portão:** o ouvinte do chamado roda fora do heartbeat (`void`, `try/catch`), e a varredura roda de madrugada, com lock e teto de tempo.
 - **Chamado não fecha por achar (spec 8.3):** o diagnóstico só anota e marca `resolveu` quando a regra de sempre fecha.
@@ -234,7 +255,8 @@ As das Entregas 1, 2 e 3, e mais:
    - a nota não manda push;
    - falha do diagnóstico não quebra `handleDeviceStatusTransition` (teste com ouvinte que lança).
 6. "Voltou": E2 com outro alvo, outra ficha, problema diferente ou E1 de outro condomínio não marca E1. E1 não dada como resolvida não é marcada.
-7. Placar: o JSON não tem `alvo_rotulo`, nome de pessoa ou texto de achado com nome (só códigos e títulos das verificações).
+7. Menor de 18 na conferência na hora: a tela não chama e o servidor recusa `menor: true`. Varredura desligada pelo síndico: o condomínio não entra no rodízio, `saude_fotos` dele é apagada, e o PATCH do porteiro dá 403.
+8. Placar: o JSON não tem `alvo_rotulo`, nome de pessoa ou texto de achado com nome (só códigos e títulos das verificações).
 
 ---
 
@@ -242,7 +264,7 @@ As das Entregas 1, 2 e 3, e mais:
 
 **Files:**
 - Create: `click-cond-web/prisma/sql/2026-12-16-diagnostico-saude-placar.sql`
-- Modify: `click-cond-web/prisma/schema.prisma`: models `Saude_Fotos` e `Saude_Varreduras` ao lado de `Diagnostico_Envios`, relações em `Condominios`, e campos novos em `Diagnostico_Execucoes`.
+- Modify: `click-cond-web/prisma/schema.prisma`: models `Saude_Fotos` e `Saude_Varreduras` ao lado de `Diagnostico_Envios`; relações e o campo `saude_varredura` em `Condominios`; campos novos em `Diagnostico_Execucoes`.
 - Test: `apps/api/src/app/diagnostico/diagnostico.schema.spec.ts` (acrescentar)
 
 **SQL** (mesmo cabeçalho e padrão de `2026-12-16-diagnostico.sql`; `ALTER` idempotente por `information_schema` + `PREPARE`, numa sessão só):
@@ -311,7 +333,15 @@ SET @sql = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SC
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- (repetir para `idx_diagexec_ocorrencia` (`id_ocorrencia`))
 
--- Conferência: as duas tabelas (0 linhas), as 5 colunas novas e os 2 índices.
+-- Condominios.saude_varredura: interruptor do síndico (Configurações). 1 = ligada (decisão do dono: todos começam ligados).
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'Condominios' AND COLUMN_NAME = 'saude_varredura') = 0,
+  'ALTER TABLE `Condominios` ADD COLUMN `saude_varredura` TINYINT NOT NULL DEFAULT 1',
+  'SELECT ''saude_varredura: ja existe'' AS passo');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- Conferência: as duas tabelas (0 linhas), as 5 colunas novas, os 2 índices e a coluna do interruptor.
+SELECT COUNT(*) AS condominios, SUM(saude_varredura) AS com_varredura FROM `Condominios`;
 SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('saude_fotos', 'saude_varreduras');
 SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
@@ -325,6 +355,7 @@ Os blocos indicados como "repetir" vão escritos por extenso no arquivo, sem la�
   - `@@map("saude_fotos")` e `@@map("saude_varreduras")`;
   - as colunas, o `UNIQUE (pessoa_tipo, pessoa_id)` e as duas FKs com cascade;
   - os 5 campos novos de `Diagnostico_Execucoes` e os 2 `@@index` com os `map` acima;
+  - `Condominios.saude_varredura Int @default(1) @db.TinyInt` e o `ALTER` com `DEFAULT 1`;
   - `IF NOT EXISTS` / `information_schema` em todo `CREATE`/`ALTER` (nenhum `ALTER` solto).
 - [ ] Step 2: `npx jest -c apps/api/jest.config.cts apps/api/src/app/diagnostico/diagnostico.schema.spec.ts` → FAIL.
 - [ ] Step 3: escrever o SQL e os models; `npx prisma generate --schema=prisma/schema.prisma`.
@@ -433,6 +464,7 @@ Regras:
 - `@SkipAudit()` na classe e `@Throttle({ medium: { limit: 30, ttl: 60_000 } })` na rota.
 - `foto` precisa ser `data:image/(jpeg|png|webp);base64,…`. Sem isso → 400. Maior que 1,5 MB decodificado → `nao_verificado` (R2).
 - `para` fora da lista → 400. O valor só vai ao log, como contagem.
+- `menor: true` → 400 "Menor de idade: sem conferência automática", sem chamar `avaliar` (decisão do dono 1, R1).
 - `fotos.avaliar(foto, { origem:'na_hora', idCondominio })` → `{ estado, motivo, texto: DICA_FOTO_NA_HORA[...] }`. `sem_foto` não acontece (400 antes).
 - Nada de `this.logger.*` com a foto ou o corpo.
 - Confirmar no código que `StorageService.uploadDataUrl` não recomprime (R2). Se recomprimir, anotar no relatório: o cache não casa com a foto salva e a varredura paga de novo.
@@ -444,6 +476,7 @@ Testes:
 - `outro condomínio → 403`;
 - `não é data URL → 400`;
 - `foto grande → nao_verificado sem chamar avaliar`;
+- `menor: true → 400 sem chamar avaliar`;
 - `rota tem SkipAudit (Reflect.getMetadata)`;
 - `nenhum logger recebe a string da foto (spy no Logger)`.
 
@@ -468,7 +501,9 @@ FotoVereditoService.conferir(foto: string, para: string): Observable<{ estado: '
 
 Comportamento:
 - Só confere `data:image/...`: foto já salva (URL) não é conferida aqui.
-- `menor` verdadeiro → não chama e não mostra nada (R1).
+- `menor` verdadeiro (decisão do dono 1, R1) → não chama a API e mostra, apagado, "Menor de idade: sem conferência automática; confira a foto você mesmo".
+  - `menor` = a tela tem data de nascimento preenchida e a idade é menor que 18 (`calcularIdade` do console, ou o mesmo cálculo de `moradores-page.sem-nascimento`). Por exemplo, Moradores e o cadastro de visitante quando o campo existe.
+  - Tela sem data de nascimento: a conferência roda.
 - Foto vazia → some.
 - Espera 400 ms. Foto nova cancela a conferência anterior (`switchMap`).
 - Mais de 1,5 MB → reduz para 1024 px no navegador antes de mandar (`compressImage(dataUrl, 1024, 1024, 0.85)`).
@@ -480,7 +515,9 @@ Comportamento:
 - **Nunca** desabilita o "Salvar" nem muda o formulário.
 
 Testes:
-- `não chama com URL nem com menor`;
+- `não chama com URL`;
+- `menor: não chama e mostra o aviso de conferir você mesmo`;
+- `Moradores com data de nascimento de 15 anos passa menor=true ao componente`;
 - `debounce e cancelamento: duas fotos seguidas → 1 resultado da última`;
 - `ruim mostra o texto`;
 - `erro some sem quebrar`;
@@ -545,13 +582,13 @@ Testes:
 SaudeVarreduraService.tick(agora?: Date): Promise<void>            // janela + escolha do condomínio + passada
 SaudeVarreduraService.passada(idCondominio: number, agora?: Date): Promise<ResumoPassada>
 export function naJanela(agora: Date): boolean                       // 01:00 ≤ hora de Brasília < 05:00
-export interface ResumoPassada { candidatas: number; semBase: number; iguais: number; avaliadas: number; doCache: number; ruins: number; naoVerificadas: number; voltas: number; parou: 'teto' | 'tempo' | 'teto_dia' | 'erro' | null }
+export interface ResumoPassada { candidatas: number; semBase: number; iguais: number; avaliadas: number; doCache: number; ruins: number; naoVerificadas: number; voltas: number; parou: 'teto' | 'tempo' | 'teto_dia' | 'desligada' | 'erro' | null }
 ```
 
 Regras: as da R5.
 - Timers no `onModuleInit` com `unref`: 10 min de espera no boot, depois a cada 10 min. `onModuleDestroy` limpa.
 - `SAUDE_VARREDURA=0` → não agenda.
-- Escolha: condomínio `ativo=1` com `Facial_Devices` `ativo=1` e `tipo='facial'`, pela última `saude_varreduras.iniciada_em` (nulo primeiro), pulando quem rodou há menos de 20 h.
+- Escolha: condomínio `ativo=1`, `saude_varredura=1` (R16), com `Facial_Devices` `ativo=1` e `tipo='facial'`, pela última `saude_varreduras.iniciada_em` (nulo primeiro), pulando quem rodou há menos de 20 h.
 - A passada grava a linha no início (`iniciada_em`) e atualiza no fim (ou com `erro` cortado em 255).
 - Teto 150 por passada (`SAUDE_VARREDURA_POR_COND`). Teto do dia (R3) → `parou='teto_dia'`.
 - Ao fim, para os itens abertos do `levantar(idCond, { semCache: true })`, chama `diagnostico.marcarVoltaDoPainel` (R10) e soma em `voltas`.
@@ -559,6 +596,8 @@ Regras: as da R5.
 Testes:
 - `fora da janela não roda`;
 - `escolhe o condomínio com a varredura mais antiga e pula quem rodou há 5 h`;
+- `condomínio com saude_varredura=0 nunca é escolhido`;
+- `desligado no meio da passada: lido de novo a cada 20 pessoas e para com parou='desligada'`;
 - `morador sem aceite: não baixa nem avalia e apaga a linha antiga`;
 - `morador revogado pelo operador: idem`;
 - `menor sem termo: idem; menor com termo: avalia`;
@@ -575,7 +614,53 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(diagnostico): varredura noturna das fotos em rodízio`.
 
-### Task 8: Resolver pelo painel (API) e abrir o chat com o diagnóstico pronto
+### Task 8: Interruptor da varredura nas Configurações (síndico)
+
+Decisão do dono 2 (16/12), regra R16.
+
+**Files:**
+- API:
+  - `diagnostico/saude.controller.ts` (+spec): `GET` e `PATCH condominios/:id/saude/varredura`;
+  - `diagnostico/saude.service.ts` (+spec): `lerVarredura` e `definirVarredura`; `levantar` lê a coluna.
+- Console:
+  - `configuracoes/configuracoes-page.component.{ts,html}` (+ `configuracoes-page.varredura.spec.ts`);
+  - `saude/saude.service.ts`.
+
+**Interfaces (Produces):**
+```ts
+SaudeService.lerVarredura(idCondominio: number): Promise<{ ligada: boolean; ultimaVarreduraEm: string | null }>
+SaudeService.definirVarredura(idCondominio: number, ligada: boolean, sindico: { id: number; nome: string }): Promise<{ ligada: boolean }>
+// GET   condominios/:id/saude/varredura   (porteiro e síndico)
+// PATCH condominios/:id/saude/varredura   { ligada: boolean }   (só síndico; porteiro → 403)
+// PainelSaude ganha `varreduraLigada: boolean`
+```
+
+Regras:
+- `ligada` precisa ser booleano; outro valor → 400.
+- `definirVarredura`:
+  - `condominios.update({ saude_varredura })`;
+  - ao desligar, `saude_fotos.deleteMany({ id_condominio })` na mesma transação;
+  - auditoria `CONFIG` (módulo `saude`, descrição "Síndico desligou a conferência noturna das fotos" ou "… ligou …");
+  - limpa o cache de 60 s do painel desse condomínio.
+  - Repetir o mesmo valor não faz nada e não audita.
+- Com a varredura desligada, `levantar` não monta o grupo `foto_ruim` e devolve `varreduraLigada:false`. A tela Saúde mostra "Conferência noturna das fotos desligada pelo síndico (Configurações)".
+- **Configurações:** cartão "Conferência noturna das fotos", só para o síndico (o porteiro não vê o interruptor), no mesmo padrão do "QR no app" (`qrApp`, `qrAppSalvando`, `qrAppErro`). Texto:
+  > À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial (só de quem autorizou a biometria) e mostra as ruins em Saúde do condomínio. Desligar apaga essas conferências. A conferência na hora do cadastro continua.
+  - Com "Última conferência em DD/MM".
+  - Erro ao salvar → volta o valor e mostra a mensagem.
+
+Testes:
+- `síndico desliga → coluna 0, saude_fotos do condomínio apagada, auditoria CONFIG`;
+- `porteiro PATCH → 403`;
+- `outro condomínio → 403`;
+- `ligada não booleano → 400`;
+- `mesmo valor → sem update e sem auditoria`;
+- `painel com varredura desligada: sem foto_ruim e varreduraLigada=false`;
+- `console: cartão só para síndico; desligar chama o PATCH e mostra o novo estado; erro volta o valor`.
+
+- [ ] Steps TDD e commit `feat(saude): síndico liga e desliga a conferência noturna das fotos`.
+
+### Task 9: Resolver pelo painel (API) e abrir o chat com o diagnóstico pronto
 
 **Files:**
 - `diagnostico/saude.controller.ts` (+spec): `POST condominios/:id/saude/resolver`.
@@ -620,7 +705,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(diagnostico): Resolver pelo painel aplica ou abre o chat com o diagnóstico`.
 
-### Task 9: Console — tela "Saúde do condomínio", resumo no Dashboard e selo em Moradores
+### Task 10: Console — tela "Saúde do condomínio", resumo no Dashboard e selo em Moradores
 
 **Files:**
 - Create: `saude/saude-page.component.ts` (+spec), `saude/saude.service.ts` (+spec), `saude/saude-resumo.component.ts` (+spec).
@@ -634,6 +719,7 @@ Testes:
 - **Tela:**
   - cabeçalho com "Fotos conferidas pela última vez em DD/MM às HH:MM" (ou "ainda não conferidas");
   - grupos com contagem; item com título, texto e "desde";
+  - `varreduraLigada:false` (Task 8) → no lugar do cabeçalho das fotos, "Conferência noturna das fotos desligada pelo síndico (Configurações)";
   - grupo `naoVerificado` → "Não consegui ler isto agora".
   - Atualiza a cada 60 s e ao voltar o foco da aba.
 - **Botão Resolver** (desabilitado enquanto roda; um por vez):
@@ -657,7 +743,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(console): painel Saúde do condomínio com Resolver e resumo no Dashboard`.
 
-### Task 10: Chamado automático diagnosticado
+### Task 11: Chamado automático diagnosticado
 
 **Files:**
 - `facial/facial.service.ts` (+ `facial.chamado-ouvinte.spec.ts`): `aoChamadoAutomatico` e as duas emissões.
@@ -702,6 +788,10 @@ Regras (R7, R8, R12):
   - "Próximo passo: <primeiro achado>";
   - "Este chamado fecha sozinho quando o aparelho voltar.";
   - corte em 2.000 caracteres e nenhum `detalhe` técnico (pode ter IP).
+- **Visibilidade** (decisão do dono 3): a nota é para o síndico ler (chat da ocorrência no app e no console) e para a Prestare (CRM).
+  - O texto não usa jargão ("agente" vira "computador da portaria", como já fazem os títulos da ficha).
+  - Não tem nada que só a Prestare deveria ver: sem IP, sem erro bruto, sem versão interna além da que a ficha já mostra.
+  - Teste: `nota sem detalhe técnico e sem a palavra "agente"`.
 
 Testes:
 - `ouvinte que lança não quebra handleDeviceStatusTransition e o chamado é criado`;
@@ -719,7 +809,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(diagnostico): chamado automático de facial offline chega diagnosticado`.
 
-### Task 11: Placar (API)
+### Task 12: Placar (API)
 
 **Files:** Create `diagnostico/placar.service.ts` + `placar.service.spec.ts`, `diagnostico/crm-diagnostico.controller.ts` + spec (`@UseGuards(CrmAdminGuard)`, `@Controller('crm/diagnostico')`); registrar no módulo.
 
@@ -741,7 +831,7 @@ export interface Placar {
 }
 export function calcularPlacar(linhas: LinhaPlacar[], nomes: { condominios: Map<number, string>; aparelhos: Map<number, { nome: string; idCondominio: number }> }, dias: number): Omit<Placar, 'custo'>;
 PlacarService.calcular(dias: 7 | 30 | 90, idCondominio?: number): Promise<Placar>
-PlacarService.daOcorrencia(idOcorrencia: number): Promise<Execucao[]>   // modal do chamado (Task 12)
+PlacarService.daOcorrencia(idOcorrencia: number): Promise<Execucao[]>   // modal do chamado (Task 13)
 // GET crm/diagnostico/placar?dias=30&id_condominio=
 // GET crm/diagnostico/ocorrencias/:id
 ```
@@ -771,7 +861,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(diagnostico): placar por ficha, correção, condomínio e aparelho`.
 
-### Task 12: CRM — aba "Diagnóstico IA" e diagnóstico no modal do chamado
+### Task 13: CRM — aba "Diagnóstico IA" e diagnóstico no modal do chamado
 
 **Files:**
 - Create: `crm/tabs/crm-diagnostico-ia.component.ts` (+spec) e `crm/diagnostico.service.ts`.
@@ -804,7 +894,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(crm): placar do diagnóstico e diagnóstico no chamado`.
 
-### Task 13: Verificação, SQL no RDS, publicação e teste em produção
+### Task 14: Verificação, SQL no RDS, publicação e teste em produção
 
 - [ ] `scratchpad/verifica.sh` (o da Entrega 1) verde, com a falha conhecida de relatórios: tsc, jest de api, crm e console, build dos três, boot da API mapeando as rotas novas (`diagnostico/foto/conferir`, `saude`, `saude/resumo`, `saude/resolver`, `suporte/conversas/diagnostico`, `crm/diagnostico/*`).
 - [ ] Revisão final do branch com o Review Focus acima.
@@ -812,7 +902,9 @@ Testes:
 - [ ] Push em main e master; acompanhar o `deploy-api.yml` até "Verify deployed version" verde; console e CRM novos no ar.
 - [ ] Teste no Boa Vista:
   - foto de teste na tela Moradores (morador de teste) → veredito aparece e o Salvar continua livre;
+  - foto de teste de menor (data de nascimento de 15 anos) → aviso "confira você mesmo", sem chamada à API;
   - tela "Saúde do condomínio" e resumo no Dashboard, como porteiro e como síndico;
+  - Configurações: o síndico vê o cartão "Conferência noturna das fotos" e o porteiro não. Desligar e religar no Boa Vista confere a auditoria `CONFIG` e o aviso na tela Saúde; **deixar ligado** no fim;
   - **Resolver** só em itens `sozinha` de cadastro de teste (regravar rosto, acertar relógio). Item "chat" → conferir que o painel de ajuda abre com o diagnóstico e os botões;
   - **não clicar** em botão que chega a pessoa (pedir foto, lembrete, push, link, avisar síndico) sem o dono;
   - placar no CRM (7 dias) e o modal de um chamado de sistema;
@@ -828,14 +920,20 @@ Testes:
 - **Execuções de antes desta entrega** não têm `problemas`, `origem` nem `id_ocorrencia`. Entram no placar como contagem, mas não em "voltou".
 - **Fotos de quem ainda não aceitou** nunca são avaliadas. O painel mostra só "aguardando aceite". Com o aceite, a próxima noite avalia.
 
-## Perguntas ao dono (só ele responde)
+## Decisões do dono (16/12)
 
-1. **Foto de menor na conferência na hora:** quando o cadastro indica menor de 18, o plano **não** manda a foto ao
-   Rekognition no balcão. A foto de menor só é avaliada pela varredura, e só com o termo do responsável aceito no
-   app. Pode conferir na hora também o menor que está no balcão com o responsável? (LGPD, art. 14.)
-2. **Varredura noturna ligada para todos os condomínios com facial**, com teto de 150 fotos por condomínio por
-   noite e 1.500 no total (pior caso ≈ US$ 1,50 por noite; o normal fica em centavos depois da primeira semana).
-   Ou só nos condomínios que o síndico ligar?
-3. **A nota do diagnóstico no chamado automático** fica no chat da ocorrência, gravada como "[Diagnóstico
-   Prestare]" e sem push. O síndico a vê no app e no console, junto com a Prestare no CRM. Ela deve ficar visível
-   ao síndico ou só para a Prestare?
+1. **Menor de 18 na conferência na hora: não confere.**
+   - A foto vai sem a conferência automática e o porteiro olha. A tela mostra o aviso "Menor de idade: sem conferência automática; confira a foto você mesmo".
+   - O servidor recusa `menor: true`.
+   - A varredura noturna segue a regra do spec 8.1: menor só com o termo do responsável aceito.
+   - Aplicado em R1, Task 4, Task 5 e Review Focus 7.
+2. **Varredura noturna ligada para todos os condomínios com facial.**
+   - O síndico pode desligar em Configurações: coluna `Condominios.saude_varredura` (padrão 1), rotas `GET`/`PATCH condominios/:id/saude/varredura` e cartão nas Configurações.
+   - Desligar apaga os vereditos guardados.
+   - Aplicado em R5, R16, Global Constraints, Task 1 (SQL), Task 7, **Task 8 (nova)**, Task 14 e Review Focus 7.
+3. **A nota do diagnóstico no chamado automático fica visível para o síndico e para a Prestare.**
+   - O síndico vê no chat da ocorrência no app e no console; a Prestare vê no CRM.
+   - Continua sem push.
+   - Aplicado em R8 e Task 11.
+
+Sem perguntas em aberto.
