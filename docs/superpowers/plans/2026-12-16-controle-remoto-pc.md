@@ -10,7 +10,8 @@
   - campo `tela` na resposta do poll do agente;
   - lista de PCs, que vem da telemetria;
   - sala `tela-pc:<sid>` para o ajudante;
-  - eventos de quadro e de comando de PC.
+  - eventos de quadro e de comando de PC;
+  - interruptor por condomínio `Condominios.tela_pc_liberada` (padrão 0), que só a operadora da Prestare muda, no CRM, com auditoria.
 - **Agente (SYSTEM, sessão 0):** prepara a pasta `tela\` e a tarefa agendada "ao fazer logon de qualquer usuário". Abre um servidor local `127.0.0.1` para os ajudantes e confere pelo sistema operacional quem conectou. Repassa ao ajudante da sessão certa o pedido de início com o token.
 - **Ajudante na sessão do usuário:** são dois processos.
   - `click-agent-tela.exe --tela`: o mesmo exe do agente. É Node: fala com o agente e com a API (socket.io-client empacotado) e cuida do protocolo.
@@ -47,7 +48,7 @@
 | A fila de suporte guarda `args` em texto no banco (`suporte-pedidos.service.ts:99`). Só entrega ações do `CATALOGO_SUPORTE`, que a IA e o painel do CRM leem (`suporte-catalogo.ts:1-6`, `suporte-pedidos.service.ts:126`). | Pôr o token em `suporte_pedidos.args` deixaria segredo no banco. Pôr `tela.iniciar` no catálogo daria a ação à IA e um botão solto no painel. O início vai num **campo próprio `tela` do poll**, com o token gerado na hora da entrega. Ver D5. |
 | A telemetria é guardada no `estado_compartilhado` por 24 h, com `recebido_em` (`agent-bridge.service.ts:793-799`). O sanitizador monta campo a campo (`:1229-1247`). | A lista de PCs vem da telemetria (`tela.ajudantes`), aceita só se `recebido_em` tiver menos de 3 min. A telemetria imediata já existe (`criarEnvioSemRajada`, `index.js:588`). |
 | O gateway recusa o handshake sem JWT (`realtime.gateway.ts:393`). O CRM entra só pelo `tela:entrar` (`tela.gateway-parte.ts:394-405`). As transições vão para `alvoSocketId` (`:465-479`). A graça de 30 s só vale para console (`:482-526`). Limite de mensagem de 2 MB (`realtime.gateway.ts:69-70`). | Entram: handshake `auth.tela_pc`, sala `tela-pc:<sid>`, transição da forma `pc` para essa sala e graça também para o socket do ajudante. O limite de 2 MB comporta quadros de até 1 MB. |
-| `suporte_telas`: `forma VARCHAR(8)`, `alvo_tipo VARCHAR(24)`, `alvo_socket VARCHAR(64) NOT NULL`, `alvo_id INT NULL` (`prisma/sql/2026-12-16-suporte-tela.sql`). | `forma='pc'`, `alvo_tipo='pc'`, `alvo_id` = número da sessão do Windows, `alvo_socket` = `pc:<maquina>:<sessao>` e `alvo_nome` = `<maquina> (<usuario>)`. **Nenhuma coluna nova.** |
+| `suporte_telas`: `forma VARCHAR(8)`, `alvo_tipo VARCHAR(24)`, `alvo_socket VARCHAR(64) NOT NULL`, `alvo_id INT NULL` (`prisma/sql/2026-12-16-suporte-tela.sql`). | `forma='pc'`, `alvo_tipo='pc'`, `alvo_id` = número da sessão do Windows, `alvo_socket` = `pc:<maquina>:<sessao>` e `alvo_nome` = `<maquina> (<usuario>)`. **Nenhuma coluna nova em `suporte_telas`.** A única coluna nova é `Condominios.tela_pc_liberada` (D9). |
 | `iniciarPelaPrestare` trava por console (`suporte-tela.service.ts:539-543`). A chave desligada encerra as sessões `origem='prestare'` abertas (`:459-491`). O `tick` expira pedida, teto e sinal (`:497-515`). | A chave já cobre a forma B, porque usa a mesma tabela. O `tick` ganha uma regra: PC que **nunca conectou** em 90 s é encerrado. |
 | Há uma única tarefa `agent-v*` por release, publicada à mão (`agent/README.md:180-195`). A API lê o último release (`agent-version.service.ts`). | O release novo sai **depois** do deploy da API. O agente antigo ignora o campo `tela` do poll, e a API nova não lista PC sem a capacidade. |
 
@@ -158,7 +159,7 @@
 - O CRM lista só se:
   - a capacidade `tela` está gravada;
   - a telemetria tem menos de 3 min;
-  - e o condomínio está no piloto (D9).
+  - e o condomínio está liberado (`tela_pc_liberada=1`, D9).
 - Com um PC só, ele vem selecionado (spec 8.5).
 
 **D7. Faixa no Windows.**
@@ -174,7 +175,7 @@
 - A faixa aparece no próprio quadro. A operadora vê o que o porteiro vê.
 - **Destacar:** um círculo pulsando por 3 s numa janela transparente, que deixa o clique passar e fica por cima.
 
-**D8. Segurança e portão (risco registrado, decisão do dono na pergunta 2).**
+**D8. Segurança e portão (controle total aceito pelo dono em 16/12).**
 - **Garantias:**
   - nunca há acesso silencioso: faixa antes do primeiro byte, garantido no C#, no Node e na API, que só repassa de sessão `ativa`;
   - teto de 60 min com "continuar";
@@ -185,16 +186,24 @@
 - **Mitigações:**
   - "Controlar" começa desligado;
   - a faixa mostra "controlando";
-  - cada clique é auditado com a posição e o **programa e título da janela** clicada, que o CRM manda como `rotulo`, como na forma A;
-  - o síndico pode desligar a entrada direta.
+  - cada clique é auditado com a posição e o **programa e título da janela** clicada, que o CRM manda como `rotulo`, como na forma A. **Obrigatório** (decisão do dono): clique sem `rotulo` é auditado com "janela não identificada", nunca sem registro;
+  - o síndico pode desligar a entrada direta;
+  - Encerrar sempre vence.
+- **Decisão do dono (16/12):** controle total do PC aceito. Com "Controlar" ligado a operadora clica em qualquer programa, sem bloqueio técnico por programa; ficam a faixa, a auditoria com programa e janela e a chave do síndico.
 
-**D9. Piloto.**
-- A API só responde `tela.habilitada=true` para os condomínios em `TELA_PC_PILOTO` (constante em `suporte-tela/tela-pc.ts`, começa com `[1]`, o Boa Vista).
-- Não é variável de ambiente, porque o ambiente do EB está no limite de 4096 caracteres.
-- O agente só instala a tarefa e a pasta com `habilitada=true`. Remove depois de 3 polls 2xx seguidos com `habilitada=false` explícito.
-- Abrir para todos é mudar a constante para `'todos'` (pergunta 3).
+**D9. Liberação um a um pelo CRM (decisão do dono, 16/12).**
+- Coluna nova `Condominios.tela_pc_liberada TINYINT NOT NULL DEFAULT 0`. SQL idempotente em `prisma/sql/2026-12-16-tela-pc-liberada.sql`, aplicado no RDS **antes** do push (o Prisma novo lê a coluna em todo SELECT de `Condominios` sem `select`).
+- Começa desligada em todos. O Boa Vista é ligado pela operadora no dia da bancada.
+- **Quem muda:** só a operadora da Prestare (`crm_admin`), pelo interruptor "Tela inteira do computador" na aba Suporte do condomínio no CRM (`PATCH crm/suporte/tela/clientes/:id/pc-liberada {ligado}`). Síndico e porteiro não mudam nem veem esse interruptor; a chave deles continua sendo a `tela_acesso_direto`.
+- **Auditoria:** `SUPORTE_REMOTO`, módulo `suporte-tela`, autor `crm_admin`: "Suporte da Prestare (<nome>) liberou/bloqueou a tela inteira do computador neste condomínio". Repetir o mesmo valor não audita.
+- **Efeitos:**
+  - a API só responde `tela.habilitada=true` no poll e só lista PCs com `tela_pc_liberada=1`;
+  - `iniciar-pc` em condomínio não liberado → 403 "tela inteira do computador não liberada neste condomínio";
+  - desligar encerra na hora as sessões `pc` abertas do condomínio (`servidor`, "a Prestare bloqueou a tela inteira do computador"), e o ajudante fecha a faixa;
+  - o agente só instala a tarefa e a pasta com `habilitada=true`. Remove depois de 3 polls 2xx seguidos com `habilitada=false` explícito.
+- Substitui a constante de piloto da versão anterior deste plano. Também não é variável de ambiente, porque o ambiente do EB está no limite de 4096 caracteres.
 
-**D10. Banco.** Nenhum SQL. A tabela `suporte_telas` e o `estado_compartilhado` já comportam tudo. A chave `tela_acesso_direto` já existe e passa a valer também para a forma B.
+**D10. Banco.** Um SQL só: a coluna `Condominios.tela_pc_liberada` (D9). A tabela `suporte_telas` e o `estado_compartilhado` comportam o resto. A chave `tela_acesso_direto` já existe e passa a valer também para a forma B.
 
 ---
 
@@ -204,6 +213,8 @@
   - A Prestare entra direto só com `tela_acesso_direto=1`.
   - Com a chave desligada, a sessão de PC só nasce amarrada a um **pedido aberto do porteiro** (sessão de console `pedida` ou `ativa` de `origem='porteiro'` no mesmo condomínio), e herda `origem='porteiro'` e `id_conversa`.
   - Chave desligada no meio encerra as de `origem='prestare'` (comportamento atual).
+- **Liberação (D9):** nada da forma B acontece em condomínio com `tela_pc_liberada=0`, nem com pedido do porteiro: sem `tela.habilitada`, sem lista de PCs, `iniciar-pc` 403. Só `crm_admin` muda, com auditoria.
+- **Banco:** `prisma/sql/2026-12-16-tela-pc-liberada.sql`, idempotente (`ADD COLUMN` conferido no `information_schema`, como o `2026-12-16-suporte-tela.sql`), aplicado no RDS (conta 850401152034) **antes** do push e conferido.
 - **Nunca acesso silencioso:**
   - o C# só captura depois do `Shown` da faixa;
   - o Node só conecta na API depois de `faixa_visivel`;
@@ -251,13 +262,26 @@
 6. **Auto-atualização do agente com ajudante ocioso e com ajudante em sessão:** nenhum arquivo travado, a sessão em curso não é cortada e o ajudante novo sobe em ≤ 10 s depois de ficar livre.
 7. **Tela bloqueada ou UAC no meio da sessão:** estado `bloqueada` no CRM, nenhum quadro e nenhum `SendInput` com efeito em janela elevada.
 8. **Poll com `tela.iniciar`:** os comandos de porta saem antes, a leitura tem teto de 800 ms e o pedido é entregue uma vez só, mesmo com duas réplicas.
+9. **Interruptor `tela_pc_liberada`:**
+   - token de síndico ou de porteiro no `PATCH pc-liberada` → recusado (a rota é do CRM);
+   - desligar com sessão `pc` aberta encerra e o ajudante fecha a faixa;
+   - condomínio desligado não recebe `tela.habilitada=true` nem lista PCs, mesmo com pedido do porteiro;
+   - cada mudança gera uma linha de auditoria.
 
 ---
 
-### Task 1: API — sessão de PC no `SuporteTelaService`
+### Task 1: API — coluna `tela_pc_liberada` e sessão de PC no `SuporteTelaService`
 
 **Files:**
-- Create: `apps/api/src/app/suporte-tela/tela-pc.ts`, com a constante `TELA_PC_PILOTO`, `telaPcHabilitada(idCondominio)`, `alvoSocketPc(maquina, sessao)`, `gerarTokenPc()`/`hashTokenPc()`, os textos e motivos (`MOTIVO_PC_NAO_RESPONDEU = 'o computador não respondeu'`, `MOTIVO_PC_ENCERROU = 'encerrada no computador'`, `MOTIVO_PC_CAIU = 'o computador desconectou'`) e `tela-pc.spec.ts`.
+- Create: `click-cond-web/prisma/sql/2026-12-16-tela-pc-liberada.sql`, idempotente, no padrão do `2026-12-16-suporte-tela.sql`:
+  - cabeçalho explicando a coluna e "APLICAR ANTES DO DEPLOY";
+  - `SET SESSION lock_wait_timeout = 10`;
+  - `ALTER TABLE Condominios ADD COLUMN tela_pc_liberada TINYINT NOT NULL DEFAULT 0`, conferido no `information_schema` com `@sql`/`PREPARE`;
+  - `SELECT` de conferência da coluna.
+  - Nada é apagado e nenhum condomínio é ligado pelo SQL: o Boa Vista é ligado pela operadora no CRM.
+- Modify: `click-cond-web/prisma/schema.prisma`, com `tela_pc_liberada Int @default(0) @db.TinyInt` em `Condominios`, ao lado de `tela_acesso_direto`, e comentário `///`. Depois, `npx prisma generate --schema=prisma/schema.prisma`.
+- Test: `apps/api/src/app/suporte-tela/tela-pc.schema.spec.ts`, que lê o SQL e o schema e confere a coluna, o `DEFAULT 0`, a conferência no `information_schema` e que não há `UPDATE`.
+- Create: `apps/api/src/app/suporte-tela/tela-pc.ts`, com `alvoSocketPc(maquina, sessao)`, `gerarTokenPc()`/`hashTokenPc()`, os textos e motivos (`MOTIVO_PC_NAO_RESPONDEU = 'o computador não respondeu'`, `MOTIVO_PC_ENCERROU = 'encerrada no computador'`, `MOTIVO_PC_CAIU = 'o computador desconectou'`, `MOTIVO_PC_BLOQUEADA = 'a Prestare bloqueou a tela inteira do computador'`, `TEXTO_PC_NAO_LIBERADA = 'tela inteira do computador não liberada neste condomínio'`) e `tela-pc.spec.ts`.
 - Modify: `apps/api/src/app/suporte-tela/suporte-tela.service.ts` e `suporte-tela.service.spec.ts`.
 
 **Interfaces (Produces):**
@@ -270,12 +294,19 @@ pegarIniciosPc(idCondominio: number): Promise<Array<{ sid: number; sessao: numbe
 conectarAjudante(token: string): Promise<{ sid: number; idCondominio: number } | null>
 marcarAjudante(sid: number, conectado: boolean): Promise<void>
 encerrarPeloPc(sid: number): Promise<SessaoTela> // por 'porteiro', MOTIVO_PC_ENCERROU
+pcLiberada(idCondominio: number): Promise<boolean | null>   // null = condomínio não existe
+definirPcLiberada(idCondominio: number, ligado: boolean, operador: Operadora): Promise<{ pc_liberada: boolean }>
 // TransicaoTela ganha: forma: 'console' | 'pc'
 ```
 
 **Regras:**
+- **`definirPcLiberada`:**
+  - 404 se o condomínio não existe;
+  - grava só se mudou e audita com autor `crm_admin` (D9);
+  - desligado → encerra todas as sessões `forma='pc'` abertas do condomínio (`servidor`, `MOTIVO_PC_BLOQUEADA`), de qualquer origem.
 - **`iniciarPc`:**
   - 404 se o condomínio não existe ou se `alvo.sessao` não é inteiro positivo;
+  - 403 `TEXTO_PC_NAO_LIBERADA` se `tela_pc_liberada=0`, relido dentro do lock. Vale também com pedido do porteiro;
   - lock `suporte-tela:<id>:pc:<maquina>:<sessao>`;
   - sessão aberta do mesmo alvo e da mesma operadora → devolve; de outra operadora → 409.
   - **Com `idSessaoPedida`:** precisa ser `forma='console'`, `origem='porteiro'`, `pedida` ou `ativa`, do mesmo condomínio, senão 404. Aceita mesmo com a chave desligada e cria com `origem='porteiro'` e o `id_conversa` dela. Se ela estava `pedida`, é encerrada com o motivo "atendido pela tela inteira do computador", sem o aviso de chat duplicado.
@@ -284,6 +315,7 @@ encerrarPeloPc(sid: number): Promise<SessaoTela> // por 'porteiro', MOTIVO_PC_EN
   - Põe o sid em `suporte-tela:pc-pendente:<id>` (lista, TTL 2 min). Guarda o sinal e emite, audita "entrou na tela inteira do computador <alvo_nome>" e avisa o chat.
 - **`pegarIniciosPc`:**
   - sob `comLock('suporte-tela:pc-pendente:<id>')`, lê e apaga a chave;
+  - condomínio com `tela_pc_liberada=0` → `[]`;
   - para cada sid ainda `ativa` e `forma='pc'`, gera o token, grava `suporte-tela:pc-token:<hash>` e `suporte-tela:pc-sid-token:<sid>` (TTL até `teto_em` + 5 min) e devolve;
   - sem lock ou com erro → `[]`.
 - **`conectarAjudante`:** hash → entrada → sessão `ativa` e `forma='pc'` → `{sid, idCondominio}`; senão `null`.
@@ -301,10 +333,13 @@ encerrarPeloPc(sid: number): Promise<SessaoTela> // por 'porteiro', MOTIVO_PC_EN
 - token: entregue uma vez, só o hash gravado, conectar com token certo, errado e de sessão encerrada;
 - encerrar apaga o token;
 - tick encerra o PC que nunca conectou e não encerra o que conectou;
-- a chave desligada encerra a sessão PC `origem='prestare'`.
+- a chave desligada encerra a sessão PC `origem='prestare'`;
+- condomínio não liberado: `iniciarPc` → 403 (com e sem pedido do porteiro) e `pegarIniciosPc` → `[]`;
+- `definirPcLiberada`: audita uma vez por mudança, repetir não audita, desligar encerra as sessões `pc` abertas e não mexe nas de console.
 
-- [ ] Steps TDD (`npx jest -c apps/api/jest.config.cts apps/api/src/app/suporte-tela`), `npx tsc --noEmit -p apps/api/tsconfig.app.json`.
-- [ ] Commit `feat(suporte-tela): sessão de tela inteira do PC (token curto, piloto, expiração)`.
+- [ ] Step 1: teste do schema e do SQL → FAIL; escrever SQL e model; `npx prisma generate --schema=prisma/schema.prisma`; PASS.
+- [ ] Steps TDD do serviço (`npx jest -c apps/api/jest.config.cts apps/api/src/app/suporte-tela`), `npx tsc --noEmit -p apps/api/tsconfig.app.json`.
+- [ ] Commit `feat(suporte-tela): liberação por condomínio e sessão de tela inteira do PC (token curto, expiração)`.
 
 ### Task 2: API — poll, capacidade, telemetria e REST do CRM
 
@@ -319,17 +354,20 @@ encerrarPeloPc(sid: number): Promise<SessaoTela> // por 'porteiro', MOTIVO_PC_EN
 ```ts
 // resposta do poll (só agente com capacidade 'tela', token do condomínio):
 tela?: { habilitada: boolean; iniciar: Array<{ sid: number; sessao: number; operadora: string; controle: boolean; token: string }> }
-// GET crm/suporte/tela/clientes/:id/pcs
+// GET crm/suporte/tela/clientes/:id/pcs   (habilitada = tela_pc_liberada)
 { acesso_direto: boolean; habilitada: boolean; agente_com_tela: boolean;
   pcs: Array<{ sessao: number; maquina: string; usuario: string; livre: boolean; bloqueada: boolean; desde: string | null; sessao_aberta: number | null }> }
 // POST crm/suporte/tela/clientes/:id/iniciar-pc  { sessao: number; idSessaoPedida?: number; idConversa?: number } → SessaoTela
+// PATCH crm/suporte/tela/clientes/:id/pc-liberada  { ligado: boolean } → { pc_liberada: boolean }   (CrmAdminGuard)
 ```
 
 **Poll:**
 - `declaraTela = listaCapacidades.includes('tela')`, só quando `soDispositivo == null`;
 - grava a capacidade de forma fire-and-forget;
 - `tela` vai **depois** de `pollVarios` (portão primeiro), com teto de 800 ms (reaproveitar o padrão de `pedidosDeSuporteComTeto`);
-- `habilitada = telaPcHabilitada(id)`; `iniciar` só se habilitada.
+- `habilitada = await servico.pcLiberada(id) === true`, dentro do mesmo teto de 800 ms (estourou ou falhou → a chave `tela` **não vai** na resposta, para o agente não tomar a falta como `false` e começar a contar para remover); `iniciar` só se habilitada.
+
+**Interruptor:** `PATCH pc-liberada` só sob `CrmAdminGuard`; `ligado` tem que ser booleano (400); chama `definirPcLiberada` com a operadora do token. O console (portaria-web) não tem rota para isso.
 
 **Telemetria:**
 - `tela.ajudantes` com no máximo 8 itens;
@@ -342,14 +380,16 @@ tela?: { habilitada: boolean; iniciar: Array<{ sid: number; sessao: number; oper
 
 **Testes:**
 - poll sem a capacidade não tem `tela`;
-- com a capacidade e fora do piloto → `{habilitada:false, iniciar:[]}`;
+- com a capacidade e `tela_pc_liberada=0` → `{habilitada:false, iniciar:[]}`;
+- leitura da liberação estourando o teto → resposta sem a chave `tela`;
+- `PATCH pc-liberada`: liga, desliga (encerra sessões `pc`), `ligado` inválido (400), condomínio inexistente (404), e a rota não existe para token de console;
 - `iniciar` sai depois dos comandos e respeita o teto;
 - sanitizador descarta lixo e limita a 8;
 - lista vazia com telemetria velha ou sem capacidade;
 - `iniciar-pc`: chave, pedido, `sessao` inválida (400) e condomínio inexistente (404).
 
 - [ ] Steps TDD, tsc.
-- [ ] Commit `feat(suporte-tela): poll entrega o início ao agente e o CRM lista os PCs com ajudante`.
+- [ ] Commit `feat(suporte-tela): poll entrega o início ao agente, CRM lista os PCs e liga a liberação`.
 
 ### Task 3: Gateway — ajudante no socket, quadros e comandos de PC
 
@@ -392,7 +432,7 @@ tela?: { habilitada: boolean; iniciar: Array<{ sid: number; sessao: number; oper
 - **`comando-pc`:** só o `crm_admin` dono da sessão `ativa` e `forma='pc'`, relida a cada comando como na forma A. Fora `destacar`, exige `controle`.
   - Valida: números finitos, `x`/`y` de 0 a 1, `texto` ≤ 200, `tecla` na lista, `mods` na lista, `delta` de −20 a 20.
   - Limite de 40 por segundo por socket.
-  - Audita pelas regras das Global Constraints (rótulo validado por `rotuloValido`).
+  - Audita pelas regras das Global Constraints (rótulo validado por `rotuloValido`). Clique sem rótulo válido é auditado com "janela não identificada" (D8), nunca sem registro.
   - `server.to('tela-pc:<sid>').emit('tela:comando-pc', limpo)`.
 - **`entrar`:** para `pc`, o pedido de quadro completo vai para `tela-pc:<sid>` (`tela:quadro-pedido`), não para `alvo_socket`.
 - **`aoTransicionar`:** para `forma='pc'`, emite para `[tela:<sid>, tela-pc:<sid>]`. Em `encerrada`, além de esvaziar a sala, chama `disconnectSockets(true)` na `tela-pc:<sid>`.
@@ -507,7 +547,7 @@ criarTela({ dirAgente, apiUrl: () => string, versao, lerAsset, executar, identif
   7. na primeira criação, `schtasks /Run`.
   - Roda de novo a cada partida, porque o instalador zera a ACL dos filhos com `icacls /reset`.
   - Apaga `.old.exe` que não estejam em uso, ignorando erro.
-- **Remoção:** depois de 3 polls 2xx seguidos com `habilitada === false`: `{t:'sair'}` aos ajudantes e `schtasks /Delete /F`. Os arquivos ficam.
+- **Remoção:** poll sem a chave `tela` não conta nem zera. Depois de 3 polls 2xx seguidos com `habilitada === false`, que é o interruptor desligado no CRM (D9): `{t:'sair'}` aos ajudantes e `schtasks /Delete /F`. Os arquivos ficam.
 - **Servidor local:**
   - escuta em `127.0.0.1` e na porta de `TELA_PORTA` ou 8789. Porta ocupada → tenta de 8790 a 8799 e grava a escolhida;
   - primeira linha em até 5 s, senão fecha;
@@ -601,8 +641,9 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
   - `apps/crm-web/src/app/crm/tela/teclas-pc.ts`: `TECLAS_PC`, cópia da API com teste de igualdade lendo o arquivo da API pelo caminho, no padrão dos testes que já comparam arquivos.
 - Modify:
   - `tela.models.ts`: `PcComAjudante`, `PcsTela`, `ComandoPc`, `EstadoTela.pc`;
-  - `tela-api.service.ts`: `pcs(id)` e `iniciarPc(id, sessao, idSessaoPedida?, idConversa?)`;
+  - `tela-api.service.ts`: `pcs(id)`, `iniciarPc(id, sessao, idSessaoPedida?, idConversa?)` e `pcLiberada(id, ligado)`;
   - `tela-consoles.component.ts` e `.html`: seção "Computadores (tela inteira)", com máquina, usuário, "livre/bloqueada" e o botão "Ver tela inteira";
+  - na mesma seção, o **interruptor "Tela inteira do computador"** (D9), desligado por padrão. Ao ligar, confirmação curta: "Instala o ajudante de tela no computador da portaria na próxima conexão do agente. O porteiro sempre vê a faixa e pode encerrar." Ao desligar, avisa que as sessões de PC abertas são encerradas. Desligado, a seção mostra só o interruptor e "Tela inteira não liberada neste condomínio". Erro no `PATCH` volta o interruptor e mostra a mensagem;
   - no pedido de porteiro, o botão "Ver tela inteira do PC" (escolhe o PC, ou já vem selecionado se só houver um);
   - `tela-visor.store.ts` e o ponto de montagem do visor em `crm-page.component.ts`: abre `visor-pc` quando `forma==='pc'`;
   - `crm-atendimento`, se o botão "Ver tela" da conversa também oferecer o PC (opcional, mesma API).
@@ -627,6 +668,7 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
 
 **Testes:**
 - lista de PCs (vazia, um selecionado, bloqueada);
+- interruptor: liga e desliga com confirmação e chama o `PATCH`; erro volta o estado; desligado esconde a lista e o "Ver tela inteira";
 - `iniciarPc` com e sem pedido;
 - os modos geram os comandos certos, com coordenadas de 0 a 1 independentes do tamanho do canvas;
 - `texto` agrupa e corta em 200;
@@ -658,13 +700,14 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
   - `npm run build:exe` em Windows: gera `click-agent.exe`, `.sha256` e o asset embutido;
   - `click-agent.exe --tela` sem agente rodando não abre janela nem derruba nada.
 - [ ] Revisão final do branch com o Review Focus. Atenção à Task 5 (privilégio SYSTEM) e à Task 4 (entrada).
-- [ ] **Sem SQL.** Conferir que nenhum `schema.prisma` mudou.
+- [ ] **SQL antes do push:** aplicar `prisma/sql/2026-12-16-tela-pc-liberada.sql` no RDS pelo CloudShell + `tunel.sh`, conferindo a conta 850401152034. Conferir com `SHOW COLUMNS FROM Condominios LIKE 'tela_pc_liberada'` (TINYINT, NOT NULL, padrão 0) e com `SELECT COUNT(*) FROM Condominios WHERE tela_pc_liberada=1` → 0.
 - [ ] **API primeiro:** push em main e master e `deploy-api.yml` até "Verify deployed version" verde. Agente antigo segue igual: sem a capacidade `tela`, sem campo e sem lista.
 - [ ] **Só depois, o release do agente:**
   - subir `AGENT_VERSION` em `src/versao.js` (`2026.12.<dia>`);
   - `npm run build:exe`;
   - `gh release create agent-v<versão> click-agent.exe click-agent.exe.sha256 --latest`.
-  - O piloto (D9) limita a instalação do ajudante ao Boa Vista, mas o exe novo vai a todos pela auto-atualização. Por isso o caminho SYSTEM da Task 5 tem que estar inerte fora do piloto (nenhum `schtasks` nem `icacls`). Conferir isso num agente fora do piloto pelo `agente.registros`.
+  - O interruptor (D9) limita a instalação do ajudante aos condomínios liberados, mas o exe novo vai a todos pela auto-atualização. Por isso o caminho SYSTEM da Task 5 tem que estar inerte em condomínio não liberado (nenhum `schtasks` nem `icacls`). Conferir isso num agente de condomínio não liberado pelo `agente.registros`.
+- [ ] **No dia da bancada:** a operadora liga "Tela inteira do computador" do Boa Vista no CRM e confere a linha na auditoria do condomínio.
 - [ ] **Bancada no PC do Boa Vista (precisa do dono no local, com alguém logado no Windows):**
   1. depois da auto-atualização (ou "Atualizar agora"), conferir pelo `agente.registros`: a pasta `tela\` com a ACL certa, a tarefa `PrestareTela` criada e o `schtasks /Run` subindo o ajudante na sessão aberta (D1). Se não subir, fazer logoff e logon;
   2. no CRM, a aba Suporte lista o PC com máquina e usuário;
@@ -672,7 +715,7 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
   4. Encerrar na faixa: some a imagem no CRM, a auditoria tem o fim por "encerrada no computador" e o chat avisa;
   5. Win+L no meio: aviso "tela bloqueada", nenhum quadro; desbloquear, e volta;
   6. abrir algo que pede UAC: o CRM vê "bloqueada" e não consegue clicar no Sim;
-  7. desligar a chave do síndico com sessão da Prestare aberta: encerra e a faixa some;
+  7. desligar a chave do síndico com sessão da Prestare aberta: encerra e a faixa some. Abrir outra sessão e desligar o interruptor "Tela inteira do computador" no CRM: encerra, a faixa some e a lista de PCs fica vazia. Religar ao fim, se o dono quiser manter o Boa Vista liberado;
   8. tirar o cabo de rede com controle ligado: a faixa continua com Encerrar funcionando e a API encerra em 30 s;
   9. medir banda (quadros/s e KB/s no CRM) e CPU do ajudante ocioso e em sessão. Anotar no relatório;
   10. Defender e o antivírus do PC: conferir que nada foi bloqueado ou posto em quarentena (`prestare-tela.exe`, `click-agent-tela.exe`).
@@ -683,8 +726,8 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
 
 ## Riscos e decisões registradas
 
-- **Portão e atribuição (D8):** com "Controlar", a operadora age como o usuário logado em qualquer programa, inclusive no que abre o portão. Mitigações: faixa, controle desligado por padrão, auditoria com programa e janela clicada e chave do síndico. Sem bloqueio técnico. Pergunta 2.
-- **Só o PC do agente:** a forma B mostra apenas a máquina onde o agente está instalado. Se o porteiro usa outro computador, a forma B não alcança esse PC. Pergunta 1.
+- **Portão e atribuição (D8), aceito pelo dono:** com "Controlar", a operadora age como o usuário logado em qualquer programa, inclusive no que abre o portão. Mitigações: faixa, controle desligado por padrão, auditoria obrigatória com programa e janela clicada, chave do síndico e Encerrar. Sem bloqueio técnico.
+- **Só o PC do agente:** a forma B mostra apenas a máquina onde o agente está instalado. O dono confirmou que no Boa Vista e nos próximos o agente roda no PC do porteiro. Condomínio que fuja disso não deve ser liberado no interruptor.
 - **Antivírus:** captura de tela e `SendInput` vindos de exe sem assinatura podem ser marcados. A escolha de exe C# em vez de PowerShell reduz o risco, mas não zera (bancada, item 10). Assinar o código fica junto da pendência de assinatura do release (varredura de 24/11, Q2).
 - **`schtasks /Run` com principal de grupo:** o comportamento nas sessões já abertas é verificado na bancada. Se falhar, o ajudante sobe no próximo logon.
 - **Memória:** o ajudante ocioso é um Node (cerca de 40–60 MB) por usuário logado. Aceitável num PC de portaria; medido na bancada.
@@ -694,13 +737,16 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
 
 ## Ordem de publicação
 
-1. API: Tasks 1–3, com 7 e 8 no mesmo push. É compatível com o agente atual.
-2. Release do agente: Tasks 4–6, com o piloto inerte fora do Boa Vista.
-3. Bancada com o dono.
-4. Abrir para todos: depende da pergunta 3.
+1. SQL `2026-12-16-tela-pc-liberada.sql` no RDS e conferido.
+2. API: Tasks 1–3, com 7 e 8 no mesmo push. É compatível com o agente atual. Todos os condomínios começam com o interruptor desligado.
+3. Release do agente: Tasks 4–6, inerte em condomínio não liberado.
+4. Operadora liga o Boa Vista no CRM e faz a bancada com o dono.
+5. Os outros condomínios são liberados um a um pela operadora, no CRM, sem deploy.
 
-## Perguntas ao dono
+## Decisões do dono (16/12)
 
-1. No Boa Vista (e nos próximos condomínios), o agente local roda **no mesmo computador em que o porteiro trabalha**? A forma B só mostra a tela do PC onde o agente está instalado.
-2. Com "Controlar" ligado, a operadora consegue clicar em **qualquer programa do PC**, inclusive os que abrem o portão. Não há bloqueio, só a faixa, a auditoria com o programa clicado e a chave do síndico. Aceita assim?
-3. Depois da bancada, a forma B liga em **todos os condomínios** pela atualização automática (o ajudante passa a ser instalado em todo PC com agente) ou **só nos que você liberar um a um**? Um a um precisa de uma coluna nova em `Condominios` (SQL) ou de um interruptor no CRM.
+1. **O agente roda no mesmo PC do porteiro**, no Boa Vista e nos próximos condomínios. A forma B mostra esse PC.
+2. **Controle total do PC aceito.** Com "Controlar" ligado, a operadora clica em qualquer programa. Ficam a faixa, a auditoria (com o programa e a janela de cada clique, obrigatória) e a chave do síndico; Encerrar sempre vence. Aplicado em D8, nas Global Constraints e na Task 3.
+3. **Liberação um a um pelo CRM.** O interruptor "Tela inteira do computador" fica na aba Suporte do condomínio, sobre a coluna nova `Condominios.tela_pc_liberada TINYINT NOT NULL DEFAULT 0`. O SQL é idempotente e vai antes do push. Só a operadora da Prestare muda, com auditoria, e o Boa Vista é ligado no teste. Substitui a constante de piloto. Aplicado em D9, D10, Global Constraints, Review Focus 9 e nas Tasks 1, 2, 7 e 9.
+
+Sem perguntas em aberto.
