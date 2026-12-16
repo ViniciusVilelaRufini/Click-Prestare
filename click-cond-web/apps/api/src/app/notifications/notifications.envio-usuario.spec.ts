@@ -135,4 +135,19 @@ describe('NotificationsService — envio por usuário e teste de aparelhos', () 
     ]);
     expect(send).not.toHaveBeenCalled();
   });
+  it('falha de banco ao listar aparelhos sobe (não vira "sem aparelho")', async () => {
+    const { svc, prisma } = build([], null);
+    prisma.users_Devices.findMany.mockRejectedValue(new Error('banco caiu'));
+    await expect(svc.enviarParaUsuario(7, 'T', 'C')).rejects.toThrow('banco caiu');
+    await expect(svc.testarAparelhosDoUsuario(7, 'T', 'C')).rejects.toThrow('banco caiu');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('banco desconectado também não é "sem aparelho": lança', async () => {
+    const { svc, prisma } = build([{ id_user: 7, fcm_token: 'tok-a', plataforma: 'android' }], null);
+    prisma.isConnected = false;
+    await expect(svc.enviarParaUsuario(7, 'T', 'C')).rejects.toThrow();
+    await expect(svc.testarAparelhosDoUsuario(7, 'T', 'C')).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
 });

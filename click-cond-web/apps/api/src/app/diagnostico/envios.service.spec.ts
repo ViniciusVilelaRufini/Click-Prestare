@@ -150,6 +150,35 @@ describe('EnviosService', () => {
     expect(await s.liberadoEm('push_teste', { tipo: 'usuario', id: 1 }, 2)).toBeNull();
   });
 
+  it('alvo e condomínio no teto: o texto é o do bloqueio que libera mais tarde', async () => {
+    const { prisma } = bancoFalso();
+    const s = new EnviosService(prisma);
+    for (let i = 0; i < 29; i++) {
+      jest.setSystemTime(AGORA.getTime() + i * 60_000);
+      await s.enviar('foto_nova', { tipo: 'morador', id: 100 + i }, porteiro, enviado());
+    }
+    jest.setSystemTime(AGORA.getTime() + 29 * 60_000);
+    await s.enviar('push_teste', { tipo: 'usuario', id: 40 }, porteiro, enviado());
+    jest.setSystemTime(AGORA.getTime() + 30 * 60_000);
+    // push_teste: alvo libera 09:39, condomínio 10:00 → vale o do condomínio.
+    const r = await s.enviar('push_teste', { tipo: 'usuario', id: 40 }, porteiro, jest.fn(enviado()));
+    expect(r).toEqual({ ok: false, texto: 'O condomínio já fez 30 envios na última hora; dá para mandar de novo às 10:00.' });
+  });
+
+  it('alvo e condomínio no teto: alvo de janela longa dá o texto do alvo', async () => {
+    const { prisma } = bancoFalso();
+    const s = new EnviosService(prisma);
+    for (let i = 0; i < 29; i++) {
+      jest.setSystemTime(AGORA.getTime() + i * 60_000);
+      await s.enviar('foto_nova', { tipo: 'morador', id: 100 + i }, porteiro, enviado());
+    }
+    jest.setSystemTime(AGORA.getTime() + 29 * 60_000);
+    await s.enviar('lembrete_biometria', { tipo: 'morador', id: 999 }, porteiro, enviado());
+    jest.setSystemTime(AGORA.getTime() + 30 * 60_000);
+    const r = await s.enviar('lembrete_biometria', { tipo: 'morador', id: 999 }, porteiro, jest.fn(enviado()));
+    expect(r).toEqual({ ok: false, texto: 'Já enviado às 09:29; dá para mandar de novo em 23/12 às 09:29.' });
+  });
+
   it('aviso_sindico não conta no teto do condomínio', async () => {
     const { prisma } = bancoFalso();
     const s = new EnviosService(prisma);

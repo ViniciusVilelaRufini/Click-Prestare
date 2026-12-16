@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { comLock } from '../common/lock-distribuido';
-import { horaMinutoBrasilia } from '../common/hora-brasilia.util';
+import { formatarDataHoraBrasilia, horaMinutoBrasilia } from '../common/hora-brasilia.util';
 import { ContextoFicha } from './diagnostico.tipos';
 
 /**
@@ -32,6 +32,12 @@ export const TETO_CONDOMINIO_POR_HORA = 30;
 /** sha256 hex do valor (aparado) de `foto_pessoa`: o pedido de foto nova vale enquanto a foto for a mesma. */
 export const refFoto = (foto: string | null | undefined): string =>
   createHash('sha256').update(String(foto ?? '').trim()).digest('hex');
+
+/** "às HH:MM" no mesmo dia (Brasília) de agora; senão "em DD/MM às HH:MM" (janelas de 24 h e 7 dias). */
+export function quandoBrasilia(d: Date, agora: Date = new Date()): string {
+  const dia = (x: Date) => formatarDataHoraBrasilia(x).slice(0, 10);
+  return dia(d) === dia(agora) ? `às ${horaMinutoBrasilia(d)}` : `em ${dia(d).slice(0, 5)} às ${horaMinutoBrasilia(d)}`;
+}
 
 const TEXTO_EM_ANDAMENTO = 'Já está sendo enviado.';
 const TEXTO_FALHOU = 'Não consegui enviar agora; tente de novo em instantes.';
@@ -124,7 +130,11 @@ export class EnviosService {
       this.logger.warn(`Teto do envio ${tipo} não conferido: ${e?.message ?? e}`);
       return { ok: false, texto: TEXTO_SEM_CONFERIR };
     }
-    if (bloqueios.length > 0) return { ok: false, texto: bloqueios[0].texto };
+    if (bloqueios.length > 0) {
+      // Alvo e condomínio no teto: vale o que libera mais tarde.
+      const pior = bloqueios.reduce((a, b) => (b.liberaEm.getTime() > a.liberaEm.getTime() ? b : a));
+      return { ok: false, texto: pior.texto };
+    }
 
     let r: { resultado: ResultadoEnvio; texto: string; idUser?: number | null; ref?: string | null; motivo?: string | null };
     try {
@@ -176,7 +186,7 @@ export class EnviosService {
       const liberaEm = new Date(ultimo.criado_em.getTime() + janela);
       out.push({
         liberaEm,
-        texto: `Já enviado às ${horaMinutoBrasilia(ultimo.criado_em)}; dá para mandar de novo às ${horaMinutoBrasilia(liberaEm)}.`,
+        texto: `Já enviado ${quandoBrasilia(ultimo.criado_em, new Date(agora))}; dá para mandar de novo ${quandoBrasilia(liberaEm, new Date(agora))}.`,
       });
     }
     if (tipo !== 'aviso_sindico') {
@@ -196,7 +206,7 @@ export class EnviosService {
         const liberaEm = new Date(naHora[naHora.length - 1].criado_em.getTime() + HORA);
         out.push({
           liberaEm,
-          texto: `O condomínio já fez ${TETO_CONDOMINIO_POR_HORA} envios na última hora; dá para mandar de novo às ${horaMinutoBrasilia(liberaEm)}.`,
+          texto: `O condomínio já fez ${TETO_CONDOMINIO_POR_HORA} envios na última hora; dá para mandar de novo ${quandoBrasilia(liberaEm, new Date(agora))}.`,
         });
       }
     }

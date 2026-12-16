@@ -149,7 +149,9 @@ export class NotificationsService implements OnModuleInit {
    * reabriu o app desde a tabela), sem repetir. `plataforma` nula quando o token só existe em Users.
    */
   private async aparelhosDoUsuario(idUser: number): Promise<Array<{ token: string; plataforma: string | null }>> {
-    if (!idUser || !this.prisma?.isConnected) return [];
+    if (!idUser) return [];
+    // Banco fora (ou modo mock) não é "sem aparelho": quem chama decide (falhou / nao_verificado).
+    if (!this.prisma?.isConnected) throw new Error('Banco indisponível para listar os aparelhos.');
     const [devices, user] = await Promise.all([
       this.prisma.users_Devices.findMany({ where: { id_user: idUser }, select: { fcm_token: true, plataforma: true } }),
       this.prisma.users.findUnique({ where: { id: idUser }, select: { fcm_token: true } }),
@@ -175,13 +177,8 @@ export class NotificationsService implements OnModuleInit {
     corpo: string,
     data?: Record<string, string>,
   ): Promise<{ aparelhos: number; entregues: number }> {
-    let aparelhos: Array<{ token: string }> = [];
-    try {
-      aparelhos = await this.aparelhosDoUsuario(idUser);
-    } catch (e) {
-      this.logger.warn(`Não foi possível listar aparelhos do usuário: ${(e as any)?.message ?? e}`);
-      return { aparelhos: 0, entregues: 0 };
-    }
+    // Erro de banco sobe: não é "sem aparelho".
+    const aparelhos = await this.aparelhosDoUsuario(idUser);
     if (!this.enabled || aparelhos.length === 0) return { aparelhos: aparelhos.length, entregues: 0 };
     const r = await Promise.all(aparelhos.map((a) => this.enviarParaToken(a.token, titulo, corpo, data)));
     return { aparelhos: aparelhos.length, entregues: r.filter((x) => x !== null).length };
@@ -198,13 +195,8 @@ export class NotificationsService implements OnModuleInit {
     titulo: string,
     corpo: string,
   ): Promise<Array<{ plataforma: string | null; resultado: 'ok' | 'morto' | 'falha' | 'desligado' }>> {
-    let aparelhos: Array<{ token: string; plataforma: string | null }> = [];
-    try {
-      aparelhos = await this.aparelhosDoUsuario(idUser);
-    } catch (e) {
-      this.logger.warn(`Não foi possível listar aparelhos do usuário: ${(e as any)?.message ?? e}`);
-      return [];
-    }
+    // Erro de banco sobe: não é "sem aparelho".
+    const aparelhos = await this.aparelhosDoUsuario(idUser);
     if (!this.enabled) return aparelhos.map((a) => ({ plataforma: a.plataforma, resultado: 'desligado' as const }));
     return Promise.all(
       aparelhos.map(async (a) => {
