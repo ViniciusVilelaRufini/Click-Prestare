@@ -5,12 +5,12 @@ import type { JwtPayload } from '../../auth/jwt-payload.interface';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
-import { comPrazo, PRAZO_CONSULTA_MS } from './ficha-pessoa';
+import { comPrazo, diaHora, PRAZO_CONSULTA_MS, unidadeDe } from './ficha-pessoa';
 
 /** Delivery esperando resposta ou saída há mais que isto vira alerta. */
 const PARADO_ALERTA_MIN = 10;
 
-const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Chamar um atendente', autonomia: 'escalar' };
+const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 
 const ROTULO_STATUS_DELIVERY: Record<string, string> = {
   AGENDADA: 'Agendada',
@@ -31,8 +31,8 @@ const minutosDesde = (d: Date | string | null | undefined): number | null => {
   return Number.isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 60_000));
 };
 const duracao = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`);
-const hora = (d: Date | string) =>
-  new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const diaMes = (d: Date | string) =>
+  new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
 
 /** Operador mínimo para o serviço de encomendas: só nome e o condomínio da conversa (nunca id de Users). */
 function operadorDe(quem: QuemAge, idCondominio: number): JwtPayload {
@@ -89,7 +89,7 @@ export class FichaEntrega implements Ficha {
   private verificacaoApp(c: { moradores: number; comApp: number } | null): Verificacao {
     if (!c) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'nao_verificado', texto: 'Não consegui consultar os moradores da unidade.' };
     if (c.moradores === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'nao_se_aplica', texto: 'A unidade não tem moradores cadastrados.' };
-    if (c.comApp === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'problema', texto: 'Nenhum morador da unidade tem como receber o aviso de encomendas (app ou WhatsApp) ligado.' };
+    if (c.comApp === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'problema', texto: 'Ninguém da unidade recebe o aviso (app ou WhatsApp).' };
     return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'ok', texto: `${c.comApp} de ${c.moradores} moradores da unidade podem receber o aviso de encomendas.` };
   }
 
@@ -99,7 +99,7 @@ export class FichaEntrega implements Ficha {
     const r = await comPrazo(
       () => this.prisma.encomendas.findFirst({
         where: { id, id_condominio: ctx.idCondominio },
-        select: { id: true, status: true, notificado: true, notificado_em: true, destinatario_apto: true, destinatario_bloco: true, id_condominio: true },
+        select: { id: true, status: true, recebido_em: true, notificado: true, notificado_em: true, destinatario_apto: true, destinatario_bloco: true, id_condominio: true },
       }),
       PRAZO_CONSULTA_MS,
     );
@@ -122,7 +122,7 @@ export class FichaEntrega implements Ficha {
     // aviso
     if (aguardando) {
       if (e.notificado === 1) {
-        verificacoes.push({ codigo: 'aviso', titulo: 'Aviso ao morador', estado: 'ok', texto: e.notificado_em ? `O morador foi avisado em ${hora(e.notificado_em)}.` : 'O morador foi avisado.' });
+        verificacoes.push({ codigo: 'aviso', titulo: 'Aviso ao morador', estado: 'ok', texto: e.notificado_em ? `O morador foi avisado em ${diaHora(e.notificado_em)}.` : 'O morador foi avisado.' });
       } else {
         problema = true;
         verificacoes.push({ codigo: 'aviso', titulo: 'Aviso ao morador', estado: 'problema', texto: 'Nenhum aviso chegou ao morador.' });
@@ -175,7 +175,10 @@ export class FichaEntrega implements Ficha {
     }
     if (problema) correcoes.push(ESCALAR);
 
-    return { rotulo: 'Encomenda', verificacoes, achados, correcoes };
+    const un = unidadeDe(e.destinatario_bloco, e.destinatario_apto);
+    const desde = aguardando && e.recebido_em ? `aguardando desde ${diaMes(e.recebido_em)}` : e.status === 'Retirada' ? 'retirada' : String(e.status ?? '').toLowerCase();
+    const rotuloEnc = ['Encomenda', [un, desde].filter(Boolean).join(', ')].filter(Boolean).join(' — ');
+    return { rotulo: rotuloEnc, verificacoes, achados, correcoes };
   }
 
   private async reenviar(ctx: ContextoFicha, id: number, quem: QuemAge): Promise<{ ok: boolean; texto: string }> {
@@ -191,7 +194,7 @@ export class FichaEntrega implements Ficha {
       const r: any = await this.encomendas.notificar(id, operadorDe(quem, ctx.idCondominio));
       const n = Number(r?.avisados ?? 0);
       if (n > 0) return { ok: true, texto: `Aviso reenviado para ${n} ${n === 1 ? 'morador' : 'moradores'} da unidade.` };
-      return { ok: false, texto: 'O aviso não chegou a ninguém; avise pelo interfone.' };
+      return { ok: false, texto: 'Ninguém da unidade recebe o aviso (app ou WhatsApp); avise pelo interfone.' };
     } catch (err: any) {
       const msg = typeof err?.message === 'string' ? err.message : '';
       return { ok: false, texto: msg && /retirad|aguardando/i.test(msg) ? msg : 'Não consegui reenviar o aviso agora.' };
@@ -204,7 +207,7 @@ export class FichaEntrega implements Ficha {
     const r = await comPrazo(
       () => this.prisma.deliveryAtendimentos.findFirst({
         where: { id, id_condominio: ctx.idCondominio },
-        select: { id: true, status: true, id_apartamento: true, created_at: true, updated_at: true, chegou_em: true },
+        select: { id: true, status: true, id_apartamento: true, created_at: true, updated_at: true, chegou_em: true, estabelecimento: true, entregador: { select: { plataforma: true } } },
       }),
       PRAZO_CONSULTA_MS,
     );
@@ -251,7 +254,7 @@ export class FichaEntrega implements Ficha {
     } else if (!ev.valor.length) {
       verificacoes.push({ codigo: 'linha_do_tempo', titulo: 'Últimos passos', estado: 'ok', texto: 'Ainda não há passos registrados.' });
     } else {
-      const linhas = ev.valor.map((e) => `${ROTULO_STATUS_DELIVERY[e.status_novo] ?? e.status_novo} (${hora(e.created_at)})`);
+      const linhas = ev.valor.map((e) => `${ROTULO_STATUS_DELIVERY[e.status_novo] ?? e.status_novo} (${diaHora(e.created_at)})`);
       verificacoes.push({ codigo: 'linha_do_tempo', titulo: 'Últimos passos', estado: 'ok', texto: `Do mais recente para o mais antigo: ${linhas.join('; ')}.` });
     }
 
@@ -284,6 +287,9 @@ export class FichaEntrega implements Ficha {
     }
     if (problema || parouAlerta) correcoes.push(ESCALAR);
 
-    return { rotulo: 'Delivery', verificacoes, achados, correcoes };
+    const plat = String((d as any).entregador?.plataforma ?? '').trim();
+    const unDel = apto.ok && apto.valor ? unidadeDe(apto.valor.bloco, apto.valor.apto) : '';
+    const rotuloDel = `Delivery${plat ? ' ' + plat : ''}${unDel ? ' — ' + unDel : ''}`;
+    return { rotulo: rotuloDel, verificacoes, achados, correcoes };
   }
 }

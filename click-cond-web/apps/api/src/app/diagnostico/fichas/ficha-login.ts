@@ -4,7 +4,7 @@ import { AuthService } from '../../auth/auth.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, Ficha, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
-import { comPrazo, PRAZO_CONSULTA_MS } from './ficha-pessoa';
+import { comPrazo, diaHora, PRAZO_CONSULTA_MS } from './ficha-pessoa';
 
 /** Janela de falhas contadas. */
 const JANELA_FALHAS_MS = 24 * 3_600_000;
@@ -12,12 +12,9 @@ const JANELA_FALHAS_MS = 24 * 3_600_000;
 const FALHAS_ALERTA = 3;
 const DESCRICAO_BLOQUEIO = 'Login bloqueado por excesso de tentativas';
 
-const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Chamar um atendente', autonomia: 'escalar' };
+const JANELA_ULTIMO_ACESSO_MS = 90 * 24 * 3600_000;
+const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 
-const hora = (d: Date | string) =>
-  new Date(d).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-const dataHora = (d: Date | string) =>
-  `${new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })} às ${hora(d)}`;
 
 @Injectable()
 export class FichaLogin implements Ficha {
@@ -61,7 +58,7 @@ export class FichaLogin implements Ficha {
       ),
       comPrazo(
         () => this.prisma.auditLog.findFirst({
-          where: { ...autor, acao: 'LOGIN' },
+          where: { ...autor, acao: 'LOGIN', created_at: { gte: new Date(Date.now() - JANELA_ULTIMO_ACESSO_MS) } },
           orderBy: { created_at: 'desc' },
           select: { created_at: true },
         }),
@@ -136,7 +133,7 @@ export class FichaLogin implements Ficha {
       semVerificar = true;
       verificacoes.push({ codigo: 'ultimo_acesso', titulo: 'Último acesso', estado: 'nao_verificado', texto: 'Não consegui consultar o último acesso.' });
     } else if (ultimo.valor?.created_at) {
-      verificacoes.push({ codigo: 'ultimo_acesso', titulo: 'Último acesso', estado: 'ok', texto: `Entrou pela última vez em ${dataHora(ultimo.valor.created_at)}.` });
+      verificacoes.push({ codigo: 'ultimo_acesso', titulo: 'Último acesso', estado: 'ok', texto: `Entrou pela última vez em ${diaHora(ultimo.valor.created_at)}.` });
     } else {
       verificacoes.push({ codigo: 'ultimo_acesso', titulo: 'Último acesso', estado: 'nao_se_aplica', texto: 'Não há acesso registrado deste porteiro.' });
     }

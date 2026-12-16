@@ -60,6 +60,9 @@ describe('FichaLogin', () => {
     expect(r.achados.join(' ')).toContain("'Esqueci a senha'");
     expect(r.correcoes).toEqual([]);
     expect(cod(r, 'ultimo_acesso').texto).toContain('15/12');
+    const q = prisma.auditLog.findFirst.mock.calls.map((c: any) => c[0]).find((a: any) => a.where.acao === 'LOGIN');
+    expect(q.where.created_at.gte.getTime()).toBeGreaterThan(Date.now() - 91 * 86400000);
+    expect(q.where.created_at.gte.getTime()).toBeLessThan(Date.now() - 89 * 86400000);
     expect(prisma.auditLog.count.mock.calls[0][0].where).toMatchObject({ id_condominio: 1, autor_id: 7, autor_tipo: 'funcionario_portaria', acao: 'LOGIN_FALHA' });
     expect(cod(r, 'turno').texto).toContain('noite');
   });

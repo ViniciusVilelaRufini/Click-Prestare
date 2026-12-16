@@ -140,6 +140,20 @@ describe('FichaEntrega', () => {
     expect(prisma.deliveryAtendimentos.findFirst.mock.calls[0][0].where).toEqual({ id: 8, id_condominio: 1 });
   });
 
+  it('rótulos identificam o alvo (unidade, situação, plataforma) sem descrição livre; escalar é "Falar com atendente"', async () => {
+    const a = montar({ encomenda: { id: 5, status: 'Aguardando', descricao: 'Caixa Amazon', recebido_em: new Date('2026-12-15T15:00:00Z'), notificado: 0, notificado_em: null, destinatario_apto: '106', destinatario_bloco: 'A', id_condominio: 1 }, comApp: 0 });
+    const r = await a.ficha.conferir(ctx, { tipo: 'encomenda', id: 5 });
+    expect(r.rotulo).toBe('Encomenda — A 106, aguardando desde 15/12');
+    expect(verif(r, 'app_unidade').texto).toBe('Ninguém da unidade recebe o aviso (app ou WhatsApp).');
+    expect(r.correcoes.find((c: any) => c.codigo === 'escalar')?.titulo).toBe('Falar com atendente');
+    const b = montar({
+      delivery: { id: 8, status: 'AGUARDANDO_AUTORIZACAO', id_apartamento: 3, created_at: minAtras(3), updated_at: minAtras(2), chegou_em: minAtras(3), estabelecimento: 'Pizzaria', entregador: { plataforma: 'iFood' } },
+      apto: { id: 3, apto: '106', bloco: 'A' }, comApp: 1,
+    });
+    const d = await b.ficha.conferir(ctx, { tipo: 'delivery', id: 8 });
+    expect(d.rotulo).toBe('Delivery iFood — A 106');
+  });
+
   it('delivery recente: sem alerta, e nunca oferece executar', async () => {
     const { ficha } = montar({
       delivery: { id: 8, status: 'AGUARDANDO_AUTORIZACAO', id_apartamento: 3, created_at: minAtras(3), updated_at: minAtras(2), chegou_em: minAtras(3) },

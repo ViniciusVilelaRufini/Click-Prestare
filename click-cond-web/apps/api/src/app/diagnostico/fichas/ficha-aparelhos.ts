@@ -30,7 +30,7 @@ async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<
   }
 }
 
-const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Chamar um atendente', autonomia: 'escalar' };
+const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 
 type Aparelho = EstadoSuporte['aparelhos'][number];
 
