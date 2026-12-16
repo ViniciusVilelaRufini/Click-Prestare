@@ -1,7 +1,7 @@
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import {
-  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TETO_DIAGNOSTICO_MS, TETO_MS, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA,
-  resumoTecnico, textoSimples,
+  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, MAX_VOLTAS_DIAGNOSTICO, SuporteIaService, TETO_DIAGNOSTICO_MS, TETO_MS, TEXTO_FALHA_IA,
+  TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA, TEXTO_VERIFICACOES, resumoTecnico, textoSimples,
 } from './suporte-ia.service';
 import { TEXTO_ATENDENTE_CHAMADO } from '../suporte-conversas/suporte-conversas.service';
 
@@ -538,7 +538,7 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
 
   it('corrigir: id expirado/de outro condomínio, escalar e motor que recusa viram erro para o modelo', async () => {
     const { servico, ia, diagnostico } = montar();
-    diagnostico.corrigir.mockRejectedValueOnce(Object.assign(new Error('Essa correção precisa de confirmação de uma pessoa.'), { status: 403 }));
+    diagnostico.corrigir.mockRejectedValueOnce(new ForbiddenException('Essa correção precisa de confirmação de uma pessoa.'));
     ia.gerarComFerramentas
       .mockResolvedValueOnce(resposta('', [
         { name: 'corrigir', args: { id_correcao: 'zz.regravar_rosto' } },
@@ -712,17 +712,158 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
   });
 
   it('depois que o teto estoura, a próxima ferramenta do mesmo turno não roda (correção não sai atrasada)', async () => {
-    const { servico, ia, diagnostico } = montar();
-    servico.tetoMs = 20;
-    servico.tetoDiagnosticoMs = 40;
-    diagnostico.executar.mockImplementation(() => new Promise((r) => setTimeout(() => r(execucao()), 80)));
-    ia.gerarComFerramentas.mockResolvedValueOnce(resposta('', [
-      { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } },
-      { name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } },
-    ]));
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const { servico, ia, diagnostico } = montar();
+      diagnostico.executar.mockImplementation(() => new Promise((r) => setTimeout(() => r(execucao()), 60_000)));
+      ia.gerarComFerramentas.mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } },
+        { name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } },
+      ]));
+      let fim: string | null = null;
+      servico.responder(42).then((r) => (fim = r));
+      await jest.advanceTimersByTimeAsync(TETO_DIAGNOSTICO_MS);
+      expect(fim).toBe('falha');
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(diagnostico.corrigir).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('cabe buscar → diagnosticar pessoa → diagnosticar aparelhos → corrigir → frase (turno de diagnóstico tem até 7 voltas)', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    diagnostico.executar
+      .mockResolvedValueOnce(execucao())
+      .mockResolvedValueOnce(execucao({ id: 'e2', ficha: 'aparelhos', rotulo: 'Portaria', correcoes: [] }));
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Ana 204' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'aparelhos', alvo_tipo: 'portaria' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]))
+      .mockResolvedValueOnce(resposta('Regravei o rosto da Ana; os aparelhos estão online.'));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+    expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(5);
+    expect(conversas.gravarDaIa.mock.calls.map((c: any) => c[1].tipo)).toEqual(['texto', 'diagnostico', 'diagnostico']);
+    expect(conversas.gravarDaIa.mock.calls[0][1].texto).toBe('Regravei o rosto da Ana; os aparelhos estão online.');
+  });
+
+  it(`estouro de ${MAX_VOLTAS_DIAGNOSTICO} voltas num turno de diagnóstico: última chamada só para a frase; ferramentas pedidas nela não rodam`, async () => {
+    const { servico, ia, busca, conversas } = montar();
+    ia.gerarComFerramentas.mockImplementation(async (contents: any[]) => {
+      const n = ia.gerarComFerramentas.mock.calls.length;
+      if (n === 1) return resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]);
+      if (n <= MAX_VOLTAS_DIAGNOSTICO) return resposta('', [{ name: 'buscar', args: { texto: 'Ana' } }]);
+      const ultimo = contents[contents.length - 1];
+      expect(ultimo.parts[ultimo.parts.length - 1].text).toMatch(/só com texto/);
+      return resposta('A foto da Ana está de lado.', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]);
+    });
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+    expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(MAX_VOLTAS_DIAGNOSTICO + 1);
+    expect(busca.buscar).toHaveBeenCalledTimes(MAX_VOLTAS_DIAGNOSTICO - 1);
+    expect(conversas.gravarDaIa.mock.calls.map((c: any) => [c[1].tipo, c[1].texto])).toEqual([
+      ['texto', 'A foto da Ana está de lado.'],
+      ['diagnostico', 'O que verifiquei: Ana Souza — A 204'],
+    ]);
+  });
+
+  it('estouro de voltas: frase final vazia ou com erro vira o texto fixo e os diagnósticos são gravados', async () => {
+    for (const final of [async () => resposta('', [{ name: 'buscar', args: { texto: 'x' } }]), async () => { throw new Error('Bedrock 503'); }]) {
+      const { servico, ia, conversas } = montar();
+      ia.gerarComFerramentas.mockImplementation(async () => {
+        const n = ia.gerarComFerramentas.mock.calls.length;
+        if (n === 1) return resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]);
+        if (n <= MAX_VOLTAS_DIAGNOSTICO) return resposta('', [{ name: 'buscar', args: { texto: 'Ana' } }]);
+        return final();
+      });
+      await expect(servico.responder(42)).resolves.toBe('respondeu');
+      expect(conversas.gravarDaIa.mock.calls.map((c: any) => [c[1].tipo, c[1].texto])).toEqual([
+        ['texto', TEXTO_VERIFICACOES],
+        ['diagnostico', 'O que verifiquei: Ana Souza — A 204'],
+      ]);
+    }
+  });
+
+  it('estouro de voltas sem nada feito (só buscar) continua sendo falha', async () => {
+    const { servico, ia, conversas } = montar();
+    ia.gerarComFerramentas.mockResolvedValue(resposta('', [{ name: 'buscar', args: { texto: 'Ana' } }]));
     await expect(servico.responder(42)).resolves.toBe('falha');
-    await new Promise((r) => setTimeout(r, 120));
+    expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: TEXTO_FALHA_TEMPORARIA_IA, tipo: 'texto', dados: null });
+  });
+
+  it('teto estourado depois de diagnosticar: grava o texto fixo e os diagnósticos em vez de descartar', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const { servico, ia, conversas } = montar();
+      ia.gerarComFerramentas
+        .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      let fim: string | null = null;
+      servico.responder(42).then((r) => (fim = r));
+      await jest.advanceTimersByTimeAsync(TETO_DIAGNOSTICO_MS);
+      expect(fim).toBe('respondeu');
+      expect(conversas.gravarDaIa.mock.calls.map((c: any) => [c[1].tipo, c[1].texto])).toEqual([
+        ['texto', TEXTO_VERIFICACOES],
+        ['diagnostico', 'O que verifiquei: Ana Souza — A 204'],
+      ]);
+      expect(conversas.gravarDaIa.mock.calls[1][1].dados).toEqual({ execucao: execucao() });
+      expect(conversas.avisarConsole).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('erro do modelo depois de uma correção aplicada: grava o resultado da correção (e não conta como falha)', async () => {
+    const { servico, ia, conversas } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]))
+      .mockRejectedValueOnce(new Error('Bedrock 503'))
+      .mockRejectedValueOnce(new Error('Bedrock 503'));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+    expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: 'Regravei o rosto no facial da entrada.', tipo: 'texto', dados: null });
+    // A próxima falha é a 1ª (aviso temporário), não a 2ª (transferência).
+    await expect(servico.responder(42)).resolves.toBe('falha');
+    expect(conversas.pedirAtendente).not.toHaveBeenCalled();
+  });
+
+  it('conversa do síndico: correção só do síndico pede para clicar no botão (não "é com o síndico")', async () => {
+    const { servico, ia, conversas, diagnostico } = montar();
+    conversas.porId.mockResolvedValue(conversa({ aberta_por_tipo: 'sindico' }));
+    conversas.mensagens.mockResolvedValue([msg(1, 'sindico', 'destrava o login do porteiro')]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.destravar' } }]))
+      .mockResolvedValueOnce(resposta('Clique em Destravar o login.'));
+    await servico.responder(42);
+    const r = resultadoNaChamada(ia, 1);
+    expect(r.erro).toBe('precisa do botão de confirmação');
+    expect(r.aviso).toMatch(/clicar no botão/);
+    expect(r.aviso).not.toMatch(/é com o síndico/);
     expect(diagnostico.corrigir).not.toHaveBeenCalled();
+  });
+
+  it('erro inesperado em buscar/diagnosticar: o modelo recebe texto fixo, nunca a mensagem interna', async () => {
+    const { servico, ia, busca, diagnostico } = montar();
+    busca.buscar.mockRejectedValue(new Error('SELECT * FROM Moradores WHERE cpf=123'));
+    diagnostico.executar.mockRejectedValue(new Error('Prisma: senha_hash invalid'));
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'buscar', args: { texto: 'Ana' } },
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } },
+      ]))
+      .mockResolvedValueOnce(resposta('Não consegui verificar agora.'));
+    await servico.responder(42);
+    const tudo = JSON.stringify([resultadoNaChamada(ia, 1, 0), resultadoNaChamada(ia, 1, 1)]);
+    expect(resultadoNaChamada(ia, 1, 0).erro).toBeTruthy();
+    expect(resultadoNaChamada(ia, 1, 1).erro).toBeTruthy();
+    expect(tudo).not.toMatch(/SELECT|cpf|Prisma|senha/);
+  });
+
+  it('prompt: problema de aparelho/facial vai para a ficha aparelhos, não para estado_portaria', async () => {
+    const { servico, ia } = montar();
+    await servico.responder(42);
+    const instrucao: string = ia.gerarComFerramentas.mock.calls[0][2];
+    expect(instrucao).not.toContain('consulte estado_portaria antes de responder');
+    expect(instrucao).toMatch(/aparelho.*ficha aparelhos/);
   });
 });
 

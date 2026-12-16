@@ -183,6 +183,7 @@ describe('SuporteConversasService + IA de suporte', () => {
     });
   });
 
+
   describe('dados da mensagem saem como objeto', () => {
     it('mensagens(): JSON vira objeto; vazio ou inválido vira null', async () => {
       const { mensagens, servico } = montar();
@@ -213,11 +214,11 @@ describe('SuporteConversasService + IA de suporte', () => {
     expect(mensagens.updateMany.mock.calls[0][0].where.autor_tipo).toEqual({ in: ['operadora', 'sistema', 'ia'] });
   });
 
-  it('contarDaIa conta só as respostas da IA', async () => {
+  it('contarDaIa conta só as respostas da IA, sem as mensagens diagnostico (não gastam o teto da conversa)', async () => {
     const { mensagens, servico } = montar();
     mensagens.count.mockResolvedValue(7);
     expect(await servico.contarDaIa(42)).toBe(7);
-    expect(mensagens.count.mock.calls[0][0].where).toEqual({ id_conversa: 42, autor_tipo: 'ia' });
+    expect(mensagens.count.mock.calls[0][0].where).toEqual({ id_conversa: 42, autor_tipo: 'ia', tipo: { not: 'diagnostico' } });
   });
 
   it('lista do CRM traz ia_ativa e pediu_atendente_em', async () => {

@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { HttpException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { IaClient } from '../chat-ia/ia.client';
 import type { ChamadaFerramenta, ConteudoGemini, DeclaracaoFerramenta } from '../chat-ia/gemini.client';
 import { BuscaAlvoService } from '../diagnostico/busca-alvo.service';
@@ -13,6 +13,13 @@ import { SuporteIaRag } from './suporte-ia.rag';
 export const MAX_RESPOSTAS_IA = 30;
 /** Rodadas de ferramenta numa resposta (Decisão 3). */
 export const MAX_VOLTAS = 4;
+/**
+ * Rodadas de ferramenta num turno que usa buscar/diagnosticar/corrigir (buscar → ficha da pessoa → ficha dos
+ * aparelhos → corrigir → frase cabe com folga). Passou disso: uma última chamada só para a frase final.
+ */
+export const MAX_VOLTAS_DIAGNOSTICO = 7;
+/** Frase da IA quando o turno de diagnóstico não conseguiu a frase final (limite de voltas, erro ou teto). */
+export const TEXTO_VERIFICACOES = 'Fiz as verificações abaixo; veja o resultado.';
 /** Mensagens do histórico que entram no prompt. */
 export const HISTORICO = 20;
 /** Teto de uma resposta inteira (Global Constraints). */
@@ -166,6 +173,12 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
 
 /** Ferramentas que estendem o teto do turno para TETO_DIAGNOSTICO_MS. */
 const FERRAMENTAS_LENTAS = new Set(['diagnosticar', 'corrigir']);
+/** Ferramentas que fazem do turno um "turno de diagnóstico" (MAX_VOLTAS_DIAGNOSTICO). */
+const FERRAMENTAS_DIAGNOSTICO = new Set(['buscar', 'diagnosticar', 'corrigir']);
+/** Pedido anexado à última chamada do turno de diagnóstico que estourou as voltas. */
+const PEDE_FRASE_FINAL = 'Acabaram as ferramentas deste turno: responda agora só com texto, sem chamar ferramentas, resumindo o que verificou e o que o porteiro deve fazer.';
+/** Erro de buscar/diagnosticar ao modelo: texto fixo (a mensagem interna pode ter SQL ou dado de pessoa). */
+const ERRO_VERIFICAR = { erro: 'não foi possível verificar agora', aviso: 'Diga que não conseguiu verificar e ofereça tentar de novo ou chamar um atendente.' };
 const ALVOS_POR_FICHA: Record<string, readonly TipoAlvo[]> = {
   pessoa: ['morador', 'visitante', 'pessoa', 'prestador'],
   aparelhos: ['aparelho', 'portaria'],
@@ -180,6 +193,10 @@ interface Saida {
   execucoes: Execucao[];
   /** Quem abriu a conversa é o síndico (roteiro "só síndico" pode ser iniciado por uma correção de guia). */
   doSindico: boolean;
+  /** O modelo chamou buscar/diagnosticar/corrigir neste turno (até MAX_VOLTAS_DIAGNOSTICO voltas). */
+  usouDiagnostico: boolean;
+  /** Textos das correções aplicadas no turno (gravados mesmo se o turno falhar depois). */
+  correcoesAplicadas: string[];
   /** Roteiro que a IA iniciou em resposta à fala anterior do porteiro (já está na tela dele). */
   roteiroNaTela: string | null;
   /** A última fala do porteiro pede para recomeçar o passo a passo. */
@@ -332,11 +349,19 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       return 'limite';
     }
 
-    let saida: Saida;
+    const historico = mensagens.slice(-HISTORICO);
+    // Fora do `gerar`: se o turno falhar depois de diagnosticar/corrigir, o que já foi feito é gravado.
+    const saida = this.novaSaida(conversa, historico);
     const controle: Controle = { cancelado: false, abortar: new AbortController(), estender: () => undefined };
     try {
-      saida = await this.comTeto(this.gerar(conversa, mensagens.slice(-HISTORICO), controle), controle);
+      await this.comTeto(this.gerar(conversa, historico, controle, saida), controle);
     } catch (e: any) {
+      if (temTrabalhoFeito(saida)) {
+        // Diagnóstico já rodou ou correção já foi aplicada: grava com o texto fixo em vez de descartar.
+        this.logger.warn(`IA de suporte falhou depois de diagnosticar (conversa ${idConversa}); gravando o resultado: ${e?.message ?? e}`);
+        this.falhasSeguidas.delete(idConversa);
+        return this.gravarResposta(conversa, textoDoTrabalhoFeito(saida), null, [...saida.execucoes], saida.chamarAtendente);
+      }
       const falhas = (this.falhasSeguidas.get(idConversa) ?? 0) + 1;
       this.logger.warn(`IA de suporte falhou (conversa ${idConversa}, ${falhas}ª seguida): ${e?.message ?? e}`);
       if (falhas >= 2) {
@@ -361,10 +386,24 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
 
     const roteiro = saida.roteiroId ? roteiroPorId(saida.roteiroId) : null;
     const texto = saida.texto || (roteiro ? `Vou te mostrar na tela, passo a passo: ${roteiro.titulo}.` : '');
+    return this.gravarResposta(conversa, texto, roteiro, saida.execucoes, saida.chamarAtendente);
+  }
+
+  /**
+   * Grava a resposta: texto (ou guia) e depois uma mensagem `diagnostico` por execução (o console desenha ✓/✗
+   * e os botões); chama o atendente se pedido e avisa o console.
+   */
+  private async gravarResposta(
+    conversa: Conversa,
+    texto: string,
+    roteiro: { id: string } | null,
+    execucoes: Execucao[],
+    chamarAtendente: boolean,
+  ): Promise<ResultadoResposta> {
+    const idConversa = conversa.id;
     const aGravar: Array<{ texto: string; tipo: 'texto' | 'guia' | 'diagnostico'; dados: Record<string, unknown> | null }> = [];
     if (texto) aGravar.push({ texto, tipo: roteiro ? 'guia' : 'texto', dados: roteiro ? { roteiro_id: roteiro.id } : null });
-    // Uma mensagem `diagnostico` por execução, depois do texto (o console desenha ✓/✗ e os botões).
-    for (const execucao of saida.execucoes) {
+    for (const execucao of execucoes) {
       aGravar.push({ texto: textoDiagnostico(execucao), tipo: 'diagnostico', dados: { execucao } });
     }
     let gravada = false;
@@ -374,7 +413,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       gravada = true;
     }
     if (!gravada) return 'descartada';
-    if (saida.chamarAtendente) await this.conversas.pedirAtendente(idConversa).catch(() => undefined);
+    if (chamarAtendente) await this.conversas.pedirAtendente(idConversa).catch(() => undefined);
     this.conversas.avisarConsole(conversa);
     return 'respondeu';
   }
@@ -418,8 +457,27 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     return Promise.race([p, prazo]).finally(() => clearTimeout(timer));
   }
 
-  /** Laço de ferramentas (como o do chat-ia): no máximo MAX_VOLTAS chamadas ao modelo. */
-  private async gerar(conversa: Conversa, historico: Mensagem[], controle: Controle): Promise<Saida> {
+  private novaSaida(conversa: Conversa, historico: Mensagem[]): Saida {
+    const ultimaFala = [...historico].reverse().find((m) => AUTORES_CONSOLE.has(m.autor_tipo));
+    return {
+      texto: '',
+      roteiroId: null,
+      chamarAtendente: false,
+      execucoes: [],
+      doSindico: conversa.aberta_por_tipo === 'sindico',
+      usouDiagnostico: false,
+      correcoesAplicadas: [],
+      roteiroNaTela: roteiroRecemIniciado(historico),
+      pedeRecomecar: PEDE_RECOMECAR.test(String(ultimaFala?.texto ?? '')),
+    };
+  }
+
+  /**
+   * Laço de ferramentas (como o do chat-ia): no máximo MAX_VOLTAS chamadas ao modelo, ou MAX_VOLTAS_DIAGNOSTICO
+   * no turno que usa buscar/diagnosticar/corrigir (este, ao estourar, ganha uma última chamada para a frase).
+   * Preenche `saida` (do chamador) conforme avança.
+   */
+  private async gerar(conversa: Conversa, historico: Mensagem[], controle: Controle, saida: Saida): Promise<Saida> {
     const contents = this.paraTurnos(historico);
     if (!contents.length) throw new Error('histórico sem pergunta');
     const pergunta = historico
@@ -429,18 +487,8 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       .join('\n');
     const trechos = await this.buscarComTeto(pergunta);
     const instrucao = this.instrucao(conversa, trechos);
-    const ultimaFala = [...historico].reverse().find((m) => AUTORES_CONSOLE.has(m.autor_tipo));
-    const saida: Saida = {
-      texto: '',
-      roteiroId: null,
-      chamarAtendente: false,
-      execucoes: [],
-      doSindico: conversa.aberta_por_tipo === 'sindico',
-      roteiroNaTela: roteiroRecemIniciado(historico),
-      pedeRecomecar: PEDE_RECOMECAR.test(String(ultimaFala?.texto ?? '')),
-    };
 
-    for (let volta = 0; volta < MAX_VOLTAS; volta++) {
+    for (let volta = 0; volta < (saida.usouDiagnostico ? MAX_VOLTAS_DIAGNOSTICO : MAX_VOLTAS); volta++) {
       if (controle.cancelado) throw new Error('cancelado pelo teto');
       const r = await this.ia.gerarComFerramentas(contents, FERRAMENTAS, instrucao, { ...OPCOES_MODELO, signal: controle.abortar.signal });
       if (!r.chamadas?.length) {
@@ -448,6 +496,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
         if (!saida.texto && !saida.roteiroId && !saida.chamarAtendente && !saida.execucoes.length) throw new Error('resposta vazia');
         return saida;
       }
+      if (r.chamadas.some((c) => FERRAMENTAS_DIAGNOSTICO.has(c.name))) saida.usouDiagnostico = true;
       // Diagnóstico/correção demoram mais: o teto do turno passa a TETO_DIAGNOSTICO_MS (contado do início).
       if (r.chamadas.some((c) => FERRAMENTAS_LENTAS.has(c.name))) controle.estender(this.tetoDiagnosticoMs);
       // Turno do modelo VERBATIM (thought_signature / tool_use id) — ver chat-ia.service.
@@ -460,7 +509,32 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       }
       contents.push({ role: 'user', parts: partes });
     }
-    throw new Error(`limite de ${MAX_VOLTAS} voltas de ferramenta`);
+    if (!saida.usouDiagnostico) throw new Error(`limite de ${MAX_VOLTAS} voltas de ferramenta`);
+    saida.texto = await this.fraseFinal(contents, instrucao, controle, saida);
+    return saida;
+  }
+
+  /**
+   * Turno de diagnóstico que estourou as voltas: uma última chamada só para a frase final. As declarações das
+   * ferramentas continuam no pedido porque o histórico tem blocos tool_use/tool_result (a API recusa sem elas),
+   * mas o pedido manda responder só com texto e qualquer chamada devolvida é ignorada (nada mais roda).
+   * Sem frase (vazia, erro do modelo): texto fixo, se algo foi feito; senão é falha como antes.
+   */
+  private async fraseFinal(contents: ConteudoGemini[], instrucao: string, controle: Controle, saida: Saida): Promise<string> {
+    if (controle.cancelado) throw new Error('cancelado pelo teto');
+    const ultimo = contents[contents.length - 1];
+    ultimo.parts = [...ultimo.parts, { text: PEDE_FRASE_FINAL }];
+    let texto = '';
+    try {
+      const r = await this.ia.gerarComFerramentas(contents, FERRAMENTAS, instrucao, { ...OPCOES_MODELO, signal: controle.abortar.signal });
+      texto = textoSimples(r.texto ?? '');
+    } catch (e: any) {
+      if (controle.cancelado) throw e;
+      this.logger.warn(`IA de suporte: frase final do diagnóstico falhou: ${e?.message ?? e}`);
+    }
+    if (texto) return texto;
+    if (!temTrabalhoFeito(saida)) throw new Error(`limite de ${MAX_VOLTAS_DIAGNOSTICO} voltas de ferramenta`);
+    return textoDoTrabalhoFeito(saida);
   }
 
   /** Busca na base com prazo próprio: índice ainda calculando não come o teto da resposta. */
@@ -500,6 +574,10 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
           return { erro: `ferramenta desconhecida: ${chamada.name}` };
       }
     } catch (e: any) {
+      if (chamada.name === 'buscar' || chamada.name === 'diagnosticar') {
+        this.logger.warn(`IA de suporte: ${chamada.name} falhou (conversa ${conversa.id}): ${e?.message ?? e}`);
+        return ERRO_VERIFICAR;
+      }
       return { erro: `não foi possível ler agora (${String(e?.message ?? e).slice(0, 120)})` };
     }
   }
@@ -576,7 +654,9 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     const c = id ? this.diagnostico.consultar(id, conversa.id_condominio) : null;
     if (!c) return { erro: 'Essa correção expirou ou não existe; rode diagnosticar de novo e use os ids que vierem.' };
     if (c.soSindico) {
-      return { erro: 'precisa do botão de confirmação', aviso: 'Essa correção é só do síndico: diga que é com o síndico (o porteiro não tem esse botão).' };
+      return saida.doSindico
+        ? { erro: 'precisa do botão de confirmação', aviso: 'diga ao síndico para clicar no botão' }
+        : { erro: 'precisa do botão de confirmação', aviso: 'Essa correção é só do síndico: diga que é com o síndico (o porteiro não tem esse botão).' };
     }
     switch (c.autonomia) {
       case 'confirmar':
@@ -592,9 +672,14 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       }
       case 'sozinha':
         try {
-          return await this.diagnostico.corrigir(id, this.contextoIa(conversa));
+          const r = await this.diagnostico.corrigir(id, this.contextoIa(conversa));
+          if (r.ok && r.estado === 'aplicada') saida.correcoesAplicadas.push(String(r.texto ?? '').slice(0, 300));
+          return r;
         } catch (e: any) {
-          return { erro: String(e?.message ?? e).slice(0, 160) };
+          // Recusa do motor (403) tem texto próprio para pessoas; qualquer outro erro vai fixo.
+          if (e instanceof HttpException) return { erro: String(e.message).slice(0, 160) };
+          this.logger.warn(`IA de suporte: corrigir ${id} falhou: ${e?.message ?? e}`);
+          return { erro: 'não foi possível aplicar agora', aviso: 'Diga que não conseguiu aplicar e ofereça chamar um atendente.' };
         }
       default:
         return { erro: 'essa correção não é automática', aviso: 'Se o problema continuar, use chamar_atendente com o resumo do diagnóstico.' };
@@ -659,7 +744,7 @@ Regras:
 - Tarefa sem roteiro: explique pelo que está nos trechos da base (tela no menu, botões e campos com os nomes exatos), em passos numerados. Só diga que não sabe quando a base não falar do assunto.
 - Roteiros marcados "só síndico" são de telas que o porteiro não vê: ao porteiro, diga que essa tarefa é do síndico (ou da administração) em vez de iniciar o guia.
 - Não inicie de novo um passo a passo que você acabou de iniciar, a não ser que peçam para recomeçar.
-- Para problema de aparelho, facial, agente ou internet, consulte estado_portaria antes de responder.
+- Para problema de aparelho, facial, agente ou internet, use diagnosticar com a ficha aparelhos (alvo_tipo portaria, ou o aparelho achado com buscar) em vez de estado_portaria — não use os dois. estado_portaria fica para perguntas gerais sobre a portaria.
 - Use diagnosticar quando contarem um problema com uma pessoa (não entra, o facial não reconhece, o PIN não funciona) ou com um aparelho: primeiro buscar para achar quem ou qual é; com mais de um candidato, pergunte qual é antes de diagnosticar (nunca escolha por conta própria). Para aparelho ou para a portaria inteira, use a ficha aparelhos.
 - Depois do diagnóstico, explique o achado principal em 1 ou 2 frases e diga o que você fez ou qual botão clicar (o botão aparece na mensagem do diagnóstico com o título da correção).
 - Correções do diagnóstico: as de autonomia "sozinha" você pode aplicar com corrigir; as de "confirmar" você não aplica — diga ao porteiro para clicar no botão com o título; as de "guia" iniciam o passo a passo; as de "escalar" pedem chamar_atendente. Correção "só síndico": diga que é com o síndico.
@@ -684,6 +769,16 @@ interface Controle {
   abortar: AbortController;
   /** Estende o teto do turno para `totalMs` contados do início (definido por `comTeto`). */
   estender: (totalMs: number) => void;
+}
+
+/** O turno já diagnosticou ou aplicou correção: falha depois disso grava o que foi feito. */
+function temTrabalhoFeito(saida: Saida): boolean {
+  return saida.execucoes.length > 0 || saida.correcoesAplicadas.length > 0;
+}
+
+/** Texto fixo da resposta quando o modelo não deu a frase final: o aviso das verificações e as correções feitas. */
+function textoDoTrabalhoFeito(saida: Saida): string {
+  return [...(saida.execucoes.length ? [TEXTO_VERIFICACOES] : []), ...saida.correcoesAplicadas.filter(Boolean)].join('\n');
 }
 
 /** Texto da mensagem `diagnostico` (o console desenha a partir de `dados.execucao`; o texto é o resumo). */

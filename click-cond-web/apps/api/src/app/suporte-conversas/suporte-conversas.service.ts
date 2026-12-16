@@ -354,9 +354,12 @@ export class SuporteConversasService implements OnModuleInit {
     return true;
   }
 
-  /** Quantas respostas a IA já deu nesta conversa (teto por conversa). */
+  /**
+   * Quantas respostas a IA já deu nesta conversa (teto por conversa). As mensagens `diagnostico` acompanham
+   * uma resposta (uma por execução) e não contam.
+   */
   contarDaIa(idConversa: number): Promise<number> {
-    return this.prisma.suporte_Mensagens.count({ where: { id_conversa: idConversa, autor_tipo: 'ia' } });
+    return this.prisma.suporte_Mensagens.count({ where: { id_conversa: idConversa, autor_tipo: 'ia', tipo: { not: 'diagnostico' } } });
   }
 
   /**
