@@ -14,6 +14,13 @@ export const VERIFICANDO_APOS_MS = 4_000;
 /** Largura da coluna e variável no <html> (`--ajuda-coluna`), somada à `--chamada-coluna` por quem fica ao lado das colunas. */
 export const LARGURA_COLUNA_AJUDA_PX = 360;
 export const VAR_COLUNA_AJUDA = '--ajuda-coluna';
+/**
+ * Sobreposta a partir de 900 px (360 px à direita, sem empurrar o conteúdo): a largura vai em `--ajuda-sobreposta`,
+ * só para a faixa do suporte remoto não ficar por cima dela. Abaixo de 900 px a Ajuda é tela cheia e a faixa fica
+ * por cima, com o painel começando abaixo dela (`--tela-faixa`).
+ */
+export const VAR_SOBREPOSTA_AJUDA = '--ajuda-sobreposta';
+export const LARGURA_TELA_CHEIA_PX = 900;
 /** Larguras do layout: o painel só vira coluna se o conteúdo principal ainda fica com pelo menos MIN_CONTEUDO_PX. */
 export const LARGURA_SIDEBAR_PX = 248;
 export const MIN_CONTEUDO_PX = 720;
@@ -46,7 +53,7 @@ function lerColunaChamada(): number {
       data-teste="ajuda-painel"
       role="dialog"
       aria-label="Ajuda — Suporte Prestare"
-      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px]"
+      class="fixed top-[var(--tela-faixa,0px)] left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px]"
       [class.ps-ajuda-painel]="emColuna()"
     >
       <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)] relative">
@@ -284,13 +291,18 @@ export class AjudaPainelComponent {
     // Publica a largura da coluna no <html> (o guia e as gavetas descontam); sobreposta ou fechada: sem --ajuda-coluna.
     effect(() => {
       const raiz = document.documentElement.style;
-      if (this.emColuna()) raiz.setProperty(VAR_COLUNA_AJUDA, `${LARGURA_COLUNA_AJUDA_PX}px`);
+      const coluna = this.emColuna();
+      const sobreposta = !coluna && this.larguraJanela() >= LARGURA_TELA_CHEIA_PX;
+      if (coluna) raiz.setProperty(VAR_COLUNA_AJUDA, `${LARGURA_COLUNA_AJUDA_PX}px`);
       else raiz.removeProperty(VAR_COLUNA_AJUDA);
+      if (sobreposta) raiz.setProperty(VAR_SOBREPOSTA_AJUDA, `${LARGURA_COLUNA_AJUDA_PX}px`);
+      else raiz.removeProperty(VAR_SOBREPOSTA_AJUDA);
     });
     inject(DestroyRef).onDestroy(() => {
       window.removeEventListener('resize', reler);
       obs?.disconnect();
       document.documentElement.style.removeProperty(VAR_COLUNA_AJUDA);
+      document.documentElement.style.removeProperty(VAR_SOBREPOSTA_AJUDA);
     });
     // Rola para a última mensagem sempre que a lista muda.
     effect(() => {

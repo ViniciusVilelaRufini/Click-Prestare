@@ -119,6 +119,34 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     raiz.removeProperty('--chamada-coluna');
   });
 
+  it('sobreposta (>= 900): publica --ajuda-sobreposta (360px) para a faixa do suporte descontar; fechar remove', async () => {
+    const raiz = document.documentElement.style;
+    raiz.removeProperty('--ajuda-sobreposta');
+    await abrirComLargura(1366, 380);
+    expect(raiz.getPropertyValue('--ajuda-sobreposta')).toBe('360px');
+    await clicar('ajuda-fechar');
+    expect(raiz.getPropertyValue('--ajuda-sobreposta')).toBe('');
+    raiz.removeProperty('--chamada-coluna');
+  });
+
+  it('coluna e celular (< 900, tela cheia) não publicam --ajuda-sobreposta', async () => {
+    const raiz = document.documentElement.style;
+    raiz.removeProperty('--ajuda-sobreposta');
+    await abrirComLargura(1440);
+    expect(raiz.getPropertyValue('--ajuda-sobreposta')).toBe('');
+    TestBed.resetTestingModule();
+    await abrirComLargura(390);
+    expect(raiz.getPropertyValue('--ajuda-sobreposta')).toBe('');
+    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
+  });
+
+  it('o painel começa abaixo da faixa do suporte (--tela-faixa): o ✕ nunca fica por baixo dela', async () => {
+    await abrirComLargura(390);
+    const painel = q('ajuda-painel')!;
+    expect(painel.className).toContain('top-[var(--tela-faixa,0px)]');
+    expect(painel.className).not.toMatch(/(^|\s)top-0(\s|$)/);
+  });
+
   it('regra: cabeColunaAjuda = janela − 248 − 360 − chamada ≥ 720', () => {
     expect(cabeColunaAjuda(1328, 0)).toBe(true);
     expect(cabeColunaAjuda(1327, 0)).toBe(false);

@@ -1695,5 +1695,7 @@ td.ps-enc-celula {
   bottom: auto;
   left: auto;
   flex-shrink: 0;
-  height: calc(100vh - var(--chamada-faixa, 0px));
+  /* Desce a altura da faixa do suporte remoto (--tela-faixa, 0 sem ela). */
+  margin-top: var(--tela-faixa, 0px);
+  height: calc(100vh - var(--chamada-faixa, 0px) - var(--tela-faixa, 0px));
 }

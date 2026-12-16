@@ -157,6 +157,47 @@ describe('TelaSuporteService + faixa (suporte vê a tela do console)', () => {
     expect(grav.record).not.toHaveBeenCalled();
   });
 
+  describe('encaixe da faixa (não tampa Ajuda, coluna da chamada nem avisos)', () => {
+    const raiz = () => document.documentElement.style;
+    const area = () => document.querySelector('[data-teste="faixa-tela-area"]') as HTMLElement | null;
+
+    it('área fixa no topo que desconta a coluna da chamada e a Ajuda (coluna ou sobreposta); só a faixa recebe clique', async () => {
+      await montarFaixa();
+      rt.servidor('tela:estado', ESTADO({ status: 'pedida', operadora: null }));
+      await assentar();
+      const a = area()!;
+      expect(a.classList).toContain('fixed');
+      expect(a.classList).toContain('top-0');
+      expect(a.classList).toContain('left-0');
+      expect(a.classList).toContain('justify-center');
+      expect(a.classList).toContain('pointer-events-none');
+      const right = a.style.right.replace(/\s+/g, '');
+      expect(right).toContain('var(--chamada-coluna,0px)');
+      expect(right).toContain('var(--ajuda-coluna,0px)');
+      expect(right).toContain('var(--ajuda-sobreposta,0px)');
+      expect(a.contains(faixa())).toBe(true);
+      expect(faixa()!.classList).toContain('pointer-events-auto');
+      expect(faixa()!.classList).not.toContain('-translate-x-1/2');
+    });
+
+    it('publica --tela-faixa com a altura enquanto aparece e volta a 0 quando some', async () => {
+      raiz().removeProperty('--tela-faixa');
+      await montarFaixa();
+      expect(raiz().getPropertyValue('--tela-faixa')).toBe('0px');
+      rt.servidor('tela:estado', ESTADO());
+      await assentar();
+      const altura = parseInt(raiz().getPropertyValue('--tela-faixa'), 10);
+      expect(altura).toBeGreaterThan(0);
+      rt.servidor('tela:estado', ESTADO({ status: 'encerrada' }));
+      await assentar();
+      expect(faixa()).toBeNull();
+      expect(raiz().getPropertyValue('--tela-faixa')).toBe('0px');
+      fixture!.destroy();
+      fixture = null;
+      expect(raiz().getPropertyValue('--tela-faixa')).toBe('');
+    });
+  });
+
   it('ativa: a faixa aparece ANTES de gravar; máscara e bloqueios passados; snapshot vai em pedaços', async () => {
     await montarFaixa();
     rt.servidor('tela:estado', ESTADO());

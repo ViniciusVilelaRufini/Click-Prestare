@@ -50,7 +50,9 @@ const ALTURA_FAIXA_RECOLHIDA_PX = 72;
 /** Modal ou gaveta de qualquer tela aberta (a classe `on` mostra o elemento). */
 const SELETOR_SOBREPOSICAO = '.ps-modal.on, .ps-drawer.on';
 
-const CLASSES_COLUNA = 'relative z-[200] w-[380px] shrink-0 h-screen overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
+/** A coluna desce a altura da faixa do suporte remoto (`--tela-faixa`, 0 sem ela) para não ficar por baixo dela. */
+const CLASSES_COLUNA =
+  'relative z-[200] w-[380px] shrink-0 mt-[var(--tela-faixa,0px)] h-[calc(100vh-var(--tela-faixa,0px))] overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
 const CLASSES_FAIXA =
   'fixed inset-x-0 bottom-0 z-[200] max-h-[75dvh] overflow-y-auto border-t border-[var(--line-100)] bg-[var(--bg-100)] p-3';
 
@@ -215,10 +217,11 @@ const CLASSES_FAIXA =
     <!--
       Avisos soltos (som bloqueado, central/microfone, aviso e erro): pequenos, fixos no topo à direita, nos dois modos.
       Não abrem nem reservam a coluna; com ela aberta ficam à esquerda dela. Abaixo de 900 px começam sob a barra do topo (não cobrem o menu).
+      Com a faixa do suporte remoto na tela, descem a altura dela (--tela-faixa).
     -->
     @if (store.ativo() && temAvisoSolto()) {
       <div
-        class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
+        class="fixed top-[calc(64px+var(--tela-faixa,0px))] min-[900px]:top-[calc(0.75rem+var(--tela-faixa,0px))] right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
         [style.right]="colunaAberta() ? 'calc(396px + var(--ajuda-coluna, 0px))' : 'calc(1rem + var(--ajuda-coluna, 0px))'"
         data-teste="avisos-interfone"
         data-guia-livre

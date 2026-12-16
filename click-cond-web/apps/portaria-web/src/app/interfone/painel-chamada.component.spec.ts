@@ -379,6 +379,15 @@ describe('PainelChamadaComponent', () => {
       expect(painel().getAttribute('data-modo')).toBe(modo);
     });
 
+    it('coluna desce a altura da faixa do suporte (--tela-faixa) e não fica por baixo dela', async () => {
+      const { fixture, painel } = render(undefined, 1440);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('mt-[var(--tela-faixa,0px)]');
+      expect(painel().classList).toContain('h-[calc(100vh-var(--tela-faixa,0px))]');
+      expect(painel().classList).not.toContain('h-screen');
+    });
+
     it('coluna: contêiner em fluxo (sem fixed) e escondido quando não há nada', async () => {
       const { fixture, painel } = render(undefined, 1440);
       await fixture.whenStable();
@@ -494,6 +503,16 @@ describe('PainelChamadaComponent', () => {
       expect(painel().classList).toContain('hidden');
       const avisos = el.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
       expect(avisos.textContent).toContain('Você não vai receber chamadas do interfone');
+    });
+
+    it('avisos soltos descem a altura da faixa do suporte (--tela-faixa) nos dois tamanhos', async () => {
+      const { fixture, el } = render(undefined, 1440);
+      store.microfoneNegado.set(true);
+      await fixture.whenStable();
+      const avisos = el.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
+      expect(avisos.classList).toContain('top-[calc(64px+var(--tela-faixa,0px))]');
+      expect(avisos.classList).toContain('min-[900px]:top-[calc(0.75rem+var(--tela-faixa,0px))]');
+      expect(avisos.classList).not.toContain('top-[64px]');
     });
 
     it('só erro (ex.: falhou ligar): não abre a coluna', async () => {
