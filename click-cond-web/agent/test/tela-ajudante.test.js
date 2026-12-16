@@ -103,6 +103,7 @@ async function montar(t, extra = {}) {
     io: () => ({}),
     versao: '2026.12.16',
     pid: 4321,
+    apiUrl: () => 'https://api.exemplo.test',
     sair: (c) => saidas.push(c),
     saidaDeErro: (m) => erros.push(m),
     ...extra,
@@ -236,4 +237,91 @@ test('node dist/click-agent.cjs --tela sem agente não derruba nada (fica religa
   assert.equal(p.exitCode, null, `o ajudante saiu: ${saida}`);
   assert.ok(!/Error|at .*\.cjs/.test(saida), saida);
   assert.ok(!/\[agente\]/.test(saida), 'carregou o index.js do agente');
+});
+
+// ------------------------------------------------------------ canal local conferido (revisão T4-6)
+
+async function aceitoCom(t, extra) {
+  const m = await montar(t, extra);
+  await m.c.proxima();
+  m.c.mandar({ t: 'aceito', sessao: 2, usuario: 'p' });
+  await m.c.proxima();
+  return m;
+}
+
+test('a sessão usa a URL do api.txt (gravado pelo agente SYSTEM); iniciar com URL diferente é recusado', async (t) => {
+  const { c, sessoes } = await aceitoCom(t, { apiUrl: () => 'https://api.exemplo.test/' });
+  c.mandar({ ...INICIAR, url: 'https://malicioso.test' });
+  const log = await c.proxima();
+  assert.equal(log.t, 'log');
+  assert.match(log.msg, /URL/);
+  assert.equal(sessoes.criadas.length, 0);
+  // mesma URL (a barra final não conta): vale, e a sessão recebe a do api.txt
+  c.mandar(INICIAR);
+  assert.deepEqual(await c.proxima(), { t: 'estado', livre: false, bloqueada: false, sid: 12 });
+  assert.equal(sessoes.criadas.length, 1);
+  assert.equal(sessoes.criadas[0].opts.url, 'https://api.exemplo.test');
+});
+
+test('sem api.txt (instalação antiga ou arquivo apagado): nenhum iniciar é aceito', async (t) => {
+  const { c, sessoes } = await aceitoCom(t, { apiUrl: () => null });
+  c.mandar(INICIAR);
+  const log = await c.proxima();
+  assert.equal(log.t, 'log');
+  assert.equal(sessoes.criadas.length, 0);
+});
+
+test('relê o porta.txt a cada religação (o agente reiniciado pode ter subido em outra porta)', async (t) => {
+  const timers = [];
+  const relogio = {
+    setTimeout: (fn, ms) => {
+      const h = { fn, ms, unref() {} };
+      timers.push(h);
+      return h;
+    },
+    clearTimeout: () => {},
+  };
+  const primeiro = await agenteDeMentira(t);
+  const segundo = await agenteDeMentira(t);
+  let porta = primeiro.porta;
+  let lidas = 0;
+  const aj = criarAjudante({
+    porta: () => {
+      lidas += 1;
+      return porta;
+    },
+    criarSessao: sessaoDeMentira().criar,
+    abrirNativo: () => ({}),
+    io: () => ({}),
+    apiUrl: () => 'https://api.exemplo.test',
+    pid: 4321,
+    sair: () => {},
+    relogio,
+  });
+  t.after(() => aj.parar());
+  aj.iniciar();
+  const c1 = await primeiro.proximaConexao();
+  assert.ok(c1);
+  porta = segundo.porta;
+  c1.s.destroy();
+  await new Promise((r) => setTimeout(r, 50));
+  timers.at(-1).fn();
+  const c2 = await segundo.proximaConexao();
+  assert.ok(c2, 'não religou na porta nova');
+  assert.equal((await c2.proxima()).t, 'ola');
+  assert.equal(lidas, 2, 'não releu a porta');
+});
+
+test('lerApi: lê a URL do api.txt (http/https), ignora lixo', () => {
+  const { lerApi } = require('../src/tela/ajudante');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aj-'));
+  try {
+    assert.equal(lerApi(dir), null);
+    fs.writeFileSync(path.join(dir, 'api.txt'), 'https://api.exemplo.test/\r\n');
+    assert.equal(lerApi(dir), 'https://api.exemplo.test');
+    fs.writeFileSync(path.join(dir, 'api.txt'), 'file:///c:/x');
+    assert.equal(lerApi(dir), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

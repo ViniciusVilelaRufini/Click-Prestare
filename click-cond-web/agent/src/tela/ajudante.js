@@ -4,9 +4,13 @@
  * agent/src/tela/ajudante.js — `click-agent-tela.exe --tela`, o ajudante da tela inteira (forma B) que roda
  * escondido na sessão do usuário (lançado pelo `prestare-tela.exe --lancador`).
  *
- * Ocioso, só mantém a conexão local com o agente (127.0.0.1, porta do `porta.txt`), religando a cada 5 s.
+ * Ocioso, só mantém a conexão local com o agente (127.0.0.1, porta do `porta.txt`, relida a cada religação:
+ * o agente reiniciado pode subir em outra porta), religando a cada 5 s.
  * Não fala com a API nem captura nada até o agente mandar `iniciar` — e o agente só manda depois de
  * conferir pelo sistema que este processo é o exe da pasta `tela\`.
+ * A URL da API vem do `api.txt` da mesma pasta (só SYSTEM e Administradores escrevem nela), nunca do canal:
+ * um processo que ocupe a porta antes do agente não desvia a tela para outro host — `iniciar` com URL
+ * diferente da do `api.txt` (ou sem `api.txt`) é recusado.
  *   → agente: {t:'ola', pid, versao} | {t:'estado', livre, bloqueada, sid} | {t:'log', nivel, msg}
  *   ← agente: {t:'aceito', sessao, usuario} | {t:'iniciar', sid, token, url, operadora, controle}
  *             | {t:'sair', remover?}
@@ -28,6 +32,7 @@ const CODIGO_REMOVIDO = 3;
 
 function criarAjudante({
   porta = PORTA_PADRAO,
+  apiUrl = () => null,
   conectar = (p) => net.connect(p, '127.0.0.1'),
   criarSessao = criarSessaoPc,
   abrirNativo: abrir,
@@ -95,7 +100,7 @@ function criarAjudante({
     buf = '';
     let s;
     try {
-      s = conectar(porta);
+      s = conectar(typeof porta === 'function' ? porta() : porta);
     } catch {
       religar();
       return;
@@ -171,6 +176,20 @@ function criarAjudante({
       logar('aviso', 'pedido de início inválido ignorado');
       return;
     }
+    let api = null;
+    try {
+      api = normalizarUrl(apiUrl());
+    } catch {
+      api = null;
+    }
+    if (!api) {
+      logar('aviso', `sessão ${m.sid} recusada: sem a URL da API (api.txt) na pasta do ajudante`);
+      return;
+    }
+    if (normalizarUrl(m.url) !== api) {
+      logar('aviso', `sessão ${m.sid} recusada: URL diferente da gravada pelo agente (api.txt)`);
+      return;
+    }
     if (sessao) {
       logar('aviso', `sessão ${m.sid} recusada: já há a sessão ${sidAtual} aberta`);
       return;
@@ -180,7 +199,7 @@ function criarAjudante({
     sessao = criarSessao({
       sid: m.sid,
       token: m.token,
-      url: m.url,
+      url: api,
       operadora: typeof m.operadora === 'string' ? m.operadora : '',
       controle: m.controle,
       abrirNativo: abrir,
@@ -231,6 +250,13 @@ function criarAjudante({
   };
 }
 
+/** URL http(s) sem barra final; null se não for. */
+function normalizarUrl(u) {
+  if (typeof u !== 'string') return null;
+  const t = u.trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^\s/]+(\/\S*)?$/i.test(t) ? t : null;
+}
+
 /** Pasta dos programas: a do exe no SEA (`tela\`); rodando via node, a do agente (dist/ para o nativo). */
 function pastas() {
   let sea = false;
@@ -260,6 +286,15 @@ function lerPorta(dir) {
   return PORTA_PADRAO;
 }
 
+/** URL da API gravada pelo agente SYSTEM no `api.txt` (null = sem arquivo ou conteúdo inválido). */
+function lerApi(dir) {
+  try {
+    return normalizarUrl(fs.readFileSync(path.join(dir, 'api.txt'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 /** Entrada do modo `--tela` (src/entrada.js). */
 function principal() {
   // eslint-disable-next-line global-require
@@ -273,7 +308,8 @@ function principal() {
     }
   });
   const ajudante = criarAjudante({
-    porta: lerPorta(dir),
+    porta: () => lerPorta(dir),
+    apiUrl: () => lerApi(dir),
     abrirNativo: () => abrirNativo({ caminho: nativo }),
     // socket.io-client só carrega quando há sessão (o ajudante ocioso fica leve).
     // eslint-disable-next-line global-require
@@ -284,4 +320,4 @@ function principal() {
   return ajudante;
 }
 
-module.exports = { criarAjudante, principal, lerPorta, CODIGO_REMOVIDO };
+module.exports = { criarAjudante, principal, lerPorta, lerApi, CODIGO_REMOVIDO };
