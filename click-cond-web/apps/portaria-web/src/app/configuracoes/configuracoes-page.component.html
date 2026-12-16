@@ -18,26 +18,26 @@
   <div class="ps-seg max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'">
     <span class="ps-seg-pill ps-slide-ind"></span>
     <button
-      (click)="currentTab.set('conta')"
+      data-guia="cfg-aba-conta" (click)="currentTab.set('conta')"
       [class.on]="abaAtual() === 'conta'"
     >
       Segurança e Perfil
     </button>
     @if (!ehPorteiro()) {
       <button
-        (click)="currentTab.set('terminais')"
+        data-guia="cfg-aba-terminais" (click)="currentTab.set('terminais')"
         [class.on]="abaAtual() === 'terminais'"
       >
         Terminais de Dispositivos
       </button>
       <button
-        (click)="currentTab.set('regras')"
+        data-guia="cfg-aba-regras" (click)="currentTab.set('regras')"
         [class.on]="abaAtual() === 'regras'"
       >
         Regras de Acesso
       </button>
       <button
-        (click)="currentTab.set('caminho')"
+        data-guia="cfg-aba-caminho" (click)="currentTab.set('caminho')"
         [class.on]="abaAtual() === 'caminho'"
       >
         Caminho de Leitores
@@ -45,7 +45,7 @@
       @if (ehSindico()) {
         <button
           data-aba-equipe
-          (click)="currentTab.set('equipe')"
+          data-guia="cfg-aba-equipe" (click)="currentTab.set('equipe')"
           [class.on]="abaAtual() === 'equipe'"
         >
           Equipe da portaria
@@ -54,7 +54,7 @@
       @if (ehSindico() && interfoneContratado()) {
         <button
           data-aba-interfone
-          (click)="currentTab.set('interfone')"
+          data-guia="cfg-aba-interfone" (click)="currentTab.set('interfone')"
           [class.on]="abaAtual() === 'interfone'"
         >
           Interfone
@@ -64,7 +64,7 @@
     @if (veSomInterfone()) {
       <button
         data-aba-som
-        (click)="currentTab.set('som')"
+        data-guia="cfg-aba-som" (click)="currentTab.set('som')"
         [class.on]="abaAtual() === 'som'"
       >
         Som do interfone
@@ -119,7 +119,7 @@
             <h2 class="text-base font-semibold text-white">Alterar senha</h2>
             <p class="text-sm text-slate-400 mt-0.5">Use a senha atual para confirmar que é você.</p>
           </div>
-          <button type="button" (click)="mostrarSenhas.set(!mostrarSenhas())"
+          <button type="button" data-guia="cfg-mostrar-senhas" (click)="mostrarSenhas.set(!mostrarSenhas())"
             class="text-xs font-semibold text-slate-400 hover:text-white inline-flex items-center gap-1.5 shrink-0">
             @if (mostrarSenhas()) {
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
@@ -147,7 +147,7 @@
         <form (submit)="alterarSenha(); $event.preventDefault()" class="space-y-4">
           <label class="block space-y-1.5">
             <span class="block text-sm font-medium text-slate-300">Senha atual</span>
-            <input [(ngModel)]="senhaAtual" name="senhaAtual" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="current-password"
+            <input data-guia="cfg-senha-atual" [(ngModel)]="senhaAtual" name="senhaAtual" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="current-password"
               placeholder="Digite sua senha atual" required
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm placeholder-slate-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition" />
           </label>
@@ -155,13 +155,13 @@
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <label class="block space-y-1.5">
               <span class="block text-sm font-medium text-slate-300">Nova senha</span>
-              <input [(ngModel)]="novaSenha" name="novaSenha" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="new-password"
+              <input data-guia="cfg-senha-nova" [(ngModel)]="novaSenha" name="novaSenha" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="new-password"
                 placeholder="Mínimo de 8 caracteres" required
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm placeholder-slate-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition" />
             </label>
             <label class="block space-y-1.5">
               <span class="block text-sm font-medium text-slate-300">Confirmar nova senha</span>
-              <input [(ngModel)]="confirmarSenha" name="confirmarSenha" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="new-password"
+              <input data-guia="cfg-senha-confirmar" [(ngModel)]="confirmarSenha" name="confirmarSenha" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="new-password"
                 placeholder="Repita a nova senha" required
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm placeholder-slate-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition" />
             </label>
@@ -184,7 +184,7 @@
           </ul>
 
           <div class="pt-4 border-t border-white/5 flex justify-end">
-            <button type="submit" [disabled]="!podeSalvarSenha()"
+            <button data-guia="cfg-senha-salvar" type="submit" [disabled]="!podeSalvarSenha()"
               class="px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-accent hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition active:scale-95 inline-flex items-center gap-2">
               @if (loading()) {
                 <div class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
@@ -224,7 +224,7 @@
           <button
             type="button"
             role="switch"
-            data-qr-app-switch
+            data-guia="cfg-qr-app" data-qr-app-switch
             [attr.aria-checked]="qrApp() === true"
             aria-labelledby="qr-app-titulo"
             [disabled]="qrApp() === null || qrAppSalvando()"
@@ -278,7 +278,7 @@
             <button
               type="button"
               role="switch"
-              data-wallet-switch
+              data-guia="cfg-wallet" data-wallet-switch
               [attr.aria-checked]="walletLigado()"
               aria-labelledby="wallet-titulo"
               [disabled]="walletBloqueado()"

@@ -4,7 +4,7 @@
       <h1 class="ps-h1">Delivery</h1>
       <p class="text-sm">Fila de entregas, entregadores e relatório do condomínio.</p>
     </div>
-    <div class="ps-seg max-w-full" role="tablist" aria-label="Seções do delivery" [psSlideIndicator]="'x'">
+    <div class="ps-seg max-w-full" role="tablist" aria-label="Seções do delivery" [psSlideIndicator]="'x'" data-guia="delivery-abas">
       <span class="ps-seg-pill ps-slide-ind"></span>
       @for (item of abas(); track item.id) {
         <button type="button" role="tab" [attr.aria-selected]="store.aba() === item.id" (click)="store.trocarAba(item.id)"

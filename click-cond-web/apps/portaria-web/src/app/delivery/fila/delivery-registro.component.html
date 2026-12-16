@@ -66,7 +66,7 @@
           [attr.aria-activedescendant]="destaque() >= 0 ? idOpcao(destaque()) : null">
       </span>
       @if (store.buscaUnidade().trim() && store.sugestoesUnidade().length) {
-        <ul id="registro-unidade-lista" role="listbox" aria-label="Unidades encontradas" class="mt-1 max-h-56 overflow-y-auto border border-slate-200">
+        <ul data-guia="delivery-unidade-lista" id="registro-unidade-lista" role="listbox" aria-label="Unidades encontradas" class="mt-1 max-h-56 overflow-y-auto border border-slate-200">
           @for (u of store.sugestoesUnidade(); track u.id; let i = $index) {
             <li role="option" [id]="idOpcao(i)" [attr.aria-selected]="i === destaque()" (click)="escolherUnidade(u.id)"
               class="cursor-pointer border-b border-slate-200 px-3 py-2 text-sm text-white last:border-b-0 hover:bg-graphite-300"
@@ -93,12 +93,12 @@
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="store.escolherEntregadorRegistro(null)">Trocar</button>
           </div>
         } @else if (store.cadastrandoNoRegistro()) {
-          <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome" (keydown.enter)="enterCadastroRapido($event)"></span></label>
+          <label class="block" data-guia="delivery-cad-nome"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <label class="block"><span class="ps-label mb-1 block">CPF ou RG</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.documento" name="rapidoDocumento" maxlength="50" autocomplete="off" (keydown.enter)="enterCadastroRapido($event)"></span></label>
           <div class="flex gap-2">
-            <button type="button" class="ps-btn ps-btn-sm" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
+            <button type="button" class="ps-btn ps-btn-sm" data-guia="delivery-cad-salvar" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
             <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(false)">Voltar à lista</button>
           </div>
         } @else {
@@ -106,7 +106,7 @@
             <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscarEntregadorRegistro($event)" name="registroBuscaEntregador" placeholder="Nome, placa, telefone ou documento"
               aria-label="Buscar entregador" (keydown.enter)="enterEntregador($event)">
           </span>
-          <div class="max-h-48 overflow-y-auto border border-slate-200">
+          <div class="max-h-48 overflow-y-auto border border-slate-200" data-guia="delivery-entregador-lista">
             @for (e of store.entregadoresParaRegistro(); track e.id) {
               <button type="button" [disabled]="e.status === 'BLOQUEADO'" (click)="store.escolherEntregadorRegistro(e.id)"
                 class="flex w-full items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-left last:border-b-0 hover:bg-graphite-300 disabled:cursor-not-allowed disabled:opacity-60">
@@ -120,7 +120,7 @@
               <p class="p-3 text-center text-xs text-slate-400">Nenhum entregador encontrado.</p>
             }
           </div>
-          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(true)">Cadastrar novo entregador</button>
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-guia="delivery-entregador-novo" (click)="store.cadastrandoNoRegistro.set(true)">Cadastrar novo entregador</button>
         }
       </fieldset>
 
@@ -149,7 +149,7 @@
   </div>
 
   @if (store.registro.modo_entrega === 'UNIDADE') {
-    <div role="radiogroup" aria-label="Autorização">
+    <div role="radiogroup" aria-label="Autorização" data-guia="delivery-autorizacao">
       <span class="ps-label mb-1.5 block">Autorização</span>
       <div class="flex flex-wrap gap-2">
         <button type="button" [class]="classeOpcao + (store.registro.autorizacao === 'PEDIR' ? ' ' + classeSelecionada : '')"
@@ -162,7 +162,7 @@
 
   <label class="block">
     <span class="ps-label mb-1.5 block">Observação</span>
-    <span class="ps-field"><input [(ngModel)]="store.registro.observacao" name="registroObservacao" maxlength="500" placeholder="Opcional"></span>
+    <span class="ps-field" data-guia="delivery-observacao"><input [(ngModel)]="store.registro.observacao" name="registroObservacao" maxlength="500" placeholder="Opcional"></span>
   </label>
 
   @if (store.erroRegistro()) {

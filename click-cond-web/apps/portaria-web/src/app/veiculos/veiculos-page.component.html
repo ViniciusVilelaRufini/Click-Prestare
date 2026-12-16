@@ -8,14 +8,14 @@
     </div>
 
     @if (tab() === 'veiculos') {
-      <button (click)="abrirNovoVeiculo()" class="ps-btn">
+      <button data-guia="veiculos-novo" (click)="abrirNovoVeiculo()" class="ps-btn">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
         </svg>
         Novo Veículo
       </button>
     } @else if (tab() === 'tags') {
-      <button (click)="abrirNovaTag()" class="ps-btn">
+      <button data-guia="veiculos-nova-tag" (click)="abrirNovaTag()" class="ps-btn">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
         </svg>
@@ -31,7 +31,7 @@
       Veículos
       <span class="ml-1.5">{{ veiculos().length }}</span>
     </button>
-    <button (click)="tab.set('tags')" [class.on]="tab() === 'tags'">
+    <button data-guia="veiculos-aba-tags" (click)="tab.set('tags')" [class.on]="tab() === 'tags'">
       Tags RFID
       <span class="ml-1.5">{{ tags().length }}</span>
     </button>
@@ -55,7 +55,7 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
       </svg>
       <input
-        [ngModel]="busca()"
+        data-guia="veiculos-busca" [ngModel]="busca()"
         (ngModelChange)="busca.set($event)"
         type="text"
         placeholder="Buscar por placa, modelo, morador ou apartamento..."
@@ -144,7 +144,7 @@
                       }
                     }
                     <button
-                      (click)="abrirEditarVeiculo(v)"
+                      data-guia="veiculo-editar" (click)="abrirEditarVeiculo(v)"
                       aria-label="Editar veículo"
                       class="ps-ibtn"
                       title="Editar veículo"
@@ -154,7 +154,7 @@
                       </svg>
                     </button>
                     <button
-                      (click)="removerVeiculo(v)"
+                      data-guia="veiculo-remover" (click)="removerVeiculo(v)"
                       aria-label="Remover veículo"
                       class="ps-ibtn !text-[var(--signal-danger)]"
                       title="Remover veículo"
@@ -389,7 +389,7 @@
                 </div>
               } @else {
                 <input
-                  [ngModel]="buscaMorador()"
+                  data-guia="veiculo-morador-busca" [ngModel]="buscaMorador()"
                   (ngModelChange)="buscaMorador.set($event); onBuscarMorador()"
                   type="text"
                   placeholder="Buscar morador por nome..."
@@ -399,7 +399,7 @@
                 @if (buscandoMoradores()) {
                   <p class="text-xs text-slate-500 mt-1.5">Buscando...</p>
                 } @else if (moradoresEncontrados().length > 0) {
-                  <div class="mt-1.5 max-h-40 overflow-y-auto rounded-xl border border-white/10 bg-slate-900/50">
+                  <div data-guia="veiculo-morador-lista" class="mt-1.5 max-h-40 overflow-y-auto rounded-xl border border-white/10 bg-slate-900/50">
                     @for (m of moradoresEncontrados(); track m.id) {
                       <button
                         type="button"
@@ -419,7 +419,7 @@
           <div>
             <label class="ps-label block mb-1.5">Placa</label>
             <input
-              [ngModel]="novoVeiculo.placa"
+              data-guia="veiculo-placa" [ngModel]="novoVeiculo.placa"
               (ngModelChange)="digitarPlaca($event)"
               name="placa"
               type="text"
@@ -435,7 +435,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="veiculos-page-marca-modelo">Marca / Modelo</label>
               <input id="veiculos-page-marca-modelo"
-                [(ngModel)]="novoVeiculo.marca_modelo"
+                data-guia="veiculo-modelo" [(ngModel)]="novoVeiculo.marca_modelo"
                 type="text"
                 placeholder="Ex: Honda Civic"
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm
@@ -445,7 +445,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="veiculos-page-cor">Cor</label>
               <input id="veiculos-page-cor"
-                [(ngModel)]="novoVeiculo.cor"
+                data-guia="veiculo-cor" [(ngModel)]="novoVeiculo.cor"
                 type="text"
                 placeholder="Ex: Prata"
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm
@@ -457,7 +457,7 @@
           <div>
             <label class="ps-label block mb-1.5" for="veiculos-page-tag-rfid-vinculada">Tag RFID vinculada</label>
             <select id="veiculos-page-tag-rfid-vinculada"
-              [(ngModel)]="novoVeiculo.id_tag"
+              data-guia="veiculo-tag" [(ngModel)]="novoVeiculo.id_tag"
               aria-label="Tag RFID vinculada"
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm
                      focus:outline-none focus:border-accent transition"
@@ -473,7 +473,7 @@
             <label class="ps-label block mb-1.5" for="veiculos-page-codigo-tag">Ou informe o código de uma tag nova</label>
             <div class="flex items-center gap-2">
               <input id="veiculos-page-codigo-tag" name="codigo_tag"
-                [(ngModel)]="codigoTag"
+                data-guia="veiculo-codigo-tag" [(ngModel)]="codigoTag"
                 type="text"
                 autocomplete="off"
                 placeholder="Digite o código"
@@ -500,7 +500,7 @@
             Cancelar
           </button>
           <button
-            (click)="salvarVeiculo()"
+            data-guia="veiculo-salvar" (click)="salvarVeiculo()"
             [disabled]="salvandoVeiculo()"
             class="ps-btn disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -668,7 +668,7 @@
           <div>
             <label class="ps-label block mb-1.5">Código da tag</label>
             <input
-              [(ngModel)]="novaTag.codigo"
+              data-guia="tag-codigo" [(ngModel)]="novaTag.codigo"
               type="text"
               placeholder="Passe a tag no leitor ou digite o código"
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm font-mono
@@ -678,7 +678,7 @@
           <div>
             <label class="ps-label block mb-1.5" for="veiculos-page-descricao-opcional">Descrição (opcional)</label>
             <input id="veiculos-page-descricao-opcional"
-              [(ngModel)]="novaTag.descricao"
+              data-guia="tag-descricao" [(ngModel)]="novaTag.descricao"
               type="text"
               placeholder="Ex: Tag reserva do Bloco A"
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm
@@ -696,7 +696,7 @@
             Cancelar
           </button>
           <button
-            (click)="salvarTag()"
+            data-guia="tag-salvar" (click)="salvarTag()"
             [disabled]="salvandoTag()"
             class="ps-btn disabled:opacity-50 disabled:cursor-not-allowed"
           >

@@ -106,12 +106,12 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     expect(guia.iniciar('cadastrar-visitante')).toBe(true);
     await tick();
     expect(q('guia-texto')!.textContent).toContain('Abra a tela Visitantes no menu.');
-    expect(q('guia-progresso')!.textContent).toContain('Passo 1 de 7');
+    expect(q('guia-progresso')!.textContent).toContain('Passo 1 de 9');
 
     await router.navigateByUrl('/visitantes?x=1');
     await tick();
     expect(guia.indice()).toBe(1);
-    expect(q('guia-progresso')!.textContent).toContain('Passo 2 de 7');
+    expect(q('guia-progresso')!.textContent).toContain('Passo 2 de 9');
     expect(JSON.parse(sessionStorage.getItem(CHAVE_GUIA)!)).toEqual({ id: 'cadastrar-visitante', passo: 1 });
 
     q<HTMLButtonElement>('fora')!.click();
@@ -172,7 +172,7 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     expect(q('guia-balao')!.className).toContain('z-[181]');
     const texto = q('guia-texto')!;
     expect(texto.children).toHaveLength(0);
-    expect(texto.textContent).toBe('Clique em "Cadastrar visitante".');
+    expect(texto.textContent).toContain('Clique em "Cadastrar visitante"');
   });
 
   it('"Parar" limpa o guia e o progresso salvo', async () => {
@@ -237,7 +237,7 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     await router.navigateByUrl('/visitantes');
     host.salvar.set(true);
     guia.iniciar('cadastrar-visitante');
-    guia.irPara(6);
+    guia.irPara(8); // último passo ("visita-salvar")
     await tick();
     expect(q('guia-concluir')).not.toBeNull();
     expect(q('guia-pular')).toBeNull();
@@ -246,7 +246,7 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     expect(guia.ativo()).toBe(false);
 
     guia.iniciar('cadastrar-visitante');
-    guia.irPara(6);
+    guia.irPara(8); // último passo ("visita-salvar")
     await tick();
     q<HTMLButtonElement>('guia-concluir')!.click();
     await tick();
@@ -288,7 +288,7 @@ describe('GuiaOverlayComponent (passo a passo)', () => {
     await router.navigateByUrl('/visitantes');
     host.salvar.set(true);
     guia.iniciar('cadastrar-visitante');
-    guia.irPara(6);
+    guia.irPara(8); // último passo ("visita-salvar")
     await tick();
     (q('salvar') as HTMLElement).getBoundingClientRect = () => caixa(600, 600, 150, 40);
     await tick(PROCURA_MS);

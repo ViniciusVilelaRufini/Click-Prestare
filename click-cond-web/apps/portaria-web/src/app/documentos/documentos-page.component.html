@@ -17,7 +17,7 @@
 
     @if (podeGerir()) {
       <button
-        (click)="abrirModalUpload()"
+        (click)="abrirModalUpload()" data-guia="documentos-publicar"
         class="ps-btn"
       >
         + Publicar Documento
@@ -26,7 +26,7 @@
   </div>
 
   <!-- Abas de Navegação -->
-  <div class="ps-seg max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'">
+  <div class="ps-seg max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'" data-guia="documentos-abas">
     <span class="ps-seg-pill ps-slide-ind"></span>
     <button
       (click)="mudarAba(false)"
@@ -81,7 +81,7 @@
           <div class="flex items-center justify-end gap-2 pt-3 border-t border-white/5">
             @if (podeGerir()) {
               <button
-                (click)="removerDocumento(doc)"
+                (click)="removerDocumento(doc)" data-guia="documento-excluir"
                 class="ps-btn ps-btn-ghost ps-btn-sm hover:text-rose-400"
                 title="Excluir arquivo"
               >
@@ -91,7 +91,7 @@
 
             @if (doc.link_doc) {
               <a
-                [href]="doc.link_doc"
+                data-guia="documento-abrir" [href]="doc.link_doc"
                 target="_blank"
                 class="ps-btn ps-btn-sec ps-btn-sm"
               >
@@ -119,7 +119,7 @@
         <div class="ps-drawer-body">
           <div>
             <label class="block text-xs font-medium text-slate-400 mb-1.5" for="documentos-page-titulo-do-documento">Título do Documento</label>
-            <input id="documentos-page-titulo-do-documento"
+            <input data-guia="documento-titulo" id="documentos-page-titulo-do-documento"
               [(ngModel)]="novoDoc.nome"
               type="text"
               placeholder="Ex: Balancete Financeiro - Abril/2026"
@@ -129,7 +129,7 @@
 
           <div>
             <label class="block text-xs font-medium text-slate-400 mb-1.5" for="documentos-page-classificacao">Classificação</label>
-            <select id="documentos-page-classificacao"
+            <select data-guia="documento-tipo" id="documentos-page-classificacao"
               [(ngModel)]="novoDoc.isAta"
               class="w-full px-3.5 py-2.5 bg-slate-900 border border-white/10 text-white text-xs focus:outline-none cursor-pointer"
             >
@@ -143,7 +143,7 @@
           <!-- Área de Drop Simulado -->
           <div>
             <span class="block text-xs font-medium text-slate-400 mb-1.5">Arquivo PDF</span>
-            <div class="border-2 border-dashed border-line-200 p-6 text-center space-y-2 hover:border-ink-muted transition cursor-pointer relative">
+            <div class="border-2 border-dashed border-line-200 p-6 text-center space-y-2 hover:border-ink-muted transition cursor-pointer relative" data-guia="documento-arquivo">
               <input
                 type="file"
                 accept=".pdf"
@@ -164,7 +164,7 @@
         <div class="ps-drawer-foot">
           <button (click)="fecharUpload()" [disabled]="salvando()" class="ps-btn ps-btn-ghost disabled:opacity-50">Cancelar</button>
           <button
-            (click)="salvarDocumento()"
+            (click)="salvarDocumento()" data-guia="documento-salvar"
             [disabled]="arquivoLido() < 0 || !novoDoc.nome || !novoDoc.base64 || salvando()"
             class="ps-btn disabled:opacity-50"
           >

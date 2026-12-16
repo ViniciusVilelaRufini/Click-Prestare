@@ -87,17 +87,17 @@
               <td class="text-right">
                 <div class="flex items-center justify-end gap-1.5">
                   @if (editandoTurno() !== f.id) {
-                    <button type="button" data-acao="turno" (click)="editarTurno(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-sec ps-btn-sm">Turno</button>
+                    <button type="button" data-acao="turno" data-guia="equipe-turno" (click)="editarTurno(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-sec ps-btn-sm">Turno</button>
                   }
                   @if (f.ativo) {
                     @if (f.sindico || f.voce) {
                       <!-- O síndico entra com a senha da conta dele: desativar a linha de portaria não teria efeito. -->
                       <span data-dica-sindico class="text-xs text-slate-500" title="O síndico entra com a senha da conta dele; desativar esta linha não tiraria o acesso.">Síndico: sem desativar</span>
                     } @else {
-                      <button type="button" data-acao="desativar" (click)="alternarAtivo(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-danger ps-btn-sm">Desativar</button>
+                      <button type="button" data-acao="desativar" data-guia="equipe-desativar" (click)="alternarAtivo(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-danger ps-btn-sm">Desativar</button>
                     }
                   } @else {
-                    <button type="button" data-acao="ativar" (click)="alternarAtivo(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-sm">Ativar</button>
+                    <button type="button" data-acao="ativar" data-guia="equipe-ativar" (click)="alternarAtivo(f)" [disabled]="salvando() !== null" class="ps-btn ps-btn-sm">Ativar</button>
                   }
                 </div>
               </td>

@@ -16,7 +16,7 @@ const FORA_DA_CENTRAL = 'O facial não está conectado à central agora.';
   standalone: true,
   host: { class: 'block' },
   template: `
-    <section class="ps-panel" aria-labelledby="titulo-ligar-facial" data-guia-livre>
+    <section class="ps-panel" aria-labelledby="titulo-ligar-facial" data-guia-livre data-guia="interfone-ligar-facial">
       <div class="ps-panel-head">
         <h2 id="titulo-ligar-facial" class="ps-h2">Ligar para o facial</h2>
         <span class="ps-cap">Vídeo do portão</span>

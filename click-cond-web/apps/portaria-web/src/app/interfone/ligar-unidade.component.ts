@@ -28,6 +28,7 @@ const MAX_RESULTADOS = 5;
           <input
             type="search"
             name="busca-unidade-interfone"
+            data-guia="interfone-unidade-busca"
             placeholder="Bloco, apartamento ou morador"
             autocomplete="off"
             aria-label="Buscar unidade ou morador para ligar"
@@ -39,7 +40,7 @@ const MAX_RESULTADOS = 5;
           <p role="alert" class="text-sm text-[var(--ink-muted)]">{{ erro() }}</p>
         }
         @if (resultados().length) {
-        <div class="max-h-[11rem] overflow-y-auto" data-teste="resultados-ligar">
+        <div class="max-h-[11rem] overflow-y-auto" data-teste="resultados-ligar" data-guia="interfone-unidade-resultados">
         @for (a of resultados(); track a.id) {
           <div class="flex items-center gap-3 py-1.5 border-b border-[var(--line-100)] last:border-b-0">
             <div class="min-w-0 flex-1">

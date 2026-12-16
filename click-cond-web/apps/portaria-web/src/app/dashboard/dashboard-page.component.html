@@ -98,7 +98,7 @@
 
     <!-- Ações principais -->
     <div class="ps-qbar">
-      <button type="button" (click)="abrirModalLiberar()" class="ps-qb ps-qb-pri">
+      <button type="button" (click)="abrirModalLiberar()" class="ps-qb ps-qb-pri" data-guia="dash-liberar-visitante">
         <span><svg class="w-[20px] h-[20px]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span>
         <div><b>Liberar visitante</b><small>Entrada com PIN ou cadastro</small></div>
       </button>
@@ -494,7 +494,7 @@
         }
 
         <!-- Na portaria agora -->
-        <div class="ps-panel cursor-pointer" (click)="abrirPortaria()" title="Clique para ver todos no local">
+        <div class="ps-panel cursor-pointer" (click)="abrirPortaria()" title="Clique para ver todos no local" data-guia="dash-na-portaria">
           <div class="ps-panel-head cursor-pointer transition-colors hover:bg-[var(--bg-300)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] focus-visible:outline-offset-2" data-teste="abrir-portaria"
                role="button" tabindex="0" aria-haspopup="dialog"
                aria-label="Na portaria agora: abrir a lista completa de quem está no local"
@@ -1026,7 +1026,7 @@
           <!-- Abas -->
           @if (!pessoaSelecionada()) {
             <div role="tablist" aria-label="Tipo de liberação" class="flex border-b border-[var(--line-200)]">
-              <button type="button" role="tab" id="liberar-aba-cadastrado" [attr.aria-selected]="abaLiberar() === 'cadastrado'"
+              <button type="button" role="tab" id="liberar-aba-cadastrado" data-guia="liberar-aba-cadastrado" [attr.aria-selected]="abaLiberar() === 'cadastrado'"
                       (click)="irParaCadastrado()"
                       class="flex-1 h-10 text-sm font-semibold border-b-2 cursor-pointer transition-colors"
                       [class.border-[var(--ink)]]="abaLiberar() === 'cadastrado'"
@@ -1035,7 +1035,7 @@
                       [class.text-[var(--ink-muted)]]="abaLiberar() !== 'cadastrado'">
                 Já cadastrado
               </button>
-              <button type="button" role="tab" id="liberar-aba-novo" [attr.aria-selected]="abaLiberar() === 'novo'"
+              <button type="button" role="tab" id="liberar-aba-novo" data-guia="liberar-aba-novo" [attr.aria-selected]="abaLiberar() === 'novo'"
                       (click)="irParaNovo()"
                       class="flex-1 h-10 text-sm font-semibold border-b-2 cursor-pointer transition-colors"
                       [class.border-[var(--ink)]]="abaLiberar() === 'novo'"
@@ -1085,7 +1085,7 @@
             <div role="tabpanel" aria-labelledby="liberar-aba-cadastrado">
               <span class="ps-label block mb-1.5">Buscar Visitante Cadastrado</span>
               <div class="relative">
-                <input type="text" 
+                <input type="text" data-guia="liberar-busca"
                        [(ngModel)]="buscaPessoa" 
                        (input)="onPesquisarPessoa()"
                        placeholder="Digite o nome ou CPF/RG do visitante..."
@@ -1096,7 +1096,7 @@
               </div>
 
               <!-- Lista de Pessoas Encontradas -->
-              <div class="mt-4 space-y-2 max-h-60 overflow-y-auto pr-1">
+              <div class="mt-4 space-y-2 max-h-60 overflow-y-auto pr-1" data-guia="liberar-resultados">
                 @if (carregandoPessoas()) {
                   <div class="flex flex-col items-center justify-center py-8 gap-2">
                     <div class="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin"></div>
@@ -1201,7 +1201,7 @@
 
               <div>
                 <span class="ps-label block mb-1.5" id="novo-tipo-label">Tipo</span>
-                <div class="flex border border-[var(--line-200)]" role="group" aria-labelledby="novo-tipo-label">
+                <div class="flex border border-[var(--line-200)]" role="group" aria-labelledby="novo-tipo-label" data-guia="liberar-novo-tipo">
                   <button type="button" (click)="novoPrestador.set(false)" [attr.aria-pressed]="!novoPrestador()"
                           class="flex-1 h-10 text-sm font-semibold cursor-pointer transition-colors"
                           [class.bg-[var(--bg-300)]]="!novoPrestador()" [class.text-[var(--ink)]]="!novoPrestador()"
@@ -1215,21 +1215,21 @@
 
               <div>
                 <label class="ps-label block mb-1.5" for="dashboard-novo-nome">Nome completo</label>
-                <input id="dashboard-novo-nome" data-campo="nome" type="text" [(ngModel)]="novoNome" autocomplete="off"
+                <input id="dashboard-novo-nome" data-guia="liberar-novo-nome" data-campo="nome" type="text" [(ngModel)]="novoNome" autocomplete="off"
                        [placeholder]="novoPrestador() ? 'Nome do prestador' : 'Nome do visitante'"
                        class="w-full h-10 px-3 text-sm bg-[var(--bg-200)] border border-[var(--line-200)] focus:outline-none focus:border-[var(--ink)] text-[var(--ink)]" />
               </div>
 
               <div>
                 <label class="ps-label block mb-1.5" for="dashboard-novo-doc">Documento (CPF/RG)</label>
-                <input id="dashboard-novo-doc" data-campo="doc" type="text" [(ngModel)]="novoDoc" autocomplete="off"
+                <input id="dashboard-novo-doc" data-guia="liberar-novo-doc" data-campo="doc" type="text" [(ngModel)]="novoDoc" autocomplete="off"
                        placeholder="Opcional"
                        class="w-full h-10 px-3 text-sm bg-[var(--bg-200)] border border-[var(--line-200)] focus:outline-none focus:border-[var(--ink)] text-[var(--ink)]" />
               </div>
 
               <div>
                 <span class="ps-label block mb-1.5">Foto do rosto</span>
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-3" data-guia="liberar-novo-foto">
                   <div class="w-16 h-16 overflow-hidden bg-[var(--bg-300)] flex items-center justify-center border border-[var(--line-200)] flex-shrink-0">
                     @if (novoFoto()) {
                       <img [src]="novoFoto()" alt="Foto do visitante" class="w-full h-full object-cover" />
@@ -1261,7 +1261,7 @@
 
               <div>
                 <label class="ps-label block mb-1.5" for="dashboard-novo-apto">Apartamento de Destino</label>
-                <select id="dashboard-novo-apto" [(ngModel)]="novoIdApto"
+                <select id="dashboard-novo-apto" data-guia="liberar-novo-apto" [(ngModel)]="novoIdApto"
                         class="w-full h-10 px-3 text-sm bg-[var(--bg-200)] border border-[var(--line-200)] focus:outline-none focus:border-[var(--ink)] text-[var(--ink)]">
                   <option [ngValue]="null" disabled>-- Selecione o Apartamento --</option>
                   @for (apt of apartamentos(); track apt.id) {
@@ -1272,7 +1272,7 @@
                 </select>
               </div>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-2 gap-3" data-guia="liberar-novo-validade">
                 <div>
                   <label class="ps-label block mb-1.5" for="dashboard-novo-inicio">Liberado a partir de</label>
                   <input id="dashboard-novo-inicio" type="datetime-local" [(ngModel)]="novoInicio"
@@ -1324,7 +1324,7 @@
               <!-- Seleção do Apartamento -->
               <div>
                 <label class="ps-label block mb-1.5" for="dashboard-page-apartamento-de-destino">Apartamento de Destino</label>
-                <select id="dashboard-page-apartamento-de-destino" [(ngModel)]="idApartamentoSelecionado"
+                <select id="dashboard-page-apartamento-de-destino" data-guia="liberar-apto" [(ngModel)]="idApartamentoSelecionado"
                         aria-label="Apartamento de destino"
                         class="w-full h-10 px-3 text-sm bg-[var(--bg-200)] border border-[var(--line-200)] focus:outline-none focus:border-[var(--ink)] text-[var(--ink)]">
                   <option [value]="null" disabled selected>-- Selecione o Apartamento --</option>
@@ -1340,7 +1340,7 @@
               </div>
 
               <!-- Janela de validade -->
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-2 gap-3" data-guia="liberar-validade">
                 <div>
                   <label class="ps-label block mb-1.5" for="dashboard-page-liberado-a-partir-de">Liberado a partir de</label>
                   <input id="dashboard-page-liberado-a-partir-de" type="datetime-local" [(ngModel)]="liberarInicio"
@@ -1375,14 +1375,14 @@
             Cancelar
           </button>
           @if (!pessoaSelecionada() && abaLiberar() === 'novo') {
-            <button type="button" (click)="modoNovo.set('pedir'); cadastrarNovo('pedir')" [disabled]="salvandoNovo()"
+            <button type="button" data-guia="liberar-novo-pedir" (click)="modoNovo.set('pedir'); cadastrarNovo('pedir')" [disabled]="salvandoNovo()"
                     class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50 disabled:pointer-events-none">
               @if (salvandoNovo() && modoNovo() === 'pedir') {
                 <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
               }
               Pedir autorização ao morador
             </button>
-            <button type="button" (click)="modoNovo.set('liberar'); cadastrarNovo('liberar')" [disabled]="salvandoNovo()"
+            <button type="button" data-guia="liberar-novo-liberar" (click)="modoNovo.set('liberar'); cadastrarNovo('liberar')" [disabled]="salvandoNovo()"
                     class="ps-btn ps-btn-sm disabled:opacity-50 disabled:pointer-events-none">
               @if (salvandoNovo() && modoNovo() === 'liberar') {
                 <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
@@ -1391,7 +1391,7 @@
             </button>
           }
           @if (pessoaSelecionada()) {
-            <button (click)="confirmarLiberacao()"
+            <button (click)="confirmarLiberacao()" data-guia="liberar-confirmar"
                     [disabled]="liberandoVisitante() || !idApartamentoSelecionado()"
                     class="ps-btn ps-btn-sm disabled:opacity-50 disabled:pointer-events-none">
               @if (liberandoVisitante()) {

@@ -81,14 +81,14 @@
         <span class="font-bold">{{ selecionadas().size }}</span> encomendas selecionadas
       </span>
       <div class="flex flex-wrap items-center justify-center gap-2">
-        <button (click)="notificarLote()" [disabled]="notificandoLote()"
+        <button (click)="notificarLote()" [disabled]="notificandoLote()" data-guia="encomendas-notificar-lote"
                 class="ps-btn ps-btn-sm !bg-black !text-[var(--brand)] !border-black">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
           </svg>
           Notificar Lote
         </button>
-        <button (click)="abrirRetiradaLote()"
+        <button (click)="abrirRetiradaLote()" data-guia="encomendas-retirar-lote"
                 class="ps-btn ps-btn-sm !bg-black !text-[var(--brand)] !border-black">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -113,7 +113,7 @@
   <!-- Filtros e Busca -->
   <div class="flex flex-wrap items-center gap-3">
     <!-- Status Tabs -->
-    <div class="ps-seg shrink-0" [psSlideIndicator]="'x'">
+    <div class="ps-seg shrink-0" [psSlideIndicator]="'x'" data-guia="encomendas-filtro-status">
       <span class="ps-seg-pill ps-slide-ind"></span>
       @for (s of [{key:'',label:'Todas'},{key:'Esperando',label:'A chegar'},{key:'Aguardando',label:'Aguardando'},{key:'Retirada',label:'Retiradas'}]; track s.key) {
         <button (click)="filtro.set(s.key)" [class.on]="filtro() === s.key">
@@ -124,7 +124,7 @@
 
     <!-- Search & Dropdown Filters -->
     <div class="flex-1 flex flex-wrap items-center gap-3 min-w-[260px]">
-      <label class="ps-field flex-1 min-w-[240px]">
+      <label class="ps-field flex-1 min-w-[240px]" data-guia="encomendas-busca">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
         </svg>
@@ -207,7 +207,7 @@
         <div class="block space-y-1.5">
           <span class="ps-label block">Código de Rastreio / Etiqueta</span>
           <div class="flex gap-2">
-            <div class="ps-field flex-1 min-w-0">
+            <div class="ps-field flex-1 min-w-0" data-guia="encomenda-codigo">
               <input [(ngModel)]="novo.codigo_rastreio" placeholder="Código de rastreio (opcional)" />
             </div>
             <button type="button" (click)="startScan()" class="ps-btn ps-btn-sec shrink-0">
@@ -240,7 +240,7 @@
         <label class="block">
           <span class="ps-label mb-1.5 block">Recebido de (transportadora)</span>
           <span class="ps-field">
-            <input [(ngModel)]="novo.recebido_de" placeholder="Ex: Correios, Mercado Livre, Amazon..." />
+            <input [(ngModel)]="novo.recebido_de" placeholder="Ex: Correios, Mercado Livre, Amazon..." data-guia="encomenda-transportadora" />
           </span>
           <div class="flex flex-wrap gap-1.5 mt-2">
             @for (t of ['Correios', 'Mercado Livre', 'Amazon', 'iFood', 'Loggi', 'Jadlog', 'Shopee', 'FedEx', 'DHL']; track t) {
@@ -352,7 +352,7 @@
             </div>
             <div class="mt-2.5 flex items-center gap-2 flex-wrap" (click)="$event.stopPropagation()">
               @if (e.status === 'Esperando') {
-                <button (click)="receber(e)" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50">
+                <button (click)="receber(e)" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50" data-guia="encomendas-receber-chegar">
                   <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
                   Receber
                 </button>
@@ -361,12 +361,12 @@
                 @if (e.notificado) {
                   <span class="inline-flex items-center gap-1 text-[11px] text-[var(--signal-ok)] font-medium"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Notificado</span>
                 }
-                <button (click)="notificar(e)" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50">Notificar</button>
-                <button (click)="abrirRetirada(e)" class="ps-btn ps-btn-sm">
+                <button (click)="notificar(e)" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50" data-guia="encomendas-notificar">Notificar</button>
+                <button (click)="abrirRetirada(e)" class="ps-btn ps-btn-sm" data-guia="encomendas-retirar">
                   <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                   Marcar retirada
                 </button>
-                <button (click)="abrirCorrecao(e)" class="ps-btn ps-btn-ghost ps-btn-sm">Corrigir unidade</button>
+                <button (click)="abrirCorrecao(e)" class="ps-btn ps-btn-ghost ps-btn-sm" data-guia="encomendas-corrigir">Corrigir unidade</button>
               }
               <button (click)="imprimir(e)" title="Imprimir etiqueta" aria-label="Imprimir etiqueta" class="ps-ibtn">
                 <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>
@@ -391,7 +391,7 @@
                   <input type="checkbox"
                          [checked]="todasSelecionadas()"
                          (change)="toggleSelecionarTodos()"
-                         aria-label="Selecionar todas as encomendas para retirada em lote"
+                         aria-label="Selecionar todas as encomendas para retirada em lote" data-guia="encomendas-selecionar-todas"
                          class="w-4 h-4 cursor-pointer align-middle" />
                 }
               </th>
@@ -419,7 +419,7 @@
                            [checked]="selecionadas().has(e.id)"
                            [disabled]="deveDesabilitarCheckbox(e)"
                            [title]="deveDesabilitarCheckbox(e) ? 'Selecione apenas encomendas do mesmo destinatário para retirada em lote' : ''"
-                           [attr.aria-label]="'Selecionar encomenda #' + e.id + ' para retirada em lote'"
+                           [attr.aria-label]="'Selecionar encomenda #' + e.id + ' para retirada em lote'" data-guia="encomendas-selecionar"
                            (change)="toggleSelecionado(e.id)"
                            (click)="$event.stopPropagation()"
                            class="w-4 h-4 cursor-pointer align-middle disabled:opacity-30 disabled:cursor-not-allowed" />
@@ -517,22 +517,22 @@
                 <td class="text-right ps-col-acoes">
                   <div class="flex items-center justify-end gap-1">
                     @if (e.status === 'Esperando') {
-                      <button (click)="receber(e); $event.stopPropagation()" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50">
+                      <button (click)="receber(e); $event.stopPropagation()" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50" data-guia="encomendas-receber-chegar">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
                         Receber
                       </button>
                     }
                     @if (e.status === 'Aguardando') {
-                      <button (click)="abrirRetirada(e); $event.stopPropagation()" class="ps-btn ps-btn-sm">
+                      <button (click)="abrirRetirada(e); $event.stopPropagation()" class="ps-btn ps-btn-sm" data-guia="encomendas-retirar">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                         Marcar retirada
                       </button>
                     }
                     @if (e.status === 'Aguardando') {
-                      <button (click)="abrirCorrecao(e); $event.stopPropagation()" title="Corrigir unidade" aria-label="Corrigir unidade" class="ps-ibtn">
+                      <button (click)="abrirCorrecao(e); $event.stopPropagation()" data-guia="encomendas-corrigir" title="Corrigir unidade" aria-label="Corrigir unidade" class="ps-ibtn">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 17l.464-4.536z"/></svg>
                       </button>
-                      <button (click)="notificar(e); $event.stopPropagation()" [disabled]="emAndamento(e.id)"
+                      <button (click)="notificar(e); $event.stopPropagation()" [disabled]="emAndamento(e.id)" data-guia="encomendas-notificar"
                               [title]="e.notificado ? 'Notificar o morador de novo' : 'Notificar o morador'"
                               [attr.aria-label]="e.notificado ? 'Notificar o morador de novo' : 'Notificar o morador'"
                               [class]="e.notificado ? 'ps-ibtn' : 'ps-ibtn !text-[var(--signal-warn)]'">
@@ -636,7 +636,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="encomendas-page-quem-esta-retirando">Quem está retirando? *</label>
               <div class="ps-field">
-                <input id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" list="encomendas-retirantes-da-unidade" autocomplete="off" (input)="sugestoesAbertas = true" (focus)="sugestoesAbertas = sugestoesRetirante().length > 0" (keydown.arrowdown)="sugestoesAbertas = true" (blur)="sugestoesAbertas = false" (keydown.escape)="aoEscRetirante($event)" placeholder="Nome completo do morador ou pessoa autorizada" />
+                <input data-guia="retirada-nome" id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" list="encomendas-retirantes-da-unidade" autocomplete="off" (input)="sugestoesAbertas = true" (focus)="sugestoesAbertas = sugestoesRetirante().length > 0" (keydown.arrowdown)="sugestoesAbertas = true" (blur)="sugestoesAbertas = false" (keydown.escape)="aoEscRetirante($event)" placeholder="Nome completo do morador ou pessoa autorizada" />
                 <datalist id="encomendas-retirantes-da-unidade">
                   @for (n of sugestoesRetirante(); track n) {
                     <option [value]="n"></option>
@@ -648,7 +648,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="encomendas-page-relacao-vinculo">Relação/Vínculo</label>
               <div class="ps-field">
-                <select id="encomendas-page-relacao-vinculo" [(ngModel)]="retiranteParentesco">
+                <select data-guia="retirada-parentesco" id="encomendas-page-relacao-vinculo" [(ngModel)]="retiranteParentesco">
                   <option value="">Selecione a relação</option>
                   <option value="Morador">Morador (Próprio destinatário)</option>
                   <option value="Familiar">Familiar (Cônjuge, Filho, etc.)</option>
@@ -663,7 +663,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="encomendas-page-documento-rg-opcional">Documento / RG (Opcional)</label>
               <div class="ps-field">
-                <input id="encomendas-page-documento-rg-opcional" type="text" [(ngModel)]="retiranteDocumento" placeholder="Ex: 12.345.678-9" />
+                <input data-guia="retirada-documento" id="encomendas-page-documento-rg-opcional" type="text" [(ngModel)]="retiranteDocumento" placeholder="Ex: 12.345.678-9" />
               </div>
             </div>
 
@@ -693,7 +693,7 @@
                   </div>
                 </div>
               } @else {
-                <button (click)="startCamera()"
+                <button data-guia="retirada-foto" (click)="startCamera()"
                         class="ps-btn ps-btn-sec w-full !h-12">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
@@ -712,7 +712,7 @@
                   Limpar
                 </button>
               </div>
-              <div class="relative w-full h-[120px] overflow-hidden border border-[var(--line-200)] bg-[var(--qr-paper)]">
+              <div class="relative w-full h-[120px] overflow-hidden border border-[var(--line-200)] bg-[var(--qr-paper)]" data-guia="retirada-assinatura">
                 <canvas id="signatureCanvas" width="380" height="120"
                         (mousedown)="onMouseDown($event)"
                         (mousemove)="onMouseMove($event)"
@@ -736,7 +736,7 @@
           <button (click)="fecharRetirada()" [disabled]="retirando()" class="ps-btn ps-btn-sec disabled:opacity-50">
             Cancelar
           </button>
-          <button (click)="confirmarRetirada()" [disabled]="!retiranteNome.trim() || retirando()" class="ps-btn disabled:opacity-50">
+          <button (click)="confirmarRetirada()" [disabled]="!retiranteNome.trim() || retirando()" class="ps-btn disabled:opacity-50" data-guia="retirada-confirmar">
             {{ retirando() ? 'Registrando…' : 'Confirmar Retirada' }}
           </button>
         </div>
@@ -763,7 +763,7 @@
           <label class="block">
             <span class="ps-label mb-1.5 block">Unidade certa *</span>
             <span class="ps-field">
-              <select [(ngModel)]="novaUnidade" aria-label="Unidade certa">
+              <select [(ngModel)]="novaUnidade" aria-label="Unidade certa" data-guia="correcao-unidade">
                 <option [ngValue]="null">Selecione a unidade...</option>
                 @for (a of apartamentos(); track a.id) {
                   <option [ngValue]="a">{{ a.apto | unidade: a.bloco }}</option>
@@ -779,7 +779,7 @@
         </div>
         <div class="px-6 py-4 border-t border-[var(--line-100)] flex justify-end gap-2">
           <button (click)="fecharCorrecao()" class="ps-btn ps-btn-sec">Cancelar</button>
-          <button (click)="salvarCorrecao()" [disabled]="!novaUnidade || salvandoCorrecao()" class="ps-btn disabled:opacity-50">
+          <button (click)="salvarCorrecao()" [disabled]="!novaUnidade || salvandoCorrecao()" class="ps-btn disabled:opacity-50" data-guia="correcao-salvar">
             {{ salvandoCorrecao() ? 'Salvando…' : 'Salvar' }}
           </button>
         </div>

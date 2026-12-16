@@ -14,7 +14,7 @@
       type="button"
       role="tab"
       [attr.aria-selected]="activeSubTab() === 'gerador'"
-      (click)="setSubTab('gerador')"
+      data-guia="rel-aba-gerais" (click)="setSubTab('gerador')"
       [class.on]="activeSubTab() === 'gerador'"
       class=""
     >
@@ -24,7 +24,7 @@
       type="button"
       role="tab"
       [attr.aria-selected]="activeSubTab() === 'auditoria'"
-      (click)="setSubTab('auditoria')"
+      data-guia="rel-aba-auditoria" (click)="setSubTab('auditoria')"
       [class.on]="activeSubTab() === 'auditoria'"
       class="flex items-center gap-1.5"
     >
@@ -37,7 +37,7 @@
       type="button"
       role="tab"
       [attr.aria-selected]="activeSubTab() === 'eventos'"
-      (click)="setSubTab('eventos')"
+      data-guia="rel-aba-eventos" (click)="setSubTab('eventos')"
       [class.on]="activeSubTab() === 'eventos'"
       class="flex items-center gap-1.5"
     >
@@ -55,7 +55,7 @@
         <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider px-1">Categorias</h2>
 
         <!-- Card Visitantes -->
-        <button (click)="setTipo('visitantes')"
+        <button data-guia="rel-tipo-acessos" (click)="setTipo('visitantes')"
                 [class.bg-white/10]="tipo() === 'visitantes'"
                 [class.border-accent/40]="tipo() === 'visitantes'"
                 [class.bg-graphite-200]="tipo() !== 'visitantes'"
@@ -75,7 +75,7 @@
         </button>
 
         <!-- Card Encomendas -->
-        <button (click)="setTipo('encomendas')"
+        <button data-guia="rel-tipo-encomendas" (click)="setTipo('encomendas')"
                 [class.bg-white/10]="tipo() === 'encomendas'"
                 [class.border-accent/40]="tipo() === 'encomendas'"
                 [class.bg-graphite-200]="tipo() !== 'encomendas'"
@@ -95,7 +95,7 @@
         </button>
 
         <!-- Card Ocorrências -->
-        <button (click)="setTipo('ocorrencias')"
+        <button data-guia="rel-tipo-ocorrencias" (click)="setTipo('ocorrencias')"
                 [class.bg-white/10]="tipo() === 'ocorrencias'"
                 [class.border-accent/40]="tipo() === 'ocorrencias'"
                 [class.bg-graphite-200]="tipo() !== 'ocorrencias'"
@@ -115,7 +115,7 @@
         </button>
 
         <!-- Card Financeiro -->
-        <button (click)="setTipo('financeiro')"
+        <button data-guia="rel-tipo-financeiro" (click)="setTipo('financeiro')"
                 [class.bg-white/10]="tipo() === 'financeiro'"
                 [class.border-accent/40]="tipo() === 'financeiro'"
                 [class.bg-graphite-200]="tipo() !== 'financeiro'"
@@ -152,7 +152,7 @@
           </p>
           <button
             type="button"
-            (click)="exportarDadosCompletos()"
+            data-guia="rel-lgpd" (click)="exportarDadosCompletos()"
             [disabled]="exportandoCompleto()"
             class="w-full py-2 px-3 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
@@ -194,14 +194,14 @@
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wide" for="relatorios-page-data-de-inicio-opcional">Data de Início (Opcional)</label>
               <input id="relatorios-page-data-de-inicio-opcional" type="date"
-                     [ngModel]="dataInicio()"
+                     data-guia="rel-data-inicio" [ngModel]="dataInicio()"
                      (ngModelChange)="dataInicio.set($event)"
                      class="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none transition" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wide" for="relatorios-page-data-de-fim-opcional">Data de Fim (Opcional)</label>
               <input id="relatorios-page-data-de-fim-opcional" type="date"
-                     [ngModel]="dataFim()"
+                     data-guia="rel-data-fim" [ngModel]="dataFim()"
                      (ngModelChange)="dataFim.set($event)"
                      class="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none transition" />
             </div>
@@ -229,7 +229,7 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <!-- Botão PDF -->
-              <button (click)="exportar('pdf')"
+              <button data-guia="rel-pdf" (click)="exportar('pdf')"
                       [disabled]="loading()"
                       class="flex items-center justify-center gap-3 px-5 py-4 rounded-xl border border-[var(--line-200)] hover:bg-[var(--accent-ghost)] text-[var(--ink)] font-medium transition disabled:opacity-50 disabled:pointer-events-none">
                 <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -242,7 +242,7 @@
               </button>
 
               <!-- Botão XLSX -->
-              <button (click)="exportar('xlsx')"
+              <button data-guia="rel-xlsx" (click)="exportar('xlsx')"
                       [disabled]="loading()"
                       class="flex items-center justify-center gap-3 px-5 py-4 rounded-xl border border-[var(--line-200)] hover:bg-[var(--accent-ghost)] text-[var(--ink)] font-medium transition disabled:opacity-50 disabled:pointer-events-none">
                 <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -281,7 +281,7 @@
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Rastreabilidade completa de todas as alterações feitas no condomínio.</p>
         </div>
         <div class="flex gap-2">
-          <button (click)="exportarCsv()" [disabled]="exportandoCsv() || loadingAudit() || auditLogs().length === 0"
+          <button data-guia="rel-audit-csv" (click)="exportarCsv()" [disabled]="exportandoCsv() || loadingAudit() || auditLogs().length === 0"
                   class="px-3.5 py-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none cursor-pointer">
             <svg class="w-3.5 h-3.5" [class.animate-spin]="exportandoCsv()" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/>
@@ -299,7 +299,7 @@
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50/70 dark:bg-white/[0.02] rounded-xl border border-slate-200/80 dark:border-white/5">
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-modulo">Módulo</label>
-          <select id="relatorios-page-modulo" [ngModel]="filtroModulo()" (ngModelChange)="filtroModulo.set($event)"
+          <select id="relatorios-page-modulo" data-guia="rel-audit-modulo" [ngModel]="filtroModulo()" (ngModelChange)="filtroModulo.set($event)"
                   class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition shadow-2xs cursor-pointer">
             @for (m of modulosDisponiveis(); track m.value) {
               <option [value]="m.value" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">{{ m.label }}</option>
@@ -308,12 +308,12 @@
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-data-inicio">Data Início</label>
-          <input id="relatorios-page-data-inicio" type="date" [ngModel]="filtroDataInicio()" (ngModelChange)="filtroDataInicio.set($event)"
+          <input id="relatorios-page-data-inicio" type="date" data-guia="rel-audit-inicio" [ngModel]="filtroDataInicio()" (ngModelChange)="filtroDataInicio.set($event)"
                  class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition shadow-2xs" />
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-data-fim">Data Fim</label>
-          <input id="relatorios-page-data-fim" type="date" [ngModel]="filtroDataFim()" (ngModelChange)="filtroDataFim.set($event)"
+          <input id="relatorios-page-data-fim" type="date" data-guia="rel-audit-fim" [ngModel]="filtroDataFim()" (ngModelChange)="filtroDataFim.set($event)"
                  class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition shadow-2xs" />
         </div>
         @if (erroPeriodo()) {
@@ -323,7 +323,7 @@
           <button (click)="limparFiltros()" class="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/10 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer">
             Limpar filtros
           </button>
-          <button (click)="aplicarFiltros()" class="px-4 py-2 text-xs font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 rounded-lg hover:bg-emerald-500/20 transition cursor-pointer">
+          <button data-guia="rel-audit-aplicar" (click)="aplicarFiltros()" class="px-4 py-2 text-xs font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 rounded-lg hover:bg-emerald-500/20 transition cursor-pointer">
             Aplicar Filtros
           </button>
         </div>
@@ -985,17 +985,17 @@
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50/70 dark:bg-white/[0.02] rounded-xl border border-slate-200/80 dark:border-white/5">
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-buscar-por-nome-descricao">Buscar por nome/descrição</label>
-          <input id="relatorios-page-buscar-por-nome-descricao" type="text" [ngModel]="filtroEventosSearch()" (ngModelChange)="filtroEventosSearch.set($event)" (keydown.enter)="aplicarFiltros()" placeholder="Digite e tecle Enter..."
+          <input id="relatorios-page-buscar-por-nome-descricao" type="text" data-guia="rel-eventos-busca" [ngModel]="filtroEventosSearch()" (ngModelChange)="filtroEventosSearch.set($event)" (keydown.enter)="aplicarFiltros()" placeholder="Digite e tecle Enter..."
                  class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition placeholder-slate-400 shadow-2xs" />
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-data-inicio-2">Data Início</label>
-          <input id="relatorios-page-data-inicio-2" type="date" [ngModel]="filtroEventosDataInicio()" (ngModelChange)="filtroEventosDataInicio.set($event)"
+          <input id="relatorios-page-data-inicio-2" type="date" data-guia="rel-eventos-inicio" [ngModel]="filtroEventosDataInicio()" (ngModelChange)="filtroEventosDataInicio.set($event)"
                  class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition shadow-2xs" />
         </div>
         <div>
           <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1.5 uppercase tracking-wide" for="relatorios-page-data-fim-2">Data Fim</label>
-          <input id="relatorios-page-data-fim-2" type="date" [ngModel]="filtroEventosDataFim()" (ngModelChange)="filtroEventosDataFim.set($event)"
+          <input id="relatorios-page-data-fim-2" type="date" data-guia="rel-eventos-fim" [ngModel]="filtroEventosDataFim()" (ngModelChange)="filtroEventosDataFim.set($event)"
                  class="w-full bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white text-sm focus:border-emerald-500 outline-none transition shadow-2xs" />
         </div>
         @if (erroPeriodo()) {
@@ -1008,7 +1008,7 @@
           <button (click)="limparFiltros()" class="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/10 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer">
             Limpar filtros
           </button>
-          <button (click)="aplicarFiltros()" class="px-4 py-2 text-xs font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 rounded-lg hover:bg-emerald-500/20 transition cursor-pointer">
+          <button data-guia="rel-eventos-aplicar" (click)="aplicarFiltros()" class="px-4 py-2 text-xs font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 rounded-lg hover:bg-emerald-500/20 transition cursor-pointer">
             Aplicar Filtros
           </button>
         </div>

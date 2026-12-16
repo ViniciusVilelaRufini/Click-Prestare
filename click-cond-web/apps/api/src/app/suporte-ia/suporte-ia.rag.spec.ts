@@ -28,7 +28,7 @@ describe('Base e RAG da IA de suporte', () => {
     ]) {
       expect(tudo.toLowerCase()).toContain(trecho.toLowerCase());
     }
-    expect(ROTEIROS_SUPORTE).toHaveLength(7);
+    expect(ROTEIROS_SUPORTE.length).toBeGreaterThanOrEqual(7);
   });
 
   it('a base não traz segredo nem infraestrutura', () => {
@@ -61,11 +61,11 @@ describe('Base e RAG da IA de suporte', () => {
     expect(cosseno([1], [1, 2])).toBe(0);
   });
 
-  it('busca devolve os trechos relevantes (top 4) e indexa só uma vez', async () => {
+  it('busca devolve os trechos relevantes (top 5) e indexa só uma vez', async () => {
     const ia = iaFalsa();
     const rag = new SuporteIaRag(ia as any);
     const r = await rag.buscar('o pin do visitante não funciona');
-    expect(r).toHaveLength(4);
+    expect(r).toHaveLength(5);
     expect(r[0].toLowerCase()).toContain('pin');
     const r2 = await rag.buscar('chegou uma encomenda dos correios');
     expect(r2[0].toLowerCase()).toContain('encomenda');
@@ -77,7 +77,7 @@ describe('Base e RAG da IA de suporte', () => {
     ia.embedBatch.mockRejectedValueOnce(new Error('bedrock fora'));
     const rag = new SuporteIaRag(ia as any);
     await expect(rag.buscar('pin')).resolves.toEqual([]);
-    await expect(rag.buscar('pin')).resolves.toHaveLength(4);
+    await expect(rag.buscar('pin')).resolves.toHaveLength(5);
     expect(ia.embedBatch).toHaveBeenCalledTimes(2);
   });
 

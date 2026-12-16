@@ -5,7 +5,7 @@ import { BASE_SUPORTE, DocumentoBase } from './base';
 /** Tamanho-alvo de um pedaço da base (caracteres). */
 export const TAMANHO_PEDACO = 800;
 /** Quantos pedaços entram no prompt. */
-export const TOP_K = 4;
+export const TOP_K = 5;
 
 /**
  * Corta a base em pedaços de ~800 caracteres. Cada seção (## título) vira um ou mais pedaços e todo pedaço

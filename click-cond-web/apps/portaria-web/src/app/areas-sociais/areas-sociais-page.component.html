@@ -9,7 +9,7 @@
 
     <!-- Botão Nova Área (síndico/funcionário; o porteiro só agenda) -->
     @if (podeGerirEspacos()) {
-      <button (click)="abrirModalArea()" class="ps-btn">
+      <button (click)="abrirModalArea()" class="ps-btn" data-guia="areas-novo-espaco">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
         </svg>
@@ -52,7 +52,7 @@
   </div>
 
   <!-- Navegação por Abas (Tabs) -->
-  <div class="ps-seg w-fit max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'">
+  <div class="ps-seg w-fit max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'" data-guia="areas-abas">
     <span class="ps-seg-pill ps-slide-ind"></span>
     <button
       (click)="tab.set('areas')"
@@ -151,7 +151,7 @@
               <div class="flex items-center gap-2 pt-3 border-t border-slate-200 mt-auto justify-between">
                 <div class="flex items-center gap-2">
                   <button
-                    (click)="abrirModalReserva(area)"
+                    (click)="abrirModalReserva(area)" data-guia="areas-agendar"
                     class="ps-btn ps-btn-sm"
                     title="Agendar um horário para o morador"
                   >
@@ -163,7 +163,7 @@
 
                   @if (podeGerirEspacos()) {
                     <button
-                      (click)="abrirModalEditarArea(area)"
+                      (click)="abrirModalEditarArea(area)" data-guia="areas-editar"
                       class="ps-btn ps-btn-sec ps-btn-sm"
                       title="Editar espaço"
                     >
@@ -204,7 +204,7 @@
     @if (recargaErro()) {
       <p class="text-xs text-[var(--signal-warn)] mb-3" role="status">{{ recargaErro() }}</p>
     }
-    <div class="ps-seg w-fit max-w-full mb-3" role="group" aria-label="Filtrar reservas">
+    <div class="ps-seg w-fit max-w-full mb-3" role="group" aria-label="Filtrar reservas" data-guia="areas-reservas-filtro">
       <button type="button" (click)="filtroReservas.set('ativas')" [class.on]="filtroReservas() === 'ativas'">Ativas</button>
       <button type="button" (click)="filtroReservas.set('pendentes')" [class.on]="filtroReservas() === 'pendentes'">Pendentes</button>
       <button type="button" (click)="filtroReservas.set('todas')" [class.on]="filtroReservas() === 'todas'">Todas</button>
@@ -256,7 +256,7 @@
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2.5 flex-wrap">
                   <h4 class="text-sm font-semibold text-white tracking-wide">
-                    <button type="button" data-abrir-reserva aria-haspopup="dialog"
+                    <button type="button" data-abrir-reserva data-guia="areas-reserva-abrir" aria-haspopup="dialog"
                             [attr.aria-label]="'Ver detalhes da reserva: ' + ag.nomeArea + ', ' + (ag.apto | unidade: ag.bloco) + ', ' + ag.data"
                             (click)="abrirDetalhe(ag, $event)"
                             class="text-left font-semibold tracking-wide hover:underline focus-visible:outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--brand)]">{{ ag.nomeArea }}</button>
@@ -336,7 +336,7 @@
             @if (ag.status === 'pendente') {
               <div class="relative z-10 flex items-center gap-2 shrink-0">
                 <button
-                  (click)="alterarStatus(ag.id, true)"
+                  (click)="alterarStatus(ag.id, true)" data-guia="areas-aprovar"
                   class="ps-btn ps-btn-sm"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -345,7 +345,7 @@
                   Aprovar
                 </button>
                 <button
-                  (click)="abrirRecusa(ag)"
+                  (click)="abrirRecusa(ag)" data-guia="areas-recusar"
                   class="ps-btn ps-btn-danger ps-btn-sm"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -358,7 +358,7 @@
               <div class="relative z-10 flex items-center gap-2 shrink-0">
                 @if (aguardandoConfirmacao(ag)) {
                   <button
-                    (click)="confirmarPresenca(ag.id)"
+                    (click)="confirmarPresenca(ag.id)" data-guia="areas-confirmar-presenca"
                     class="ps-btn ps-btn-sm"
                   >
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -368,7 +368,7 @@
                   </button>
                 }
                 <button
-                  (click)="cancelarReserva(ag.id)"
+                  (click)="cancelarReserva(ag.id)" data-guia="areas-cancelar-reserva"
                   class="ps-btn ps-btn-danger ps-btn-sm"
                 >
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -633,14 +633,14 @@
         <p class="text-sm text-slate-300">{{ ag.nomeArea }} · {{ ag.apto | unidade: ag.bloco }} · {{ ag.data }} {{ ag.horaDe }} - {{ ag.horaAte }}</p>
         <div>
           <label class="ps-label block mb-1.5" for="areas-sociais-motivo-recusa">Motivo (opcional)</label>
-          <textarea id="areas-sociais-motivo-recusa" [(ngModel)]="motivoRecusa" rows="3" maxlength="500"
+          <textarea data-guia="recusa-motivo" id="areas-sociais-motivo-recusa" [(ngModel)]="motivoRecusa" rows="3" maxlength="500"
                     placeholder="O morador recebe o motivo na notificação"
                     class="w-full px-3 py-2 bg-slate-900 border border-white/10 text-white text-sm focus:outline-none focus:border-[var(--ink)] transition placeholder:text-slate-600"></textarea>
         </div>
       </div>
       <div class="ps-drawer-foot shrink-0">
         <button (click)="fecharRecusa()" class="ps-btn ps-btn-sec">Voltar</button>
-        <button (click)="confirmarRecusa()" class="ps-btn ps-btn-danger">Recusar</button>
+        <button (click)="confirmarRecusa()" class="ps-btn ps-btn-danger" data-guia="recusa-confirmar">Recusar</button>
       </div>
     </div>
   }
@@ -661,7 +661,7 @@
         <div class="ps-drawer-body">
           <div>
             <label class="ps-label block mb-1.5" for="areas-sociais-page-nome-do-espaco">Nome do Espaço</label>
-            <input id="areas-sociais-page-nome-do-espaco"
+            <input data-guia="area-nome" id="areas-sociais-page-nome-do-espaco"
               [(ngModel)]="novaArea.nome"
               type="text"
               placeholder="Ex: Salão de Festas Principal"
@@ -671,7 +671,7 @@
 
           <div>
             <label class="ps-label block mb-1.5" for="areas-sociais-page-capacidade-maxima">Capacidade Máxima</label>
-            <input id="areas-sociais-page-capacidade-maxima"
+            <input data-guia="area-capacidade" id="areas-sociais-page-capacidade-maxima"
               [(ngModel)]="novaArea.capacidade"
               type="number"
               placeholder="Pessoas"
@@ -681,7 +681,7 @@
 
           <div>
             <label class="ps-label block mb-1.5" for="areas-sociais-page-limite-de-reservas-por-apartamento-no-me">Limite de reservas por apartamento no mês</label>
-            <input id="areas-sociais-page-limite-de-reservas-por-apartamento-no-me"
+            <input data-guia="area-limite" id="areas-sociais-page-limite-de-reservas-por-apartamento-no-me"
               [(ngModel)]="novaArea.limite_mensal_apto"
               type="number"
               min="1"
@@ -750,7 +750,7 @@
             }
           </div>
 
-          <div class="space-y-2.5 pt-2">
+          <div class="space-y-2.5 pt-2" data-guia="area-regras-reserva">
             <label class="flex items-center gap-3 p-3 rounded-xl bg-slate-900/50 border border-white/5 cursor-pointer hover:border-white/10 transition">
               <input [(ngModel)]="novaArea.agendar" type="checkbox" class="rounded border-white/10 text-accent focus:ring-0 w-4 h-4 bg-slate-950" />
               <span class="text-xs text-slate-300 font-medium">Exigir solicitação de reserva prévia</span>
@@ -769,7 +769,7 @@
 
           <!-- Grade de horários: mesmo formato que o app grava (índice 0 = segunda;
                fim 00:00 no campo vira 24:00, o fim do dia). -->
-          <div>
+          <div data-guia="area-horarios">
             <span class="ps-label block mb-1.5">Horários de funcionamento</span>
             <p class="mb-2 text-[11px] text-slate-500">
               Horários que o morador pode reservar. Para ir até a meia-noite, use 00:00 no fim.
@@ -777,7 +777,7 @@
             @if (exigeGradeParaSalvar()) {
               <div class="mb-2 flex items-center justify-between gap-2 p-3 border border-[var(--line-100)]">
                 <span class="text-[11px] text-[var(--signal-danger)]">Nenhum horário definido: adicione os horários de cada dia ou use o atalho.</span>
-                <button type="button" (click)="preencherHorarioComercial()" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0">08:00 às 22:00, todos os dias</button>
+                <button type="button" data-guia="area-horario-atalho" (click)="preencherHorarioComercial()" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0">08:00 às 22:00, todos os dias</button>
               </div>
             }
             <div class="space-y-2">
@@ -829,7 +829,7 @@
           <div>
             <label class="ps-label block mb-1.5">Regras do Espaço (opcional)</label>
             <textarea
-              [(ngModel)]="novaArea.regras"
+              data-guia="area-regras" [(ngModel)]="novaArea.regras"
               rows="5"
               placeholder="Ex: Proibido som após 22h. Devolver limpo. Capacidade máxima respeitada..."
               class="w-full px-3 py-2.5 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition placeholder:text-slate-600 resize-y"
@@ -845,7 +845,7 @@
             Cancelar
           </button>
           <button
-            (click)="salvarArea()"
+            (click)="salvarArea()" data-guia="area-salvar"
             [disabled]="!novaArea.nome || salvando() || !gradeValida() || exigeGradeParaSalvar()"
             class="ps-btn disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -880,7 +880,7 @@
           <!-- Seleção de apartamento -->
           <div>
             <span class="ps-label block mb-1.5">Apartamento do morador</span>
-            <div class="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 mb-2">
+            <div class="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 mb-2" data-guia="reserva-apto-busca">
               <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
               </svg>
@@ -899,7 +899,7 @@
                 Carregando apartamentos...
               </div>
             } @else {
-              <div class="max-h-40 overflow-y-auto rounded-xl border border-white/10 bg-slate-900/50 inadimplencia-scroll">
+              <div class="max-h-40 overflow-y-auto rounded-xl border border-white/10 bg-slate-900/50 inadimplencia-scroll" data-guia="reserva-apto-lista">
                 @for (apto of apartamentosFiltrados(); track apto.id) {
                   <button
                     type="button"
@@ -925,11 +925,11 @@
           </div>
 
           <!-- Data -->
-          <div>
+          <div data-guia="reserva-data">
             <span class="ps-label block mb-1.5">Data da reserva</span>
             <!-- Atalhos de data -->
             <div class="flex flex-wrap gap-2 mb-2">
-              <button type="button" (click)="definirDataRelativa(0)"
+              <button type="button" data-guia="reserva-data-hoje" (click)="definirDataRelativa(0)"
                       [class.bg-accent]="dataRelativaAtiva(0)" [class.text-slate-950]="dataRelativaAtiva(0)"
                       [class.bg-white/5]="!dataRelativaAtiva(0)" [class.text-slate-300]="!dataRelativaAtiva(0)"
                       class="px-3 py-1.5 rounded-lg text-xs font-semibold transition hover:bg-white/10">Hoje</button>
@@ -945,7 +945,7 @@
                       class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-white/5 text-slate-300 hover:bg-white/10">Próx. sábado</button>
             </div>
             <input
-              [(ngModel)]="novaReserva.data"
+              data-guia="reserva-data-campo" [(ngModel)]="novaReserva.data"
               type="date"
               [min]="hojeInput()"
               class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition dark:[color-scheme:dark]"
@@ -969,12 +969,12 @@
           </div>
 
           <!-- Horários -->
-          <div>
+          <div data-guia="reserva-horario">
             <span class="ps-label block mb-1.5">Horário</span>
             <!-- Períodos prontos -->
             <div class="flex flex-wrap gap-2 mb-2">
               @for (p of periodosPreset; track p.label) {
-                <button type="button" (click)="definirPeriodo(p.de, p.ate)"
+                <button type="button" data-guia="reserva-periodo" (click)="definirPeriodo(p.de, p.ate)"
                         [class.bg-accent]="periodoAtivo(p.de, p.ate)" [class.text-slate-950]="periodoAtivo(p.de, p.ate)"
                         [class.bg-white/5]="!periodoAtivo(p.de, p.ate)" [class.text-slate-300]="!periodoAtivo(p.de, p.ate)"
                         class="px-3 py-1.5 rounded-lg text-xs font-semibold transition hover:bg-white/10 flex flex-col items-start leading-tight">
@@ -988,7 +988,7 @@
               <div>
                 <span class="block text-[10px] text-slate-500 mb-1">Início</span>
                 <input
-                  [(ngModel)]="novaReserva.horaDe"
+                  data-guia="reserva-hora-de" [(ngModel)]="novaReserva.horaDe"
                   type="time"
                   class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition dark:[color-scheme:dark]"
                 />
@@ -996,7 +996,7 @@
               <div>
                 <span class="block text-[10px] text-slate-500 mb-1">Término</span>
                 <input
-                  [(ngModel)]="novaReserva.horaAte"
+                  data-guia="reserva-hora-ate" [(ngModel)]="novaReserva.horaAte"
                   type="time"
                   class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition dark:[color-scheme:dark]"
                 />
@@ -1023,7 +1023,7 @@
                 <span class="text-slate-500">— capacidade: {{ areaReserva()?.capacidade }} {{ areaReserva()?.capacidade === 1 ? 'pessoa' : 'pessoas' }}</span>
               }
             </label>
-            <input id="areas-sociais-page-numero-de-convidados-opcional-if-areares"
+            <input data-guia="reserva-convidados" id="areas-sociais-page-numero-de-convidados-opcional-if-areares"
               [(ngModel)]="novaReserva.convidados"
               type="number"
               min="1"
@@ -1062,7 +1062,7 @@
             Cancelar
           </button>
           <button
-            (click)="salvarReserva()"
+            (click)="salvarReserva()" data-guia="reserva-confirmar"
             [disabled]="!reservaValida() || reservando() || reservaSucesso()"
             class="ps-btn disabled:opacity-50 disabled:cursor-not-allowed"
           >

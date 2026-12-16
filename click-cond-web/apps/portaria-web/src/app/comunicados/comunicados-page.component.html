@@ -7,7 +7,7 @@
       <p class="text-sm">Avisos do síndico e administração — visíveis para todos os moradores</p>
     </div>
     @if (!showForm && podePublicar()) {
-      <button (click)="abrirNovo()" class="ps-btn">
+      <button (click)="abrirNovo()" class="ps-btn" data-guia="comunicados-novo">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
         </svg>
@@ -52,13 +52,13 @@
       <div class="ps-drawer-body">
         <label class="block">
           <span class="ps-label mb-1.5 block">Título *</span>
-          <input [(ngModel)]="form.titulo" placeholder="Ex: Manutenção da piscina"
+          <input data-guia="comunicado-titulo" [(ngModel)]="form.titulo" placeholder="Ex: Manutenção da piscina"
             class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition" />
         </label>
 
         <label class="block">
           <span class="ps-label mb-1.5 block">Descrição</span>
-          <textarea [(ngModel)]="form.descricao" rows="8" placeholder="Detalhes do comunicado..."
+          <textarea data-guia="comunicado-descricao" [(ngModel)]="form.descricao" rows="8" placeholder="Detalhes do comunicado..."
             class="w-full px-3 py-2.5 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition resize-y"></textarea>
         </label>
       </div>
@@ -72,7 +72,7 @@
           class="ps-btn ps-btn-sec disabled:opacity-50">
           Cancelar
         </button>
-        <button (click)="salvar()" [disabled]="saving()"
+        <button data-guia="comunicado-publicar" (click)="salvar()" [disabled]="saving()"
           class="ps-btn disabled:opacity-50">
           @if (saving()) {
             <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
@@ -135,13 +135,13 @@
                 <div class="flex items-center gap-2 shrink-0">
                   <span class="text-xs text-slate-500 font-mono">{{ c.created_at | date: 'dd/MM/yy HH:mm' }}</span>
                   @if (podePublicar()) {
-                  <button (click)="abrirEditar(c)" title="Editar"
+                  <button data-guia="comunicado-editar" (click)="abrirEditar(c)" title="Editar"
                           class="ps-ibtn">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
                     </svg>
                   </button>
-                  <button (click)="remover(c)" title="Excluir"
+                  <button data-guia="comunicado-excluir" (click)="remover(c)" title="Excluir"
                           class="ps-ibtn hover:!text-red-400">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3"/>

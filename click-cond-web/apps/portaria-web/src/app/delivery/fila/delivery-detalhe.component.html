@@ -80,7 +80,7 @@
           <label class="block">
             <span class="ps-label mb-1.5 block">Identificar entregador</span>
             <select class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
-              [ngModel]="store.entregadorSelecionadoId()" (ngModelChange)="store.entregadorSelecionadoId.set($event ? +$event : null)">
+              data-guia="delivery-identificar" [ngModel]="store.entregadorSelecionadoId()" (ngModelChange)="store.entregadorSelecionadoId.set($event ? +$event : null)">
               <option [ngValue]="null">Não identificado</option>
               @for (e of store.entregadores(); track e.id) {
                 <option [ngValue]="e.id">{{ e.nome }}{{ e.status === 'BLOQUEADO' ? ' (bloqueado)' : '' }}</option>
@@ -94,9 +94,9 @@
           <div class="space-y-2">
             @if (acoes()?.primaria; as primaria) {
               @if (primaria === 'CONCLUIDA' && (a.status === 'RETIRADA_NA_PORTARIA' || (a.status === 'AUTORIZADA' && a.modo_entrega === 'PORTARIA'))) {
-                <div class="space-y-2 border border-slate-300 p-3" data-testid="form-retirada">
+                <div class="space-y-2 border border-slate-300 p-3" data-testid="form-retirada" data-guia="delivery-retirada-form">
                   @if (moradoresRetirada().length) {
-                    <div class="flex flex-wrap gap-2" data-testid="moradores-retirada">
+                    <div class="flex flex-wrap gap-2" data-testid="moradores-retirada" data-guia="delivery-retirada-morador">
                       @for (nome of moradoresRetirada(); track nome) {
                         <button type="button" data-testid="morador-retirada" (click)="escolherMorador(nome)"
                           [class]="'ps-btn ps-btn-sm ' + (store.retiradoPor() === nome && !outraPessoa() ? '' : 'ps-btn-sec')">{{ nome }}</button>
@@ -108,13 +108,13 @@
                   @if (!moradoresRetirada().length || outraPessoa()) {
                   <label class="block">
                     <span class="ps-label mb-1.5 block">Quem retirou? *</span>
-                    <input name="retiradoPor" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
+                    <input data-guia="delivery-retirada-quem" name="retiradoPor" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
                       [ngModel]="store.retiradoPor()" (ngModelChange)="store.retiradoPor.set($event)" placeholder="Nome de quem retirou" maxlength="120">
                   </label>
                   }
                   <label class="block">
                     <span class="ps-label mb-1.5 block">Relação com o morador *</span>
-                    <select name="relacaoRetirada" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
+                    <select data-guia="delivery-retirada-relacao" name="relacaoRetirada" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
                       [ngModel]="store.relacaoRetirada()" (ngModelChange)="store.relacaoRetirada.set($event)">
                       <option value="">Selecione a relação</option>
                       @for (r of relacoes; track r.codigo) { <option [value]="r.codigo">{{ r.rotulo }}</option> }
@@ -123,11 +123,11 @@
                   @if (store.erroRetirada(); as erroRetirada) {
                     <p role="alert" class="text-xs font-medium text-red-700 dark:text-red-300">{{ erroRetirada }}</p>
                   }
-                  <button type="button" (click)="executar('CONCLUIDA')" [disabled]="store.carregando()"
+                  <button type="button" data-guia="delivery-retirada-confirmar" (click)="executar('CONCLUIDA')" [disabled]="store.carregando()"
                     class="ps-btn w-full disabled:cursor-not-allowed disabled:opacity-40">Confirmar retirada</button>
                 </div>
               } @else {
-                <button type="button" (click)="executar(primaria)" [disabled]="desabilitada(primaria)"
+                <button type="button" data-guia="delivery-acao-principal" (click)="executar(primaria)" [disabled]="desabilitada(primaria)"
                   class="ps-btn w-full disabled:cursor-not-allowed disabled:opacity-40">{{ rotuloAcao(primaria) }}</button>
                 @if (dicaDoBotao(primaria); as dica) {
                   <p class="text-xs text-slate-500" [attr.data-testid]="dica.id">{{ dica.texto }}</p>
@@ -154,11 +154,11 @@
               <p class="text-xs text-slate-500">Liberar aqui não abre o portão pelo sistema. Abra pelo meio de sempre.</p>
             }
             @if (acoes()?.recusar) {
-              <button type="button" (click)="abrirRecusa()"
+              <button type="button" data-guia="delivery-recusar" (click)="abrirRecusa()"
                 class="ps-btn ps-btn-danger w-full">Recusar entrega</button>
             }
             @if (acoes()?.cancelar) {
-              <button type="button" (click)="abrirCancelamento()"
+              <button type="button" data-guia="delivery-cancelar" (click)="abrirCancelamento()"
                 class="ps-btn ps-btn-danger w-full">{{ motivoDoEngano() ? 'Cancelar registro (engano)' : 'Cancelar aviso' }}</button>
             }
           </div>
@@ -166,7 +166,7 @@
           <div class="space-y-2 border border-slate-300 p-3">
             <label class="block">
               <span class="ps-label mb-1.5 block !text-red-700 dark:!text-red-300">{{ confirmandoMotivo() === 'CANCELADA' ? 'Motivo do cancelamento *' : 'Motivo da recusa *' }}</span>
-              <input name="motivoRecusa" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
+              <input data-guia="delivery-motivo" name="motivoRecusa" class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)]"
                 [ngModel]="store.motivo()" (ngModelChange)="store.motivo.set($event)" (keydown.enter)="confirmarMotivo()"
                 [placeholder]="confirmandoMotivo() === 'CANCELADA' ? (motivoDoEngano() ? 'Ex.: registrado em duplicidade' : 'Ex.: entregador não apareceu') : 'Ex.: pedido não reconhecido pelo morador'">
             </label>
@@ -175,7 +175,7 @@
             }
             <div class="flex gap-2">
               <button type="button" (click)="fecharRecusa()" class="ps-btn ps-btn-sec flex-1">Voltar</button>
-              <button type="button" (click)="confirmarMotivo()" [disabled]="store.carregando()" class="ps-btn ps-btn-danger flex-1 disabled:opacity-40">{{ confirmandoMotivo() === 'CANCELADA' ? 'Confirmar cancelamento' : 'Confirmar recusa' }}</button>
+              <button type="button" data-guia="delivery-motivo-confirmar" (click)="confirmarMotivo()" [disabled]="store.carregando()" class="ps-btn ps-btn-danger flex-1 disabled:opacity-40">{{ confirmandoMotivo() === 'CANCELADA' ? 'Confirmar cancelamento' : 'Confirmar recusa' }}</button>
             </div>
           </div>
         }

@@ -35,10 +35,10 @@ const PONTO: Record<GrupoResultado, string> = {
   host: { class: 'block' },
   imports: [DatePipe, FotoChamadaComponent],
   template: `
-    <section class="ps-panel" aria-labelledby="titulo-chamadas-hoje">
+    <section class="ps-panel" aria-labelledby="titulo-chamadas-hoje" data-guia="interfone-chamadas">
       <div class="ps-panel-head !flex-wrap gap-3">
         <h2 id="titulo-chamadas-hoje" class="ps-h2">{{ data() ? 'Chamadas de ' + rotuloData(data()!) : 'Chamadas de hoje' }}</h2>
-        <label class="ps-field !h-9 !gap-2 !px-2.5" title="Ver outro dia">
+        <label class="ps-field !h-9 !gap-2 !px-2.5" title="Ver outro dia" data-guia="interfone-dia">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/></svg>
           <input type="date" name="dia-chamadas" aria-label="Dia das chamadas" class="text-sm text-[var(--ink)]"
             [min]="limites().min" [max]="limites().max" [value]="data() ?? limites().max"
@@ -54,7 +54,7 @@ const PONTO: Record<GrupoResultado, string> = {
       }
 
       <!-- flex-wrap em vez das colunas fixas do .ps-kpis: quebra pela largura do painel, sem célula vazia. -->
-      <div class="ps-kpis !flex flex-wrap !border-x-0 !border-t-0" role="group" aria-label="Filtrar chamadas">
+      <div class="ps-kpis !flex flex-wrap !border-x-0 !border-t-0" role="group" aria-label="Filtrar chamadas" data-guia="interfone-filtros">
         @for (k of cartoes; track k.id) {
           <button type="button" [class]="'ps-kpi flex-1 basis-[9.5rem] min-w-0 !px-4 !py-3 !gap-1.5 text-left ' + k.tom + (filtro() === k.id && k.id !== 'todas' ? ' outline outline-1 -outline-offset-1 [outline-color:var(--ink)]' : '')"
             [attr.aria-pressed]="filtro() === k.id" [attr.data-filtro]="k.id" (click)="alternar(k.id)">
@@ -120,7 +120,7 @@ const PONTO: Record<GrupoResultado, string> = {
           </div>
           <span class="ps-tag shrink-0 max-[560px]:!px-1.5" data-teste="resultado" [attr.title]="resultadoPorExtenso(c)"><span [class]="'ps-dot ' + ponto(c)"></span><span class="max-[560px]:sr-only">{{ etiqueta(c) }}</span></span>
           @if (c.id_apartamento != null) {
-            <button type="button" class="ps-ibtn shrink-0 disabled:opacity-40" [disabled]="ocupado()" title="Ligar de volta"
+            <button type="button" class="ps-ibtn shrink-0 disabled:opacity-40" [disabled]="ocupado()" title="Ligar de volta" data-guia="interfone-ligar-de-volta"
               [attr.aria-label]="'Ligar de volta para ' + c.unidade" (click)="ligar(c)" data-teste="ligar-de-volta">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106a1.125 1.125 0 00-1.173.417l-.97 1.293a12.035 12.035 0 01-7.143-7.143l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/></svg>
             </button>

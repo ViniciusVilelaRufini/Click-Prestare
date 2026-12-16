@@ -126,7 +126,7 @@
   <!-- Filtros + busca -->
   <div class="flex flex-wrap items-center gap-3">
     <!-- Status Filter -->
-    <div class="ps-seg" [psSlideIndicator]="'x'">
+    <div class="ps-seg" [psSlideIndicator]="'x'" data-guia="visitantes-filtro">
       <span class="ps-seg-pill ps-slide-ind"></span>
       @for (
         f of [
@@ -163,6 +163,7 @@
         </svg>
         <input
           #searchInput
+          data-guia="visitantes-busca"
           type="text"
           placeholder="Buscar por nome, documento ou apartamento..."
           [value]="search()"
@@ -203,7 +204,7 @@
   <!-- Seletor de dias da semana: o mesmo no prestador, no visitante recorrente e na Nova visita.
        Nenhum dia marcado = todos os dias (dias_semana vazio). -->
   <ng-template #seletorDias>
-    <div data-dias-semana>
+    <div data-dias-semana data-guia="visita-dias">
       <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
         <span class="ps-label">
           Dias de Acesso Autorizados
@@ -455,7 +456,7 @@
             }
 
             <!-- Tag RFID (Credencial física) -->
-            <label class="block">
+            <label class="block" data-guia="visita-tag">
               <span class="ps-label mb-1.5 block">
                 Tag RFID (Credencial)
               </span>
@@ -482,6 +483,7 @@
                 <input
                   type="datetime-local"
                   [(ngModel)]="novo.data_hora_inicio"
+                  data-guia="visita-inicio"
                   class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition"
                 />
               </label>
@@ -494,6 +496,7 @@
                 <input
                   type="datetime-local"
                   [(ngModel)]="novo.data_hora_termino"
+                  data-guia="visita-fim"
                   class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition"
                 />
                 @if (novo.data_hora_termino) {
@@ -526,6 +529,7 @@
                 Segurança / Restrição
               </span>
               <label
+                data-guia="visita-bloquear"
                 class="flex items-center gap-2.5 px-3 min-h-10 py-2 border cursor-pointer select-none transition"
                 [class.border-rose-500]="novo.bloqueado === 1"
                 [class.border-slate-300]="novo.bloqueado !== 1"
@@ -560,7 +564,7 @@
             </div>
 
             <!-- Categorias -->
-            <div>
+            <div data-guia="visita-categorias">
               <span class="ps-label mb-2 block">
                 Categorias de Atuação
               </span>
@@ -693,7 +697,7 @@
                 </div>
 
                 @if (fotoPessoaBase64() || novo.foto_pessoa) {
-                  <div class="mt-2.5 p-2.5 border border-slate-300">
+                  <div class="mt-2.5 p-2.5 border border-slate-300" data-guia="visita-consentimento">
                     <label class="flex items-start gap-2 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -816,6 +820,7 @@
             [disabled]="saving()"
             class="ps-btn ps-btn-sec disabled:opacity-50"
             title="Cadastra sem liberar e pede autorização ao morador pelo app"
+            data-guia="visita-pedir"
           >
             Cadastrar e pedir autorização
           </button>
@@ -1122,7 +1127,7 @@
                     <!-- Sem visita: o id da linha é o da Pessoa; só Nova Visita/Editar/Remover. -->
                   } @else if (getStatusVisitante(v) === 'presente') {
                     <button
-                      (click)="darBaixa(v)"
+                      (click)="darBaixa(v)" data-guia="visitantes-dar-baixa"
                       class="ps-btn ps-btn-danger ps-btn-sm"
                     >
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
@@ -1132,7 +1137,7 @@
                     <!-- Autorização do morador vencida: o caminho certo é pedir de novo.
                          A entrada manual (nova janela definida pela portaria) fica como 2ª opção. -->
                     <button
-                      (click)="abrirSolicitar(v)"
+                      (click)="abrirSolicitar(v)" data-guia="visitantes-solicitar"
                       class="ps-btn ps-btn-sm"
                       title="Pedir autorização ao morador pelo app"
                     >
@@ -1140,7 +1145,7 @@
                       Solicitar
                     </button>
                     <button
-                      (click)="registrarEntradaManual(v)"
+                      (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                       class="ps-btn ps-btn-sec ps-btn-sm"
                       title="Registrar entrada agora, sem novo pedido ao morador"
                     >
@@ -1153,7 +1158,7 @@
                     (v.auth_status === 'autorizado' && !autorizacaoExpirada(v))
                   ) {
                     <button
-                      (click)="registrarEntradaManual(v)"
+                      (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                       class="ps-btn ps-btn-sm"
                     >
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1"/></svg>
@@ -1162,7 +1167,7 @@
                   } @else if (getStatusVisitante(v) === 'agendado') {
                     <!-- Pré-autorizado para mais tarde: Solicitar derrubaria a liberação. Chegou antes: registra a entrada. -->
                     <button
-                      (click)="registrarEntradaManual(v)"
+                      (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                       class="ps-btn ps-btn-sec ps-btn-sm"
                       title="Chegou antes do horário: registrar a entrada agora"
                     >
@@ -1179,7 +1184,7 @@
                     </button>
                   } @else {
                     <button
-                      (click)="abrirSolicitar(v)"
+                      (click)="abrirSolicitar(v)" data-guia="visitantes-solicitar"
                       class="ps-btn ps-btn-sec ps-btn-sm"
                     >
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
@@ -1188,7 +1193,7 @@
                   }
 
                   <button
-                    (click)="abrirNovaVisita($any(v))"
+                    (click)="abrirNovaVisita($any(v))" data-guia="visitantes-nova-visita"
                     class="ps-btn ps-btn-ghost ps-btn-sm"
                   >
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
@@ -1197,7 +1202,7 @@
 
                   <div class="flex items-center gap-0.5 border-l border-slate-300 pl-1.5">
                     <button
-                      (click)="abrirEditar(v)"
+                      (click)="abrirEditar(v)" data-guia="visitantes-editar"
                       title="Editar"
                       class="ps-ibtn"
                     >
@@ -1216,7 +1221,7 @@
                       </svg>
                     </button>
                     <button
-                      (click)="removerPessoa($any(v))"
+                      (click)="removerPessoa($any(v))" data-guia="visitantes-remover"
                       title="Remover"
                       class="ps-ibtn hover:!text-[var(--signal-danger)]"
                     >
@@ -1552,7 +1557,7 @@
                     <!-- Sem visita: o id da linha é o da Pessoa; só Nova Visita/Editar/Remover. -->
                   } @else if (getStatusVisitante(v) === 'presente') {
                       <button
-                        (click)="darBaixa(v)"
+                        (click)="darBaixa(v)" data-guia="visitantes-dar-baixa"
                         class="ps-btn ps-btn-danger ps-btn-sm"
                         title="Registrar saída do visitante"
                       >
@@ -1563,7 +1568,7 @@
                       <!-- Autorização do morador vencida: o caminho certo é pedir de novo.
                            A entrada manual (nova janela definida pela portaria) fica como 2ª opção. -->
                       <button
-                        (click)="abrirSolicitar(v)"
+                        (click)="abrirSolicitar(v)" data-guia="visitantes-solicitar"
                         class="ps-btn ps-btn-sm"
                         title="Pedir autorização ao morador pelo app"
                       >
@@ -1571,7 +1576,7 @@
                         Solicitar
                       </button>
                       <button
-                        (click)="registrarEntradaManual(v)"
+                        (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                         class="ps-btn ps-btn-sec ps-btn-sm"
                         title="Registrar entrada agora, sem novo pedido ao morador"
                       >
@@ -1584,7 +1589,7 @@
                       (v.auth_status === 'autorizado' && !autorizacaoExpirada(v))
                     ) {
                       <button
-                        (click)="registrarEntradaManual(v)"
+                        (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                         class="ps-btn ps-btn-sm"
                         title="Registrar entrada no sistema agora"
                       >
@@ -1594,7 +1599,7 @@
                     } @else if (getStatusVisitante(v) === 'agendado') {
                       <!-- Pré-autorizado para mais tarde: Solicitar derrubaria a liberação. Chegou antes: registra a entrada. -->
                       <button
-                        (click)="registrarEntradaManual(v)"
+                        (click)="registrarEntradaManual(v)" data-guia="visitantes-registrar-entrada"
                         class="ps-btn ps-btn-sec ps-btn-sm"
                         title="Chegou antes do horário: registrar a entrada agora"
                       >
@@ -1612,7 +1617,7 @@
                       </button>
                     } @else {
                       <button
-                        (click)="abrirSolicitar(v)"
+                        (click)="abrirSolicitar(v)" data-guia="visitantes-solicitar"
                         class="ps-btn ps-btn-sec ps-btn-sm"
                         title="Pedir autorização ao morador pelo app"
                       >
@@ -1623,7 +1628,7 @@
 
                     <!-- Ação secundária: Nova Visita -->
                     <button
-                      (click)="abrirNovaVisita($any(v))"
+                      (click)="abrirNovaVisita($any(v))" data-guia="visitantes-nova-visita"
                       title="Cadastrar nova visita para esta pessoa em outro apartamento"
                       class="ps-ibtn"
                     >
@@ -1634,7 +1639,7 @@
                     <!-- Ações de ferramentas (Editar / Remover) com divisor sutil -->
                     <div class="flex items-center gap-0.5 border-l border-slate-300 pl-1.5">
                       <button
-                        (click)="abrirEditar(v)"
+                        (click)="abrirEditar(v)" data-guia="visitantes-editar"
                         title="Editar pessoa"
                         class="ps-ibtn"
                       >
@@ -1643,7 +1648,7 @@
                         </svg>
                       </button>
                       <button
-                        (click)="removerPessoa($any(v))"
+                        (click)="removerPessoa($any(v))" data-guia="visitantes-remover"
                         title="Remover pessoa"
                         class="ps-ibtn hover:!text-[var(--signal-danger)]"
                       >
@@ -1767,6 +1772,7 @@
             <select
               [ngModel]="solicitarAptoId()"
               (ngModelChange)="solicitarAptoId.set($event)"
+              data-guia="solicitar-apto"
               aria-label="Apartamento de destino"
               class="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white px-3 py-2.5 text-sm focus:outline-none focus:border-accent"
             >
@@ -1783,7 +1789,7 @@
               class="ps-btn ps-btn-sec">
               Cancelar
             </button>
-            <button (click)="confirmarSolicitar()" [disabled]="!solicitarAptoId()"
+            <button (click)="confirmarSolicitar()" data-guia="solicitar-enviar" [disabled]="!solicitarAptoId()"
               class="ps-btn disabled:opacity-40">
               Enviar pedido
             </button>
@@ -1867,7 +1873,7 @@
             </div>
 
             @if (p.apartamentosVisitados && p.apartamentosVisitados.length > 0) {
-              <div class="space-y-2 max-h-56 overflow-y-auto pr-1" role="radiogroup" aria-label="Unidade de destino">
+              <div class="space-y-2 max-h-56 overflow-y-auto pr-1" role="radiogroup" aria-label="Unidade de destino" data-guia="entrada-unidade">
                 @for (apto of p.apartamentosVisitados; track apto.id) {
                   @let sit = situacaoUnidade(apto);
                   @let marcado = entradaModalAptoSelecionado()?.id === apto.id;
@@ -1957,7 +1963,7 @@
             Cancelar
           </button>
           <button type="button"
-                  (click)="confirmarEntradaModal()"
+                  (click)="confirmarEntradaModal()" data-guia="entrada-confirmar"
                   [disabled]="entradaSalvando()"
                   class="px-5 py-2 rounded-xl text-xs font-semibold bg-accent hover:bg-accent-600 text-white keep-white transition shadow-sm inline-flex items-center gap-2 cursor-pointer disabled:opacity-50">
             @if (entradaSalvando()) {

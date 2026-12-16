@@ -9,11 +9,11 @@
 
     @if (podeGerir()) {
       <div class="flex flex-wrap items-center gap-3">
-        <button (click)="abrirModalEnquete()" class="ps-btn ps-btn-sec">
+        <button (click)="abrirModalEnquete()" class="ps-btn ps-btn-sec" data-guia="assembleias-enquete-nova">
           Nova Enquete
         </button>
 
-        <button (click)="abrirModalAssembleia()" class="ps-btn">
+        <button (click)="abrirModalAssembleia()" class="ps-btn" data-guia="assembleias-agendar">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
           </svg>
@@ -24,7 +24,7 @@
   </div>
 
   <!-- Abas (Tabs) -->
-  <div class="ps-seg w-fit max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'">
+  <div class="ps-seg w-fit max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'" data-guia="assembleias-abas">
     <span class="ps-seg-pill ps-slide-ind"></span>
     <button
       (click)="tab.set('assembleias')"
@@ -92,14 +92,14 @@
           } @else if (podeGerir()) {
             <div class="flex items-center gap-2">
               <button
-                (click)="abrirModalPauta(sel.assembleia.id)"
+                (click)="abrirModalPauta(sel.assembleia.id)" data-guia="assembleia-pauta-nova"
                 class="ps-btn ps-btn-sec ps-btn-sm"
               >
                 + Adicionar Pauta de Votação
               </button>
 
               <button
-                (click)="abrirFinalizar(sel.assembleia)"
+                (click)="abrirFinalizar(sel.assembleia)" data-guia="assembleia-finalizar"
                 class="ps-btn ps-btn-sm"
                 title="Encerra a assembleia e publica a ATA em PDF em Documentos"
               >
@@ -136,7 +136,7 @@
                     <div class="flex items-center justify-between gap-2 mb-1.5">
                       <h4 class="text-sm font-bold text-slate-200">{{ v.titulo }}</h4>
                       @if (podeGerir() && !ehFinalizada(sel.assembleia)) {
-                        <button (click)="removerVotacao(v.id, sel.assembleia.id)" class="ps-btn ps-btn-ghost ps-btn-sm hover:!text-red-400">Excluir</button>
+                        <button data-guia="assembleia-pauta-excluir" (click)="removerVotacao(v.id, sel.assembleia.id)" class="ps-btn ps-btn-ghost ps-btn-sm hover:!text-red-400">Excluir</button>
                       }
                     </div>
                     <div class="flex items-center justify-between gap-2 mb-2">
@@ -200,10 +200,10 @@
                       <span>Total apurado: {{ getTotalVotos(v.opcoes) }} {{ getTotalVotos(v.opcoes) === 1 ? 'voto' : 'votos' }}</span>
                     }
                     @if (v.status === 1 && podeGerir() && !ehFinalizada(sel.assembleia)) {
-                      <button (click)="encerrarVotacao(v.id, sel.assembleia.id)" class="ps-btn ps-btn-sec ps-btn-sm">Encerrar votação</button>
+                      <button (click)="encerrarVotacao(v.id, sel.assembleia.id)" class="ps-btn ps-btn-sec ps-btn-sm" data-guia="assembleia-encerrar-pauta">Encerrar votação</button>
                     }
                     @if (v.status === 2 && podeGerir()) {
-                      <button (click)="abrirMapa(v)" class="ps-btn ps-btn-sec ps-btn-sm" title="Quem votou em quê, com a trilha dos votos substituídos">Mapa de votação</button>
+                      <button data-guia="assembleia-mapa" (click)="abrirMapa(v)" class="ps-btn ps-btn-sec ps-btn-sm" title="Quem votou em quê, com a trilha dos votos substituídos">Mapa de votação</button>
                     }
                   </div>
                 </div>
@@ -286,7 +286,7 @@
                 <div class="flex items-center gap-1.5">
                   @if (podeGerir() && !ehFinalizada(a)) {
                     <button
-                      (click)="excluirAssembleia(a.id)"
+                      data-guia="assembleia-excluir" (click)="excluirAssembleia(a.id)"
                       class="ps-ibtn hover:!text-red-400"
                       title="Excluir" aria-label="Excluir"
                     >
@@ -297,7 +297,7 @@
                   }
 
                   <button
-                    (click)="verAssembleia(a.id)"
+                    (click)="verAssembleia(a.id)" data-guia="assembleia-painel"
                     class="ps-btn ps-btn-sec ps-btn-sm"
                   >
                     Painel de Pautas →
@@ -386,7 +386,7 @@
                 <span>Total apurado: {{ getTotalVotos(e.opcoes) }}</span>
               }
               @if (e.status === 1 && podeGerir()) {
-                <button (click)="encerrarVotacao(e.id)" class="ps-btn ps-btn-sec ps-btn-sm">Encerrar Imediatamente</button>
+                <button (click)="encerrarVotacao(e.id)" class="ps-btn ps-btn-sec ps-btn-sm" data-guia="assembleia-encerrar-enquete">Encerrar Imediatamente</button>
               }
               @if (e.status === 2 && podeGerir()) {
                 <button (click)="abrirMapa(e)" class="ps-btn ps-btn-sec ps-btn-sm" title="Quem votou em quê, com a trilha dos votos substituídos">Mapa de votação</button>
@@ -410,7 +410,7 @@
         <div class="ps-drawer-body">
           <div>
             <label class="ps-label block mb-1.5" for="assembleias-page-titulo-oficial">Título Oficial</label>
-            <input id="assembleias-page-titulo-oficial"
+            <input data-guia="assembleia-titulo" id="assembleias-page-titulo-oficial"
               [(ngModel)]="novaAssembleia.titulo"
               type="text"
               placeholder="Ex: Assembleia Geral Extraordinária"
@@ -420,7 +420,7 @@
 
           <div>
             <label class="ps-label block mb-1.5" for="assembleias-page-pauta-principal-descricao">Pauta Principal / Descrição</label>
-            <textarea id="assembleias-page-pauta-principal-descricao"
+            <textarea data-guia="assembleia-descricao" id="assembleias-page-pauta-principal-descricao"
               [(ngModel)]="novaAssembleia.descricao"
               rows="3"
               placeholder="Itens a serem deliberados..."
@@ -431,7 +431,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-data-dd-mm-yyyy">Data</label>
-              <input id="assembleias-page-data-dd-mm-yyyy"
+              <input data-guia="assembleia-data" id="assembleias-page-data-dd-mm-yyyy"
                 [(ngModel)]="novaAssembleia.data"
                 type="date"
                 class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition"
@@ -439,7 +439,7 @@
             </div>
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-horario">Horário</label>
-              <input id="assembleias-page-horario"
+              <input data-guia="assembleia-hora" id="assembleias-page-horario"
                 [(ngModel)]="novaAssembleia.hora"
                 type="text"
                 placeholder="Ex.: 19:30"
@@ -451,7 +451,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-local-fisico">Local Físico</label>
-              <input id="assembleias-page-local-fisico"
+              <input data-guia="assembleia-local" id="assembleias-page-local-fisico"
                 [(ngModel)]="novaAssembleia.local"
                 type="text"
                 placeholder="Ex.: Salão de festas"
@@ -460,7 +460,7 @@
             </div>
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-link-videoconferencia">Link Videoconferência</label>
-              <input id="assembleias-page-link-videoconferencia"
+              <input data-guia="assembleia-link" id="assembleias-page-link-videoconferencia"
                 [(ngModel)]="novaAssembleia.link"
                 type="text"
                 placeholder="https://meet..."
@@ -476,7 +476,7 @@
         <div class="ps-drawer-foot">
           <button (click)="modalAssembleia.set(false)" class="ps-btn ps-btn-sec">Cancelar</button>
           <button
-            (click)="salvarAssembleia()"
+            (click)="salvarAssembleia()" data-guia="assembleia-salvar"
             [disabled]="!novaAssembleia.titulo || !novaAssembleia.data || salvandoAssembleia()"
             class="ps-btn disabled:opacity-50"
           >
@@ -504,7 +504,7 @@
 
           <div>
             <span class="ps-label block mb-1.5">PDF da ATA</span>
-            <div class="border-2 border-dashed border-line-200 p-6 text-center space-y-2 hover:border-ink-muted transition cursor-pointer relative">
+            <div class="border-2 border-dashed border-line-200 p-6 text-center space-y-2 hover:border-ink-muted transition cursor-pointer relative" data-guia="ata-arquivo">
               <input
                 type="file"
                 accept=".pdf,application/pdf"
@@ -526,7 +526,7 @@
         <div class="ps-drawer-foot">
           <button (click)="fecharFinalizar()" class="ps-btn ps-btn-sec" [disabled]="finalizando()">Cancelar</button>
           <button
-            (click)="confirmarFinalizacao()"
+            (click)="confirmarFinalizacao()" data-guia="ata-finalizar"
             [disabled]="!ataBase64() || finalizando()"
             class="ps-btn disabled:opacity-50"
           >
@@ -648,7 +648,7 @@
         <div class="ps-drawer-body">
           <div>
             <label class="ps-label block mb-1.5" for="assembleias-page-pergunta-titulo">Pergunta / Título</label>
-            <input id="assembleias-page-pergunta-titulo"
+            <input data-guia="votacao-titulo" id="assembleias-page-pergunta-titulo"
               [(ngModel)]="novaVotacao.titulo"
               type="text"
               placeholder="Ex: Aprovação do orçamento para fachada"
@@ -659,7 +659,7 @@
           @if (!novaVotacao.id_assembleia) {
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-contexto-detalhes">Contexto / Detalhes</label>
-              <textarea id="assembleias-page-contexto-detalhes"
+              <textarea data-guia="votacao-descricao" id="assembleias-page-contexto-detalhes"
                 [(ngModel)]="novaVotacao.descricao"
                 rows="2"
                 class="w-full px-3 py-2.5 text-sm bg-graphite-50 border border-slate-300 text-white focus:outline-none focus:border-[var(--ink)] transition resize-none"
@@ -670,7 +670,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-inicio-dd-mm-yyyy">Início (DD/MM/YYYY)</label>
-              <input id="assembleias-page-inicio-dd-mm-yyyy"
+              <input data-guia="votacao-inicio" id="assembleias-page-inicio-dd-mm-yyyy"
                 [(ngModel)]="novaVotacao.data_inicio"
                 type="text"
                 placeholder="10/05/2026"
@@ -679,7 +679,7 @@
             </div>
             <div>
               <label class="ps-label block mb-1.5" for="assembleias-page-termino-dd-mm-yyyy">Término (DD/MM/YYYY)</label>
-              <input id="assembleias-page-termino-dd-mm-yyyy"
+              <input data-guia="votacao-termino" id="assembleias-page-termino-dd-mm-yyyy"
                 [(ngModel)]="novaVotacao.data_termino"
                 type="text"
                 placeholder="30/05/2026"
@@ -688,7 +688,7 @@
             </div>
           </div>
 
-          <label class="flex items-start gap-3 p-3 border border-slate-300 cursor-pointer">
+          <label class="flex items-start gap-3 p-3 border border-slate-300 cursor-pointer" data-guia="votacao-proprietarios">
             <input
               type="checkbox"
               name="somente_proprietarios"
@@ -708,7 +708,7 @@
             </span>
           </label>
 
-          <div class="space-y-2 pt-2 border-t border-slate-200">
+          <div class="space-y-2 pt-2 border-t border-slate-200" data-guia="votacao-opcoes">
             <span class="ps-label block">Opções de Voto</span>
 
             @for (opt of novaVotacao.opcoes; track $index; let idx = $index) {
@@ -740,7 +740,7 @@
         <div class="ps-drawer-foot">
           <button (click)="modalEnquete.set(false)" class="ps-btn ps-btn-sec">Cancelar</button>
           <button
-            (click)="salvarVotacao()"
+            (click)="salvarVotacao()" data-guia="votacao-salvar"
             [disabled]="!novaVotacao.titulo || novaVotacao.opcoes[0] === '' || salvandoVotacao()"
             class="ps-btn disabled:opacity-50"
           >

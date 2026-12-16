@@ -102,11 +102,11 @@ const CLASSES_FAIXA =
             <p class="ps-cap tabular-nums">{{ situacao() }}</p>
           </div>
           @if (comPortao(c) && store.estado() === 'em_chamada') {
-            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
+            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao">
               {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
             </button>
           }
-          <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+          <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()" data-guia="interfone-encerrar">Encerrar</button>
         </div>
       }
 
@@ -135,14 +135,14 @@ const CLASSES_FAIXA =
         @if (!recolhida() && chamadaAqui(); as c) {
           <div class="flex flex-wrap gap-2 px-4 py-4">
             @if (comPortao(c) && store.estado() === 'em_chamada') {
-              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
+              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao">
                 {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
               </button>
             }
-            <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="store.estado() !== 'em_chamada'" (click)="store.alternarMudo()">
+            <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="store.estado() !== 'em_chamada'" (click)="store.alternarMudo()" data-guia="interfone-mudo">
               {{ store.mudo() ? 'Tirar mudo' : 'Mudo' }}
             </button>
-            <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+            <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()" data-guia="interfone-encerrar">Encerrar</button>
             <!-- Ligação para o facial (01/12): o cadastro rápido fica atrás deste botão (não abre sozinho). -->
             @if (store.podeIniciarCadastro()) {
               <button type="button" class="ps-btn ps-btn-sec w-full" data-teste="iniciar-cadastro" (click)="store.iniciarCadastro()">
@@ -200,7 +200,7 @@ const CLASSES_FAIXA =
                   type="button"
                   class="ps-btn flex-1 disabled:opacity-40"
                   [disabled]="!!store.emChamada() || store.atendendo() !== null || store.discando()"
-                  (click)="store.atender(c.id)"
+                  (click)="store.atender(c.id)" data-guia="interfone-atender"
                 >{{ store.atendendo() === c.id ? 'Atendendo…' : 'Atender' }}</button>
               </div>
               @if (store.emChamada() || store.discando()) {

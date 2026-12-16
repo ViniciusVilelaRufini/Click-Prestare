@@ -20,7 +20,7 @@
       <div class="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3 py-1.5">
         <span class="text-xs text-slate-500 font-medium">Período:</span>
         <select
-          [(ngModel)]="selectedMesAno"
+          data-guia="fin-periodo" [(ngModel)]="selectedMesAno"
           (change)="onPeriodoChange()"
           class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer"
         >
@@ -36,7 +36,7 @@
       >
         <input
           type="checkbox"
-          [ngModel]="incluirTaxasCondominiais()"
+          data-guia="fin-taxas" [ngModel]="incluirTaxasCondominiais()"
           (ngModelChange)="toggleIncluirTaxasCondominiais()"
           class="rounded border-white/10 text-accent focus:ring-0 w-3.5 h-3.5 bg-slate-950"
         />
@@ -44,7 +44,7 @@
       </label>
 
       <button
-        (click)="exportarCsv()"
+        data-guia="fin-csv" (click)="exportarCsv()"
         [disabled]="exportandoCsv() || loading()"
         class="ps-btn ps-btn-sec animate-fade-in disabled:opacity-40 disabled:pointer-events-none"
         title="Exportar livro caixa do mês em CSV (abre no Excel)"
@@ -107,7 +107,7 @@
   <div class="ps-seg max-w-full overflow-x-auto [scrollbar-width:none]" [psSlideIndicator]="'x'">
     <span class="ps-seg-pill ps-slide-ind"></span>
     <button
-      (click)="tab.set('lancamentos')"
+      data-guia="fin-aba-livro" (click)="tab.set('lancamentos')"
       [class.on]="tab() === 'lancamentos'"
       class=""
     >
@@ -115,7 +115,7 @@
     </button>
 
     <button
-      (click)="tab.set('graficos')"
+      data-guia="fin-aba-graficos" (click)="tab.set('graficos')"
       [class.on]="tab() === 'graficos'"
       class=""
     >
@@ -123,7 +123,7 @@
     </button>
 
     <button
-      (click)="tab.set('inadimplencia')"
+      data-guia="fin-aba-inadimplencia" (click)="tab.set('inadimplencia')"
       [class.on]="tab() === 'inadimplencia'"
       class="flex items-center gap-1.5"
     >
@@ -149,7 +149,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
         </svg>
         <input
-          [ngModel]="searchCaixa()"
+          data-guia="fin-busca-caixa" [ngModel]="searchCaixa()"
           (ngModelChange)="searchCaixa.set($event)"
           type="text"
           placeholder="Buscar por descrição ou operador..."
@@ -161,7 +161,7 @@
       <div class="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 shrink-0">
         <span class="text-xs text-slate-500 font-medium">Fluxo:</span>
         <select
-          [ngModel]="naturezaFilter()"
+          data-guia="fin-fluxo" [ngModel]="naturezaFilter()"
           (ngModelChange)="naturezaFilter.set($event)"
           class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer"
         >
@@ -175,7 +175,7 @@
       <div class="flex items-center gap-2 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 shrink-0">
         <span class="text-xs text-slate-500 font-medium">Categoria:</span>
         <select
-          [ngModel]="categoriaFilter()"
+          data-guia="fin-categoria" [ngModel]="categoriaFilter()"
           (ngModelChange)="categoriaFilter.set($event)"
           class="bg-transparent text-xs text-white font-semibold focus:outline-none cursor-pointer max-w-[150px]"
         >
@@ -389,7 +389,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
         </svg>
         <input
-          [ngModel]="searchInadimplencia()"
+          data-guia="fin-busca-inad" [ngModel]="searchInadimplencia()"
           (ngModelChange)="searchInadimplencia.set($event)"
           type="text"
           placeholder="Buscar por apartamento ou bloco..."
@@ -399,7 +399,7 @@
 
       <div class="flex items-center gap-3 flex-wrap">
         <button
-          (click)="apenasAtrasadas.set(!apenasAtrasadas())"
+          data-guia="fin-so-atrasadas" (click)="apenasAtrasadas.set(!apenasAtrasadas())"
           [class.bg-amber-500]="apenasAtrasadas()"
           [class.text-slate-950]="apenasAtrasadas()"
           [class.bg-white/5]="!apenasAtrasadas()"
@@ -474,7 +474,7 @@
             <div class="flex flex-wrap gap-2 max-h-72 overflow-y-auto pr-1 -mr-1 inadimplencia-scroll">
               @for (apto of blocoInfo.aptos; track apto.apto) {
                 <button
-                  (click)="abrirDetalhesApto(apto)"
+                  data-guia="fin-apto" (click)="abrirDetalhesApto(apto)"
                   [title]="'Apartamento ' + apto.apto + (apto.atrasadas > 0 ? ' — ' + apto.atrasadas + ' atrasada' + (apto.atrasadas > 1 ? 's' : '') : '') + (apto.aVencer > 0 ? (apto.atrasadas > 0 ? ', ' : ' — ') + apto.aVencer + ' a vencer' : '')"
                   class="group inadimplente-chip flex items-center gap-1.5 pl-2 pr-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition active:scale-95 cursor-pointer"
                   [class.bg-amber-500/10]="apto.atrasadas > 0"
@@ -785,7 +785,7 @@
         </button>
 
         <button
-          (click)="enviarNotificacaoCobranca()"
+          data-guia="fin-notificar" (click)="enviarNotificacaoCobranca()"
           [disabled]="loadingDetalhe() || enviandoCobranca() || faturasSelected().length === 0"
           class="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent/90 text-white text-xs font-semibold shadow-md shadow-accent/20 transition-all duration-200 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer"
         >
