@@ -1,0 +1,198 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import {
+  Alvo, ContextoFicha, CorrecaoOferecida, CorrecaoPublica, Execucao, Ficha, ResultadoFicha,
+} from './diagnostico.tipos';
+
+const TETO_FICHA_MS = 30_000;
+const VALIDADE_CORRECAO_MS = 15 * 60_000;
+const TEXTO_EXPIROU = 'Essa correção expirou; peça o diagnóstico de novo.';
+
+interface EntradaCorrecao {
+  idExecucao: string;
+  idCondominio: number;
+  alvo: Alvo;
+  oferecida: CorrecaoOferecida;
+  publica: CorrecaoPublica;
+  /** Todas as correções da execução (para regravar o JSON da linha). */
+  todas: CorrecaoPublica[];
+  venceEm: number;
+}
+
+@Injectable()
+export class DiagnosticoService {
+  private readonly logger = new Logger(DiagnosticoService.name);
+  private readonly fichas = new Map<string, Ficha>();
+  /** Por processo (o EB roda uma instância): id desconhecido após reinício = expirou. */
+  private readonly correcoes = new Map<string, EntradaCorrecao>();
+  private readonly emAndamento = new Set<string>();
+
+  constructor(private readonly prisma: PrismaService, private readonly auditoria: AuditoriaService) {}
+
+  registrar(f: Ficha): void {
+    this.fichas.set(f.id, f);
+  }
+
+  async executar(ficha: string, ctx: ContextoFicha, alvo: Alvo): Promise<Execucao> {
+    const inicio = Date.now();
+    this.limparVencidas(inicio);
+    const f = this.fichas.get(ficha);
+    let resultado: ResultadoFicha;
+    if (!f) {
+      resultado = semFicha(`Ficha '${ficha}' não existe.`);
+    } else if (!f.alvos.includes(alvo.tipo)) {
+      resultado = semFicha(`A ficha '${ficha}' não atende o alvo '${alvo.tipo}'.`);
+    } else {
+      resultado = await this.conferirComTeto(f, ctx, alvo);
+    }
+
+    const id = randomBytes(16).toString('hex');
+    const venceEm = inicio + VALIDADE_CORRECAO_MS;
+    const publicas: CorrecaoPublica[] = [];
+    const entradas: EntradaCorrecao[] = [];
+    for (const c of resultado.correcoes ?? []) {
+      const publica: CorrecaoPublica = {
+        id: `${id}.${c.codigo}`,
+        codigo: c.codigo,
+        titulo: c.titulo,
+        autonomia: c.autonomia,
+        soSindico: !!c.soSindico,
+        ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
+        estado: 'oferecida',
+      };
+      publicas.push(publica);
+      entradas.push({ idExecucao: id, idCondominio: ctx.idCondominio, alvo, oferecida: c, publica, todas: publicas, venceEm });
+    }
+    const duracaoMs = Date.now() - inicio;
+    const execucao: Execucao = {
+      id,
+      ficha,
+      rotulo: resultado.rotulo,
+      verificacoes: resultado.verificacoes,
+      achados: resultado.achados,
+      correcoes: publicas,
+      duracaoMs,
+    };
+
+    await this.prisma.diagnostico_Execucoes.create({
+      data: {
+        id,
+        id_condominio: ctx.idCondominio,
+        ficha,
+        alvo_tipo: alvo.tipo,
+        alvo_id: alvo.id,
+        alvo_rotulo: (resultado.rotulo ?? '').slice(0, 160),
+        solicitante_tipo: ctx.quem.tipo,
+        solicitante_id: ctx.quem.id,
+        id_conversa: ctx.idConversa ?? null,
+        verificacoes: JSON.stringify(execucao.verificacoes),
+        achados: JSON.stringify(execucao.achados),
+        correcoes: JSON.stringify(publicas),
+        duracao_ms: duracaoMs,
+      },
+    });
+    for (const e of entradas) this.correcoes.set(e.publica.id, e);
+    return execucao;
+  }
+
+  async corrigir(
+    idCorrecao: string,
+    ctx: ContextoFicha,
+  ): Promise<{ ok: boolean; texto: string; estado: CorrecaoPublica['estado'] }> {
+    const agora = Date.now();
+    const e = this.correcoes.get(idCorrecao);
+    if (!e || e.venceEm < agora) {
+      if (e) this.correcoes.delete(idCorrecao);
+      return { ok: false, texto: TEXTO_EXPIROU, estado: 'falhou' };
+    }
+    if (e.idCondominio !== ctx.idCondominio) throw new ForbiddenException('Correção de outro condomínio.');
+    if (e.publica.soSindico && ctx.quem.tipo === 'porteiro') {
+      throw new ForbiddenException('Só o síndico pode confirmar essa correção.');
+    }
+    if (e.publica.estado === 'aplicada') {
+      return { ok: true, texto: e.publica.texto ?? 'Essa correção já foi aplicada.', estado: 'aplicada' };
+    }
+    const { autonomia } = e.publica;
+    if (autonomia === 'guia' || autonomia === 'escalar' || !e.oferecida.executar) {
+      return { ok: false, texto: 'Essa correção não é aplicada automaticamente.', estado: e.publica.estado };
+    }
+    if (this.emAndamento.has(idCorrecao)) {
+      return { ok: false, texto: 'Essa correção já está em andamento.', estado: e.publica.estado };
+    }
+    this.emAndamento.add(idCorrecao);
+    try {
+      let r: { ok: boolean; texto: string };
+      try {
+        r = await e.oferecida.executar(ctx.quem);
+      } catch (err: any) {
+        this.logger.warn(`Correção ${idCorrecao} lançou: ${err?.message ?? err}`);
+        r = { ok: false, texto: 'Não consegui aplicar a correção.' };
+      }
+      e.publica.estado = r.ok ? 'aplicada' : 'falhou';
+      e.publica.texto = r.texto;
+      await this.prisma.diagnostico_Execucoes
+        .updateMany({
+          where: { id: e.idExecucao, id_condominio: e.idCondominio },
+          data: { correcoes: JSON.stringify(e.todas) },
+        })
+        .catch((err: any) => this.logger.warn(`Falha ao gravar correções de ${e.idExecucao}: ${err?.message ?? err}`));
+      await this.auditoria.registrar({
+        id_condominio: e.idCondominio,
+        usuario_nome: ctx.quem.nome,
+        acao: 'SUPORTE_IA',
+        modulo: 'suporte-ia',
+        entidade_id: e.alvo.id ?? undefined,
+        descricao: `Correção '${e.publica.codigo}' ${r.ok ? 'aplicada' : 'falhou'} (pedida por ${ctx.quem.tipo})`,
+        detalhes: { execucao: e.idExecucao, codigo: e.publica.codigo, alvo: e.alvo, quem: ctx.quem, ok: r.ok },
+      });
+      return { ok: r.ok, texto: r.texto, estado: e.publica.estado };
+    } finally {
+      this.emAndamento.delete(idCorrecao);
+    }
+  }
+
+  async marcarResolveu(idExecucao: string, idCondominio: number, resolveu: boolean): Promise<void> {
+    await this.prisma.diagnostico_Execucoes.updateMany({
+      where: { id: idExecucao, id_condominio: idCondominio },
+      data: { resolveu: resolveu ? 1 : 0 },
+    });
+  }
+
+  private limparVencidas(agora: number): void {
+    for (const [k, v] of this.correcoes) if (v.venceEm < agora) this.correcoes.delete(k);
+  }
+
+  /** Nunca lança: erro ou estouro de 30 s viram verificação `nao_verificado`. */
+  private async conferirComTeto(f: Ficha, ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const teto = new Promise<'teto'>((res) => {
+      timer = setTimeout(() => res('teto'), TETO_FICHA_MS);
+    });
+    try {
+      const r = await Promise.race([Promise.resolve().then(() => f.conferir(ctx, alvo)), teto]);
+      if (r === 'teto') return semFicha('A verificação demorou demais e foi interrompida.', f.id);
+      return {
+        rotulo: r.rotulo ?? '',
+        verificacoes: r.verificacoes ?? [],
+        achados: r.achados ?? [],
+        correcoes: r.correcoes ?? [],
+      };
+    } catch (err: any) {
+      this.logger.warn(`Ficha ${f.id} lançou: ${err?.message ?? err}`);
+      return semFicha('Não consegui concluir a verificação.', f.id);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+function semFicha(motivo: string, ficha = 'ficha'): ResultadoFicha {
+  return {
+    rotulo: '',
+    verificacoes: [{ codigo: `${ficha}_indisponivel`, titulo: 'Verificação', estado: 'nao_verificado', texto: motivo }],
+    achados: [],
+    correcoes: [],
+  };
+}

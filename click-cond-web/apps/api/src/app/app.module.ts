@@ -21,6 +21,7 @@ import { PrestadoresModule } from './prestadores/prestadores.module';
 import { OcorrenciasModule } from './ocorrencias/ocorrencias.module';
 import { SuporteConversasModule } from './suporte-conversas/suporte-conversas.module';
 import { SuporteIaModule } from './suporte-ia/suporte-ia.module';
+import { DiagnosticoModule } from './diagnostico/diagnostico.module';
 import { ComunicadosModule } from './comunicados/comunicados.module';
 import { EncomendasModule } from './encomendas/encomendas.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -80,6 +81,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     OcorrenciasModule,
     SuporteConversasModule,
     SuporteIaModule,
+    DiagnosticoModule,
     ComunicadosModule,
     EncomendasModule,
     NotificationsModule,

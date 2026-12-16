@@ -61,6 +61,7 @@ export type AuditoriaAcao =
   | 'MORADOR_SAIU_ACESSOS_REVOGADOS' // morador perdeu a unidade: visitas/vagas/convites que ELE cadastrou nela foram revogados (detalhes: só contagens)
   | 'VINCULO_VENCIDO_REVOGACAO' // F5: vínculo da conta com a unidade venceu (Apartamentos_Users.vencimento); acessos dela na unidade revogados pelo tick
   | 'SUPORTE_REMOTO'    // operadora do CRM pediu uma ação de suporte remoto (criação e conclusão; detalhes: ação, aparelho, resultado)
+  | 'SUPORTE_IA'        // correção aplicada pela IA de suporte (fichas de diagnóstico); detalhes: execução, código, alvo, quem
   | 'PLANTAO_ALARME_CIENTE'; // responsável de plantão deu "Ciente" no alarme que acorda (ou atendeu a emergência)
 
 /**

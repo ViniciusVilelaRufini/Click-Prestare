@@ -1,0 +1,16 @@
+export type EstadoVerificacao = 'ok' | 'problema' | 'alerta' | 'nao_se_aplica' | 'nao_verificado';
+export interface Verificacao { codigo: string; titulo: string; estado: EstadoVerificacao; texto: string; detalhe?: string }
+export type Autonomia = 'sozinha' | 'confirmar' | 'guia' | 'escalar';
+export interface CorrecaoOferecida {
+  codigo: string; titulo: string; autonomia: Autonomia; soSindico?: boolean;
+  roteiroId?: string;                       // autonomia 'guia'
+  executar?: (quem: QuemAge) => Promise<{ ok: boolean; texto: string }>; // 'sozinha' | 'confirmar'
+}
+export type TipoAlvo = 'morador' | 'visitante' | 'pessoa' | 'prestador' | 'aparelho' | 'portaria';
+export interface Alvo { tipo: TipoAlvo; id: number | null }
+export interface QuemAge { tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia'; id: number | null; nome: string }
+export interface ContextoFicha { idCondominio: number; quem: QuemAge; idConversa?: number | null }
+export interface ResultadoFicha { rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoOferecida[] }
+export interface Ficha { id: 'pessoa' | 'aparelhos'; alvos: TipoAlvo[]; conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> }
+export interface CorrecaoPublica { id: string; codigo: string; titulo: string; autonomia: Autonomia; soSindico: boolean; roteiroId?: string; estado: 'oferecida' | 'aplicada' | 'falhou'; texto?: string }
+export interface Execucao { id: string; ficha: string; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoPublica[]; duracaoMs: number }
