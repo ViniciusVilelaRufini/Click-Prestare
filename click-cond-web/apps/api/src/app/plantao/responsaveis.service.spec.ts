@@ -49,6 +49,20 @@ function montar(linhas: object[]) {
   return new ResponsaveisService(prisma as any);
 }
 
+describe('ResponsaveisService.sindicosDoCondominio', () => {
+  it('sindicosDoCondominio exige is_sindico=1', async () => {
+    const s = montar([{ id_user: 60, papel: 'zelador' }]);
+    const r = await s.sindicosDoCondominio(1);
+    // 53 tem o vínculo antigo mas is_sindico=0; 52 é síndico de outro condomínio.
+    expect(r.map((u) => u.id).sort()).toEqual([50, 51]);
+    expect(r.find((u) => u.id === 50)).toEqual({ id: 50, name: 'Síndica Ana' });
+  });
+
+  it('condomínio sem síndico devolve lista vazia', async () => {
+    expect(await montar([]).sindicosDoCondominio(99)).toEqual([]);
+  });
+});
+
 describe('ResponsaveisService.daHora', () => {
   it('sem configuração, os síndicos do condomínio atendem', async () => {
     const s = montar([]);

@@ -109,24 +109,7 @@ export class NotificationsService implements OnModuleInit {
       return { ok: false, etapa: 'firebase', erro: 'Firebase Admin desativado (credencial ausente ou inválida)' };
     }
     try {
-      const id = await admin.messaging().send({
-        notification: { title, body },
-        token,
-        apns: {
-          headers: { 'apns-priority': '10', 'apns-push-type': 'alert' },
-          payload: { aps: { sound: 'default' } },
-        },
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'high_importance_channel',
-            sound: 'default',
-            priority: 'high',
-            defaultSound: true,
-            defaultVibrateTimings: true,
-          },
-        },
-      });
+      const id = await admin.messaging().send(this.alertaDeDiagnostico(token, title, body));
       return { ok: true, messageId: id };
     } catch (error: any) {
       return {
@@ -136,6 +119,109 @@ export class NotificationsService implements OnModuleInit {
         erro: error?.message ?? String(error),
       };
     }
+  }
+
+  /** Payload do `enviarDiagnostico` (alerta com som, prioridade alta); `data` só quando vier. */
+  private alertaDeDiagnostico(token: string, title: string, body: string, data?: Record<string, string>): admin.messaging.Message {
+    return {
+      notification: { title, body },
+      token,
+      ...(data ? { data } : {}),
+      apns: {
+        headers: { 'apns-priority': '10', 'apns-push-type': 'alert' },
+        payload: { aps: { sound: 'default' } },
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'high_importance_channel',
+          sound: 'default',
+          priority: 'high',
+          defaultSound: true,
+          defaultVibrateTimings: true,
+        },
+      },
+    };
+  }
+
+  /**
+   * Aparelhos de um usuário: `Users_Devices` dele mais o `Users.fcm_token` (aparelho que ainda não
+   * reabriu o app desde a tabela), sem repetir. `plataforma` nula quando o token só existe em Users.
+   */
+  private async aparelhosDoUsuario(idUser: number): Promise<Array<{ token: string; plataforma: string | null }>> {
+    if (!idUser || !this.prisma?.isConnected) return [];
+    const [devices, user] = await Promise.all([
+      this.prisma.users_Devices.findMany({ where: { id_user: idUser }, select: { fcm_token: true, plataforma: true } }),
+      this.prisma.users.findUnique({ where: { id: idUser }, select: { fcm_token: true } }),
+    ]);
+    const vistos = new Set<string>();
+    const out: Array<{ token: string; plataforma: string | null }> = [];
+    for (const d of devices ?? []) {
+      if (!d.fcm_token || vistos.has(d.fcm_token)) continue;
+      vistos.add(d.fcm_token);
+      out.push({ token: d.fcm_token, plataforma: d.plataforma ?? null });
+    }
+    if (user?.fcm_token && !vistos.has(user.fcm_token)) out.push({ token: user.fcm_token, plataforma: null });
+    return out;
+  }
+
+  /**
+   * Push comum para todos os aparelhos de um usuário (pelo id, não pelo token). Token morto sai da
+   * tabela (`enviarParaToken`). `aparelhos` = quantos tokens havia; `entregues` = quantos o FCM aceitou.
+   */
+  async enviarParaUsuario(
+    idUser: number,
+    titulo: string,
+    corpo: string,
+    data?: Record<string, string>,
+  ): Promise<{ aparelhos: number; entregues: number }> {
+    let aparelhos: Array<{ token: string }> = [];
+    try {
+      aparelhos = await this.aparelhosDoUsuario(idUser);
+    } catch (e) {
+      this.logger.warn(`Não foi possível listar aparelhos do usuário: ${(e as any)?.message ?? e}`);
+      return { aparelhos: 0, entregues: 0 };
+    }
+    if (!this.enabled || aparelhos.length === 0) return { aparelhos: aparelhos.length, entregues: 0 };
+    const r = await Promise.all(aparelhos.map((a) => this.enviarParaToken(a.token, titulo, corpo, data)));
+    return { aparelhos: aparelhos.length, entregues: r.filter((x) => x !== null).length };
+  }
+
+  /**
+   * Teste de aviso pedido pelo operador (IA de diagnóstico): aparelho por aparelho, com o payload do
+   * `enviarDiagnostico` e `data.type='teste_aviso'`. Token que o FCM não reconhece sai da tabela
+   * (`esquecerToken`) e volta 'morto'; Firebase desligado devolve 'desligado' sem enviar. O
+   * `diagnosticarPush` do próprio usuário não muda.
+   */
+  async testarAparelhosDoUsuario(
+    idUser: number,
+    titulo: string,
+    corpo: string,
+  ): Promise<Array<{ plataforma: string | null; resultado: 'ok' | 'morto' | 'falha' | 'desligado' }>> {
+    let aparelhos: Array<{ token: string; plataforma: string | null }> = [];
+    try {
+      aparelhos = await this.aparelhosDoUsuario(idUser);
+    } catch (e) {
+      this.logger.warn(`Não foi possível listar aparelhos do usuário: ${(e as any)?.message ?? e}`);
+      return [];
+    }
+    if (!this.enabled) return aparelhos.map((a) => ({ plataforma: a.plataforma, resultado: 'desligado' as const }));
+    return Promise.all(
+      aparelhos.map(async (a) => {
+        try {
+          await admin.messaging().send(this.alertaDeDiagnostico(a.token, titulo, corpo, { type: 'teste_aviso' }));
+          return { plataforma: a.plataforma, resultado: 'ok' as const };
+        } catch (error) {
+          const code = (error as any)?.errorInfo?.code ?? '';
+          if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+            await this.esquecerToken(a.token);
+            return { plataforma: a.plataforma, resultado: 'morto' as const };
+          }
+          this.logger.warn(`Falha no teste de aviso: ${(error as any)?.message ?? error}`);
+          return { plataforma: a.plataforma, resultado: 'falha' as const };
+        }
+      }),
+    );
   }
 
   /**

@@ -160,3 +160,39 @@ describe('MailService - sendAlertaPortariaVirtual', () => {
     expect(subject).toBe('Alerta da portaria virtual — Boa Bcc: x@y.test');
   });
 });
+
+describe('MailService - sendAvisoSuporte', () => {
+  let service: MailService;
+  let sendSpy: jest.SpyInstance;
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({ providers: [MailService] }).compile();
+    service = module.get<MailService>(MailService);
+    sendSpy = jest.spyOn<any, any>(service, 'send').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => jest.clearAllMocks());
+
+  it('monta o aviso do suporte com eyebrow Suporte, texto escapado e sem falar do console', async () => {
+    await service.sendAvisoSuporte(
+      'sindica@click.com',
+      'Ana <b>',
+      'Residencial   Sol',
+      'Unidade 101 sem app',
+      'Ninguém da unidade <script>x</script> atende o interfone pelo app.',
+      '16/12/2026 10:00',
+    );
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    const [to, subject, html, text] = sendSpy.mock.calls[0];
+    expect(to).toBe('sindica@click.com');
+    expect(subject).toBe('Aviso do suporte — Residencial Sol: Unidade 101 sem app');
+    expect(html).toContain('Suporte');
+    expect(html).toContain('Ana &lt;b&gt;');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('aparece no console');
+    expect(text).toContain('Unidade 101 sem app');
+    expect(text).toContain('16/12/2026 10:00');
+    expect(text).not.toContain('aparece no console');
+  });
+});

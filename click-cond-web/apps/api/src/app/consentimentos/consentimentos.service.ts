@@ -112,7 +112,21 @@ export class ConsentimentosService {
    * ele, jamais veria o aceite.
    */
   async pendentes(user: JwtPayload) {
-    const idUser = this.idDoUsuario(user);
+    const s = await this.situacaoBiometria(this.idDoUsuario(user));
+    return {
+      precisaAceitar: s.precisaAceitar,
+      versao: POLITICA_VERSAO,
+      biometria: { respondida: s.respondida, aceita: s.aceita },
+    };
+  }
+
+  /**
+   * A regra do `pendentes`, por Users.id (a IA de diagnóstico consulta a situação de outra pessoa):
+   * `precisaAceitar` = o app vai mostrar a tela de aceite no próximo login/bootstrap.
+   */
+  async situacaoBiometria(
+    idUser: number,
+  ): Promise<{ precisaAceitar: boolean; respondida: boolean; aceita: boolean; revogadaPeloOperador: boolean }> {
     const privacidade = await this.ultimo(idUser, 'privacidade');
 
     // Só o aceite de privacidade bloqueia. A biometria é opcional por
@@ -136,12 +150,10 @@ export class ConsentimentosService {
 
     return {
       precisaAceitar,
-      versao: POLITICA_VERSAO,
-      biometria: {
-        // Perguntamos de novo quando a versão muda, mas sem bloquear.
-        respondida: !revogadaPeloOperador && !!biometria && biometria.versao === POLITICA_VERSAO,
-        aceita: !revogadaPeloOperador && biometria?.aceito === 1,
-      },
+      // Perguntamos de novo quando a versão muda, mas sem bloquear.
+      respondida: !revogadaPeloOperador && !!biometria && biometria.versao === POLITICA_VERSAO,
+      aceita: !revogadaPeloOperador && biometria?.aceito === 1,
+      revogadaPeloOperador,
     };
   }
 

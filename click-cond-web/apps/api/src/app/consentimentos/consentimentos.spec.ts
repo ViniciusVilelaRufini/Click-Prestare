@@ -119,6 +119,58 @@ describe('ConsentimentosService', () => {
     });
   });
 
+  describe('situacaoBiometria (por idUser)', () => {
+    it('situacaoBiometria: privacidade desatualizada → precisaAceitar', async () => {
+      const { svc } = build([linha('privacidade', 1, '2026-09'), linha('biometria', 1, '2026-09')]);
+      expect(await svc.situacaoBiometria(7)).toEqual({
+        precisaAceitar: true,
+        respondida: false,
+        aceita: true,
+        revogadaPeloOperador: false,
+      });
+    });
+
+    it('situacaoBiometria: revogada pelo operador → revogadaPeloOperador e respondida=false', async () => {
+      const { svc } = build(
+        [linha('privacidade', 1), linha('biometria', 1)],
+        [{ id: 1, id_user: 7, face_sync_error: 'revogado_pelo_operador' }],
+      );
+      expect(await svc.situacaoBiometria(7)).toEqual({
+        precisaAceitar: true,
+        respondida: false,
+        aceita: false,
+        revogadaPeloOperador: true,
+      });
+    });
+
+    it('situacaoBiometria: respondeu a versão vigente e recusou → respondida e não aceita', async () => {
+      const { svc } = build([linha('privacidade', 1), linha('biometria', 0)]);
+      expect(await svc.situacaoBiometria(7)).toEqual({
+        precisaAceitar: false,
+        respondida: true,
+        aceita: false,
+        revogadaPeloOperador: false,
+      });
+    });
+
+    it('pendentes mantém a saída', async () => {
+      const casos: Array<[any[], any[]]> = [
+        [[], []],
+        [[linha('privacidade', 1), linha('biometria', 1)], []],
+        [[linha('privacidade', 1, '2026-09'), linha('biometria', 0, '2026-09')], []],
+        [[linha('privacidade', 1), linha('biometria', 1)], [{ id: 1, id_user: 7, face_sync_error: 'revogado_pelo_operador' }]],
+      ];
+      const saidas = [];
+      for (const [linhas, moradores] of casos) saidas.push(await build(linhas, moradores).svc.pendentes(USER));
+      expect(saidas).toEqual([
+        { precisaAceitar: true, versao: POLITICA_VERSAO, biometria: { respondida: false, aceita: false } },
+        { precisaAceitar: false, versao: POLITICA_VERSAO, biometria: { respondida: true, aceita: true } },
+        { precisaAceitar: true, versao: POLITICA_VERSAO, biometria: { respondida: false, aceita: false } },
+        { precisaAceitar: true, versao: POLITICA_VERSAO, biometria: { respondida: false, aceita: false } },
+      ]);
+    });
+  });
+
   describe('registrar', () => {
     it('grava as duas respostas, inclusive a recusa', async () => {
       const { svc, registros } = build();

@@ -223,6 +223,12 @@ export class ResponsaveisService {
       .map((u) => ({ idUser: u.id, nome: u.name || 'Responsável', papel: 'sindico' }));
   }
 
+  /** Síndicos atuais do condomínio (a regra de `sindicosAtuais`): avisos do suporte ao síndico. */
+  async sindicosDoCondominio(idCondominio: number): Promise<Array<{ id: number; name: string | null }>> {
+    if (!idCondominio) return [];
+    return this.sindicosAtuais(idCondominio);
+  }
+
   /**
    * Síndicos do condomínio hoje: vínculo em Sindicos_Condominios E `is_sindico = 1` (revisão final
    * F2/F10: o ex-síndico mantém o vínculo antigo; o mesmo filtro do alerta da IA).

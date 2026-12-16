@@ -363,6 +363,40 @@ export class MailService implements OnModuleInit {
     await this.send(email, subject, html, text);
   }
 
+  /**
+   * Aviso do suporte ao síndico (IA de diagnóstico, confirmado por humano): unidade sem app para o
+   * interfone, portaria sem ninguém para atender. Mesmo escape do `sendAlertaPlantao`.
+   */
+  async sendAvisoSuporte(
+    email: string,
+    nome: string,
+    condominio: string,
+    titulo: string,
+    descricao: string,
+    quando: string,
+  ): Promise<void> {
+    const cond = String(condominio ?? '').replace(/\s+/g, ' ').trim();
+    const tit = String(titulo ?? '').replace(/\s+/g, ' ').trim();
+    const subject = `Aviso do suporte — ${cond}: ${tit}`;
+    const text = `Olá, ${nome}!\n\nO suporte da Prestare identificou um ponto no condomínio ${cond}:\n\n${tit}\n${descricao}\nQuando: ${quando}\n\nEquipe PRESTARE Condomínios\nhttps://www.prestarecondominios.com.br`;
+    const html = layoutEmail({
+      assunto: subject,
+      preheader: `${tit} — ${cond}`,
+      eyebrow: 'Suporte',
+      titulo: 'Aviso do suporte',
+      corpo: `
+        ${paragrafo(`Olá, ${forte(esc(nome))}!`)}
+        ${paragrafo(`O suporte da Prestare identificou um ponto no condomínio ${forte(esc(cond))}:`)}
+        ${painelDados([
+          { label: 'Aviso', valor: esc(tit), cor: '#f5a623' },
+          { label: 'Detalhe', valor: esc(descricao) },
+          { label: 'Quando', valor: esc(quando) },
+        ])}
+      `,
+    });
+    await this.send(email, subject, html, text);
+  }
+
   private async send(to: string, subject: string, html: string, text?: string): Promise<void> {
     // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo.
     const destinoLog = mascararLogin(to);
