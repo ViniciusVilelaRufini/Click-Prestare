@@ -37,6 +37,9 @@ const PX_POR_PAGINA = PX_POR_DENTE * 3;
 export const TEXTO_PC_CONECTANDO = 'Conectando ao computador…';
 export const TEXTO_PC_AGUARDANDO = 'Esperando o computador responder (até 90 s)';
 export const TEXTO_PC_BLOQUEADA = 'Tela bloqueada ou janela de administrador aberta: o suporte não vê nem controla essa tela';
+export const TEXTO_PORTEIRO_USANDO = 'O porteiro está usando o mouse/teclado; seus comandos esperam ele parar.';
+/** Quanto o aviso "porteiro usando" fica na tela depois do último descarte avisado pelo ajudante. */
+export const USANDO_MS = 2_000;
 
 /** Quadro (JPEG) → imagem desenhável. Token para os testes (o jsdom não decodifica JPEG). */
 export type DecodificarQuadro = (buf: ArrayBuffer | Blob | Uint8Array) => Promise<CanvasImageSource & { close?: () => void }>;
@@ -82,6 +85,7 @@ export function partesDoTexto(texto: string, max = MAX_TEXTO): string[] {
  *   arquivo: colar e soltar no canvas não fazem nada.
  * - Sinal a cada 30 s só com a aba visível. Fechar o visor não encerra (o servidor encerra por falta de sinal).
  * - Tela bloqueada (bloqueio, UAC): nenhum comando sai e o visor mostra o aviso.
+ * - Porteiro usando o mouse/teclado (`tela:pc-estado {local:true}`): o ajudante descartou o comando; aviso por 2 s.
  * - No Mac, Cmd vira ctrl (Cmd+C/V viram Ctrl+C/V no PC). NumpadEnter vira Enter; sem o `code` na lista, vale o
  *   `key` das teclas de navegação (numpad sem NumLock).
  */
@@ -128,6 +132,9 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
   /** "processo — título" da janela sob o cursor do PC. */
   readonly janela = signal('');
   readonly marca = signal<(Ponto & { n: number }) | null>(null);
+  /** O ajudante descartou um comando porque o porteiro está usando o mouse ou o teclado (some em USANDO_MS). */
+  readonly porteiroUsando = signal(false);
+  readonly textoPorteiroUsando = TEXTO_PORTEIRO_USANDO;
 
   readonly controle = computed(() => !!this.estado()?.controle);
   readonly pc = computed<EstadoAjudantePc | undefined>(() => this.estado()?.pc);
@@ -149,6 +156,7 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
   private tiradores: Array<() => void> = [];
   private timerSinal?: ReturnType<typeof setInterval>;
   private timerMarca?: ReturnType<typeof setTimeout>;
+  private timerUsando?: ReturnType<typeof setTimeout>;
   private timerMover?: ReturnType<typeof setTimeout>;
   private timerClique?: ReturnType<typeof setTimeout>;
   private timerRolar?: ReturnType<typeof setTimeout>;
@@ -186,7 +194,11 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
       this.socket.on('tela:estado', (d) => meu(d) && this.aoEstado(d)),
       this.socket.on('tela:quadro', (m, buf) => meu(m) && this.aoQuadro(m, buf)),
       this.socket.on('tela:cursor', (d) => meu(d) && this.aoCursor(d)),
-      this.socket.on('tela:pc-estado', (d) => meu(d) && typeof d.bloqueada === 'boolean' && this.aoPcEstado(d.bloqueada)),
+      this.socket.on('tela:pc-estado', (d) => {
+        if (!meu(d)) return;
+        if (d.local === true) this.aoPorteiroUsando();
+        else if (typeof d.bloqueada === 'boolean') this.aoPcEstado(d.bloqueada);
+      }),
       this.socket.on(EVENTO_REENTRADA, (d) => {
         if (!meu(d)) return;
         if (!d.ok) this.terminar('erro', d.erro || 'A sessão não está mais ativa.');
@@ -241,6 +253,16 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
 
   private aoPcEstado(bloqueada: boolean): void {
     this.estado.update((e) => (e ? { ...e, pc: bloqueada ? 'bloqueada' : 'conectado' } : e));
+  }
+
+  private aoPorteiroUsando(): void {
+    if (this.destruido || this.terminou()) return;
+    this.porteiroUsando.set(true);
+    clearTimeout(this.timerUsando);
+    this.timerUsando = setTimeout(() => {
+      this.timerUsando = undefined;
+      this.porteiroUsando.set(false);
+    }, USANDO_MS);
   }
 
   private aoCursor(c: CursorPc): void {
@@ -669,6 +691,9 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
     clearInterval(this.timerSinal);
     clearTimeout(this.timerMarca);
     clearTimeout(this.timerCompleto);
+    clearTimeout(this.timerUsando);
+    this.timerUsando = undefined;
+    this.porteiroUsando.set(false);
     this.timerSinal = undefined;
     this.timerCompleto = undefined;
     this.esperandoCompleto = false;

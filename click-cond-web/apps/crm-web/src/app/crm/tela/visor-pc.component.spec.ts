@@ -4,7 +4,7 @@ import { TelaApi } from './tela-api.service';
 import { TelaSocketService } from './tela-socket.service';
 import {
   DECODIFICAR_QUADRO_PC, DUPLO_MS, MOVER_MS, PEDIR_COMPLETO_MS, ROLAR_MS, TEXTO_MS, TEXTO_PC_AGUARDANDO, TEXTO_PC_BLOQUEADA,
-  TEXTO_PC_CONECTANDO, VisorPcComponent,
+  TEXTO_PC_CONECTANDO, TEXTO_PORTEIRO_USANDO, USANDO_MS, VisorPcComponent,
 } from './visor-pc.component';
 import type { SessaoTela } from './tela.models';
 
@@ -369,6 +369,32 @@ describe('VisorPcComponent', () => {
     ouvintes['tela:pc-estado']({ sid: 7, bloqueada: true });
     await quadro(meta({ seq: 3, completo: false, x: 10, y: 20, w: 5, h: 5 }));
     expect(q('[data-fase]').textContent).toContain(TEXTO_PC_BLOQUEADA);
+  });
+
+  it('porteiro usando o mouse/teclado (pc-estado local): aviso por ~2 s, sem mexer no estado do ajudante', async () => {
+    const { aoVivo, q, atualizar } = await render();
+    await aoVivo();
+    expect(TEXTO_PORTEIRO_USANDO).toBe('O porteiro está usando o mouse/teclado; seus comandos esperam ele parar.');
+    expect(USANDO_MS).toBe(2_000);
+    expect(q('[data-porteiro-usando]')).toBeNull();
+    ouvintes['tela:pc-estado']({ sid: 7, local: true, mouse: true, teclado: false });
+    await atualizar();
+    expect(q('[data-porteiro-usando]').textContent).toContain(TEXTO_PORTEIRO_USANDO);
+    expect(q('[data-fase]')).toBeNull();
+    expect(q('[data-ao-vivo]')).not.toBeNull();
+    // Outro aviso no meio renova os 2 s.
+    await jest.advanceTimersByTimeAsync(1_500);
+    ouvintes['tela:pc-estado']({ sid: 7, local: true, mouse: false, teclado: true });
+    await jest.advanceTimersByTimeAsync(1_500);
+    await atualizar();
+    expect(q('[data-porteiro-usando]')).not.toBeNull();
+    await jest.advanceTimersByTimeAsync(600);
+    await atualizar();
+    expect(q('[data-porteiro-usando]')).toBeNull();
+    // De outra sessão: ignorado.
+    ouvintes['tela:pc-estado']({ sid: 8, local: true, mouse: true });
+    await atualizar();
+    expect(q('[data-porteiro-usando]')).toBeNull();
   });
 
   it('sinal a cada 30 s só com o visor visível', async () => {

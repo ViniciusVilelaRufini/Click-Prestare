@@ -44,6 +44,10 @@
     </p>
   }
 
+  @if (porteiroUsando()) {
+    <p class="shrink-0 bg-sky-500/10 px-4 py-2 text-sm text-sky-700" role="status" data-porteiro-usando>{{ textoPorteiroUsando }}</p>
+  }
+
   <!-- Tela do computador -->
   <div #area class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
     <div class="relative shadow-card" [class.invisible]="!tamanho()"
