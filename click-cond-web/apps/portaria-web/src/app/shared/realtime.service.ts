@@ -97,6 +97,43 @@ export class RealtimeService {
     };
   }
 
+  /** Id do socket conectado agora (muda a cada reconexão e a cada F5). null sem conexão. */
+  get socketId(): string | null {
+    const s = this.socket;
+    return s?.connected ? (s.id ?? null) : null;
+  }
+
+  /** Emite sem esperar resposta. false quando não há socket conectado (nada fica na fila do socket.io). */
+  emitir(evento: string, dados: unknown): boolean {
+    const s = this.socket;
+    if (!s?.connected) return false;
+    s.emit(evento, dados);
+    return true;
+  }
+
+  /** Emite e espera o ack do servidor. null sem socket conectado ou sem resposta em `ms`. */
+  emitirComAck<T = unknown>(evento: string, dados: unknown, ms = 5_000): Promise<T | null> {
+    const s = this.socket;
+    if (!s?.connected) return Promise.resolve(null);
+    return new Promise<T | null>((resolver) => {
+      s.timeout(ms).emit(evento, dados, (erro: unknown, resposta: T) => resolver(erro ? null : (resposta ?? null)));
+    });
+  }
+
+  /**
+   * Presença do console para o suporte remoto (`console:onde {rota}`): o console só aparece para a Prestare e só
+   * pode pedir que ela veja a tela depois do ack. Quem chama é o TelaSuporteService, que só se liga com a faixa
+   * montada (console sem faixa nunca se anuncia). Devolve o id do socket anunciado, ou null (sem conexão, recusa,
+   * ou o socket trocou durante a espera).
+   */
+  async anunciarConsole(rota: string): Promise<string | null> {
+    const s = this.socket;
+    const id = s?.connected ? (s.id ?? null) : null;
+    if (!s || !id) return null;
+    const r = await this.emitirComAck<{ ok?: boolean }>('console:onde', { rota });
+    return r?.ok === true && this.socket === s && s.connected && s.id === id ? id : null;
+  }
+
   /** Reconecta o socket aberto com o token atual da sessão. Sem socket, nada a fazer. */
   reconectar() {
     if (!this.socket || !this.auth.token) return;

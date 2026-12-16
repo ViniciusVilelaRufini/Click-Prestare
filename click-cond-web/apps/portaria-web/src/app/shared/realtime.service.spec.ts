@@ -155,3 +155,45 @@ describe('RealtimeService — ouvintes persistentes e estado da conexão', () =>
     expect(cb).toHaveBeenCalledWith({ id: 9 });
   });
 });
+
+/**
+ * Suporte remoto (tela do console): `console:onde` com ack antes de qualquer pedido; o id devolvido é o do socket
+ * que recebeu o ack (o F5 e a reconexão trocam o id).
+ */
+describe('RealtimeService — presença do console (console:onde)', () => {
+  function build(resposta: unknown, erro: unknown = null) {
+    const auth = { token: 'tok' as string | null, tokenRenovado$: new Subject<string>() };
+    const emit = jest.fn((_ev: string, _d: unknown, ack: (e: unknown, r: unknown) => void) => ack(erro, resposta));
+    const socket = {
+      id: 'sock-1', connected: true, active: true,
+      on: jest.fn(), off: jest.fn(), emit: jest.fn(), disconnect: jest.fn(), connect: jest.fn(),
+      timeout: jest.fn(() => ({ emit })),
+    };
+    ioMock.mockReset().mockReturnValue(socket);
+    TestBed.configureTestingModule({ providers: [{ provide: AuthService, useValue: auth }] });
+    const svc = TestBed.inject(RealtimeService);
+    svc.connect();
+    return { svc, socket, emit };
+  }
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('anuncia a rota e devolve o id do socket quando o servidor confirma', async () => {
+    const { svc, emit } = build({ ok: true });
+    await expect(svc.anunciarConsole('/moradores')).resolves.toBe('sock-1');
+    expect(emit).toHaveBeenCalledWith('console:onde', { rota: '/moradores' }, expect.any(Function));
+  });
+
+  it('recusa ou sem resposta: null (o console não pede a sessão)', async () => {
+    await expect(build({ ok: false }).svc.anunciarConsole('/x')).resolves.toBeNull();
+    TestBed.resetTestingModule();
+    await expect(build(null, new Error('timeout')).svc.anunciarConsole('/x')).resolves.toBeNull();
+  });
+
+  it('emitir sem conexão não enfileira nada', () => {
+    const { svc, socket } = build({ ok: true });
+    socket.connected = false;
+    expect(svc.emitir('tela:eventos', {})).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
+    expect(svc.socketId).toBeNull();
+  });
+});

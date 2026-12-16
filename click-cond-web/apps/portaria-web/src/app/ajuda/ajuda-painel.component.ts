@@ -4,6 +4,7 @@ import {
   AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VERIFICACOES_VISIVEIS, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem,
 } from './ajuda.service';
 import { RoteiroGuia, roteiroGuiaPorId } from './guia/roteiros';
+import { TelaSuporteService } from './tela/tela-suporte.service';
 
 /** Tempo máximo do aviso "Assistente está digitando…" depois da mensagem do porteiro (cobre o turno de diagnóstico de 45 s). */
 export const DIGITANDO_MAX_MS = 50_000;
@@ -202,6 +203,22 @@ function lerColunaChamada(): number {
       }
       <!-- Depois do "Falar com atendente" o botão some; o aviso é a mensagem "sistema" que a API grava. -->
 
+      <!-- Suporte remoto: com sessão aberta (pedida ou ativa) o botão some; a faixa no topo mostra o estado e o Encerrar. -->
+      @if (!ajuda.leitura() && !tela.sessao()) {
+        <div class="flex flex-col gap-1 px-4 py-2 border-t border-[var(--line-100)]">
+          <button
+            type="button"
+            class="ps-btn ps-btn-sec ps-btn-sm self-start"
+            data-teste="ajuda-ver-tela"
+            [disabled]="tela.pedindo()"
+            (click)="pedirTela()"
+          >{{ tela.pedindo() ? 'Pedindo…' : 'Deixar o suporte ver a tela' }}</button>
+          @if (tela.erroPedido(); as erroTela) {
+            <p class="text-[12px] text-red-400 m-0" role="alert" data-teste="ajuda-ver-tela-erro">{{ erroTela }}</p>
+          }
+        </div>
+      }
+
       @if (ajuda.erro(); as erro) {
         <p class="px-4 py-2 text-[12px] text-red-400 m-0" role="alert" data-teste="ajuda-erro">{{ erro }}</p>
       }
@@ -229,6 +246,7 @@ function lerColunaChamada(): number {
 })
 export class AjudaPainelComponent {
   protected readonly ajuda = inject(AjudaService);
+  protected readonly tela = inject(TelaSuporteService);
   protected readonly texto = signal('');
   protected readonly menuAberto = signal(false);
   /** Mensagens de diagnóstico com "ver todas" aberto (por id da mensagem). */
@@ -387,6 +405,11 @@ export class AjudaPainelComponent {
 
   protected estadoDe(c: CorrecaoDiag) {
     return this.ajuda.estadoCorrecoes()[c.id] ?? null;
+  }
+
+  /** "Deixar o suporte ver a tela": a sessão fica amarrada a este console (e à conversa, se houver). */
+  protected pedirTela(): void {
+    void this.tela.pedir(this.ajuda.conversa()?.id ?? null);
   }
 
   protected enter(e: Event): void {
