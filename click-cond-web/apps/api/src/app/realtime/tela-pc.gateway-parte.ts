@@ -285,9 +285,21 @@ export class TelaPcNoSocket implements PcNaTela {
     return { ok: true };
   }
 
-  /** `tela:pc-estado {sid, bloqueada}`: tela de bloqueio/UAC. Vai à operadora e fica no marcador. */
+  /**
+   * `tela:pc-estado {sid, bloqueada}`: tela de bloqueio/UAC. Vai à operadora e fica no marcador.
+   * `tela:pc-estado {sid, local:true, mouse, teclado}`: o ajudante descartou um comando porque o porteiro está
+   * usando o mouse ou o teclado (a entrada local tem prioridade). Só um aviso volatile à operadora.
+   */
   async pcEstado(client: Socket, dados: any): Promise<Resposta> {
     const pc = this.ajudante(client);
+    if (pc && dados?.local === true) {
+      if (!this.taxaCursor.cabe(client.id, CURSORES_POR_SEGUNDO)) return NAO;
+      if (!(await this.sessaoDoAjudante(client, dados?.sid))) return NAO;
+      this.servidor()
+        ?.to(salaTela(pc.sid))
+        .volatile.emit('tela:pc-estado', { sid: pc.sid, local: true, mouse: dados.mouse === true, teclado: dados.teclado === true });
+      return { ok: true };
+    }
     if (!pc || typeof dados?.bloqueada !== 'boolean') return NAO;
     const s = await this.sessaoDoAjudante(client, dados?.sid);
     if (!s) return NAO;

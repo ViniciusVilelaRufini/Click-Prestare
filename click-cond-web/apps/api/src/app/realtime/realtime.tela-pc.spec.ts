@@ -281,6 +281,24 @@ describe('RealtimeGateway — tela inteira do computador (ajudante do PC)', () =
       await expect(m.gw.telaPcEstado(a, { sid: 12, bloqueada: 'sim' })).resolves.toMatchObject({ ok: false });
     });
 
+    it('pc-estado local: aviso "porteiro usando" à operadora (volatile), sem mexer no estado nem no marcador', async () => {
+      const m = montar();
+      m.sessoes.set(12, sessaoPc());
+      const a = await ajudante(m);
+      m.emitidos.length = 0;
+      m.servico.marcarAjudante.mockClear();
+      await expect(m.gw.telaPcEstado(a, { sid: 12, local: true, mouse: true, teclado: 'x' })).resolves.toEqual({ ok: true });
+      expect(m.emitidos).toEqual([
+        { para: salaTela(12), evento: 'tela:pc-estado', dados: { sid: 12, local: true, mouse: true, teclado: false }, volatile: true },
+      ]);
+      expect(m.servico.marcarAjudante).not.toHaveBeenCalled();
+      // De outra sessão, de quem não é ajudante, ou sem local nem bloqueada: recusado.
+      await expect(m.gw.telaPcEstado(a, { sid: 13, local: true })).resolves.toMatchObject({ ok: false });
+      await expect(m.gw.telaPcEstado(a, { sid: 12, local: 'sim' })).resolves.toMatchObject({ ok: false });
+      const op = await crm(m);
+      await expect(m.gw.telaPcEstado(op, { sid: 12, local: true })).resolves.toMatchObject({ ok: false });
+    });
+
     it('encerrar-pc: só a sessão do próprio ajudante', async () => {
       const m = montar();
       m.sessoes.set(12, sessaoPc());

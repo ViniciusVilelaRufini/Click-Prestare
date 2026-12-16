@@ -614,7 +614,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.telaPc.cursor(client, dados);
   }
 
-  /** Ajudante → operadora: tela bloqueada (bloqueio, UAC) ou de volta. */
+  /** Ajudante → operadora: tela bloqueada (bloqueio, UAC) ou de volta; ou comando descartado pela entrada local. */
   @SubscribeMessage('tela:pc-estado')
   telaPcEstado(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
     return this.telaPc.pcEstado(client, dados);
