@@ -281,4 +281,74 @@ describe('CrmAtendimentoComponent', () => {
     expect(el.querySelector('[data-enviar]')).toBeNull();
     expect(el.querySelector('[data-resolver]')).toBeNull();
   });
+
+  describe('diagnóstico da IA', () => {
+    const EXEC = {
+      id: 'ex1', ficha: 'pessoa', rotulo: 'Rosto de Maria (apto 12)', achados: [], duracaoMs: 10,
+      verificacoes: [
+        { codigo: 'a', titulo: 'Foto', estado: 'ok', texto: 'Foto aceita' },
+        { codigo: 'b', titulo: 'Terminal', estado: 'problema', texto: 'Rosto não chegou no terminal' },
+        { codigo: 'c', titulo: 'Agente', estado: 'alerta', texto: 'Agente lento' },
+        { codigo: 'd', titulo: 'Rekognition', estado: 'nao_verificado', texto: '' },
+      ],
+      correcoes: [
+        { id: 'c1', codigo: 'reenviar', titulo: 'Reenviar rosto', autonomia: 'confirmar', soSindico: false, estado: 'oferecida' },
+        { id: 'c2', codigo: 'regravar', titulo: 'Regravar rosto', autonomia: 'confirmar', soSindico: true, estado: 'oferecida' },
+        { id: 'c3', codigo: 'g', titulo: 'Passo a passo', autonomia: 'guia', soSindico: false, roteiroId: 'receber-encomenda', estado: 'oferecida' },
+        { id: 'c4', codigo: 's', titulo: 'Ressincronizar', autonomia: 'sozinha', soSindico: false, estado: 'aplicada', texto: 'Rosto reenviado' },
+      ],
+    };
+    function comDiag(execucao: object, comoString = false) {
+      const r = render();
+      api['atendimentoCorrigir'] = jest.fn(() => of({ ok: true, texto: 'Rosto reenviado ao terminal', estado: 'aplicada' }));
+      api['atendimentoDetalhe'].mockImplementation((id: number) => {
+        const d = DETALHE(id, ['oi']);
+        d.mensagens.push({ id: 9, id_conversa: id, autor_tipo: 'ia', autor_nome: 'IA', tipo: 'diagnostico', texto: 'Olhei o cadastro.', dados: comoString ? JSON.stringify({ execucao }) : { execucao }, criada_em: min(5), lida_em: null } as any);
+        return of(d);
+      });
+      r.clicar('[data-conversa="2"]');
+      return r;
+    }
+
+    it('renderiza título, linhas com símbolos e correção aplicada', () => {
+      const { el } = comDiag(EXEC);
+      const bloco = el.querySelector('[data-diagnostico]')!;
+      expect(bloco.querySelector('[data-diag-titulo]')!.textContent).toContain('Rosto de Maria (apto 12)');
+      const linhas = Array.from(bloco.querySelectorAll('[data-diag-linha]')).map((l) => l.textContent!.replace(/\s+/g, ' ').trim());
+      expect(linhas).toEqual(['✓Foto aceita', '✗Rosto não chegou no terminal', '!Agente lento', '—Rekognition: não consegui verificar']);
+      expect(bloco.querySelector('[data-correcao-resultado]')!.textContent).toContain('✓ feito: Rosto reenviado');
+      expect(bloco.querySelector('[data-resolveu]')).toBeNull();
+    });
+
+    it('aceita dados como string JSON', () => {
+      const { el } = comDiag(EXEC, true);
+      expect(el.querySelector('[data-diagnostico]')).not.toBeNull();
+    });
+
+    it('confirmar chama o endpoint do CRM sem clique duplo; operadora vê soSindico', () => {
+      const { el, fixture } = comDiag(EXEC);
+      const botoes = Array.from(el.querySelectorAll<HTMLButtonElement>('[data-correcao]'));
+      expect(botoes.map((b) => b.textContent!.trim())).toEqual(['Reenviar rosto', 'Regravar rosto']);
+      botoes[0].click();
+      botoes[0].click();
+      fixture.detectChanges();
+      expect(api['atendimentoCorrigir']).toHaveBeenCalledTimes(1);
+      expect(api['atendimentoCorrigir']).toHaveBeenCalledWith(2, 'c1');
+      const res = Array.from(el.querySelectorAll('[data-correcao-resultado]')).map((x) => x.textContent!.trim());
+      expect(res).toContain('✓ feito: Rosto reenviado ao terminal');
+    });
+
+    it('guia aparece só como texto, sem botão', () => {
+      const { el } = comDiag(EXEC);
+      const g = el.querySelector('[data-correcao-guia]')!;
+      expect(g.tagName).not.toBe('BUTTON');
+      expect(g.textContent).toContain('sugeriu o passo a passo: Receber uma encomenda');
+      expect(el.querySelectorAll('[data-diagnostico] button').length).toBe(2);
+    });
+
+    it('mostra Resolveu? só quando o dado existe', () => {
+      const { el } = comDiag({ ...EXEC, resolveu: true });
+      expect(el.querySelector('[data-resolveu]')!.textContent).toContain('Resolveu? Sim');
+    });
+  });
 });

@@ -239,6 +239,35 @@ export interface AtendimentoConversa extends Omit<AtendimentoResumo, 'condominio
   resolvida_em: string | null;
 }
 
+/** Espelho de diagnostico.tipos.ts da API (o CRM não importa código da API). `resolveu` só existe se alguém respondeu. */
+export interface VerificacaoDiag {
+  codigo: string;
+  titulo: string;
+  estado: 'ok' | 'problema' | 'alerta' | 'nao_se_aplica' | 'nao_verificado';
+  texto: string;
+  detalhe?: string;
+}
+export interface CorrecaoDiag {
+  id: string;
+  codigo: string;
+  titulo: string;
+  autonomia: 'sozinha' | 'confirmar' | 'guia' | 'escalar';
+  soSindico: boolean;
+  roteiroId?: string;
+  estado: 'oferecida' | 'aplicada' | 'falhou';
+  texto?: string;
+}
+export interface ExecucaoDiag {
+  id: string;
+  ficha: string;
+  rotulo: string;
+  verificacoes: VerificacaoDiag[];
+  achados: string[];
+  correcoes: CorrecaoDiag[];
+  duracaoMs: number;
+  resolveu?: boolean | null;
+}
+
 export interface AtendimentoMensagem {
   id: number;
   id_conversa: number;
@@ -246,7 +275,7 @@ export interface AtendimentoMensagem {
   autor_nome: string;
   tipo?: 'texto' | 'sistema' | 'guia' | string;
   texto: string;
-  dados?: { roteiro_id?: string } | null;
+  dados?: { roteiro_id?: string; execucao?: ExecucaoDiag } | string | null;
   criada_em: string;
   lida_em: string | null;
 }

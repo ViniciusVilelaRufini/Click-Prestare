@@ -2,7 +2,7 @@ import { finalize } from 'rxjs';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
-import type { AtendimentoDetalhe, AtendimentoResumo } from '../crm.models';
+import type { AtendimentoDetalhe, AtendimentoMensagem, AtendimentoResumo, CorrecaoDiag, ExecucaoDiag, VerificacaoDiag } from '../crm.models';
 import { ToastService } from '../../shared/toast.service';
 import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 
@@ -74,6 +74,9 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     return this.causa() !== '' && n >= 5 && n <= 500;
   });
 
+  /** Estado local por id de correção: impede clique duplo e mostra o resultado até a próxima consulta trazer a mensagem de sistema. */
+  readonly estadoCorrecao = signal<Record<string, { fase: 'enviando' | 'feito' | 'falhou'; texto: string }>>({});
+
   private timer?: ReturnType<typeof setInterval>;
   /** Consultas em andamento: o tick de 3 s pula quando a anterior ainda não voltou (sem pilha de requisições). */
   private listaEmVoo = false;
@@ -130,6 +133,50 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     return (id && TITULOS_ROTEIRO[id]) || id || 'passo a passo';
   }
 
+  roteiroDe(m: AtendimentoMensagem): string | undefined {
+    const d = this.dadosDe(m);
+    return typeof d?.roteiro_id === 'string' ? d.roteiro_id : undefined;
+  }
+
+  /** `dados` pode vir objeto ou string JSON. */
+  private dadosDe(m: AtendimentoMensagem): { roteiro_id?: string; execucao?: unknown } | null {
+    let d: unknown = m.dados;
+    if (typeof d === 'string') {
+      try { d = JSON.parse(d); } catch { return null; }
+    }
+    return d && typeof d === 'object' ? (d as { roteiro_id?: string; execucao?: unknown }) : null;
+  }
+
+  execDe(m: AtendimentoMensagem): ExecucaoDiag | null {
+    if (m.tipo !== 'diagnostico') return null;
+    const e = this.dadosDe(m)?.execucao as Partial<ExecucaoDiag> | undefined;
+    if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !Array.isArray(e.verificacoes)) return null;
+    return { ...(e as ExecucaoDiag), rotulo: e.rotulo || 'Diagnóstico', correcoes: Array.isArray(e.correcoes) ? e.correcoes : [] };
+  }
+
+  simbolo(v: VerificacaoDiag): string {
+    return v.estado === 'ok' ? '✓' : v.estado === 'problema' ? '✗' : v.estado === 'alerta' ? '!' : '—';
+  }
+
+  textoLinha(v: VerificacaoDiag): string {
+    return v.estado === 'nao_verificado' ? `${v.titulo}: não consegui verificar` : v.texto || v.titulo;
+  }
+
+  /** A operadora confirma qualquer correção `confirmar` (inclusive soSindico); a API valida a permissão. */
+  corrigir(c: CorrecaoDiag): void {
+    const id = this.selecionada();
+    if (id === null || this.estadoCorrecao()[c.id]) return;
+    const por = (e: { fase: 'enviando' | 'feito' | 'falhou'; texto: string }) => this.estadoCorrecao.update((m) => ({ ...m, [c.id]: e }));
+    por({ fase: 'enviando', texto: 'Aplicando…' });
+    this.api.atendimentoCorrigir(id, c.id).subscribe({
+      next: (r) => {
+        por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });
+        this.atualizar();
+      },
+      error: (e) => por({ fase: 'falhou', texto: erroDe(e, 'Não consegui aplicar.') }),
+    });
+  }
+
   private carregarDetalhe(id: number): void {
     if (this.detalheEmVoo === id) return;
     this.detalheEmVoo = id;
@@ -153,6 +200,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     this.resolvendo.set(false);
     this.causa.set('');
     this.como.set('');
+    this.estadoCorrecao.set({});
     this.carregarDetalhe(id);
   }
 

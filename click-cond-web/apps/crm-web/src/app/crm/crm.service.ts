@@ -342,6 +342,10 @@ export class CrmApi {
     return this.http.post(`${this.base}/suporte/conversas/${id}/assumir`, {});
   }
 
+  atendimentoCorrigir(id: number, idCorrecao: string): Observable<{ ok: boolean; texto: string; estado: string }> {
+    return this.http.post<{ ok: boolean; texto: string; estado: string }>(`${this.base}/suporte/conversas/${id}/correcoes/${encodeURIComponent(idCorrecao)}`, {});
+  }
+
   atendimentoResolver(id: number, dto: { causa: string; como_resolveu: string }): Observable<unknown> {
     return this.http.post(`${this.base}/suporte/conversas/${id}/resolver`, dto);
   }

@@ -106,8 +106,35 @@
                 </div>
               </div>
             }
+            @if (execDe(m); as ex) {
+              <div class="mx-auto w-full max-w-[80%] space-y-1 rounded-lg border border-line bg-surface-sunken px-3 py-2 text-xs" data-diagnostico>
+                <p class="text-sm font-semibold text-ink" data-diag-titulo>{{ ex.rotulo }}</p>
+                @for (v of ex.verificacoes; track v.codigo) {
+                  <p class="flex gap-1.5 text-ink" data-diag-linha>
+                    <span class="shrink-0 font-semibold" [class.text-emerald-600]="v.estado === 'ok'" [class.text-red-600]="v.estado === 'problema'" [class.text-amber-600]="v.estado === 'alerta'" aria-hidden="true">{{ simbolo(v) }}</span>
+                    <span>{{ textoLinha(v) }}</span>
+                  </p>
+                }
+                @for (c of ex.correcoes; track c.id) {
+                  @if (estadoCorrecao()[c.id]; as est) {
+                    <p class="text-ink" data-correcao-resultado role="status">{{ est.fase === 'feito' ? '✓ feito: ' : '' }}{{ est.texto }}</p>
+                  } @else if (c.estado === 'aplicada') {
+                    <p class="text-ink" data-correcao-resultado>✓ feito: {{ c.texto || c.titulo }}</p>
+                  } @else if (c.estado === 'falhou') {
+                    <p class="text-red-600" data-correcao-resultado>{{ c.texto || 'Não consegui aplicar.' }}</p>
+                  } @else if (c.autonomia === 'confirmar') {
+                    <button type="button" class="btn-primary btn-sm press" data-correcao (click)="corrigir(c)">{{ c.titulo }}</button>
+                  } @else if (c.autonomia === 'guia') {
+                    <p class="italic text-ink-muted" data-correcao-guia>A IA sugeriu o passo a passo: {{ tituloRoteiro(c.roteiroId) }}</p>
+                  }
+                }
+                @if (ex.resolveu === true || ex.resolveu === false) {
+                  <p class="text-ink-muted" data-resolveu>Resolveu? {{ ex.resolveu ? 'Sim' : 'Não' }}</p>
+                }
+              </div>
+            }
             @if (m.tipo === 'guia') {
-              <p class="text-center text-xs italic text-ink-muted" data-guia>Iniciou o passo a passo: {{ tituloRoteiro(m.dados?.roteiro_id) }}</p>
+              <p class="text-center text-xs italic text-ink-muted" data-guia>Iniciou o passo a passo: {{ tituloRoteiro(roteiroDe(m)) }}</p>
             }
           }
         </div>
