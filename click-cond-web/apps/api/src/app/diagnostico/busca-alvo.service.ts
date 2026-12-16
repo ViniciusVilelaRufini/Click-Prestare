@@ -177,20 +177,28 @@ export class BuscaAlvoService {
     if (!q.pin && (tipo === 'encomenda' || (!tipo && temGatilho(GATILHO_ENCOMENDA))) && (q.apto || termos(GATILHO_ENCOMENDA).length)) {
       const ts = termos(GATILHO_ENCOMENDA);
       const desdeEnc = new Date(Date.now() - JANELA_ENCOMENDA_DIAS * 86400000);
-      const rows: any[] = await this.prisma.encomendas.findMany({
-        where: { id_condominio: idCondominio, recebido_em: { gte: desdeEnc } },
-        select: { id: true, descricao: true, destinatario_apto: true, destinatario_bloco: true, codigo_rastreio: true, status: true, recebido_em: true },
-        orderBy: { recebido_em: 'desc' },
-        take: LIMITE_CONSULTA,
-      });
-      for (const e of rows) {
+      const filtroUn = q.apto ? { destinatario_apto: { contains: q.apto } } : {};
+      const base = { id_condominio: idCondominio, recebido_em: { gte: desdeEnc }, ...filtroUn };
+      const sel = { id: true, descricao: true, destinatario_apto: true, destinatario_bloco: true, codigo_rastreio: true, status: true, recebido_em: true, retirado_em: true };
+      // Recentes (qualquer status) + abertas dos 30 dias: a encomenda parada nunca some atrás das mais novas.
+      const [recentes, abertas]: any[][] = await Promise.all([
+        this.prisma.encomendas.findMany({ where: base, select: sel, orderBy: { recebido_em: 'desc' }, take: LIMITE_CONSULTA }),
+        this.prisma.encomendas.findMany({ where: { ...base, status: { in: ['Aguardando', 'Esperando'] } }, select: sel, orderBy: { recebido_em: 'desc' }, take: LIMITE_CONSULTA }),
+      ]);
+      const vistasEnc = new Set<number>();
+      for (const e of [...abertas, ...recentes]) {
+        if (vistasEnc.has(e.id)) continue;
         if (e.recebido_em && new Date(e.recebido_em) < desdeEnc) continue;
         if (!unidadeCasa(q, e.destinatario_bloco, e.destinatario_apto) || !casaPalavra(ts, e.descricao, e.codigo_rastreio)) continue;
+        vistasEnc.add(e.id);
         const aberta = e.status === 'Aguardando' || e.status === 'Esperando';
-        const curta = String(e.descricao ?? '').trim().slice(0, 40);
-        const situacao = e.status === 'Esperando' ? 'avisada em' : e.status === 'Aguardando' ? 'aguardando desde' : `${normalizar(e.status) || 'registrada'} em`;
+        const curta = String(e.descricao ?? '').trim().slice(0, 30);
+        const quando = e.status === 'Esperando' ? `a chegar, registrada em ${dataCurta(e.recebido_em)}`
+          : e.status === 'Aguardando' ? `aguardando desde ${dataCurta(e.recebido_em)}`
+          : e.status === 'Retirada' ? `retirada${e.retirado_em ? ' em ' + dataCurta(e.retirado_em) : ''}`
+          : `${normalizar(e.status) || 'registrada'} em ${dataCurta(e.recebido_em)}`;
         const un = rotuloUnidade(e.destinatario_bloco, e.destinatario_apto);
-        achados.push({ tipo: 'encomenda', id: e.id, rotulo: `Encomenda ${curta} — ${un}, ${situacao} ${dataCurta(e.recebido_em)}`.trim(), exato: false, pin: false, ordem: aberta ? 5 : 6 });
+        achados.push({ tipo: 'encomenda', id: e.id, rotulo: `Encomenda ${curta} — ${un}, ${quando}`.trim(), exato: false, pin: false, ordem: aberta ? 5 : 6 });
       }
     }
 
@@ -223,7 +231,7 @@ export class BuscaAlvoService {
       });
       for (const f of rows) {
         if (!casaPalavra(ts, f.nome, f.login) && !ts.every((t) => normalizar(f.login).startsWith(t))) continue;
-        achados.push({ tipo: 'porteiro', id: f.id, rotulo: `${f.nome} — porteiro (login ${f.login})`, exato: !!ts.length && normalizar(f.nome) === ts.join(' '), pin: false, ordem: 5 });
+        achados.push({ tipo: 'porteiro', id: f.id, rotulo: `${f.nome} — porteiro`, exato: !!ts.length && normalizar(f.nome) === ts.join(' '), pin: false, ordem: 5 });
       }
     }
 

@@ -4,7 +4,14 @@ type Linhas = Record<string, any[]>;
 /** Prisma falso: aplica só id_condominio (como o where real faria); o resto do filtro fica no código. */
 function montar(dados: Linhas) {
   const fake = (modelo: string) => ({
-    findMany: jest.fn(async ({ where }: any) => (dados[modelo] ?? []).filter((r) => r.id_condominio === where.id_condominio)),
+    findMany: jest.fn(async ({ where, orderBy, take }: any) => {
+      let r = (dados[modelo] ?? []).filter((x) => x.id_condominio === where.id_condominio);
+      // Só no que as encomendas precisam: status in, janela, ordem e teto (o resto do filtro fica no código).
+      if (where.status?.in) r = r.filter((x) => where.status.in.includes(x.status));
+      if (modelo === 'encomendas' && where.recebido_em?.gte) r = r.filter((x) => new Date(x.recebido_em) >= where.recebido_em.gte);
+      if (orderBy?.recebido_em === 'desc') r = [...r].sort((a, b) => +new Date(b.recebido_em) - +new Date(a.recebido_em));
+      return take ? r.slice(0, take) : r;
+    }),
   });
   const prisma: any = {
     moradores: fake('moradores'), visitantes: fake('visitantes'), visitas: fake('visitas'),
@@ -143,9 +150,42 @@ describe('BuscaAlvoService', () => {
     });
     it('porteiro pelo login, só do condomínio', async () => {
       const { svc } = montar(extra);
-      expect(await svc.buscar(1, 'marcos.p', 'porteiro')).toEqual([{ tipo: 'porteiro', id: 31, rotulo: 'Marcos Porteiro — porteiro (login marcos.p)' }]);
+      expect(await svc.buscar(1, 'marcos.p', 'porteiro')).toEqual([{ tipo: 'porteiro', id: 31, rotulo: 'Marcos Porteiro — porteiro' }]);
       expect((await svc.buscar(1, 'marcos', 'porteiro')).map((c) => c.id)).toEqual([31]);
       expect((await svc.buscar(1, 'porteiro marcos')).map((c) => c.id)).toEqual([31]);
+    });
+    it('rótulo do porteiro não traz o login nem e-mail', async () => {
+      const r = await montar({ funcionarios_Portaria: [{ id: 41, nome: 'Rita', login: 'rita@x.com', id_condominio: 1 }] }).svc.buscar(1, 'rita@x.com', 'porteiro');
+      expect(r).toHaveLength(1);
+      expect(r[0].rotulo).toBe('Rita — porteiro');
+      expect(r[0].rotulo).not.toMatch(/@|rita@x/);
+    });
+    it('encomenda aberta de 25 dias aparece mesmo com 300 mais novas no condomínio', async () => {
+      const novas = Array.from({ length: 300 }, (_, i) => ({ id: 1000 + i, descricao: 'Caixa nova', destinatario_apto: '106', destinatario_bloco: 'A', codigo_rastreio: null, status: 'Retirada', recebido_em: dia(1), retirado_em: dia(0), id_condominio: 1 }));
+      const velha = { id: 999, descricao: 'Caixa parada', destinatario_apto: '106', destinatario_bloco: 'A', codigo_rastreio: null, status: 'Aguardando', recebido_em: dia(25), id_condominio: 1 };
+      const r = await montar({ encomendas: [...novas, velha] }).svc.buscar(1, 'parada', 'encomenda');
+      expect(r.map((c) => c.id)).toEqual([999]);
+    });
+    it('unidade vai para o where das encomendas', async () => {
+      const { svc, prisma } = montar(extra);
+      await svc.buscar(1, 'A 106', 'encomenda');
+      expect(prisma.encomendas.findMany.mock.calls[0][0].where.destinatario_apto).toEqual({ contains: '106' });
+    });
+    it('rótulos: Esperando = a chegar; Retirada usa retirado_em; descrição cortada a 30', async () => {
+      const r = await montar({ encomendas: [
+        { id: 51, descricao: 'Mala', destinatario_apto: '9', destinatario_bloco: null, status: 'Esperando', recebido_em: new Date('2026-12-10T12:00:00'), id_condominio: 1 },
+        { id: 52, descricao: 'Mala', destinatario_apto: '9', destinatario_bloco: null, status: 'Retirada', recebido_em: dia(10), retirado_em: new Date('2026-12-14T12:00:00'), id_condominio: 1 },
+        { id: 53, descricao: 'X'.repeat(50), destinatario_apto: '9', destinatario_bloco: null, status: 'Aguardando', recebido_em: dia(3), id_condominio: 1 },
+      ] }).svc.buscar(1, 'encomenda 9');
+      const rot = (id: number) => r.find((c) => c.id === id)!.rotulo;
+      expect(rot(51)).toBe('Encomenda Mala — 9, a chegar, registrada em 10/12');
+      expect(rot(52)).toBe('Encomenda Mala — 9, retirada em 14/12');
+      expect(rot(53)).toContain('X'.repeat(30) + ' —');
+      expect(rot(53)).not.toContain('X'.repeat(31));
+    });
+    it('PIN de visita não liberada em Visitas também não casa', async () => {
+      const r = await montar({ visitas: [{ id: 1, id_pessoa: 5, codigo_acesso: '654321', liberado: 0, bloqueado: 0, data_hora_termino: null, is_prestador: 0, id_condominio: 1, pessoa: { id: 5, nome: 'Zé' }, apartamento: null }] }).svc.buscar(1, '654321');
+      expect(r).toEqual([]);
     });
     it('PIN de visita não liberada não casa', async () => {
       const r = await montar({ visitantes: [{ id: 8, nome: 'Pendente', codigo_acesso: '654321', liberado: 0, bloqueado: 0, data_hora_termino: null, id_condominio: 1, apartamento: null }] }).svc.buscar(1, '654321');
