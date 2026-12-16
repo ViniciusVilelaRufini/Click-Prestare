@@ -13,8 +13,10 @@ const JANELA_DELIVERY_DIAS = 2;
 const GATILHO_ENCOMENDA = new Set(['encomenda', 'encomendas', 'pacote', 'pacotes', 'caixa', 'caixas']);
 const GATILHO_DELIVERY = new Set(['delivery', 'entrega', 'entregas', 'entregador', 'ifood', 'rappi']);
 const GATILHO_PORTEIRO = new Set(['porteiro', 'login', 'senha', 'entrar', 'no', 'sistema']);
+/** Palavra de interfone + número de unidade: sem tipo, a busca traz a unidade (ficha interfone) antes dos moradores. */
+const GATILHO_INTERFONE = new Set(['interfone', 'campainha', 'chamada', 'chamadas', 'toca', 'tocou', 'tocar', 'ligacao', 'atende', 'atendeu', 'autorizacao', 'portao']);
 /** Palavras de ligação e ruído de frase: nunca viram termo obrigatório da busca. */
-const RUIDO = new Set(['entrega', 'entregas', 'de', 'da', 'do', 'das', 'dos', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'para', 'pra', 'nao', 'consegue', 'conseguiu', 'esta', 'ta', 'recebeu', 'chegou', 'aviso', 'morador', 'moradora', 'porteiro', 'porteira', 'login', 'senha', 'entrar', 'sistema', 'encomenda', 'pacote', 'caixa', 'delivery', 'entregador']);
+const RUIDO = new Set(['entrega', 'entregas', 'de', 'da', 'do', 'das', 'dos', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'para', 'pra', 'nao', 'consegue', 'conseguiu', 'esta', 'ta', 'recebeu', 'chegou', 'aviso', 'morador', 'moradora', 'porteiro', 'porteira', 'login', 'senha', 'entrar', 'sistema', 'encomenda', 'pacote', 'caixa', 'delivery', 'entregador', ...GATILHO_INTERFONE]);
 const STATUS_DELIVERY: Record<string, string> = {
   AGENDADA: 'agendada', CHEGOU: 'entregador chegou', AGUARDANDO_AUTORIZACAO: 'aguardando autorização',
   AUTORIZADA: 'autorizada', RETIRADA_NA_PORTARIA: 'retirada na portaria', CONCLUIDA: 'concluída', CANCELADA: 'cancelada', RECUSADA: 'recusada',
@@ -177,6 +179,20 @@ export class BuscaAlvoService {
       for (const d of rows) if (nomeCasa(q, d.nome)) add('aparelho', d.id, d.nome, 'aparelho', '', 4);
     }
 
+    // Funcionário da equipe do app (Funcionarios): por nome, depois de prestador.
+    if (!q.pin && q.nome.length && (tipo === 'funcionario' || (!tipo && !q.apto))) {
+      const rows: any[] = await this.prisma.funcionarios.findMany({
+        where: { id_condominio: idCondominio, ...filtroNome },
+        select: { id: true, nome: true, funcao: true },
+        take: LIMITE_CONSULTA,
+      });
+      for (const f of rows) {
+        if (!nomeCasa(q, f.nome)) continue;
+        const funcao = String(f.funcao ?? '').trim();
+        add('funcionario', f.id, f.nome, funcao ? `funcionário (${funcao})` : 'funcionário', '', 4);
+      }
+    }
+
     // Termos livres de uma consulta depois de tirar as palavras-gatilho (sobra o que filtra de fato).
     const termos = (gatilho: Set<string>) => q.nome.filter((t) => !gatilho.has(t) && !RUIDO.has(t));
     const temGatilho = (gatilho: Set<string>) => q.nome.some((t) => gatilho.has(t));
@@ -184,6 +200,22 @@ export class BuscaAlvoService {
       const palavras = campos.flatMap((c) => normalizar(c).split(' ')).filter(Boolean);
       return ts.every((t) => palavras.some((p) => p.startsWith(t)));
     };
+
+    // Unidade (ficha interfone): só bloco e apto; sem tipo, só com palavra de interfone, e vem antes dos moradores.
+    if (!q.pin && q.apto && (tipo === 'unidade' || (!tipo && temGatilho(GATILHO_INTERFONE)))) {
+      const rows: any[] = await this.prisma.apartamentos.findMany({
+        where: { id_condominio: idCondominio, apto: { contains: q.apto } },
+        select: { id: true, bloco: true, apto: true },
+        take: LIMITE_CONSULTA,
+      });
+      // Com tipo 'unidade' o texto é só a unidade: uma letra solta é o bloco, mesmo "a"/"o"/"e" ("A 106").
+      const letras = normalizar(texto).split(' ').filter((t) => /^[a-z]$/.test(t));
+      const qu: Consulta = tipo === 'unidade' && !q.bloco && letras.length === 1 ? { ...q, bloco: letras[0] } : q;
+      for (const a of rows) {
+        if (!unidadeCasa(qu, a.bloco, a.apto)) continue;
+        achados.push({ tipo: 'unidade', id: a.id, rotulo: `Unidade ${rotuloUnidade(a.bloco, a.apto)}`, exato: false, pin: false, ordem: -1 });
+      }
+    }
 
     if (!q.pin && (tipo === 'encomenda' || (!tipo && temGatilho(GATILHO_ENCOMENDA))) && (q.apto || termos(GATILHO_ENCOMENDA).length)) {
       const ts = termos(GATILHO_ENCOMENDA);

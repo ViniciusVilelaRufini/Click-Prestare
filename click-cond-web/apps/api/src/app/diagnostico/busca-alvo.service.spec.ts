@@ -17,6 +17,7 @@ function montar(dados: Linhas) {
     moradores: fake('moradores'), visitantes: fake('visitantes'), visitas: fake('visitas'),
     pessoas: fake('pessoas'), prestadores_servico: fake('prestadores_servico'), facial_Devices: fake('facial_Devices'),
     encomendas: fake('encomendas'), deliveryAtendimentos: fake('deliveryAtendimentos'), funcionarios_Portaria: fake('funcionarios_Portaria'),
+    apartamentos: fake('apartamentos'), funcionarios: fake('funcionarios'),
   };
   return { svc: new BuscaAlvoService(prisma), prisma };
 }
@@ -233,6 +234,60 @@ describe('BuscaAlvoService', () => {
     it('PIN de visita não liberada não casa', async () => {
       const r = await montar({ visitantes: [{ id: 8, nome: 'Pendente', codigo_acesso: '654321', liberado: 0, bloqueado: 0, data_hora_termino: null, id_condominio: 1, apartamento: null }] }).svc.buscar(1, '654321');
       expect(r).toEqual([]);
+    });
+  });
+  describe('unidade e funcionário do app (entrega 3)', () => {
+    const d: Linhas = {
+      moradores: [mor(1, 'Ana Souza', '204'), mor(2, 'Bruno Dias', '106')],
+      apartamentos: [
+        { id: 50, bloco: 'A', apto: '106', id_condominio: 1 },
+        { id: 51, bloco: 'B', apto: '106', id_condominio: 1 },
+        { id: 52, bloco: 'A', apto: '1060', id_condominio: 1 },
+        { id: 53, bloco: 'A', apto: '106', id_condominio: 2 },
+      ],
+      funcionarios: [
+        { id: 70, nome: 'Carla Mendes', funcao: 'Zeladora', id_condominio: 1 },
+        { id: 71, nome: 'Carla Outra', funcao: 'Faxineira', id_condominio: 2 },
+        { id: 72, nome: 'Paulo Sem Função', funcao: null, id_condominio: 1 },
+      ],
+    };
+    it('tipo unidade "A 106" acha só a unidade', async () => {
+      const r = await montar(d).svc.buscar(1, 'A 106', 'unidade');
+      expect(r).toEqual([{ tipo: 'unidade', id: 50, rotulo: 'Unidade A 106' }]);
+    });
+    it('tipo unidade ignora palavras e usa só bloco e apto', async () => {
+      const r = await montar(d).svc.buscar(1, 'interfone do bloco b 106', 'unidade');
+      expect(r).toEqual([{ tipo: 'unidade', id: 51, rotulo: 'Unidade B 106' }]);
+    });
+    it('"interfone do 106 não toca" sem tipo traz a unidade primeiro', async () => {
+      const r = await montar(d).svc.buscar(1, 'interfone do 106 não toca');
+      expect(r[0].tipo).toBe('unidade');
+      expect(r.filter((c) => c.tipo === 'unidade').map((c) => c.id).sort()).toEqual([50, 51]);
+      const r2 = await montar(d).svc.buscar(1, 'campainha do bloco A 106');
+      expect(r2[0]).toEqual({ tipo: 'unidade', id: 50, rotulo: 'Unidade A 106' });
+    });
+    it('sem tipo e sem palavra de interfone, unidade não aparece', async () => {
+      const r = await montar(d).svc.buscar(1, 'A 106');
+      expect(r.map((c) => c.tipo)).not.toContain('unidade');
+    });
+    it('funcionario pelo nome', async () => {
+      const { svc } = montar(d);
+      expect(await svc.buscar(1, 'Carla', 'funcionario')).toEqual([{ tipo: 'funcionario', id: 70, rotulo: 'Carla Mendes — funcionário (Zeladora)' }]);
+      expect(await svc.buscar(1, 'paulo', 'funcionario')).toEqual([{ tipo: 'funcionario', id: 72, rotulo: 'Paulo Sem Função — funcionário' }]);
+      // Sem tipo, na busca por nome, depois de morador.
+      const r = await montar({ ...d, moradores: [mor(3, 'Carla Dias', '9')] }).svc.buscar(1, 'Carla');
+      expect(r.map((c) => c.tipo)).toEqual(['morador', 'funcionario']);
+    });
+    it('unidade e funcionário de outro condomínio nunca aparecem', async () => {
+      const { svc } = montar(d);
+      expect((await svc.buscar(2, 'A 106', 'unidade')).map((c) => c.id)).toEqual([53]);
+      expect((await svc.buscar(1, 'A 106', 'unidade')).map((c) => c.id)).not.toContain(53);
+      expect((await svc.buscar(1, 'Carla')).map((c) => c.id)).not.toContain(71);
+      expect(await svc.buscar(3, 'A 106', 'unidade')).toEqual([]);
+    });
+    it('"Ana 204" continua achando só a Ana', async () => {
+      const r = await montar(d).svc.buscar(1, 'Ana 204');
+      expect(r).toEqual([{ tipo: 'morador', id: 1, rotulo: 'Ana Souza — morador, A 204' }]);
     });
   });
 });
