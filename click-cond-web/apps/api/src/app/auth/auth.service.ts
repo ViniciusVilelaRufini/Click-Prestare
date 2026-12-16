@@ -164,6 +164,33 @@ export class AuthService {
     }
   }
 
+  /** O login está travado por tentativas agora? (leitura para o suporte; erro de leitura devolve null = não sei). */
+  async loginTravado(login: string): Promise<boolean | null> {
+    try {
+      return !!(await this.estadoMfa.obter(`login-trava:${this.chaveLockout(login)}`));
+    } catch (e: any) {
+      this.logger.warn(`Lockout: falha ao consultar a trava: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /**
+   * Destrava o login (apaga a trava e as falhas contadas). Devolve true quando a trava existia e foi
+   * removida; false quando não havia trava ou o banco falhou. Não gera sessão nem mexe na senha.
+   */
+  async destravarLogin(login: string): Promise<boolean> {
+    const chave = this.chaveLockout(login);
+    try {
+      const havia = !!(await this.estadoMfa.obter(`login-trava:${chave}`));
+      await this.estadoMfa.removerPorPrefixo(`login-falha:${chave}:`);
+      await this.estadoMfa.remover(`login-trava:${chave}`);
+      return havia;
+    } catch (e: any) {
+      this.logger.warn(`Lockout: falha ao destravar: ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   private async limparFalhas(login: string): Promise<void> {
     const chave = this.chaveLockout(login);
     try {
