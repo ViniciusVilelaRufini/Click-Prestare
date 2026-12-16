@@ -5,7 +5,7 @@ import {
 import { DOCUMENT } from '@angular/common';
 import { TelaApi } from './tela-api.service';
 import { EVENTO_REENTRADA, TelaSocketService } from './tela-socket.service';
-import { TECLAS_MODIFICADORAS, codigoParaTecla, type ModPc } from './teclas-pc';
+import { TECLAS_MODIFICADORAS, codigoParaTecla, ehMac, type ModPc } from './teclas-pc';
 import {
   erroTela, type ComandoPc, type CursorPc, type EstadoAjudantePc, type EstadoTela, type MetaQuadroPc, type SessaoTela,
 } from './tela.models';
@@ -21,6 +21,12 @@ export const ROLAR_MS = 100;
 /** Caracteres digitados juntos nesta pausa viram um `texto`. */
 export const TEXTO_MS = 150;
 export const MAX_TEXTO = 200;
+/**
+ * O `tela:quadro` vem volatile (a API descarta se a rede engasga): com salto de `seq`, ou sem quadro completo
+ * nesse tempo desde o último pedido, o visor reenvia `tela:entrar` (o ajudante manda um completo). No máximo um
+ * pedido nesse intervalo.
+ */
+export const PEDIR_COMPLETO_MS = 5_000;
 export const MAX_ROTULO = 80;
 export const MAX_DELTA = 20;
 /** Pixels por dente da roda (deltaMode 0); em linhas, 3 por dente. */
@@ -75,6 +81,9 @@ export function partesDoTexto(texto: string, max = MAX_TEXTO): string[] {
  *   foco no canvas (tecla da lista → `tecla`; caractere → `texto` agrupado). Nada de área de transferência nem de
  *   arquivo: colar e soltar no canvas não fazem nada.
  * - Sinal a cada 30 s só com a aba visível. Fechar o visor não encerra (o servidor encerra por falta de sinal).
+ * - Tela bloqueada (bloqueio, UAC): nenhum comando sai e o visor mostra o aviso.
+ * - No Mac, Cmd vira ctrl (Cmd+C/V viram Ctrl+C/V no PC). NumpadEnter vira Enter; sem o `code` na lista, vale o
+ *   `key` das teclas de navegação (numpad sem NumLock).
  */
 @Component({
   selector: 'crm-visor-pc',
@@ -149,6 +158,13 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
   private temCompleto = false;
   private controleInicialPedido = false;
   private filaQuadros: Promise<void> = Promise.resolve();
+  /** Sobe a cada quadro completo que chega: parciais de antes dele, ainda na fila, não são desenhados. */
+  private geracaoQuadro = 0;
+  private seqAnterior: number | null = null;
+  private esperandoCompleto = false;
+  private pedidoCompletoEm = -Infinity;
+  private timerCompleto?: ReturnType<typeof setTimeout>;
+  private observador?: { disconnect(): void };
   private ultimoMover = -Infinity;
   private moverPendente: Ponto | null = null;
   private ultimoPonto: Ponto | null = null;
@@ -178,11 +194,23 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
       }),
     );
     this.doc.addEventListener('visibilitychange', this.aoVisivel);
-    this.doc.defaultView?.addEventListener('resize', this.aoRedimensionar);
+    // A área muda com a janela e com o layout (painel lateral, barra): ResizeObserver; sem ele, o resize da janela.
+    const RO = (this.doc.defaultView as any)?.ResizeObserver ?? (globalThis as any).ResizeObserver;
+    if (typeof RO === 'function' && this.areaRef?.nativeElement) {
+      const o = new RO(() => this.ajustar());
+      o.observe(this.areaRef.nativeElement);
+      this.observador = o;
+    } else {
+      this.doc.defaultView?.addEventListener('resize', this.aoRedimensionar);
+    }
     this.timerSinal = setInterval(() => {
       if (this.doc.visibilityState === 'visible') this.mandarSinal();
     }, SINAL_PC_MS);
     this.naSala = true;
+    // O entrar já pede um quadro completo ao ajudante.
+    this.esperandoCompleto = true;
+    this.pedidoCompletoEm = Date.now();
+    this.armarCompleto(PEDIR_COMPLETO_MS);
     void this.socket.entrar(sid).then((r) => {
       if (this.destruido || this.terminou()) return;
       if (!r.ok) {
@@ -224,11 +252,53 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
 
   private aoQuadro(meta: unknown, buf: unknown): void {
     if (this.terminou() || !metaValida(meta, this.sessao.id) || !buf) return;
-    this.filaQuadros = this.filaQuadros.then(() => this.desenhar(meta, buf as ArrayBuffer)).catch(() => undefined);
+    const seq = Number.isInteger(meta.seq) ? meta.seq : null;
+    if (meta.completo) {
+      this.esperandoCompleto = false;
+      clearTimeout(this.timerCompleto);
+      this.timerCompleto = undefined;
+      this.geracaoQuadro++;
+    } else if (seq !== null && this.seqAnterior !== null && seq !== this.seqAnterior + 1) {
+      // Um quadro se perdeu no caminho: o que está no canvas pode estar errado até um completo.
+      this.pedirCompleto();
+    }
+    if (seq !== null) this.seqAnterior = seq;
+    const geracao = this.geracaoQuadro;
+    this.filaQuadros = this.filaQuadros.then(() => this.desenhar(meta, buf as ArrayBuffer, geracao)).catch(() => undefined);
+  }
+
+  /** Reenvia `tela:entrar` (o ajudante manda um completo), no máximo um a cada PEDIR_COMPLETO_MS; insiste até chegar. */
+  private pedirCompleto(): void {
+    if (this.destruido || this.terminou()) return;
+    this.esperandoCompleto = true;
+    const falta = PEDIR_COMPLETO_MS - (Date.now() - this.pedidoCompletoEm);
+    if (falta > 0) {
+      this.timerCompleto ??= setTimeout(() => {
+        this.timerCompleto = undefined;
+        if (this.esperandoCompleto) this.pedirCompleto();
+      }, falta);
+      return;
+    }
+    this.pedidoCompletoEm = Date.now();
+    this.armarCompleto(PEDIR_COMPLETO_MS);
+    void this.socket.entrar(this.sessao.id).then((r) => {
+      if (this.destruido || this.terminou() || !r?.ok) return;
+      if (r.estado) this.aoEstado(r.estado);
+    });
+  }
+
+  private armarCompleto(ms: number): void {
+    clearTimeout(this.timerCompleto);
+    this.timerCompleto = setTimeout(() => {
+      this.timerCompleto = undefined;
+      if (this.esperandoCompleto) this.pedirCompleto();
+    }, ms);
   }
 
   /** Um por vez, na ordem de chegada. Retângulo sem um quadro completo do mesmo tamanho antes não tem onde cair. */
-  private async desenhar(meta: MetaQuadroPc, buf: ArrayBuffer): Promise<void> {
+  private async desenhar(meta: MetaQuadroPc, buf: ArrayBuffer, geracao: number): Promise<void> {
+    // Parcial que ficou na fila atrás de um completo: o completo já cobre (e é mais novo).
+    if (!meta.completo && geracao !== this.geracaoQuadro) return;
     const t = this.tamanho();
     const mesmoTamanho = !!t && t.larg === meta.larg && t.alt === meta.alt;
     if (!meta.completo && (!this.temCompleto || !mesmoTamanho)) return;
@@ -285,8 +355,9 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
     return { x: fracao((ev.clientX - r.left) / r.width), y: fracao((ev.clientY - r.top) / r.height) };
   }
 
+  /** Tela bloqueada (bloqueio, UAC): nada sai, nem destacar. */
   private podeMandar(): boolean {
-    return this.fase() === 'ao_vivo' && !this.destruido;
+    return this.fase() === 'ao_vivo' && !this.destruido && this.pc() !== 'bloqueada';
   }
 
   private podeControlar(): boolean {
@@ -295,11 +366,13 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
 
   private mods(ev: MouseEvent | KeyboardEvent): ModPc[] {
     const altGr = typeof (ev as KeyboardEvent).getModifierState === 'function' && (ev as KeyboardEvent).getModifierState('AltGraph');
+    const mac = ehMac();
     const m: ModPc[] = [];
-    if (ev.ctrlKey && !altGr) m.push('ctrl');
+    // No Mac, Cmd faz o papel do Ctrl (Cmd+C → Ctrl+C no PC).
+    if ((ev.ctrlKey || (mac && ev.metaKey)) && !altGr) m.push('ctrl');
     if (ev.altKey && !altGr) m.push('alt');
     if (ev.shiftKey) m.push('shift');
-    if (ev.metaKey) m.push('win');
+    if (ev.metaKey && !mac) m.push('win');
     return m;
   }
 
@@ -450,7 +523,7 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
       this.guardarTexto(ev.key);
       return;
     }
-    const tecla = codigoParaTecla(ev.code);
+    const tecla = codigoParaTecla(ev.code, ev.key);
     if (!tecla) return;
     this.mandarCliquePendente();
     this.mandarTexto();
@@ -464,7 +537,9 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
     if (!TECLAS_MODIFICADORAS.has(ev.code) || this.modSozinho !== ev.code) return;
     this.modSozinho = null;
     this.mandarTexto();
-    this.enviar({ sid: this.sessao.id, tipo: 'tecla', tecla: ev.code });
+    // No Mac, o Cmd sozinho é um Ctrl sozinho (não abre o menu Iniciar do PC).
+    const tecla = ehMac() && ev.code.startsWith('Meta') ? ev.code.replace('Meta', 'Control') : ev.code;
+    this.enviar({ sid: this.sessao.id, tipo: 'tecla', tecla });
   }
 
   aoSairDoFoco(): void {
@@ -590,7 +665,12 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
     this.soltarControle();
     clearInterval(this.timerSinal);
     clearTimeout(this.timerMarca);
+    clearTimeout(this.timerCompleto);
     this.timerSinal = undefined;
+    this.timerCompleto = undefined;
+    this.esperandoCompleto = false;
+    this.observador?.disconnect();
+    this.observador = undefined;
     this.tiradores.forEach((t) => t());
     this.tiradores = [];
     this.doc.removeEventListener('visibilitychange', this.aoVisivel);

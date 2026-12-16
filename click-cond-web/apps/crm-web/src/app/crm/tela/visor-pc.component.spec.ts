@@ -3,7 +3,7 @@ import { of, throwError } from 'rxjs';
 import { TelaApi } from './tela-api.service';
 import { TelaSocketService } from './tela-socket.service';
 import {
-  DECODIFICAR_QUADRO_PC, DUPLO_MS, MOVER_MS, ROLAR_MS, TEXTO_MS, TEXTO_PC_AGUARDANDO, TEXTO_PC_BLOQUEADA,
+  DECODIFICAR_QUADRO_PC, DUPLO_MS, MOVER_MS, PEDIR_COMPLETO_MS, ROLAR_MS, TEXTO_MS, TEXTO_PC_AGUARDANDO, TEXTO_PC_BLOQUEADA,
   TEXTO_PC_CONECTANDO, VisorPcComponent,
 } from './visor-pc.component';
 import type { SessaoTela } from './tela.models';
@@ -271,6 +271,8 @@ describe('VisorPcComponent', () => {
       { sid: 7, tipo: 'tecla', tecla: 'Enter' },
       { sid: 7, tipo: 'tecla', tecla: 'KeyC', mods: ['ctrl'] },
       { sid: 7, tipo: 'tecla', tecla: 'Tab', mods: ['shift'] },
+      // NumpadEnter vira Enter (Ctrl+- continua fora da lista)
+      { sid: 7, tipo: 'tecla', tecla: 'Enter' },
     ]);
   });
 
@@ -407,5 +409,136 @@ describe('VisorPcComponent', () => {
     expect(api.controle).toHaveBeenLastCalledWith(7, false);
     expect(socket.sair).toHaveBeenCalledWith(7);
     expect(fechou).toHaveBeenCalled();
+  });
+
+  // ------------------------------------------------------------ revisão T7-8
+
+  describe('quadro completo perdido (o tela:quadro vai volatile)', () => {
+    it('salto de seq pede um completo de novo (tela:entrar), no máximo a cada 5 s, até ele chegar', async () => {
+      const { aoVivo, quadro } = await render();
+      await aoVivo();
+      jest.advanceTimersByTime(PEDIR_COMPLETO_MS);
+      expect(socket.entrar).toHaveBeenCalledTimes(1);
+      await quadro(meta({ seq: 2, completo: false, w: 5, h: 5 }));
+      expect(socket.entrar).toHaveBeenCalledTimes(1);
+      await quadro(meta({ seq: 4, completo: false, w: 5, h: 5 }));
+      expect(socket.entrar).toHaveBeenCalledTimes(2);
+      await quadro(meta({ seq: 6, completo: false, w: 5, h: 5 }));
+      expect(socket.entrar).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(PEDIR_COMPLETO_MS);
+      expect(socket.entrar).toHaveBeenCalledTimes(3);
+      await quadro(meta({ seq: 7 }));
+      await jest.advanceTimersByTimeAsync(3 * PEDIR_COMPLETO_MS);
+      expect(socket.entrar).toHaveBeenCalledTimes(3);
+    });
+
+    it('nenhum quadro completo em 5 s desde o pedido: pede de novo', async () => {
+      await render();
+      expect(socket.entrar).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(PEDIR_COMPLETO_MS - 1);
+      expect(socket.entrar).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(socket.entrar).toHaveBeenCalledTimes(2);
+      expect(socket.entrar).toHaveBeenLastCalledWith(7);
+    });
+
+    it('quadro completo descarta os parciais que ainda estavam na fila', async () => {
+      const { aoVivo, atualizar } = await render();
+      await aoVivo();
+      ctx.drawImage.mockClear();
+      const p1 = new ArrayBuffer(1);
+      const p2 = new ArrayBuffer(2);
+      const c = new ArrayBuffer(3);
+      ouvintes['tela:quadro'](meta({ seq: 2, completo: false, x: 1, y: 1, w: 5, h: 5 }), p1);
+      ouvintes['tela:quadro'](meta({ seq: 3, completo: false, x: 2, y: 2, w: 5, h: 5 }), p2);
+      ouvintes['tela:quadro'](meta({ seq: 4 }), c);
+      await atualizar();
+      await atualizar();
+      expect(ctx.drawImage).toHaveBeenCalledTimes(1);
+      expect(ctx.drawImage).toHaveBeenCalledWith(expect.objectContaining({ buf: c }), 0, 0);
+    });
+  });
+
+  it('tela bloqueada: nenhum comando sai (nem destacar, nem teclado)', async () => {
+    const { aoVivo, mouse, tecla, comandos, q, atualizar } = await render();
+    await aoVivo();
+    ouvintes['tela:pc-estado']({ sid: 7, bloqueada: true });
+    await atualizar();
+    await mouse('click', { clientX: 420, clientY: 230, detail: 1 });
+    await mouse('contextmenu', { clientX: 420, clientY: 230 });
+    await mouse('mousemove', { clientX: 430, clientY: 240, buttons: 1 });
+    await tecla('keydown', { code: 'Enter', key: 'Enter' });
+    await tecla('keydown', { code: 'KeyA', key: 'a' });
+    jest.advanceTimersByTime(1000);
+    expect(comandos()).toEqual([]);
+    expect(q('[data-fase]').textContent).toContain(TEXTO_PC_BLOQUEADA);
+  });
+
+  describe('teclas', () => {
+    it('NumpadEnter vira Enter; fora da lista vale o key (setas e Delete do numpad sem NumLock)', async () => {
+      const { aoVivo, tecla, comandos } = await render();
+      await aoVivo();
+      await tecla('keydown', { code: 'NumpadEnter', key: 'Enter' });
+      await tecla('keydown', { code: 'Numpad8', key: 'ArrowUp' });
+      await tecla('keydown', { code: 'NumpadDecimal', key: 'Delete' });
+      expect(comandos()).toEqual([
+        { sid: 7, tipo: 'tecla', tecla: 'Enter' },
+        { sid: 7, tipo: 'tecla', tecla: 'ArrowUp' },
+        { sid: 7, tipo: 'tecla', tecla: 'Delete' },
+      ]);
+    });
+
+    it('no Mac, Cmd vira ctrl (Cmd+C → Ctrl+C), não win', async () => {
+      const plataforma = jest.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+      const { aoVivo, tecla, comandos } = await render();
+      await aoVivo();
+      await tecla('keydown', { code: 'KeyC', key: 'c', metaKey: true });
+      expect(comandos()).toEqual([{ sid: 7, tipo: 'tecla', tecla: 'KeyC', mods: ['ctrl'] }]);
+      plataforma.mockRestore();
+    });
+
+    it('fora do Mac, a tecla Windows continua win', async () => {
+      const plataforma = jest.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+      const { aoVivo, tecla, comandos } = await render();
+      await aoVivo();
+      await tecla('keydown', { code: 'KeyE', key: 'e', metaKey: true });
+      expect(comandos()).toEqual([{ sid: 7, tipo: 'tecla', tecla: 'KeyE', mods: ['win'] }]);
+      plataforma.mockRestore();
+    });
+  });
+
+  describe('canvas acompanha a área do visor', () => {
+    it('ResizeObserver na área: ajusta quando ela muda; desliga ao sair', async () => {
+      const observadores: Array<{ cb: () => void; observe: jest.Mock; disconnect: jest.Mock }> = [];
+      (globalThis as any).ResizeObserver = class {
+        observe = jest.fn();
+        disconnect = jest.fn();
+        constructor(public cb: () => void) {
+          observadores.push(this as any);
+        }
+      };
+      try {
+        const { fixture, aoVivo } = await render();
+        await aoVivo();
+        expect(observadores).toHaveLength(1);
+        expect(observadores[0].observe).toHaveBeenCalledWith((fixture.componentInstance as any).areaRef.nativeElement);
+        const ajustar = jest.spyOn(fixture.componentInstance as any, 'ajustar');
+        observadores[0].cb();
+        expect(ajustar).toHaveBeenCalled();
+        fixture.destroy();
+        expect(observadores[0].disconnect).toHaveBeenCalled();
+      } finally {
+        delete (globalThis as any).ResizeObserver;
+      }
+    });
+
+    it('sem ResizeObserver: cai no resize da janela', async () => {
+      delete (globalThis as any).ResizeObserver;
+      const { fixture, aoVivo } = await render();
+      await aoVivo();
+      const ajustar = jest.spyOn(fixture.componentInstance as any, 'ajustar');
+      window.dispatchEvent(new Event('resize'));
+      expect(ajustar).toHaveBeenCalled();
+    });
   });
 });

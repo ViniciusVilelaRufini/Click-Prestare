@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { MODS_PC, TECLAS_PC, codigoParaTecla } from './teclas-pc';
+import { MODS_PC, TECLAS_PC, codigoParaTecla, ehMac } from './teclas-pc';
 
 /**
  * Cópia da lista da API (apps/api/src/app/suporte-tela/tela-pc.ts), lida como texto: um import entre apps faria o
@@ -30,7 +30,24 @@ describe('teclas-pc (cópia da API)', () => {
   it('codigoParaTecla aceita só a lista', () => {
     expect(codigoParaTecla('Enter')).toBe('Enter');
     expect(codigoParaTecla('F5')).toBe('F5');
-    expect(codigoParaTecla('NumpadEnter')).toBeNull();
     expect(codigoParaTecla('Minus')).toBeNull();
+  });
+
+  it('NumpadEnter vira Enter; fora da lista tenta o key (numpad sem NumLock); key que não é tecla da lista não sai', () => {
+    expect(codigoParaTecla('NumpadEnter')).toBe('Enter');
+    expect(codigoParaTecla('NumpadEnter', 'Enter')).toBe('Enter');
+    expect(codigoParaTecla('Numpad4', 'ArrowLeft')).toBe('ArrowLeft');
+    expect(codigoParaTecla('Numpad7', 'Home')).toBe('Home');
+    expect(codigoParaTecla('NumpadDecimal', 'Delete')).toBe('Delete');
+    expect(codigoParaTecla('Numpad0', 'Insert')).toBe('Insert');
+    expect(codigoParaTecla('Minus', '-')).toBeNull();
+    expect(codigoParaTecla('IntlBackslash', 'KeyA')).toBeNull();
+  });
+
+  it('ehMac pelo userAgentData ou pelo platform', () => {
+    expect(ehMac({ platform: 'MacIntel' } as any)).toBe(true);
+    expect(ehMac({ platform: 'Win32' } as any)).toBe(false);
+    expect(ehMac({ platform: '', userAgentData: { platform: 'macOS' } } as any)).toBe(true);
+    expect(ehMac(undefined)).toBe(false);
   });
 });
