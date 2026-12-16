@@ -81,4 +81,24 @@ describe('BuscaAlvoService', () => {
     expect((await svc.buscar(1, 'ana sou')).map((c) => c.id)).toEqual([1]);
     expect(await svc.buscar(1, 'riana')).toEqual([]);
   });
+
+  describe('pessoas (Pessoas+Visitas)', () => {
+    const pes: Linhas = {
+      moradores: [mor(1, 'Vinícius Morador', '10')],
+      pessoas: [{ id: 2000043, nome: 'Vinícius Vilela', id_condominio: 1 }],
+    };
+    it("tipo 'visitante' acha a pessoa, com rótulo visitante e tipo pessoa", async () => {
+      const r = await montar(pes).svc.buscar(1, 'Vinícius Vilela', 'visitante');
+      expect(r).toEqual([{ tipo: 'pessoa', id: 2000043, rotulo: 'Vinícius Vilela — visitante' }]);
+    });
+    it("visita de prestador rotula 'prestador' e tipo 'prestador' consulta pessoas", async () => {
+      const r = await montar({ pessoas: [{ id: 5, nome: 'Paulo Eletricista', id_condominio: 1 }],
+        visitas: [{ id_pessoa: 5, id_condominio: 1, is_prestador: 1, codigo_acesso: null, bloqueado: 0, data_hora_termino: null, pessoa: { id: 5, nome: 'Paulo Eletricista' }, apartamento: { bloco: 'A', apto: '3' } }] }).svc.buscar(1, 'Paulo', 'prestador');
+      expect(r).toEqual([{ tipo: 'pessoa', id: 5, rotulo: 'Paulo Eletricista — prestador, A 3' }]);
+    });
+    it("tipo 'morador' não traz pessoas", async () => {
+      const r = await montar(pes).svc.buscar(1, 'Vinícius', 'morador');
+      expect(r.map((c) => c.tipo)).toEqual(['morador']);
+    });
+  });
 });

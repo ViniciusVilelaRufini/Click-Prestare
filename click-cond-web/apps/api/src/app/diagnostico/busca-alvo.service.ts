@@ -101,13 +101,14 @@ export class BuscaAlvoService {
       }
     }
 
-    if (quer('pessoa') && (q.nome.length || q.apto || q.pin)) {
+    // Visitantes/prestadores novos vivem em Pessoas+Visitas: 'visitante' e 'prestador' também consultam aqui (candidato segue tipo 'pessoa').
+    if ((quer('pessoa') || quer('visitante') || quer('prestador')) && (q.nome.length || q.apto || q.pin)) {
       const rows: any[] = await this.prisma.visitas.findMany({
         where: {
           id_condominio: idCondominio,
           ...(q.pin ? { codigo_acesso: q.pin } : { pessoa: filtroNome }),
         },
-        select: { id_pessoa: true, codigo_acesso: true, bloqueado: true, data_hora_termino: true, pessoa: { select: { id: true, nome: true } }, apartamento: { select: { bloco: true, apto: true } } },
+        select: { id_pessoa: true, codigo_acesso: true, bloqueado: true, is_prestador: true, data_hora_termino: true, pessoa: { select: { id: true, nome: true } }, apartamento: { select: { bloco: true, apto: true } } },
         orderBy: { id: 'desc' },
         take: LIMITE_CONSULTA,
       });
@@ -119,7 +120,7 @@ export class BuscaAlvoService {
         if (q.pin) { if (!pinOk) continue; }
         else if (!nomeCasa(q, p.nome) || !unidadeCasa(q, v.apartamento?.bloco, v.apartamento?.apto)) continue;
         vistos.add(p.id);
-        add('pessoa', p.id, p.nome, 'pessoa', unidadeDe(v.apartamento), 2, pinOk);
+        add('pessoa', p.id, p.nome, v.is_prestador === 1 ? 'prestador' : 'visitante', unidadeDe(v.apartamento), 2, pinOk);
       }
       if (!q.pin && !q.apto && q.nome.length) {
         const sem: any[] = await this.prisma.pessoas.findMany({
@@ -127,7 +128,7 @@ export class BuscaAlvoService {
           select: { id: true, nome: true },
           take: LIMITE_CONSULTA,
         });
-        for (const p of sem) if (!vistos.has(p.id) && nomeCasa(q, p.nome)) { vistos.add(p.id); add('pessoa', p.id, p.nome, 'pessoa', '', 2); }
+        for (const p of sem) if (!vistos.has(p.id) && nomeCasa(q, p.nome)) { vistos.add(p.id); add('pessoa', p.id, p.nome, 'visitante', '', 2); }
       }
     }
 

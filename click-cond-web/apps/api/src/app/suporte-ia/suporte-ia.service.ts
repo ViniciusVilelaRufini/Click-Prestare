@@ -140,7 +140,7 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
       type: 'object',
       properties: {
         texto: { type: 'string', description: 'O que disseram para identificar, ex.: "Ana 204", "bloco B 12", "facial da entrada".' },
-        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho'], description: 'Opcional: só este tipo.' },
+        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho'], description: 'Opcional. Na dúvida NÃO passe tipo: sem ele a busca olha tudo (visitante, morador, prestador, aparelho). Passe só quando tiver certeza do tipo.' },
       },
       required: ['texto'],
     },
