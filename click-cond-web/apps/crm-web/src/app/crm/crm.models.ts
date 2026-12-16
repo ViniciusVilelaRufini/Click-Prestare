@@ -72,6 +72,8 @@ export interface Ocorrencia {
   categoria: OcorrenciaCategoria | null;
   condominio: { nome: string } | null;
   criadoPor: { name: string } | null;
+  /** 'portaria' | 'crm' | 'sistema' (chamado automático, ex.: facial offline). Ausente em API antiga. */
+  origem?: string | null;
 }
 
 export interface ChatMensagem {
@@ -290,4 +292,60 @@ export interface AtendimentoDetalhe {
 export interface AtendimentoContagem {
   abertas: number;
   nao_lidas: number;
+}
+
+// ── Placar da IA de diagnóstico (GET crm/diagnostico/placar; espelho de diagnostico/placar.service.ts da API) ──
+
+export type ParadaVarredura = 'fim' | 'teto' | 'tempo' | 'teto_dia' | 'desligada' | 'erro';
+
+export interface PlacarFicha {
+  ficha: string;
+  execucoes: number;
+  comProblema: number;
+  sucesso: number;
+  falha: number;
+  semRetorno: number;
+  voltaram: number;
+  taxa: number | null;
+  achadoMaisComum: { codigo: string; titulo: string; vezes: number } | null;
+  nuncaEncontra: Array<{ codigo: string; titulo: string; rodou: number }>;
+  maisFalhaAoRodar: Array<{ codigo: string; titulo: string; naoVerificadoPct: number }>;
+}
+
+export interface PlacarCorrecao {
+  ficha: string;
+  codigo: string;
+  titulo: string;
+  oferecida: number;
+  aplicada: number;
+  falhou: number;
+  sucesso: number;
+  falha: number;
+  voltou: number;
+  taxa: number | null;
+}
+
+export interface PlacarDiagnostico {
+  periodo: { dias: number; de: string; ate: string; cortado: boolean };
+  definicoes: string[];
+  origens: { chat: number; painel: number; chamado: number; outra: number };
+  fichas: PlacarFicha[];
+  correcoes: PlacarCorrecao[];
+  condominios: Array<{ id: number; nome: string; execucoes: number; comProblema: number; chamadosAutomaticos: number; achadoMaisComum: string | null }>;
+  aparelhos: Array<{ id: number; nome: string; idCondominio: number; condominio: string; offline: number; chamadosAutomaticos: number }>;
+  custo: {
+    /** Com filtro por condomínio: 'condominio', e `rekognition`/`estimativaUsd` não vêm (os contadores são globais). */
+    escopo: 'global' | 'condominio';
+    rekognition?: Array<{ dia: string; origem: string; imagens: number }>;
+    estimativaUsd?: number;
+    varreduras: number;
+    varredurasPorParada: Partial<Record<ParadaVarredura, number>>;
+  };
+}
+
+/** Execução ligada a um chamado (GET crm/diagnostico/ocorrencias/:id). */
+export interface ExecucaoDoChamado extends ExecucaoDiag {
+  criadaEm: string;
+  origem: string | null;
+  voltouEm: string | null;
 }

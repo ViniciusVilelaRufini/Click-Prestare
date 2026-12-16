@@ -7,6 +7,7 @@ import { CrmStore } from './crm.store';
 import { CrmApi } from './crm.service';
 import { WhatsappApi } from './whatsapp.service';
 import { AuthService } from '../auth/auth.service';
+import { appRoutes } from '../app.routes';
 
 describe('CrmPageComponent: selo do Atendimento', () => {
   let contagem: jest.Mock;
@@ -60,6 +61,17 @@ describe('CrmPageComponent: selo do Atendimento', () => {
     atendimentoMudou.set(1);
     f.detectChanges();
     expect(contagem).toHaveBeenCalledTimes(2);
+    f.destroy();
+  });
+
+  it('aba Diagnóstico da IA logo depois de Qualidade IA, com rota própria', () => {
+    const f = montar();
+    const rotas = f.componentInstance.navItens.map((i) => i.rota);
+    const i = rotas.indexOf('diagnostico-ia');
+    expect(rotas[i - 1]).toBe('qualidade-ia');
+    expect(f.componentInstance.navItens[i]).toMatchObject({ label: 'Diagnóstico da IA', labelCurto: 'Diagnóstico' });
+    const filhas = JSON.stringify(appRoutes, (_k, v) => (typeof v === 'function' ? undefined : v));
+    expect(filhas).toContain('"path":"diagnostico-ia"');
     f.destroy();
   });
 });
