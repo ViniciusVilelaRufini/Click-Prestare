@@ -2877,3 +2877,52 @@ model Suporte_Mensagens {
   @@index([id_conversa, id], map: "idx_supmsg_conversa_id")
   @@map("suporte_mensagens")
 }
+
+/// Diagnóstico (16/12): uma linha por execução de ficha de diagnóstico da IA de suporte (quem pediu, o que
+/// foi verificado, achados e correções). Sem CPF/telefone/e-mail nem foto.
+/// prisma/sql/2026-12-16-diagnostico.sql
+model Diagnostico_Execucoes {
+  /// hex aleatório
+  id               String   @id @db.VarChar(32)
+  id_condominio    Int
+  /// nome da ficha (ex.: 'pessoa', 'aparelho')
+  ficha            String   @db.VarChar(24)
+  /// tipo do alvo diagnosticado
+  alvo_tipo        String   @db.VarChar(24)
+  alvo_id          Int?
+  /// nome e unidade do alvo (sem dado pessoal sensível)
+  alvo_rotulo      String   @db.VarChar(160)
+  /// 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia'
+  solicitante_tipo String   @db.VarChar(16)
+  solicitante_id   Int?
+  id_conversa      Int?
+  /// JSON: verificações feitas e seus resultados
+  verificacoes     String   @db.Text
+  /// JSON: achados da execução
+  achados          String   @db.Text
+  /// JSON: correções aplicadas (ou propostas)
+  correcoes        String   @db.Text
+  /// 1 = resolveu; 0 = não resolveu; nulo = ainda não se sabe
+  resolveu         Int?     @db.TinyInt
+  /// tempo total da execução em milissegundos
+  duracao_ms       Int
+  criada_em        DateTime @default(now()) @db.DateTime(3)
+
+  @@index([id_condominio, criada_em], map: "idx_diagexec_cond_criada")
+  @@index([alvo_tipo, alvo_id], map: "idx_diagexec_alvo")
+  @@map("diagnostico_execucoes")
+}
+
+/// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,
+/// nunca a foto. prisma/sql/2026-12-16-diagnostico.sql
+model Fotos_Avaliacao {
+  /// sha256 dos bytes da foto (hex, 64 caracteres)
+  hash        String   @id @db.Char(64)
+  /// 1 = foto aprovada; 0 = reprovada
+  ok          Int      @db.TinyInt
+  /// motivo curto da reprovação (quando ok = 0)
+  motivo      String?  @db.VarChar(20)
+  avaliada_em DateTime @db.DateTime(3)
+
+  @@map("fotos_avaliacao")
+}
