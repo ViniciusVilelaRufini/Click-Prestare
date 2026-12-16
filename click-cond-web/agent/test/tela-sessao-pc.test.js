@@ -420,7 +420,7 @@ test('comando recusado pelo controle desligado não acelera o ritmo dos quadros'
   assert.equal(ctx.nativo.pedidos().length, 2);
 });
 
-test('evento local do nativo (porteiro usando mouse/teclado): só loga, no máximo um aviso a cada 10 s', async () => {
+test('evento local do nativo (porteiro usando mouse/teclado): no log, no máximo um aviso a cada 10 s', async () => {
   const ctx = montar({ controle: true });
   await ativa(ctx);
   ctx.nativo.reg({ t: 'local', mouse: true, teclado: false });
@@ -435,4 +435,20 @@ test('evento local do nativo (porteiro usando mouse/teclado): só loga, no máxi
   assert.equal(avisos().length, 2);
   assert.match(avisos()[1], /teclado/);
   assert.equal(ctx.s.estado(), 'ativa');
+});
+
+test('evento local do nativo vai à operadora como tela:pc-estado local (volatile), no máximo um por segundo', async () => {
+  const ctx = montar({ controle: true });
+  await ativa(ctx);
+  ctx.nativo.reg({ t: 'local', mouse: true, teclado: false });
+  ctx.nativo.reg({ t: 'local', mouse: false, teclado: true });
+  await esvaziar();
+  const locais = () => ctx.sock.volateis.filter((e) => e[0] === 'tela:pc-estado');
+  assert.deepEqual(locais(), [['tela:pc-estado', { sid: 12, local: true, mouse: true, teclado: false }]]);
+  await ctx.relogio.avancar(1000);
+  ctx.nativo.reg({ t: 'local', mouse: false, teclado: true });
+  await esvaziar();
+  assert.deepEqual(locais().at(-1), ['tela:pc-estado', { sid: 12, local: true, mouse: false, teclado: true }]);
+  assert.equal(locais().length, 2);
+  assert.ok(!ctx.sock.emitidos.some((e) => e[0] === 'tela:pc-estado'), 'nunca como bloqueada');
 });

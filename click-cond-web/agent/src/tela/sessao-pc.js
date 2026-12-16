@@ -16,7 +16,8 @@
  *    Sempre: `{sair:true}` ao nativo, kill em 2 s e disconnect. No Encerrar da faixa, entrada e quadros param
  *    na hora (antes do ack da API).
  * 7. `{t:'local', mouse, teclado}` do nativo = comando descartado porque o porteiro está usando o mouse ou o
- *    teclado (a entrada local tem prioridade): só vira aviso no log, no máximo um a cada 10 s.
+ *    teclado (a entrada local tem prioridade): vai à operadora como `tela:pc-estado {local:true}` (volatile, no
+ *    máximo um por segundo) e vira aviso no log, no máximo um a cada 10 s.
  *
  * O token nunca vai para o log.
  */
@@ -31,6 +32,7 @@ const SEM_CONEXAO_MS = 25000;
 const PRAZO_SAIR_MS = 2000;
 const PRAZO_RESPOSTA_NATIVO_MS = 10000;
 const AVISO_LOCAL_A_CADA_MS = 10000;
+const LOCAL_OPERADORA_A_CADA_MS = 1000;
 
 function fracao(v) {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
@@ -59,6 +61,7 @@ function criarSessaoPc({
   let pedirCompleto = true;
   let ultimoComando = Number.NEGATIVE_INFINITY;
   let avisoLocalEm = Number.NEGATIVE_INFINITY;
+  let localOperadoraEm = Number.NEGATIVE_INFINITY;
   // Encerrar pedido (faixa ou nativo morto): nada de entrada nem de quadro enquanto o ack da API não volta.
   let parando = false;
   let bloqueada = false;
@@ -206,6 +209,11 @@ function criarSessaoPc({
         return;
       case 'local': {
         const agoraMs = agora();
+        // A operadora vê "o porteiro está usando…" por uns 2 s: um aviso por segundo basta.
+        if (estado === 'ativa' && conectado() && agoraMs - localOperadoraEm >= LOCAL_OPERADORA_A_CADA_MS) {
+          localOperadoraEm = agoraMs;
+          socket.volatile.emit('tela:pc-estado', { sid, local: true, mouse: c.mouse === true, teclado: c.teclado === true });
+        }
         if (agoraMs - avisoLocalEm < AVISO_LOCAL_A_CADA_MS) return;
         avisoLocalEm = agoraMs;
         const oque = c.teclado === true ? (c.mouse === true ? 'o mouse e o teclado' : 'o teclado') : 'o mouse';
