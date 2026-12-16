@@ -359,3 +359,80 @@ test('Encerrar e a faixa saindo antes do ack: um tela:encerrar-pc só', async ()
   assert.equal(sock.emitidos.filter((e) => e[0] === 'tela:encerrar-pc').length, 1);
   assert.equal(await ctx.fim, 'encerrada no computador');
 });
+
+// ------------------------------------------------------------ onda de correção (revisão T4-6)
+
+test('Encerrar na faixa: na hora para de repassar entrada e de pedir quadros (antes do ack da API)', async () => {
+  const sock = socketDeMentira();
+  sock.ackManual = true;
+  const ctx = montar({ controle: true, socket: sock });
+  await ativa(ctx);
+  await ctx.relogio.avancar(0);
+  ctx.nativo.reg({ t: 'igual' });
+  await esvaziar();
+  const pedidos = ctx.nativo.pedidos().length;
+  ctx.nativo.reg({ t: 'encerrar' });
+  await esvaziar();
+  // o ack do tela:encerrar-pc ainda não veio: nada de entrada nem de quadro
+  ctx.sock.servidor('tela:comando-pc', { sid: 12, tipo: 'clicar', x: 0.5, y: 0.5, botao: 'esquerdo', duplo: false });
+  ctx.sock.servidor('tela:comando-pc', { sid: 12, tipo: 'destacar', x: 0.5, y: 0.5 });
+  ctx.sock.servidor('tela:quadro-pedido', { sid: 12 });
+  await ctx.relogio.avancar(1000);
+  assert.ok(!ctx.nativo.enviados.some((m) => m.entrada || m.destacar), 'repassou comando depois do Encerrar');
+  assert.equal(ctx.nativo.pedidos().length, pedidos, 'pediu quadro depois do Encerrar');
+  // um quadro que já estava a caminho não vai à rede
+  ctx.nativo.reg({ t: 'quadro', seq: 9, x: 0, y: 0, w: 4, h: 4, larg: 4, alt: 4, completo: true }, Buffer.from([1]));
+  await esvaziar();
+  assert.equal(sock.emitidos.filter((e) => e[0] === 'tela:quadro').length, 0);
+});
+
+test('connect_error com o socket inativo (a API recusou o handshake): encerra na hora, sem esperar 25 s', async () => {
+  const ctx = montar();
+  ctx.nativo.reg({ t: 'faixa_visivel' });
+  await esvaziar();
+  ctx.sock.active = false;
+  ctx.sock.servidor('connect_error', new Error('recusado'));
+  await ctx.relogio.avancar(2000);
+  assert.equal(ctx.s.estado(), 'encerrada');
+  assert.match(await ctx.fim, /recus/);
+});
+
+test('connect_error com o socket ainda ativo (vai tentar de novo): segue esperando', async () => {
+  const ctx = montar();
+  ctx.nativo.reg({ t: 'faixa_visivel' });
+  await esvaziar();
+  ctx.sock.active = true;
+  ctx.sock.servidor('connect_error', new Error('rede'));
+  await ctx.relogio.avancar(2000);
+  assert.equal(ctx.s.estado(), 'conectando');
+});
+
+test('comando recusado pelo controle desligado não acelera o ritmo dos quadros', async () => {
+  const ctx = montar({ controle: false });
+  await ativa(ctx);
+  await ctx.relogio.avancar(0);
+  ctx.sock.servidor('tela:comando-pc', { sid: 12, tipo: 'clicar', x: 0.5, y: 0.5, botao: 'esquerdo', duplo: false });
+  ctx.nativo.reg({ t: 'igual' });
+  await esvaziar();
+  await ctx.relogio.avancar(200);
+  assert.equal(ctx.nativo.pedidos().length, 1, 'ritmo ativo com comando recusado');
+  await ctx.relogio.avancar(300);
+  assert.equal(ctx.nativo.pedidos().length, 2);
+});
+
+test('evento local do nativo (porteiro usando mouse/teclado): só loga, no máximo um aviso a cada 10 s', async () => {
+  const ctx = montar({ controle: true });
+  await ativa(ctx);
+  ctx.nativo.reg({ t: 'local', mouse: true, teclado: false });
+  ctx.nativo.reg({ t: 'local', mouse: false, teclado: true });
+  await esvaziar();
+  const avisos = () => ctx.logs.filter((l) => /porteiro está usando/.test(l));
+  assert.equal(avisos().length, 1);
+  assert.match(avisos()[0], /mouse/);
+  await ctx.relogio.avancar(10001);
+  ctx.nativo.reg({ t: 'local', mouse: false, teclado: true });
+  await esvaziar();
+  assert.equal(avisos().length, 2);
+  assert.match(avisos()[1], /teclado/);
+  assert.equal(ctx.s.estado(), 'ativa');
+});

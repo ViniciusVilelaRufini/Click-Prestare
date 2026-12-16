@@ -12,7 +12,11 @@
  * 5. Comandos: `destacar` sempre; o resto só com `controle === true` do último `tela:estado` (a API confere
  *    também). Cursor vai volatile; tela bloqueada vai como `tela:pc-estado`.
  * 6. Fim: Encerrar na faixa ou nativo morto → `tela:encerrar-pc` (ack 3 s); `tela:estado` encerrada;
- *    25 s sem socket; ou `encerrar()`. Sempre: `{sair:true}` ao nativo, kill em 2 s e disconnect.
+ *    25 s sem socket; `connect_error` com o socket inativo (a API recusou o handshake); ou `encerrar()`.
+ *    Sempre: `{sair:true}` ao nativo, kill em 2 s e disconnect. No Encerrar da faixa, entrada e quadros param
+ *    na hora (antes do ack da API).
+ * 7. `{t:'local', mouse, teclado}` do nativo = comando descartado porque o porteiro está usando o mouse ou o
+ *    teclado (a entrada local tem prioridade): só vira aviso no log, no máximo um a cada 10 s.
  *
  * O token nunca vai para o log.
  */
@@ -26,6 +30,7 @@ const PRAZO_ACK_ENCERRAR_MS = 3000;
 const SEM_CONEXAO_MS = 25000;
 const PRAZO_SAIR_MS = 2000;
 const PRAZO_RESPOSTA_NATIVO_MS = 10000;
+const AVISO_LOCAL_A_CADA_MS = 10000;
 
 function fracao(v) {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
@@ -53,6 +58,9 @@ function criarSessaoPc({
   let enviandoRede = false;
   let pedirCompleto = true;
   let ultimoComando = Number.NEGATIVE_INFINITY;
+  let avisoLocalEm = Number.NEGATIVE_INFINITY;
+  // Encerrar pedido (faixa ou nativo morto): nada de entrada nem de quadro enquanto o ack da API não volta.
+  let parando = false;
   let bloqueada = false;
   let controleAtual = controle === true;
   let operadoraAtual = typeof operadora === 'string' ? operadora : '';
@@ -99,12 +107,12 @@ function criarSessaoPc({
   }
 
   function agendarQuadro(ms) {
-    if (timers.quadro || estado !== 'ativa') return;
+    if (timers.quadro || estado !== 'ativa' || parando) return;
     armar('quadro', pedirQuadro, ms);
   }
 
   function pedirQuadro() {
-    if (estado !== 'ativa' || !conectado() || aguardandoNativo || enviandoRede) return;
+    if (estado !== 'ativa' || parando || !conectado() || aguardandoNativo || enviandoRede) return;
     aguardandoNativo = true;
     nativo.enviar({ quadro: { completo: pedirCompleto } });
     pedirCompleto = false;
@@ -127,7 +135,7 @@ function criarSessaoPc({
 
   function quadroDoNativo(c, jpeg) {
     respostaDoNativo();
-    if (estado !== 'ativa' || !conectado()) {
+    if (estado !== 'ativa' || parando || !conectado()) {
       pedirCompleto = true;
       return;
     }
@@ -196,6 +204,14 @@ function criarSessaoPc({
       case 'encerrar':
         void avisarEncerrarPc('encerrada no computador');
         return;
+      case 'local': {
+        const agoraMs = agora();
+        if (agoraMs - avisoLocalEm < AVISO_LOCAL_A_CADA_MS) return;
+        avisoLocalEm = agoraMs;
+        const oque = c.teclado === true ? (c.mouse === true ? 'o mouse e o teclado' : 'o teclado') : 'o mouse';
+        L('log', `comando descartado: o porteiro está usando ${oque} (a entrada local tem prioridade)`);
+        return;
+      }
       default:
     }
   }
@@ -241,7 +257,11 @@ function criarSessaoPc({
       L('warn', `conexão caiu (${motivo}); tentando de novo`);
       armar('semConexao', () => encerrar('sem conexão com a Prestare'), SEM_CONEXAO_MS);
     });
-    socket.on('connect_error', (e) => L('warn', `falha ao conectar: ${(e && e.message) || e}`));
+    socket.on('connect_error', (e) => {
+      L('warn', `falha ao conectar: ${(e && e.message) || e}`);
+      // Inativo = o socket.io não vai tentar de novo (a API recusou o token no handshake): encerra já.
+      if (socket && socket.active === false && estado !== 'encerrada') void encerrar('a Prestare recusou a conexão');
+    });
     socket.on('tela:estado', (e) => {
       if (!e || typeof e !== 'object' || (e.sid !== undefined && e.sid !== sid) || estado === 'encerrada') return;
       if (e.status === 'encerrada') {
@@ -253,18 +273,20 @@ function criarSessaoPc({
       faixa(!conectado());
     });
     socket.on('tela:comando-pc', (c) => {
-      if (!c || typeof c !== 'object' || c.sid !== sid || estado !== 'ativa') return;
-      ultimoComando = agora();
+      if (!c || typeof c !== 'object' || c.sid !== sid || estado !== 'ativa' || parando) return;
       if (c.tipo === 'destacar') {
-        if (fracao(c.x) && fracao(c.y)) nativo.enviar({ destacar: { x: c.x, y: c.y } });
+        if (!fracao(c.x) || !fracao(c.y)) return;
+        ultimoComando = agora();
+        nativo.enviar({ destacar: { x: c.x, y: c.y } });
         return;
       }
-      // Ver ≠ controlar: conferido aqui também (a API já confere).
+      // Ver ≠ controlar: conferido aqui também (a API já confere). Recusado não acelera os quadros.
       if (controleAtual !== true) return;
+      ultimoComando = agora();
       nativo.enviar({ entrada: c });
     });
     socket.on('tela:quadro-pedido', (p) => {
-      if (p && p.sid !== undefined && p.sid !== sid) return;
+      if (parando || (p && p.sid !== undefined && p.sid !== sid)) return;
       pedirCompleto = true;
     });
   }
@@ -272,6 +294,7 @@ function criarSessaoPc({
   let avisando = null;
   function avisarEncerrarPc(motivo) {
     if (encerrando) return encerrando;
+    parando = true;
     // A faixa sai sozinha 2 s depois do Encerrar, antes do ack de 3 s: um aviso só.
     if (!avisando) avisando = avisarUmaVez(motivo);
     return avisando;
