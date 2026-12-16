@@ -1,20 +1,108 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Optional,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CrmAdminGuard } from './crm-admin.guard';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { Operadora, SuporteTelaService } from '../suporte-tela/suporte-tela.service';
 import { idConversaValido, socketValido } from '../suporte-tela/suporte-tela.entrada';
+import { TEXTO_PC_NAO_LIBERADA, alvoSocketPc } from '../suporte-tela/tela-pc';
+import { AgentBridgeService, AgentTelemetriaAjudanteTela } from '../facial/agent-bridge.service';
+
+/** Telemetria mais velha que isto não lista PC (o agente manda a cada 60 s e na hora, quando muda). */
+const TELEMETRIA_TELA_VALIDA_MS = 3 * 60_000;
+
+/** Inteiro positivo opcional do corpo; outra coisa → 400. */
+function idOpcional(v: unknown, nome: string): number | null {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) throw new BadRequestException(`${nome} inválido`);
+  return v;
+}
 
 /**
  * Sessões de tela vistas pela operadora no CRM: consoles abertos, entrar direto, abrir o visor, sinal,
- * controle, continuar e encerrar. A auditoria é do serviço (sem corpo de requisição), por isso @SkipAudit().
+ * controle, continuar e encerrar; e a tela inteira do computador (forma B): PCs com ajudante, iniciar e o
+ * interruptor de liberação por condomínio (só aqui, sob CrmAdminGuard: o console não tem esta rota).
+ * A auditoria é do serviço (sem corpo de requisição), por isso @SkipAudit().
  */
 @SkipAudit()
 @UseGuards(CrmAdminGuard)
 @Controller('crm/suporte/tela')
 export class CrmSuporteTelaController {
-  constructor(private readonly servico: SuporteTelaService) {}
+  constructor(
+    private readonly servico: SuporteTelaService,
+    // FacialModule (importado pelo CrmModule) exporta o bridge: a lista de PCs vem da telemetria do agente.
+    @Optional() private readonly bridge?: AgentBridgeService,
+  ) {}
+
+  /** Ajudantes da telemetria recente (< 3 min); vazia se velha, ausente ou sem bridge. */
+  private async ajudantes(id: number): Promise<AgentTelemetriaAjudanteTela[]> {
+    const t = await this.bridge?.getTelemetria(id).catch(() => null);
+    if (!t?.tela?.ajudantes) return [];
+    const recebido = new Date(t.recebido_em).getTime();
+    if (!Number.isFinite(recebido) || Date.now() - recebido > TELEMETRIA_TELA_VALIDA_MS) return [];
+    return t.tela.ajudantes;
+  }
+
+  /**
+   * PCs da portaria com o ajudante de tela. `habilitada` = liberação do CRM (`tela_pc_liberada`). Só lista com a
+   * liberação ligada, a capacidade `tela` gravada e a telemetria recente. `sessao_aberta` = sid da sessão de PC
+   * aberta naquele PC e sessão do Windows.
+   */
+  @Get('clientes/:id/pcs')
+  async pcs(@Param('id', ParseIntPipe) id: number) {
+    const acesso_direto = await this.condominioOu404(id);
+    const habilitada = (await this.servico.pcLiberada(id)) === true;
+    const agente_com_tela = (await this.bridge?.agenteFalaTela(id)) === true;
+    if (!habilitada || !agente_com_tela) return { acesso_direto, habilitada, agente_com_tela, pcs: [] };
+    const [ajudantes, abertas] = await Promise.all([this.ajudantes(id), this.servico.listarAbertas(id)]);
+    const pcs = ajudantes.map((a) => {
+      const alvo = alvoSocketPc(a.maquina, a.sessao);
+      const aberta = abertas.find((s) => s.forma === 'pc' && s.alvo_socket === alvo);
+      return { sessao: a.sessao, maquina: a.maquina, usuario: a.usuario, livre: a.livre, bloqueada: a.bloqueada, desde: a.desde, sessao_aberta: aberta?.id ?? null };
+    });
+    return { acesso_direto, habilitada, agente_com_tela, pcs };
+  }
+
+  /** Entra na tela inteira do PC (a sessão do Windows tem que estar na telemetria recente). */
+  @Post('clientes/:id/iniciar-pc')
+  @HttpCode(200)
+  async iniciarPc(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { sessao?: number; idSessaoPedida?: number; idConversa?: number },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const sessao = body?.sessao;
+    if (typeof sessao !== 'number' || !Number.isInteger(sessao) || sessao < 1 || sessao > 65535) throw new BadRequestException('sessao inválida');
+    const idSessaoPedida = idOpcional(body?.idSessaoPedida, 'idSessaoPedida');
+    const idConversa = idOpcional(body?.idConversa, 'idConversa');
+    const liberada = await this.servico.pcLiberada(id);
+    if (liberada === null) throw new NotFoundException('Condomínio não encontrado.');
+    if (!liberada) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
+    const a = (await this.ajudantes(id)).find((x) => x.sessao === sessao);
+    if (!a) throw new NotFoundException('Computador não encontrado: o ajudante de tela não está conectado nesta sessão do Windows.');
+    return this.servico.iniciarPc(id, this.operador(user), { sessao, maquina: a.maquina, usuario: a.usuario }, { idSessaoPedida, idConversa });
+  }
+
+  /** Interruptor "Tela inteira do computador" (só a operadora da Prestare). */
+  @Patch('clientes/:id/pc-liberada')
+  async pcLiberada(@Param('id', ParseIntPipe) id: number, @Body() body: { ligado?: boolean }, @ReqUser() user: JwtPayload) {
+    if (typeof body?.ligado !== 'boolean') throw new BadRequestException('ligado deve ser true ou false');
+    return this.servico.definirPcLiberada(id, body.ligado, this.operador(user));
+  }
 
   private operador(user: JwtPayload): Operadora {
     const u = user as any;

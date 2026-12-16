@@ -900,6 +900,30 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
   }
+
+  // ---- Tela inteira do computador (forma B): agente que sabe subir o ajudante de tela ----
+  private readonly capacidadeTelaGravadaEm = new Map<string, number>();
+
+  /** Mesmo padrão do suporte: uma escrita por condomínio e valor a cada minuto, por instância. */
+  async marcarCapacidadeTela(idCondominio: number, declara: boolean): Promise<void> {
+    const memo = `${idCondominio}:${declara ? 1 : 0}`;
+    const agora = Date.now();
+    if (agora - (this.capacidadeTelaGravadaEm.get(memo) ?? 0) < 60_000) return;
+    this.capacidadeTelaGravadaEm.set(memo, agora);
+    this.capacidadeTelaGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
+    if (this.capacidadeTelaGravadaEm.size > 5000) this.capacidadeTelaGravadaEm.clear();
+    await this.estado.definir(`agente:cap-tela:${idCondominio}`, declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  }
+
+  /** O último agente do condomínio declarou `tela`? `null` = não se sabe (sem poll recente ou leitura falhou). */
+  async agenteFalaTela(idCondominio: number): Promise<boolean | null> {
+    try {
+      const e = await this.estado.obter<boolean>(`agente:cap-tela:${idCondominio}`);
+      return e === null ? null : e.valor === true;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export type AgentCommandType =
@@ -1152,6 +1176,25 @@ export interface AgentTelemetriaPayload {
   eventos_pendentes: number;
   /** Em que pé está a auto-atualização. Ausente em agente anterior à VERSAO_AGENTE_COM_ATUALIZAR_AGORA. */
   atualizacao?: AgentTelemetriaAtualizacao;
+  /** Ajudantes de tela (forma B), um por sessão do Windows. Ausente em agente sem a capacidade `tela`. */
+  tela?: AgentTelemetriaTela;
+}
+
+/** Um ajudante de tela: sessão do Windows, usuário e máquina vêm do sistema (o agente confere o processo). */
+export interface AgentTelemetriaAjudanteTela {
+  sessao: number;
+  usuario: string;
+  maquina: string;
+  /** Sem sessão de tela em andamento. */
+  livre: boolean;
+  /** Tela de bloqueio, UAC ou Ctrl+Alt+Del: sem quadro. */
+  bloqueada: boolean;
+  desde: string | null;
+  versao: string | null;
+}
+
+export interface AgentTelemetriaTela {
+  ajudantes: AgentTelemetriaAjudanteTela[];
 }
 
 export const ESTADOS_ATUALIZACAO_AGENTE = [
@@ -1235,6 +1278,7 @@ export function sanitizarTelemetria(raw: unknown): AgentTelemetriaPayload {
     .map(sanitizarDispositivo)
     .filter((d): d is AgentTelemetriaDispositivo => d !== null);
   const atualizacao = sanitizarAtualizacao(body['atualizacao']);
+  const tela = sanitizarTela(body['tela']);
   return {
     versao: strTruncada(body['versao'], TELEMETRIA_MAX_VERSAO),
     so: strTruncada(body['so'], TELEMETRIA_MAX_SO),
@@ -1243,6 +1287,55 @@ export function sanitizarTelemetria(raw: unknown): AgentTelemetriaPayload {
     dispositivos,
     // Só entra quando o agente mandou um estado válido: agente antigo não manda.
     ...(atualizacao ? { atualizacao } : {}),
+    // Só com `tela.ajudantes` em lista: agente sem a capacidade não manda.
+    ...(tela ? { tela } : {}),
+  };
+}
+
+const TELEMETRIA_MAX_AJUDANTES_TELA = 8;
+const TELEMETRIA_MAX_NOME_TELA = 64;
+
+/** Nome de máquina/usuário: texto de até 64, sem caractere de controle; senão null (o ajudante é descartado). */
+function nomeTela(v: unknown, podeVazio: boolean): string | null {
+  if (typeof v !== 'string' || v.length > TELEMETRIA_MAX_NOME_TELA) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(v)) return null;
+  if (!podeVazio && !v.trim()) return null;
+  return v;
+}
+
+function sanitizarAjudanteTela(v: unknown): AgentTelemetriaAjudanteTela | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const a = v as Record<string, unknown>;
+  const sessao = a['sessao'];
+  if (typeof sessao !== 'number' || !Number.isInteger(sessao) || sessao < 0 || sessao > 65535) return null;
+  const livre = a['livre'];
+  const bloqueada = a['bloqueada'];
+  if (typeof livre !== 'boolean' || typeof bloqueada !== 'boolean') return null;
+  const maquina = nomeTela(a['maquina'], false);
+  const usuario = nomeTela(a['usuario'], true);
+  if (maquina === null || usuario === null) return null;
+  return {
+    sessao,
+    usuario,
+    maquina,
+    livre,
+    bloqueada,
+    desde: strOuNull(a['desde'], TELEMETRIA_MAX_INICIADO_EM),
+    versao: strOuNull(a['versao'], TELEMETRIA_MAX_VERSAO),
+  };
+}
+
+/** `tela` da telemetria: só `ajudantes`, no máximo 8, cada um montado campo a campo (lixo descartado). */
+function sanitizarTela(v: unknown): AgentTelemetriaTela | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const brutos = (v as Record<string, unknown>)['ajudantes'];
+  if (!Array.isArray(brutos)) return null;
+  return {
+    ajudantes: brutos
+      .slice(0, TELEMETRIA_MAX_AJUDANTES_TELA)
+      .map(sanitizarAjudanteTela)
+      .filter((a): a is AgentTelemetriaAjudanteTela => a !== null),
   };
 }
 

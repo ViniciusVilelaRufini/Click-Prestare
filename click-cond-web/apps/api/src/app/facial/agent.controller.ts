@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Logger, NotFoundException, Optional, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { ERRO_CONDOMINIO_INATIVO, separarComandosCondominioInativo } from './agente-condominio-inativo.util';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
@@ -13,6 +14,13 @@ import { AgentVersionService } from './agent-version.service';
 import { DescobertaService } from './descoberta.service';
 import { SuportePedidosService } from '../suporte/suporte-pedidos.service';
 import { TokenAgente } from '../common/token-agente.decorator';
+import { SUPORTE_TELA } from '../suporte-tela/suporte-tela.token';
+// Só tipos: o SuporteTelaModule importa (via conversas → diagnóstico) o FacialModule; importar o módulo
+// daqui fecharia o ciclo. O serviço é achado pelo token SUPORTE_TELA (moduleRef, strict: false).
+import type { SuporteTelaService } from '../suporte-tela/suporte-tela.service';
+import type { InicioPc } from '../suporte-tela/tela-pc';
+
+type TelaDoPoll = Pick<SuporteTelaService, 'pcLiberada' | 'pegarIniciosPc' | 'reenfileirarInicioPc'>;
 
 /**
  * Endpoints consumidos pelo Agente Local (ver agent/ e AgentBridgeService).
@@ -42,7 +50,17 @@ export class AgentController {
     private readonly agentVersion: AgentVersionService,
     private readonly descoberta: DescobertaService,
     private readonly pedidos: SuportePedidosService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** SuporteTelaService pelo token (sem importar o módulo: ciclo). Sem ele (testes antigos), null. */
+  private telaServico(): TelaDoPoll | null {
+    try {
+      return (this.moduleRef?.get(SUPORTE_TELA as any, { strict: false }) as TelaDoPoll) ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   @Public()
   @Get(':token/poll')
@@ -154,6 +172,13 @@ export class AgentController {
         .then(() => this.bridge.marcarCapacidadeSuporte(idCondominio, declaraSuporte))
         .catch(() => undefined);
     }
+    // Tela inteira do computador (forma B): só quem declara `tela` com o token do condomínio.
+    const declaraTela = listaCapacidades.includes('tela');
+    if (soDispositivo == null) {
+      void Promise.resolve()
+        .then(() => this.bridge.marcarCapacidadeTela(idCondominio, declaraTela))
+        .catch(() => undefined);
+    }
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');
@@ -204,6 +229,8 @@ export class AgentController {
     // suporte pode atrasar a abertura do portão na mesma resposta.
     const pedidosSuporte =
       declaraSuporte && soDispositivo == null ? await this.pedidosDeSuporteComTeto(idCondominio) : null;
+    // Também depois dos comandos e com teto próprio de 800 ms. Sem resposta a tempo, a chave não vai.
+    const campoTela = declaraTela && soDispositivo == null ? await this.telaComTeto(idCondominio) : null;
     return {
       devices: out,
       poll_interval_ms: this.bridge.pollIntervalMs,
@@ -221,7 +248,50 @@ export class AgentController {
       ...(novoToken ? { novo_token: novoToken } : {}),
       // Suporte remoto: pedidos para este agente executar (só quem declara `suporte`).
       ...(pedidosSuporte ? { suporte: pedidosSuporte } : {}),
+      // Tela inteira: liberação do condomínio e inícios de sessão (token do ajudante, entregue uma vez).
+      ...(campoTela ? { tela: campoTela } : {}),
     };
+  }
+
+  /**
+   * Campo `tela` do poll, com teto de 800 ms. A liberação não lida a tempo (ou com erro) → null, e a chave não
+   * vai na resposta: o agente não pode tomar a falta por "desligado" (ele remove o ajudante depois de 3 polls
+   * com `habilitada === false`). Inícios que chegarem depois do teto voltam para a fila do próximo poll.
+   */
+  private async telaComTeto(idCondominio: number): Promise<{ habilitada: boolean; iniciar: InicioPc[] } | null> {
+    const servico = this.telaServico();
+    if (!servico) return null;
+    let timer: NodeJS.Timeout | undefined;
+    let estourou = false;
+    let habilitada: boolean | null = null;
+    const teto = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        estourou = true;
+        resolve(null);
+      }, PEDIDOS_SUPORTE_TETO_MS);
+    });
+    const trabalho = (async () => {
+      const liberada = (await servico.pcLiberada(idCondominio)) === true;
+      habilitada = liberada;
+      if (!liberada) return { habilitada: false, iniciar: [] as InicioPc[] };
+      const iniciar = (await servico.pegarIniciosPc(idCondominio)) ?? [];
+      if (estourou) {
+        for (const i of iniciar) void Promise.resolve(servico.reenfileirarInicioPc(idCondominio, i.sid)).catch(() => undefined);
+        return null;
+      }
+      return { habilitada: true, iniciar };
+    })().catch((e: any) => {
+      this.logger.warn(`Campo tela do poll (condomínio ${idCondominio}): ${e?.message ?? e}`);
+      return null;
+    });
+    try {
+      const r = await Promise.race([trabalho, teto]);
+      if (r) return r;
+      // Estourou com a liberação já lida: vai a liberação, sem inícios (os atrasados voltam à fila).
+      return habilitada === null ? null : { habilitada, iniciar: [] };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /** Pedidos de suporte do condomínio; vazio se falhar ou passar do teto. */

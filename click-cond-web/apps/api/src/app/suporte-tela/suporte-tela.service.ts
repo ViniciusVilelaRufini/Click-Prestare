@@ -491,6 +491,14 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * O poll estourou o teto depois de consumir o início: devolve o sid à fila para o próximo poll (o token
+   * novo, gerado na próxima entrega, substitui o que não chegou ao agente). Nunca lança.
+   */
+  async reenfileirarInicioPc(idCondominio: number, sid: number): Promise<void> {
+    await this.porNaFilaDoPoll(idCondominio, sid);
+  }
+
+  /**
    * Poll do agente: consome (uma vez, sob lock) os inícios pendentes do condomínio e devolve cada um com um
    * token novo. Só o hash do token fica guardado, até o teto da sessão + 5 min. Nunca lança: erro → [].
    */
