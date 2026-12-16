@@ -544,6 +544,114 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
     expect(diagnostico.executar).not.toHaveBeenCalled();
   });
 
+  it('o morador Ana do 204 não recebe notificação: buscar → diagnosticar app', async () => {
+    const { servico, conversas, ia, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'o morador Ana do 204 não recebe notificação')]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Ana 204', tipo: 'morador' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'app', alvo_tipo: 'morador', alvo_id: 812 } }]))
+      .mockResolvedValueOnce(resposta('Veja o botão.'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledWith('app', CTX_IA, { tipo: 'morador', id: 812 });
+    const prompt = ia.gerarComFerramentas.mock.calls[0][2];
+    expect(prompt).toMatch(/não recebe notificação.*ficha app/);
+    expect(prompt).toMatch(/Configurações > Reconhecimento facial/);
+    expect(prompt).toMatch(/nunca diga que enviou antes do botão/);
+    expect(prompt).toMatch(/Nunca cite nome de outros moradores da unidade nem de visitantes/);
+  });
+
+  it('o interfone do A 106 não toca: buscar tipo unidade → diagnosticar interfone', async () => {
+    const { servico, conversas, ia, busca, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'o interfone do A 106 não toca')]);
+    busca.buscar.mockResolvedValue([{ tipo: 'unidade', id: 7, rotulo: 'Unidade A 106' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'A 106', tipo: 'unidade' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'interfone', alvo_tipo: 'unidade', alvo_id: 7 } }]))
+      .mockResolvedValueOnce(resposta('Veja o botão.'));
+    await servico.responder(42);
+    expect(busca.buscar).toHaveBeenCalledWith(3, 'A 106', 'unidade');
+    expect(diagnostico.executar).toHaveBeenCalledWith('interfone', CTX_IA, { tipo: 'unidade', id: 7 });
+    expect(ia.gerarComFerramentas.mock.calls[0][2]).toMatch(/interfone que não toca.*ficha interfone/);
+  });
+
+  it('enums e ALVOS_POR_FICHA contêm as fichas e alvos novos', async () => {
+    const { servico, ia } = montar();
+    await servico.responder(42);
+    const decls = ia.gerarComFerramentas.mock.calls[0][1];
+    const buscar = decls.find((f: any) => f.name === 'buscar');
+    const diag = decls.find((f: any) => f.name === 'diagnosticar');
+    expect(buscar.parameters.properties.tipo.enum).toEqual(expect.arrayContaining(['unidade', 'funcionario']));
+    expect(diag.parameters.properties.ficha.enum).toEqual(expect.arrayContaining(['app', 'interfone']));
+    expect(diag.parameters.properties.alvo_tipo.enum).toEqual(expect.arrayContaining(['unidade', 'funcionario']));
+    expect(diag.description).toMatch(/Ficha app/);
+    expect(diag.description).toMatch(/Ficha interfone/);
+  });
+
+  it('ALVOS_POR_FICHA: app aceita morador e funcionario; interfone, unidade e morador; o resto é recusado', async () => {
+    const { servico, ia, diagnostico } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'app', alvo_tipo: 'funcionario', alvo_id: 5 } },
+        { name: 'diagnosticar', args: { ficha: 'app', alvo_tipo: 'unidade', alvo_id: 5 } },
+        { name: 'diagnosticar', args: { ficha: 'interfone', alvo_tipo: 'funcionario', alvo_id: 5 } },
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'unidade', alvo_id: 5 } },
+      ]))
+      .mockResolvedValueOnce(resposta('ok'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledTimes(1);
+    expect(diagnostico.executar).toHaveBeenCalledWith('app', CTX_IA, { tipo: 'funcionario', id: 5 });
+    expect(resultadoNaChamada(ia, 1, 1).erro).toMatch(/app atende só: morador, funcionario/);
+    expect(resultadoNaChamada(ia, 1, 2).erro).toMatch(/interfone atende só: unidade, morador/);
+    expect(resultadoNaChamada(ia, 1, 3).erro).toMatch(/pessoa atende só/);
+  });
+
+  it('corrigir de push_teste pela IA → precisa do botão, sem chamar o motor', async () => {
+    const { servico, ia, diagnostico } = montar();
+    diagnostico.consultar.mockImplementation((id: string) =>
+      id === 'e2.push_teste'
+        ? { id, codigo: 'push_teste', titulo: 'Enviar aviso de teste', autonomia: 'confirmar', soSindico: false, estado: 'oferecida' }
+        : id === 'e2.avisar_sindico'
+          ? { id, codigo: 'avisar_sindico', titulo: 'Avisar o síndico', autonomia: 'confirmar', soSindico: false, estado: 'oferecida' }
+          : null);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'corrigir', args: { id_correcao: 'e2.push_teste' } },
+        { name: 'corrigir', args: { id_correcao: 'e2.avisar_sindico' } },
+      ]))
+      .mockResolvedValueOnce(resposta('Clique em Enviar aviso de teste.'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1, 0)).toEqual({ erro: 'precisa do botão de confirmação', aviso: 'diga ao porteiro para clicar no botão' });
+    expect(resultadoNaChamada(ia, 1, 1).erro).toBe('precisa do botão de confirmação');
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
+  });
+
+  it('remapeamento: candidato morador usado com a ficha interfone vale como morador; unidade com id igual ao de um morador respeita o tipo pedido', async () => {
+    const { servico, conversas, ia, busca, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'a autorização não chega no celular da Ana')]);
+    busca.buscar.mockResolvedValue([{ tipo: 'morador', id: 812, rotulo: 'Ana Souza — morador, A 204' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Ana' } }]))
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'interfone', alvo_tipo: 'unidade', alvo_id: 812 } },
+        { name: 'diagnosticar', args: { ficha: 'interfone', alvo_tipo: 'morador', alvo_id: 812 } },
+      ]))
+      .mockResolvedValueOnce(resposta('ok'));
+    await servico.responder(42);
+    // tipo unidade trocado pelo modelo, id é de candidato morador → vira morador
+    expect(diagnostico.executar).toHaveBeenNthCalledWith(1, 'interfone', CTX_IA, { tipo: 'morador', id: 812 });
+    expect(diagnostico.executar).toHaveBeenNthCalledWith(2, 'interfone', CTX_IA, { tipo: 'morador', id: 812 });
+
+    // mesmo id para morador e unidade: o tipo pedido (unidade) é mantido, sem remapear
+    busca.buscar.mockResolvedValue([{ tipo: 'unidade', id: 9, rotulo: 'Unidade A 106' }, { tipo: 'morador', id: 9, rotulo: 'Beto — morador, A 106' }]);
+    diagnostico.executar.mockClear();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'A 106' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'interfone', alvo_tipo: 'unidade', alvo_id: 9 } }]))
+      .mockResolvedValueOnce(resposta('ok'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledWith('interfone', CTX_IA, { tipo: 'unidade', id: 9 });
+  });
+
   it('a descrição do buscar cita encomenda, delivery e porteiro', async () => {
     const { servico, ia } = montar();
     await servico.responder(42);
@@ -569,7 +677,7 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
       return ia.gerarComFerramentas.mock.calls[0][1].find((f: any) => f.name === 'diagnosticar');
     })());
     expect(decl.parameters.properties.alvo_id).toBeDefined();
-    expect(decl.parameters.properties.ficha.enum).toEqual(['pessoa', 'aparelhos', 'convite', 'entrega', 'login']);
+    expect(decl.parameters.properties.ficha.enum).toEqual(['pessoa', 'aparelhos', 'convite', 'entrega', 'login', 'app', 'interfone']);
     for (const t of ['encomenda', 'delivery', 'porteiro']) expect(decl.parameters.properties.alvo_tipo.enum).toContain(t);
 
     ia.gerarComFerramentas.mockReset();
