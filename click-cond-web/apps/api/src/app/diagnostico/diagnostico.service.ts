@@ -310,7 +310,8 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
       const id = `${linha.id}.${c.codigo}`;
       if (this.correcoes.has(id)) continue;
       const nova = correcaoPublica(linha.id, c);
-      if (nova.autonomia !== publica.autonomia) continue;
+      // Outra autonomia ou outro texto no botão: a pessoa confirmou algo diferente do que rodaria agora.
+      if (nova.autonomia !== publica.autonomia || nova.titulo !== publica.titulo) continue;
       publica.id = id;
       // Ficou "só síndico" desde o diagnóstico: vale o mais restrito.
       if (nova.soSindico) publica.soSindico = true;

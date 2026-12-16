@@ -233,7 +233,7 @@ describe('DiagnosticoService', () => {
       return { linhas, tabela, prisma: { diagnostico_Execucoes: tabela } as any };
     }
 
-    type Corr = { codigo: string; autonomia: 'confirmar' | 'guia'; soSindico?: boolean };
+    type Corr = { codigo: string; autonomia: 'confirmar' | 'guia'; soSindico?: boolean; titulo?: string };
     const PADRAO: Corr[] = [
       { codigo: 'reenviar', autonomia: 'confirmar' },
       { codigo: 'so_sind', autonomia: 'confirmar', soSindico: true },
@@ -250,7 +250,7 @@ describe('DiagnosticoService', () => {
         verificacoes: [],
         achados: [],
         correcoes: (opcoes.correcoes ?? PADRAO).map((c) => ({
-          codigo: c.codigo, titulo: c.codigo, autonomia: c.autonomia, soSindico: c.soSindico,
+          codigo: c.codigo, titulo: c.titulo ?? c.codigo, autonomia: c.autonomia, soSindico: c.soSindico,
           ...(c.autonomia === 'guia' ? { roteiroId: 'r1' } : { executar }),
         })),
       }));
@@ -299,6 +299,14 @@ describe('DiagnosticoService', () => {
 
     it('a ficha não oferece mais a correção -> "A situação mudou"', async () => {
       const { ex, linhas, depois } = await diagnosticarEReiniciar({ correcoes: [{ codigo: 'guia', autonomia: 'guia' }] });
+      const r = await depois.servico.corrigir(ex.correcoes[0].id, ctx());
+      expect(r).toEqual({ ok: false, texto: 'A situação mudou; peça o diagnóstico de novo.', estado: 'oferecida' });
+      expect(depois.executar).not.toHaveBeenCalled();
+      expect(estadoNaLinha(linhas, ex.id, 'reenviar').estado).toBe('oferecida');
+    });
+
+    it('a ficha oferece o mesmo código com outro título no botão -> "A situação mudou"', async () => {
+      const { ex, linhas, depois } = await diagnosticarEReiniciar({ correcoes: [{ codigo: 'reenviar', autonomia: 'confirmar', titulo: 'Apagar e recadastrar' }] });
       const r = await depois.servico.corrigir(ex.correcoes[0].id, ctx());
       expect(r).toEqual({ ok: false, texto: 'A situação mudou; peça o diagnóstico de novo.', estado: 'oferecida' });
       expect(depois.executar).not.toHaveBeenCalled();
