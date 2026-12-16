@@ -2,7 +2,9 @@
 /**
  * Ajudante nativo da tela inteira (prestare-tela.exe, C# 5): compila com o csc.exe do Windows, o --autoteste
  * captura em memória, o --captura só fala depois da faixa e sai no {"sair":true}, e o build em modo seco
- * gera o sea-config com o asset. Pulados fora do Windows ou sem csc.exe. O teste visual da faixa é na bancada.
+ * gera o sea-config com o asset. Pulados fora do Windows, sem csc.exe ou com PULAR_TELA_NATIVA=1. O teste
+ * visual da faixa, os ganchos de entrada local e o atalho Ctrl+Shift+F12 são conferidos na bancada; aqui só o
+ * que dá para ver na fonte.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,7 +20,16 @@ const CSC = NO_WINDOWS
       .map((fw) => path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', fw, 'v4.0.30319', 'csc.exe'))
       .find((c) => fs.existsSync(c))
   : null;
-const pular = !NO_WINDOWS ? 'só no Windows' : !CSC ? 'sem csc.exe' : false;
+// PULAR_TELA_NATIVA=1 pula os testes que compilam e rodam o nativo de verdade (máquina sem área de trabalho,
+// CI lento); os testes de fonte continuam.
+const pular =
+  process.env.PULAR_TELA_NATIVA === '1'
+    ? 'PULAR_TELA_NATIVA=1'
+    : !NO_WINDOWS
+    ? 'só no Windows'
+    : !CSC
+    ? 'sem csc.exe'
+    : false;
 
 /** Lê os registros [u32 n][json][u32 m][jpeg] de um buffer acumulado. */
 function registros(buf) {
@@ -167,4 +178,65 @@ test('--captura: quadro só depois de faixa_visivel; completo, depois igual ou r
   } finally {
     if (p.exitCode === null) p.kill();
   }
+});
+
+// ------------------------------------------------------------ revisão T4-6 (o que dá para conferir sem bancada)
+
+const fonte = (f) => fs.readFileSync(path.join(RAIZ, 'tela-nativa', f), 'utf8');
+function metodo(texto, assinatura) {
+  const i = texto.indexOf(assinatura);
+  assert.ok(i >= 0, `não achei ${assinatura}`);
+  let j = texto.indexOf('{', i);
+  let nivel = 0;
+  for (let k = j; k < texto.length; k++) {
+    if (texto[k] === '{') nivel++;
+    else if (texto[k] === '}' && --nivel === 0) return texto.slice(i, k + 1);
+  }
+  return texto.slice(i);
+}
+
+test('entrada local tem prioridade: ganchos LL olham o bit INJECTED e o Entrada descarta o comando', () => {
+  const nativo = fonte('Nativo.cs');
+  assert.match(nativo, /WH_MOUSE_LL = 14/);
+  assert.match(nativo, /WH_KEYBOARD_LL = 13/);
+  assert.match(nativo, /LLMHF_INJECTED = 0x01/);
+  assert.match(nativo, /LLKHF_INJECTED = 0x10/);
+  assert.match(nativo, /SetWindowsHookEx/);
+  assert.match(nativo, /CallNextHookEx/);
+  const programa = fonte('Programa.cs');
+  // ganchos no thread da UI, antes do Application.Run (o laço de mensagens que já existe)
+  const capturar = metodo(programa, 'private static int Capturar()');
+  assert.ok(capturar.indexOf('LocalPrimeiro.Ligar') >= 0 && capturar.indexOf('LocalPrimeiro.Ligar') < capturar.indexOf('Application.Run'));
+  const entrada = metodo(fonte('Entrada.cs'), 'public static void Executar(');
+  assert.match(entrada, /LocalPrimeiro\.Descartar\(tipo\)/);
+  const local = fonte('LocalPrimeiro.cs');
+  // mover/clicar/rolar: mouse OU teclado recente; tecla/texto: teclado recente
+  assert.match(local, /case "mover":/);
+  assert.match(local, /case "tecla":/);
+  assert.match(local, /case "texto":/);
+  assert.match(local, /"local"/, 'o descarte avisa o Node com o evento local');
+});
+
+test('atalho Ctrl+Shift+F12 encerra como o botão, e a faixa diz isso', () => {
+  const faixa = fonte('Faixa.cs');
+  assert.match(faixa, /RegisterHotKey\(/);
+  assert.match(faixa, /MOD_CONTROL \| Win\.MOD_SHIFT|MOD_CONTROL \| MOD_SHIFT/);
+  assert.match(faixa, /VK_F12/);
+  assert.match(faixa, /WM_HOTKEY/);
+  assert.ok(faixa.includes('Ctrl+Shift+F12 encerra'));
+  assert.match(fonte('Nativo.cs'), /VK_F12 = 0x7B/);
+});
+
+test('Encerrar não bloqueia: o relógio de saída de 2 s é armado antes de escrever "encerrar", e fora do thread da UI', () => {
+  const enc = metodo(fonte('Faixa.cs'), 'private void Encerrar()');
+  const iTimer = enc.indexOf('new System.Threading.Timer');
+  const iEvento = enc.indexOf('Protocolo.Evento("encerrar")');
+  assert.ok(iTimer >= 0 && iEvento > iTimer, 'timer depois da escrita');
+  assert.match(enc, /ThreadPool\.QueueUserWorkItem/);
+});
+
+test('faixa invisível no tique de 1 s para a captura', () => {
+  const tique = metodo(fonte('Programa.cs'), 'private static void TiqueDoCursor(');
+  assert.match(tique, /IsWindowVisible/);
+  assert.match(tique, /PararCaptura\(\)/);
 });

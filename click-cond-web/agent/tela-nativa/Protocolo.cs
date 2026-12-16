@@ -3,7 +3,9 @@
 // stdin  (--captura): uma linha JSON por mensagem ({"faixa":..}, {"quadro":..}, {"entrada":..}, {"destacar":..},
 //                     {"sair":true}). Fim do stdin = o Node morreu: o processo sai.
 // stdout (--captura): registros binários [u32 LE n][cabeçalho JSON UTF-8 de n bytes][u32 LE m][m bytes de JPEG],
-//                     com m = 0 nos eventos (faixa_visivel, igual, cursor, bloqueada, encerrar, erro).
+//                     com m = 0 nos eventos (faixa_visivel, igual, cursor, bloqueada, encerrar, erro, local).
+//                     local = {"t":"local","mouse":bool,"teclado":bool}: comando da operadora descartado porque o
+//                     porteiro usou o mouse/teclado há menos de 1 s (no máximo um por segundo).
 using System;
 using System.Collections.Generic;
 using System.Globalization;

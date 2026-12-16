@@ -4,8 +4,10 @@
 //   prestare-tela.exe --captura    faixa + captura + entrada, falando com o Node por stdin/stdout (Protocolo.cs)
 //   prestare-tela.exe --autoteste  uma captura em memória e uma linha JSON; sai com 0
 //
-// Invariante: sem faixa, sem captura. PodeCapturar só vira true no Shown da faixa e volta a false no Encerrar,
-// no fechamento e no {"sair":true}. Fim do stdin (o Node morreu) encerra o processo.
+// Invariante: sem faixa, sem captura. PodeCapturar só vira true no Shown da faixa e volta a false no Encerrar
+// (botão ou Ctrl+Shift+F12), no fechamento, no {"sair":true} e quando a faixa deixa de estar visível (conferido
+// a cada 1 s). Fim do stdin (o Node morreu) encerra o processo. Os ganchos da entrada local (LocalPrimeiro.cs)
+// ficam no thread da UI, servidos pelo laço de mensagens do Application.Run.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -28,6 +30,8 @@ namespace PrestareTela
         private static System.Threading.Timer relogioCursor;
         private static int tiques;
         private static int noTique;
+        private static IntPtr hwndFaixa = IntPtr.Zero;
+        private static int avisouInvisivel;
 
         public static bool PodeCapturar { get { return podeCapturar; } }
 
@@ -63,6 +67,7 @@ namespace PrestareTela
             faixa = new Faixa();
             faixa.HandleCreated += delegate
             {
+                hwndFaixa = faixa.Handle; // o tique (outro thread) só lê o HWND, nunca a propriedade do Form
                 Thread leitor = new Thread(LerEntrada);
                 leitor.IsBackground = true;
                 leitor.Start();
@@ -71,7 +76,15 @@ namespace PrestareTela
             capturador.IsBackground = true;
             capturador.Start();
             relogioCursor = new System.Threading.Timer(TiqueDoCursor, null, 200, 200);
-            Application.Run(faixa);
+            LocalPrimeiro.Ligar();
+            try
+            {
+                Application.Run(faixa);
+            }
+            finally
+            {
+                LocalPrimeiro.Desligar();
+            }
             return 0;
         }
 
@@ -195,6 +208,14 @@ namespace PrestareTela
                 // A cada 1 s confere a área de trabalho também fora dos pedidos de quadro.
                 if (++tiques % 5 == 0)
                 {
+                    // Faixa escondida (por outro programa, por exemplo): sem faixa, sem captura nem entrada.
+                    IntPtr h = hwndFaixa;
+                    if (h != IntPtr.Zero && !Win.IsWindowVisible(h))
+                    {
+                        PararCaptura();
+                        if (Interlocked.Exchange(ref avisouInvisivel, 1) == 0) Protocolo.Evento("encerrar");
+                        return;
+                    }
                     bool normal = Win.AreaNormal();
                     lock (travaCaptura) captura.MarcarBloqueio(!normal);
                 }

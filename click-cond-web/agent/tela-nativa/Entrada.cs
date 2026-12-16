@@ -5,6 +5,7 @@
 // x,y são frações do monitor principal; teclas por lista fechada de KeyboardEvent.code; texto por
 // KEYEVENTF_UNICODE. Rolar: delta em "dentes" da roda, positivo = para baixo (como o deltaY do navegador).
 // O ajudante roda sem elevação: janelas de administrador não recebem a entrada (UIPI), o que é desejado.
+// Entrada local tem prioridade (LocalPrimeiro.cs): com mouse ou teclado físico há menos de 1 s, o comando cai.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -77,6 +78,7 @@ namespace PrestareTela
             if (c == null || !Programa.PodeCapturar || Programa.Bloqueada) return;
             string tipo = Protocolo.Texto(Protocolo.Campo(c, "tipo"));
             if (tipo == null) return;
+            if (LocalPrimeiro.Descartar(tipo)) return;
             switch (tipo)
             {
                 case "mover":

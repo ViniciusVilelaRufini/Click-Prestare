@@ -227,12 +227,18 @@ não declara a capacidade `tela` e nada disto roda.
   `prestare-tela.exe --captura`, que mostra a faixa "Suporte da Prestare (...)
   está vendo esta tela" com o botão **Encerrar** antes de qualquer captura; só
   depois o ajudante conecta na API (socket.io, `/api/socket.io`). Encerrar
-  vence mesmo sem internet.
+  (botão ou **Ctrl+Shift+F12**) vence mesmo sem internet. A entrada local tem
+  prioridade: com mouse ou teclado físico há menos de 1 s, o comando da
+  operadora é descartado. A URL da API vem do `tela\api.txt` (gravado pelo
+  agente), nunca do canal local.
 - **Logs:** o que o ajudante registra aparece no log do agente com o prefixo
   `[tela]` (e em `agente.registros`).
 - **Build:** `npm run build:exe` compila o nativo antes do blob
   (`sea-config.gerado.json`); `node build-exe.mjs --seco` só compila e gera o
   config. Teste rápido do nativo: `dist\prestare-tela.exe --autoteste`.
+- **Testes:** `npm test` compila e roda o nativo de verdade
+  (`test/tela-nativa.test.js`). `PULAR_TELA_NATIVA=1 npm test` pula essa parte
+  (máquina sem área de trabalho ou CI lento); os testes de fonte continuam.
 
 ## Fabricantes — status de validação
 

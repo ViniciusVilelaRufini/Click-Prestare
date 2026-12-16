@@ -2,9 +2,10 @@
 // e o destaque (círculo pulsando 3 s que deixa o clique passar).
 //
 // A faixa é a primeira coisa do modo --captura: só no Shown dela a captura e a entrada são liberadas
-// (Programa.PodeCapturar) e o "faixa_visivel" vai ao Node. Encerrar desliga captura e entrada AQUI, antes de
-// qualquer rede, avisa o Node ("encerrar") e sai em 2 s mesmo sem resposta. Fechar a faixa de qualquer jeito
-// encerra o processo.
+// (Programa.PodeCapturar) e o "faixa_visivel" vai ao Node. Encerrar (botão ou Ctrl+Shift+F12, RegisterHotKey)
+// desliga captura e entrada AQUI, antes de qualquer rede, arma a saída em 2 s num relógio fora do thread da UI
+// e só então avisa o Node ("encerrar", escrito num thread do pool: o stdout cheio não trava a faixa). Fechar a
+// faixa de qualquer jeito encerra o processo.
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -22,7 +23,11 @@ namespace PrestareTela
         private bool controle;
         private bool conectando = true;
         private bool encerrando;
+        private bool atalho;
         private Destaque destaque;
+        private const int ID_ATALHO = 0x5054; // "PT"
+        // Referência estática: o GC não pode coletar o relógio de saída.
+        private static System.Threading.Timer saidaForcada;
 
         public Faixa()
         {
@@ -40,7 +45,7 @@ namespace PrestareTela
             MaximizeBox = false;
 
             int altura = Px(40);
-            int largura = Px(620);
+            int largura = Px(760);
             Rectangle tela = Screen.PrimaryScreen.Bounds;
             Bounds = new Rectangle(tela.X + (tela.Width - largura) / 2, tela.Y, largura, altura);
 
@@ -98,6 +103,32 @@ namespace PrestareTela
             }
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            // Ctrl+Shift+F12 encerra de qualquer janela (a faixa não recebe foco). Ocupado por outro programa:
+            // a faixa não promete o atalho.
+            atalho = Win.RegisterHotKey(Handle, ID_ATALHO, Win.MOD_CONTROL | Win.MOD_SHIFT | Win.MOD_NOREPEAT, Win.VK_F12);
+            AtualizarTexto();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (atalho) Win.UnregisterHotKey(Handle, ID_ATALHO);
+            atalho = false;
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Win.WM_HOTKEY && m.WParam.ToInt64() == ID_ATALHO)
+            {
+                Encerrar();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -126,20 +157,19 @@ namespace PrestareTela
             Win.SetWindowPos(Handle, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
         }
 
-        /// <summary>Botão Encerrar: desliga captura e entrada já, avisa o Node e sai em até 2 s.</summary>
+        /// <summary>Botão Encerrar ou Ctrl+Shift+F12: desliga captura e entrada já, sai em até 2 s e avisa o Node
+        /// sem bloquear este thread.</summary>
         private void Encerrar()
         {
             if (encerrando) return;
             encerrando = true;
             Programa.PararCaptura();
+            // Antes de escrever: se o stdout travar (Node parado), a saída em 2 s não depende deste thread.
+            saidaForcada = new System.Threading.Timer(delegate { Environment.Exit(0); }, null, 2000, System.Threading.Timeout.Infinite);
             encerrar.Enabled = false;
             encerrar.Text = "Encerrando…";
             texto.Text = "Encerrando o suporte da Prestare…";
-            Protocolo.Evento("encerrar");
-            Timer saida = new Timer();
-            saida.Interval = 2000;
-            saida.Tick += delegate { Environment.Exit(0); };
-            saida.Start();
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate { Protocolo.Evento("encerrar"); });
         }
 
         public void Atualizar(string novaOperadora, bool novoControle, bool novoConectando)
@@ -153,13 +183,14 @@ namespace PrestareTela
         private void AtualizarTexto()
         {
             if (encerrando) return;
+            string dica = atalho ? " · Ctrl+Shift+F12 encerra" : "";
             if (conectando)
             {
-                texto.Text = "Conectando o suporte da Prestare…";
+                texto.Text = "Conectando o suporte da Prestare…" + dica;
                 return;
             }
             string quem = operadora.Length > 0 ? "Suporte da Prestare (" + operadora + ")" : "Suporte da Prestare";
-            texto.Text = quem + (controle ? " está controlando esta tela" : " está vendo esta tela");
+            texto.Text = quem + (controle ? " está controlando esta tela" : " está vendo esta tela") + dica;
         }
 
         public void Destacar(double fx, double fy)
