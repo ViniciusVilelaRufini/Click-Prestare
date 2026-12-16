@@ -138,6 +138,16 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     return Number(c?.saude_varredura ?? 0) === 1;
   }
 
+  /** Interruptor lido no meio da passada: erro de leitura conta como desligado (falha fechada, nada fica guardado). */
+  private async ligadaOuFecha(idCondominio: number): Promise<boolean> {
+    try {
+      return await this.ligada(idCondominio);
+    } catch (e: any) {
+      this.logger.warn(`Varredura: interruptor do condomínio ${idCondominio} ilegível; tratado como desligado: ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   async passada(idCondominio: number, agora: Date = new Date()): Promise<ResumoPassada> {
     const r: ResumoPassada = { candidatas: 0, semBase: 0, iguais: 0, avaliadas: 0, doCache: 0, ruins: 0, naoVerificadas: 0, voltas: 0, parou: null };
     const inicio = this.agoraMs();
@@ -197,7 +207,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
       while (!r.parou && proxima < candidatas.length) {
         if (vistas % RELER_INTERRUPTOR_A_CADA === 0) {
           vistas++;
-          if (!(await this.ligada(idCondominio))) {
+          if (!(await this.ligadaOuFecha(idCondominio))) {
             parar('desligada');
             return;
           }
@@ -222,7 +232,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     };
     await Promise.all(Array.from({ length: CONCORRENCIA }, () => trabalhar()));
     // O síndico pode ter desligado com avaliação em voo: relê sempre; desligada, nada fica guardado.
-    if (!(await this.ligada(idCondominio))) r.parou = 'desligada';
+    if (!(await this.ligadaOuFecha(idCondominio))) r.parou = 'desligada';
     if (r.parou === 'desligada') await this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } });
   }
 
@@ -267,7 +277,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     // O síndico pode ter desligado durante a avaliação: nada é gravado com a varredura desligada.
-    if (!(await this.ligada(idCondominio))) {
+    if (!(await this.ligadaOuFecha(idCondominio))) {
       parar('desligada');
       return;
     }

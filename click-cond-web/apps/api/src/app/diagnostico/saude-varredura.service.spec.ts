@@ -234,6 +234,29 @@ describe('SaudeVarreduraService', () => {
       expect(prisma.saude_Varreduras.linhas[0].parou).toBe('desligada');
     });
 
+    // Revisão final: o interruptor ilegível no meio da passada conta como desligado (falha fechada).
+    // 3 moradores, 2 trabalhadores: leitura 1 = trabalhador, 2-4 = antes de gravar cada pessoa, 5 = releitura final.
+    it.each([
+      ['no trabalhador', 1],
+      ['antes de gravar a pessoa', 3],
+      ['na releitura final', 5],
+    ])('interruptor que lança %s conta como desligado: relê no fim e apaga os vereditos', async (_onde, falha) => {
+      const moradores = Array.from({ length: 3 }, (_, i) => morador(i + 1));
+      const { svc, prisma } = montar({ moradores, consentimentos: moradores.map((m) => aceite(m.id_user)) });
+      prisma.saude_Fotos.linhas.push({ id: 900, id_condominio: 1, pessoa_tipo: 'morador', pessoa_id: 1, ref: 'antiga', estado: 'ruim' });
+      let leituras = 0;
+      prisma.condominios.findFirst.mockImplementation(async () => {
+        if (++leituras === falha) throw new Error('banco caiu');
+        return { saude_varredura: 1 };
+      });
+      const r = await svc.passada(1, AGORA);
+      expect(leituras).toBeGreaterThanOrEqual(falha);
+      expect(r.parou).toBe('desligada');
+      expect(prisma.saude_Fotos.deleteMany).toHaveBeenCalledWith({ where: { id_condominio: 1 } });
+      expect(prisma.saude_Fotos.linhas.filter((l: any) => l.id_condominio === 1)).toHaveLength(0);
+      expect(prisma.saude_Varreduras.linhas[0].parou).toBe('desligada');
+    });
+
     it('revoga/menor sem termo: apaga a linha antiga de morador sem base no início da passada', async () => {
       process.env.SAUDE_VARREDURA_POR_COND = '0'; // a passada para na primeira com base; a limpeza vem antes
       const { svc, prisma } = montar({
