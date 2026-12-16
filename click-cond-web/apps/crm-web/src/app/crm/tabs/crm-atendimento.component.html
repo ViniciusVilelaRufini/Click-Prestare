@@ -120,6 +120,9 @@
                     <span class="shrink-0 font-semibold" [class.text-emerald-600]="v.estado === 'ok'" [class.text-red-600]="v.estado === 'problema'" [class.text-amber-600]="v.estado === 'alerta'" aria-hidden="true">{{ simbolo(v) }}</span>
                     <span>{{ textoLinha(v) }}</span>
                   </p>
+                  @if (v.detalhe) {
+                    <p class="pl-4 text-[10px] text-ink-muted break-all" data-diag-detalhe>{{ v.detalhe }}</p>
+                  }
                 }
                 @for (c of ex.correcoes; track c.id) {
                   @if (estadoCorrecao()[c.id]; as est) {

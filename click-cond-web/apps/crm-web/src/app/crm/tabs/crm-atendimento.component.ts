@@ -34,6 +34,12 @@ export const TITULOS_ROTEIRO: Record<string, string> = {
 const INTERVALO_MS = 3000;
 const ABERTAS = ['aberta', 'em_atendimento'];
 
+/** Problemas e alertas primeiro; dentro de cada grupo, a ordem da ficha (mesma regra do console, sem corte). */
+export function ordenarVerificacoes(lista: VerificacaoDiag[]): VerificacaoDiag[] {
+  const peso = (x: VerificacaoDiag) => (x.estado === 'problema' || x.estado === 'alerta' ? 0 : 1);
+  return lista.map((x, i) => ({ x, i })).sort((a, b) => peso(a.x) - peso(b.x) || a.i - b.i).map((e) => e.x);
+}
+
 function erroDe(e: any, padrao: string): string {
   const m = e?.error?.message;
   if (typeof m === 'string' && m.trim()) return m;
@@ -151,7 +157,10 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     if (m.tipo !== 'diagnostico') return null;
     const e = this.dadosDe(m)?.execucao as Partial<ExecucaoDiag> | undefined;
     if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !Array.isArray(e.verificacoes)) return null;
-    return { ...(e as ExecucaoDiag), rotulo: e.rotulo || 'Diagnóstico', correcoes: Array.isArray(e.correcoes) ? e.correcoes : [] };
+    // Itens sem id/codigo (gravação antiga ou corrompida) não viram linha nem botão (igual ao console).
+    const verificacoes = e.verificacoes.filter((v) => !!v && typeof v.codigo === 'string' && !!v.codigo);
+    const correcoes = (Array.isArray(e.correcoes) ? e.correcoes : []).filter((c) => !!c && typeof c.id === 'string' && !!c.id);
+    return { ...(e as ExecucaoDiag), rotulo: e.rotulo || 'Diagnóstico', verificacoes: ordenarVerificacoes(verificacoes), correcoes };
   }
 
   simbolo(v: VerificacaoDiag): string {
@@ -173,7 +182,19 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
         por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });
         this.atualizar();
       },
-      error: (e) => por({ fase: 'falhou', texto: erroDe(e, 'Não consegui aplicar.') }),
+      error: (e) => {
+        const status = Number(e?.status ?? 0);
+        if (status >= 400 && status < 500) {
+          por({ fase: 'falhou', texto: erroDe(e, 'Não consegui aplicar.') });
+          return;
+        }
+        // Rede ou 5xx: o botão volta para nova tentativa (igual ao console).
+        this.estadoCorrecao.update((m) => {
+          const { [c.id]: _, ...resto } = m;
+          return resto;
+        });
+        this.toast.trigger(erroDe(e, 'Não consegui aplicar agora. Tente de novo.'), 'error');
+      },
     });
   }
 

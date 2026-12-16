@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
 import { ToastService } from '../../shared/toast.service';
@@ -331,7 +331,8 @@ describe('CrmAtendimentoComponent', () => {
       const bloco = el.querySelector('[data-diagnostico]')!;
       expect(bloco.querySelector('[data-diag-titulo]')!.textContent).toContain('Rosto de Maria (apto 12)');
       const linhas = Array.from(bloco.querySelectorAll('[data-diag-linha]')).map((l) => l.textContent!.replace(/\s+/g, ' ').trim());
-      expect(linhas).toEqual(['✓Foto aceita', '✗Rosto não chegou no terminal', '!Agente lento', '—Rekognition: não consegui verificar']);
+      // Problemas e alertas primeiro (mesma ordem do console), sem corte.
+      expect(linhas).toEqual(['✗Rosto não chegou no terminal', '!Agente lento', '✓Foto aceita', '—Rekognition: não consegui verificar']);
       expect(bloco.querySelector('[data-correcao-resultado]')!.textContent).toContain('✓ feito: Rosto reenviado');
       expect(bloco.querySelector('[data-resolveu]')).toBeNull();
     });
@@ -360,6 +361,59 @@ describe('CrmAtendimentoComponent', () => {
       expect(g.tagName).not.toBe('BUTTON');
       expect(g.textContent).toContain('sugeriu o passo a passo: Receber uma encomenda');
       expect(el.querySelectorAll('[data-diagnostico] button').length).toBe(2);
+    });
+
+    it('ordena problemas primeiro e mostra todas, sem corte em 7', () => {
+      const muitas = Array.from({ length: 9 }, (_, i) => ({ codigo: `v${i}`, titulo: `V${i}`, estado: 'ok', texto: `ok ${i}` }));
+      muitas.push({ codigo: 'p', titulo: 'P', estado: 'problema', texto: 'quebrado' });
+      const { el } = comDiag({ ...EXEC, verificacoes: muitas });
+      const linhas = Array.from(el.querySelectorAll('[data-diag-linha]')).map((l) => l.textContent!.replace(/\s+/g, ' ').trim());
+      expect(linhas).toHaveLength(10);
+      expect(linhas[0]).toBe('✗quebrado');
+      expect(linhas[1]).toBe('✓ok 0');
+    });
+
+    it('mostra o detalhe técnico em texto pequeno abaixo da linha, quando houver', () => {
+      const comDetalhe = {
+        ...EXEC,
+        verificacoes: [
+          { codigo: 'e', titulo: 'Entrada: último erro', estado: 'problema', texto: 'Entrada registrou um erro.', detalhe: 'ECONNREFUSED 10.0.0.5:80' },
+          { codigo: 'a', titulo: 'Foto', estado: 'ok', texto: 'Foto aceita' },
+        ],
+      };
+      const { el } = comDiag(comDetalhe);
+      const detalhes = Array.from(el.querySelectorAll('[data-diag-detalhe]'));
+      expect(detalhes).toHaveLength(1);
+      expect(detalhes[0].textContent).toContain('ECONNREFUSED 10.0.0.5:80');
+      expect(detalhes[0].previousElementSibling!.hasAttribute('data-diag-linha')).toBe(true);
+    });
+
+    it('erro de rede ou 5xx no POST de correção devolve o botão; 4xx mantém o erro no lugar', () => {
+      const { el, fixture } = comDiag(EXEC);
+      api['atendimentoCorrigir'].mockReturnValueOnce(throwError(() => ({ status: 0, error: null })));
+      el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+      fixture.detectChanges();
+      expect(Array.from(el.querySelectorAll('[data-correcao]')).map((b) => b.textContent!.trim())).toContain('Reenviar rosto');
+      api['atendimentoCorrigir'].mockReturnValueOnce(throwError(() => ({ status: 503, error: { message: 'fora' } })));
+      el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+      fixture.detectChanges();
+      expect(Array.from(el.querySelectorAll('[data-correcao]')).map((b) => b.textContent!.trim())).toContain('Reenviar rosto');
+      api['atendimentoCorrigir'].mockReturnValueOnce(throwError(() => ({ status: 409, error: { message: 'Conversa arquivada pela portaria.' } })));
+      el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+      fixture.detectChanges();
+      expect(Array.from(el.querySelectorAll('[data-correcao]')).map((b) => b.textContent!.trim())).not.toContain('Reenviar rosto');
+      expect(Array.from(el.querySelectorAll('[data-correcao-resultado]')).map((x) => x.textContent!.trim())).toContain('Conversa arquivada pela portaria.');
+      expect(api['atendimentoCorrigir']).toHaveBeenCalledTimes(3);
+    });
+
+    it('verificações e correções sem id/codigo são ignoradas', () => {
+      const { el } = comDiag({
+        ...EXEC,
+        verificacoes: [...EXEC.verificacoes, { titulo: 'sem código', estado: 'problema', texto: 'x' }, null],
+        correcoes: [...EXEC.correcoes, { codigo: 'sem_id', titulo: 'Sem id', autonomia: 'confirmar', soSindico: false, estado: 'oferecida' }, null],
+      });
+      expect(el.querySelectorAll('[data-diag-linha]')).toHaveLength(4);
+      expect(Array.from(el.querySelectorAll('[data-correcao]')).map((b) => b.textContent!.trim())).toEqual(['Reenviar rosto', 'Regravar rosto']);
     });
 
     it('mostra Resolveu? só quando o dado existe', () => {
