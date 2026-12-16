@@ -1,0 +1,411 @@
+import { Logger } from '@nestjs/common';
+import { SaudeService, MAPA_ITEM, resolverCodigo, PainelSaude, GrupoSaude } from './saude.service';
+import { refFoto } from './envios.service';
+import { REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+
+const AGORA = new Date('2026-12-16T12:00:00.000Z');
+const MIN = 60_000;
+const HORA = 60 * MIN;
+const FOTO = 'https://arquivos/moradores/1.jpg';
+const FOTO2 = 'https://arquivos/moradores/1-nova.jpg';
+
+/** Avalia o `where` do Prisma nos operadores que o serviço usa. */
+export function casa(linha: any, where: any): boolean {
+  for (const [k, cond] of Object.entries(where ?? {})) {
+    if (k === 'OR') {
+      if (!(cond as any[]).some((w) => casa(linha, w))) return false;
+      continue;
+    }
+    if (k === 'AND') {
+      if (!(cond as any[]).every((w) => casa(linha, w))) return false;
+      continue;
+    }
+    const v = linha[k];
+    if (cond === null) {
+      if (v !== null && v !== undefined) return false;
+    } else if (cond instanceof Date) {
+      if (!(v instanceof Date) || v.getTime() !== cond.getTime()) return false;
+    } else if (typeof cond === 'object') {
+      const c: any = cond;
+      if ('in' in c && !c.in.includes(v)) return false;
+      if ('notIn' in c && c.notIn.includes(v)) return false;
+      if ('gte' in c && !(v != null && v >= c.gte)) return false;
+      if ('lt' in c && !(v != null && v < c.lt)) return false;
+      if ('lte' in c && !(v != null && v <= c.lte)) return false;
+      if ('not' in c) {
+        if (c.not === null ? v === null || v === undefined : v === c.not) return false;
+      }
+    } else if (v !== cond) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function projetar(l: any, select: any): any {
+  if (!select) return { ...l };
+  const o: any = {};
+  for (const [k, s] of Object.entries(select)) {
+    if (s === true) o[k] = l[k];
+    else if (s && typeof s === 'object' && (s as any).select) o[k] = l[k] == null ? null : projetar(l[k], (s as any).select);
+  }
+  return o;
+}
+
+function ordenar(r: any[], orderBy: any): any[] {
+  if (!orderBy) return r;
+  const chaves: Array<[string, string]> = (Array.isArray(orderBy) ? orderBy : [orderBy]).flatMap((o: any) => Object.entries(o)) as any;
+  return [...r].sort((x, y) => {
+    for (const [k, dir] of chaves) {
+      if (x[k] === y[k]) continue;
+      return (x[k] < y[k] ? -1 : 1) * (dir === 'desc' ? -1 : 1);
+    }
+    return 0;
+  });
+}
+
+export function tabela(linhas: any[]) {
+  return {
+    linhas,
+    findMany: jest.fn(async (a: any = {}) => {
+      let r = ordenar(linhas.filter((l) => casa(l, a.where)), a.orderBy);
+      if (a.take) r = r.slice(0, a.take);
+      return r.map((l) => projetar(l, a.select));
+    }),
+    findFirst: jest.fn(async (a: any = {}) => {
+      const r = ordenar(linhas.filter((l) => casa(l, a.where)), a.orderBy);
+      return r[0] ? projetar(r[0], a.select) : null;
+    }),
+    count: jest.fn(async (a: any = {}) => linhas.filter((l) => casa(l, a.where)).length),
+  };
+}
+
+export function bancoSaude(d: Partial<Record<string, any[]>> = {}) {
+  const t = (n: string) => tabela(d[n] ?? []);
+  return {
+    saude_Fotos: t('saude_Fotos'),
+    saude_Varreduras: t('saude_Varreduras'),
+    diagnostico_Envios: t('diagnostico_Envios'),
+    moradores: t('moradores'),
+    pessoas: t('pessoas'),
+    prestadores_servico: t('prestadores_servico'),
+    visitantes: t('visitantes'),
+    users_Devices: t('users_Devices'),
+    facial_Credenciais: t('facial_Credenciais'),
+    encomendas: t('encomendas'),
+    consentimentos: t('consentimentos'),
+    condominios: t('condominios'),
+  } as any;
+}
+
+export const estadoSuporte = (extra: any = {}) => ({
+  condominioAtivo: true,
+  agente: { online: true, ultimoPollEm: null, versao: '1', so: null, iniciadoEm: null, eventosPendentes: 0, atualizacao: null, falaSuporte: true },
+  aparelhos: [],
+  acoesAgente: [],
+  ...extra,
+});
+
+export const morador = (id: number, extra: any = {}) => ({
+  id, nome: `Morador ${id}`, bloco: 'A', apartamento: String(100 + id), id_condominio: 1, id_user: 1000 + id,
+  documento: '123.456.789-00', email: `m${id}@x.com`, telefone: '1799999', foto_pessoa: FOTO, face_sync_status: 'synced',
+  face_sync_error: null, data_nascimento: new Date('1980-01-01'), created_at: new Date(AGORA.getTime() - 10 * 24 * HORA),
+  updated_at: AGORA, user: { login: `m${id}@x.com`, fcm_token: null }, ...extra,
+});
+const aceite = (idUser: number, aceito = 1, quando = AGORA) =>
+  ({ id: idUser, id_user: idUser, tipo: 'biometria', aceito, registrado_em: quando });
+
+function montar(dados: Partial<Record<string, any[]>> = {}, estado: any = estadoSuporte()) {
+  const prisma = bancoSaude(dados);
+  const suporte: any = { estado: jest.fn(async () => estado) };
+  return { prisma, suporte, svc: new SaudeService(prisma, suporte) };
+}
+
+const grupo = (p: PainelSaude, tipo: string): GrupoSaude | undefined => p.grupos.find((g) => g.tipo === tipo);
+const ids = (p: PainelSaude, tipo: string) => (grupo(p, tipo)?.itens ?? []).map((i) => i.alvo.id);
+
+describe('SaudeService.levantar', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+  afterEach(() => jest.useRealTimers());
+
+  const ruim = (tipo: string, id: number, foto = FOTO, extra: any = {}) =>
+    ({ id_condominio: 1, pessoa_tipo: tipo, pessoa_id: id, ref: refFoto(foto), hash: 'h', estado: 'ruim', motivo: 'escura', avaliada_em: AGORA, ...extra });
+
+  it('foto_ruim só com ref igual à foto atual (trocou a foto → some)', async () => {
+    const { svc } = montar({
+      saude_Fotos: [ruim('morador', 1), ruim('morador', 2)],
+      moradores: [morador(1), morador(2, { foto_pessoa: FOTO2 })],
+      consentimentos: [aceite(1001), aceite(1002)],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'foto_ruim')).toEqual([1]);
+    expect(grupo(p, 'foto_ruim')!.itens[0]).toMatchObject({ ficha: 'pessoa', acao: 'conversar', chave: 'foto_ruim:morador:1' });
+  });
+
+  it('foto_ruim de terceiros (pessoa, prestador, visitante) com a mesma ref', async () => {
+    const { svc } = montar({
+      saude_Fotos: [ruim('pessoa', 5), ruim('prestador', 6), ruim('visitante', 7), ruim('pessoa', 8)],
+      pessoas: [{ id: 5, nome: 'P', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }, { id: 8, nome: 'Bloq', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 1 }],
+      prestadores_servico: [{ id: 6, nome: 'S', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }],
+      visitantes: [{ id: 7, nome: 'V', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }],
+    });
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'foto_ruim')!.itens.map((i) => `${i.alvo.tipo}:${i.alvo.id}`).sort()).toEqual(['pessoa:5', 'prestador:6', 'visitante:7']);
+  });
+
+  it('morador que revogou depois da varredura → some do foto_ruim', async () => {
+    const { svc } = montar({
+      saude_Fotos: [ruim('morador', 1), ruim('morador', 2), ruim('morador', 3)],
+      moradores: [morador(1), morador(2), morador(3, { face_sync_error: REVOGADO_PELO_OPERADOR })],
+      consentimentos: [
+        aceite(1001),
+        aceite(1002, 1, new Date(AGORA.getTime() - 2 * HORA)), aceite(1002, 0, AGORA),
+        aceite(1003),
+      ],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'foto_ruim')).toEqual([1]);
+  });
+
+  it('foto_a_refazer esconde o foto_ruim da mesma pessoa', async () => {
+    const { svc } = montar({
+      saude_Fotos: [ruim('morador', 1), ruim('morador', 2)],
+      moradores: [morador(1), morador(2)],
+      consentimentos: [aceite(1001), aceite(1002)],
+      diagnostico_Envios: [
+        { id_condominio: 1, tipo: 'foto_nova', resultado: 'enviado', alvo_tipo: 'morador', alvo_id: 1, ref: refFoto(FOTO), criado_em: new Date(AGORA.getTime() - 2 * 24 * HORA) },
+        // ref antiga (a foto já mudou): não conta
+        { id_condominio: 1, tipo: 'foto_nova', resultado: 'enviado', alvo_tipo: 'morador', alvo_id: 2, ref: refFoto('outra'), criado_em: AGORA },
+      ],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'foto_a_refazer')).toEqual([1]);
+    expect(ids(p, 'foto_ruim')).toEqual([2]);
+  });
+
+  it('rosto_pendente só depois de 30 min; rosto_erro aplica regravar', async () => {
+    const { svc } = montar({
+      moradores: [
+        morador(1, { face_sync_status: 'pending', updated_at: new Date(AGORA.getTime() - 31 * MIN) }),
+        morador(2, { face_sync_status: 'pending', updated_at: new Date(AGORA.getTime() - 10 * MIN) }),
+        morador(3, { face_sync_status: 'error' }),
+      ],
+      prestadores_servico: [
+        { id: 6, nome: 'S', id_condominio: 1, face_sync_status: 'error', bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() - HORA), updated_at: AGORA },
+        { id: 7, nome: 'T', id_condominio: 1, face_sync_status: 'error', bloqueado: 0, data_hora_termino: null, updated_at: AGORA },
+      ],
+      visitantes: [
+        { id: 8, nome: 'V', id_condominio: 1, face_sync_status: 'error', bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() + HORA), updated_at: AGORA },
+        { id: 9, nome: 'W', id_condominio: 1, face_sync_status: 'error', bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() - HORA), updated_at: AGORA },
+      ],
+      pessoas: [{ id: 10, nome: 'B', id_condominio: 1, face_sync_status: 'error', bloqueado: 1, updated_at: AGORA }],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'rosto_pendente')).toEqual([1]);
+    expect(grupo(p, 'rosto_erro')!.itens.map((i) => `${i.alvo.tipo}:${i.alvo.id}`)).toEqual(['morador:3', 'prestador:7', 'visitante:8']);
+    expect(grupo(p, 'rosto_erro')!.itens[0].acao).toBe('aplicar');
+  });
+
+  it('aguardando_aceite não inclui quem recusou nem revogado pelo operador', async () => {
+    const { svc } = montar({
+      moradores: [
+        morador(1), // nunca respondeu
+        morador(2), // recusou
+        morador(3, { face_sync_error: REVOGADO_PELO_OPERADOR }),
+        morador(4), // aceitou
+        morador(5, { user: { login: '', fcm_token: null } }), // sem conta
+      ],
+      consentimentos: [aceite(1002, 0), aceite(1004, 1)],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'aguardando_aceite')).toEqual([1]);
+  });
+
+  it('sem_app só maior com conta e sem aparelho', async () => {
+    const { svc } = montar({
+      moradores: [
+        morador(1),
+        morador(2, { data_nascimento: new Date('2015-01-01') }),
+        morador(3, { user: { login: null, fcm_token: null } }),
+        morador(4),
+        morador(5, { user: { login: 'x', fcm_token: 'tok' } }),
+      ],
+      users_Devices: [{ id_user: 1004, fcm_token: 'a' }],
+      consentimentos: [aceite(1001), aceite(1002), aceite(1003), aceite(1004), aceite(1005)],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'sem_app')).toEqual([1]);
+    expect(grupo(p, 'sem_app')!.itens[0].ficha).toBe('app');
+  });
+
+  it('listas grandes: total completo e só os 50 primeiros', async () => {
+    const muitos = Array.from({ length: 70 }, (_, i) => morador(i + 1));
+    const { svc } = montar({ moradores: muitos });
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'aguardando_aceite')!.total).toBe(70);
+    expect(grupo(p, 'aguardando_aceite')!.itens).toHaveLength(50);
+  });
+
+  it('relogio e aparelho_offline do estado do suporte; agente offline vira um item só', async () => {
+    const aparelhos = [
+      { id: 12, nome: 'Portão', ativo: true, online: false, relogioDesvioS: null },
+      { id: 13, nome: 'Garagem', ativo: true, online: true, relogioDesvioS: 120 },
+      { id: 14, nome: 'Velho', ativo: false, online: false, relogioDesvioS: 500 },
+      { id: 15, nome: 'Hall', ativo: true, online: true, relogioDesvioS: 30 },
+    ];
+    const { svc } = montar({}, estadoSuporte({ aparelhos }));
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'aparelho_offline')!.itens.map((i) => i.chave)).toEqual(['aparelho_offline:aparelho:12']);
+    const rel = grupo(p, 'relogio')!.itens;
+    expect(rel.map((i) => i.alvo.id)).toEqual([13]);
+    expect(rel[0].acao).toBe('aplicar');
+    expect(resolverCodigo(MAPA_ITEM.relogio.sozinha!, rel[0].alvo)).toBe('acertar_relogio:13');
+    expect(grupo(p, 'agente_offline')).toBeUndefined();
+
+    const off = montar({}, estadoSuporte({ agente: { online: false, ultimoPollEm: null }, aparelhos }));
+    const p2 = await off.svc.levantar(1);
+    expect(grupo(p2, 'agente_offline')!.itens).toEqual([expect.objectContaining({ chave: 'agente_offline:portaria:0', ficha: 'aparelhos' })]);
+    expect(grupo(p2, 'aparelho_offline')).toBeUndefined();
+    expect(grupo(p2, 'relogio')).toBeUndefined();
+  });
+
+  it('pin_erro: erro → acao aplicar; conflito → conversar; removida ou visita vencida fica fora', async () => {
+    const { svc } = montar({
+      facial_Credenciais: [
+        { id_condominio: 1, id_pessoa: 40, id_visita: 400, status: 'erro', removido_em: null, atualizado_em: AGORA },
+        { id_condominio: 1, id_pessoa: 41, id_visita: 410, status: 'conflito', removido_em: null, atualizado_em: AGORA },
+        { id_condominio: 1, id_pessoa: 42, id_visita: 420, status: 'erro', removido_em: AGORA, atualizado_em: AGORA },
+        { id_condominio: 1, id_pessoa: 43, id_visita: 430, status: 'erro', removido_em: null, atualizado_em: AGORA },
+      ],
+      visitantes: [
+        { id: 400, nome: 'A', id_condominio: 1, bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() + HORA) },
+        { id: 410, nome: 'B', id_condominio: 1, bloqueado: 0, data_hora_termino: null },
+        { id: 420, nome: 'C', id_condominio: 1, bloqueado: 0, data_hora_termino: null },
+        { id: 430, nome: 'D', id_condominio: 1, bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() - HORA) },
+      ],
+    });
+    const p = await svc.levantar(1);
+    const itens = grupo(p, 'pin_erro')!.itens;
+    expect(itens.map((i) => [i.alvo.tipo, i.alvo.id, i.acao])).toEqual([['pessoa', 40, 'aplicar'], ['pessoa', 41, 'conversar']]);
+    expect(itens[0].ficha).toBe('convite');
+  });
+
+  it('encomenda_sem_aviso só Aguardando há mais de 2 h', async () => {
+    const velha = new Date(AGORA.getTime() - 3 * HORA);
+    const { svc } = montar({
+      encomendas: [
+        { id: 1, id_condominio: 1, status: 'Aguardando', notificado: 0, created_at: velha, destinatario_bloco: 'A', destinatario_apto: '101' },
+        { id: 2, id_condominio: 1, status: 'Aguardando', notificado: null, created_at: velha, destinatario_bloco: null, destinatario_apto: '7' },
+        { id: 3, id_condominio: 1, status: 'Aguardando', notificado: 1, created_at: velha, destinatario_apto: '1' },
+        { id: 4, id_condominio: 1, status: 'Entregue', notificado: 0, created_at: velha, destinatario_apto: '1' },
+        { id: 5, id_condominio: 1, status: 'Aguardando', notificado: 0, created_at: new Date(AGORA.getTime() - HORA), destinatario_apto: '1' },
+      ],
+    });
+    const p = await svc.levantar(1);
+    expect(ids(p, 'encomenda_sem_aviso')).toEqual([1, 2]);
+    expect(grupo(p, 'encomenda_sem_aviso')!.itens[0]).toMatchObject({ titulo: 'Encomenda para A-101', ficha: 'entrega', alvo: { tipo: 'encomenda', id: 1 } });
+  });
+
+  it('grupo que estoura o prazo vem naoVerificado e os outros seguem', async () => {
+    const { svc, prisma } = montar({ moradores: [morador(1, { face_sync_status: 'error' })] }, estadoSuporte());
+    (svc as any).suporte.estado = jest.fn(() => new Promise(() => undefined));
+    prisma.encomendas.findMany.mockRejectedValueOnce(new Error('caiu'));
+    const pr = svc.levantar(1);
+    await jest.advanceTimersByTimeAsync(4_100);
+    const p = await pr;
+    for (const t of ['agente_offline', 'aparelho_offline', 'relogio', 'encomenda_sem_aviso']) {
+      expect(grupo(p, t)).toMatchObject({ naoVerificado: true, total: 0, itens: [] });
+    }
+    expect(ids(p, 'rosto_erro')).toEqual([1]);
+  });
+
+  it('cache de 60 s (segunda chamada não consulta); semCache consulta de novo', async () => {
+    const { svc, prisma } = montar({ moradores: [morador(1)] });
+    await svc.levantar(1);
+    const n = prisma.moradores.findMany.mock.calls.length;
+    await svc.levantar(1);
+    expect(prisma.moradores.findMany.mock.calls.length).toBe(n);
+    jest.setSystemTime(AGORA.getTime() + 61_000);
+    await svc.levantar(1);
+    expect(prisma.moradores.findMany.mock.calls.length).toBeGreaterThan(n);
+    const m = prisma.moradores.findMany.mock.calls.length;
+    await svc.levantar(1, { semCache: true });
+    expect(prisma.moradores.findMany.mock.calls.length).toBeGreaterThan(m);
+  });
+
+  it('tipos: só o grupo pedido', async () => {
+    const { svc, suporte } = montar({ moradores: [morador(1, { face_sync_status: 'error' })] });
+    const p = await svc.levantar(1, { semCache: true, tipos: ['rosto_erro'] });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['rosto_erro']);
+    expect(suporte.estado).not.toHaveBeenCalled();
+  });
+
+  it('outro condomínio nunca aparece', async () => {
+    const velha = new Date(AGORA.getTime() - 3 * HORA);
+    const { svc, prisma } = montar({
+      saude_Fotos: [ruim('morador', 9, FOTO, { id_condominio: 2 })],
+      moradores: [morador(9, { id_condominio: 2, face_sync_status: 'error' })],
+      consentimentos: [aceite(1009)],
+      encomendas: [{ id: 1, id_condominio: 2, status: 'Aguardando', notificado: 0, created_at: velha, destinatario_apto: '1' }],
+      facial_Credenciais: [{ id_condominio: 2, id_pessoa: 40, id_visita: 400, status: 'erro', removido_em: null, atualizado_em: AGORA }],
+      visitantes: [{ id: 400, nome: 'A', id_condominio: 2, bloqueado: 0, data_hora_termino: null }],
+    });
+    const p = await svc.levantar(1);
+    expect(p.grupos).toEqual([]);
+    for (const nome of ['saude_Fotos', 'moradores', 'pessoas', 'prestadores_servico', 'visitantes', 'facial_Credenciais', 'encomendas', 'diagnostico_Envios']) {
+      for (const [a] of prisma[nome].findMany.mock.calls) expect(a.where.id_condominio).toBe(1);
+    }
+  });
+
+  it('JSON sem documento, e-mail, telefone ou foto', async () => {
+    const { svc, prisma } = montar({
+      saude_Fotos: [ruim('morador', 1)],
+      moradores: [morador(1), morador(2, { face_sync_status: 'error' })],
+      consentimentos: [aceite(1001)],
+    });
+    const p = await svc.levantar(1);
+    expect(p.grupos.length).toBeGreaterThan(0);
+    const json = JSON.stringify(p);
+    expect(json).not.toContain('123.456.789-00');
+    expect(json).not.toContain('@x.com');
+    expect(json).not.toContain('1799999');
+    expect(json).not.toContain(FOTO);
+    expect(json).not.toMatch(/documento|email|telefone|foto_pessoa/);
+    for (const [a] of prisma.moradores.findMany.mock.calls) {
+      expect(Object.keys(a.select)).not.toEqual(expect.arrayContaining(['documento']));
+      expect(a.select.email).toBeUndefined();
+      expect(a.select.telefone).toBeUndefined();
+      expect(a.select.documento).toBeUndefined();
+    }
+  });
+
+  it('ultimaVarreduraEm vem da última passada terminada', async () => {
+    const { svc } = montar({
+      saude_Varreduras: [
+        { id_condominio: 1, iniciada_em: new Date('2026-12-15T04:00:00Z'), terminada_em: new Date('2026-12-15T04:05:00Z') },
+        { id_condominio: 1, iniciada_em: new Date('2026-12-16T04:00:00Z'), terminada_em: null },
+        { id_condominio: 2, iniciada_em: AGORA, terminada_em: AGORA },
+      ],
+    });
+    const p = await svc.levantar(1);
+    expect(p.ultimaVarreduraEm).toBe('2026-12-15T04:05:00.000Z');
+  });
+
+  it('resumo: tipo, título e total de cada grupo (naoVerificado junto)', async () => {
+    const { svc } = montar({ moradores: [morador(1, { face_sync_status: 'error' })] }, estadoSuporte({ agente: { online: false } }));
+    const r = await svc.resumo(1);
+    expect(r).toEqual(expect.arrayContaining([
+      { tipo: 'rosto_erro', titulo: expect.any(String), total: 1 },
+      { tipo: 'agente_offline', titulo: expect.any(String), total: 1 },
+    ]));
+  });
+
+  it('MAPA_ITEM: foto_a_refazer, aguardando_aceite e agente_offline não contam como voltou', () => {
+    expect(MAPA_ITEM.foto_a_refazer.voltou).toBe(false);
+    expect(MAPA_ITEM.aguardando_aceite.voltou).toBe(false);
+    expect(MAPA_ITEM.agente_offline.voltou).toBe(false);
+    expect(MAPA_ITEM.foto_ruim.voltou).toBeUndefined();
+    expect(resolverCodigo(MAPA_ITEM.aparelho_offline.codigo, { tipo: 'aparelho', id: 12 })).toBe('online:12');
+  });
+});

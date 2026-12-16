@@ -1,0 +1,447 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { SuporteService } from '../suporte/suporte.service';
+import { lerBiometriaAutorizada, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+import { calcularIdade } from '../common/idade.util';
+import { Alvo, Ficha } from './diagnostico.tipos';
+import { comPrazo } from './fichas/ficha-pessoa';
+import { refFoto } from './envios.service';
+
+export type TipoItemSaude = 'foto_ruim' | 'foto_a_refazer' | 'rosto_erro' | 'rosto_pendente' | 'aguardando_aceite' | 'sem_app'
+  | 'agente_offline' | 'aparelho_offline' | 'relogio' | 'pin_erro' | 'encomenda_sem_aviso';
+
+export interface ItemSaude {
+  /** `${tipo}:${alvo.tipo}:${alvo.id ?? 0}` */
+  chave: string;
+  tipo: TipoItemSaude;
+  titulo: string;
+  texto: string;
+  desde?: string | null;
+  alvo: Alvo;
+  ficha: Ficha['id'];
+  acao: 'aplicar' | 'conversar';
+}
+export interface GrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; itens: ItemSaude[]; naoVerificado?: boolean }
+export interface PainelSaude { geradoEm: string; ultimaVarreduraEm: string | null; grupos: GrupoSaude[] }
+export interface ResumoGrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; naoVerificado?: boolean }
+
+/**
+ * Cada tipo de item do painel (R4) e o "voltou" da varredura (R10):
+ * - `ficha` e `codigo`: a verificação da ficha que acusa o mesmo problema (código exato, com o id do aparelho);
+ * - `sozinha`: a correção que o Resolver aplica na hora, quando a ficha a oferecer com autonomia `sozinha`;
+ * - `voltou: false`: o item não conta como "voltou" (revisão 16/12: foto a refazer e aguardando aceite dependem
+ *   do morador, e o agente offline não está na lista da R10).
+ */
+export const MAPA_ITEM: Record<TipoItemSaude, {
+  ficha: Ficha['id'];
+  codigo: string | ((alvo: Alvo) => string);
+  sozinha?: string | ((alvo: Alvo) => string);
+  voltou?: false;
+}> = {
+  foto_ruim: { ficha: 'pessoa', codigo: 'foto' },
+  foto_a_refazer: { ficha: 'pessoa', codigo: 'foto', voltou: false },
+  rosto_erro: { ficha: 'pessoa', codigo: 'gravacao', sozinha: 'regravar_rosto' },
+  rosto_pendente: { ficha: 'pessoa', codigo: 'gravacao', sozinha: 'regravar_rosto' },
+  aguardando_aceite: { ficha: 'pessoa', codigo: 'consentimento', voltou: false },
+  sem_app: { ficha: 'app', codigo: 'aparelhos' },
+  agente_offline: { ficha: 'aparelhos', codigo: 'agente', voltou: false },
+  aparelho_offline: { ficha: 'aparelhos', codigo: (a) => `online:${a.id}` },
+  relogio: { ficha: 'aparelhos', codigo: (a) => `relogio:${a.id}`, sozinha: (a) => `acertar_relogio:${a.id}` },
+  pin_erro: { ficha: 'convite', codigo: 'pin_terminal', sozinha: 'regravar_pin' },
+  encomenda_sem_aviso: { ficha: 'entrega', codigo: 'aviso' },
+};
+
+/** Código do mapa para o alvo (função ou texto). */
+export const resolverCodigo = (c: string | ((alvo: Alvo) => string), alvo: Alvo): string =>
+  typeof c === 'function' ? c(alvo) : c;
+
+export const TITULO_GRUPO: Record<TipoItemSaude, string> = {
+  foto_ruim: 'Fotos que não servem para o facial',
+  foto_a_refazer: 'Foto nova pedida ao morador',
+  rosto_erro: 'Rosto com erro no facial',
+  rosto_pendente: 'Rosto esperando gravação no facial',
+  aguardando_aceite: 'Aguardando o aceite da biometria no app',
+  sem_app: 'Moradores sem o app no celular',
+  agente_offline: 'Computador da portaria sem resposta',
+  aparelho_offline: 'Aparelhos offline',
+  relogio: 'Relógio errado no aparelho',
+  pin_erro: 'PIN com problema no facial',
+  encomenda_sem_aviso: 'Encomendas sem aviso ao morador',
+};
+
+const ORDEM: TipoItemSaude[] = [
+  'agente_offline', 'aparelho_offline', 'relogio', 'rosto_erro', 'rosto_pendente', 'pin_erro', 'foto_ruim', 'foto_a_refazer',
+  'encomenda_sem_aviso', 'aguardando_aceite', 'sem_app',
+];
+
+const PRAZO_GRUPO_MS = 4_000;
+const CACHE_MS = 60_000;
+const MIN = 60_000;
+const PENDENTE_APOS_MS = 30 * MIN;
+const ENCOMENDA_APOS_MS = 2 * 60 * MIN;
+const FOTO_PEDIDA_JANELA_MS = 30 * 24 * 60 * MIN;
+const DESVIO_RELOGIO_MAX_S = 60;
+/** Listas grandes (aguardando aceite, sem app): o total e os primeiros. */
+const MAX_ITENS = 50;
+
+type PessoaTipo = 'morador' | 'pessoa' | 'prestador' | 'visitante';
+
+const unidade = (bloco?: string | null, apto?: string | null): string => {
+  const b = String(bloco ?? '').trim();
+  const a = String(apto ?? '').trim();
+  if (!a && !b) return '';
+  return b ? `${b}-${a}` : a;
+};
+const rotulo = (nome: string, bloco?: string | null, apto?: string | null): string => {
+  const u = unidade(bloco, apto);
+  return u ? `${nome} — ${u}` : nome;
+};
+const iso = (d: Date | string | null | undefined): string | null => {
+  if (!d) return null;
+  const x = d instanceof Date ? d : new Date(d);
+  return isNaN(x.getTime()) ? null : x.toISOString();
+};
+
+function item(tipo: TipoItemSaude, alvo: Alvo, titulo: string, texto: string, desde: Date | string | null | undefined, acao?: 'aplicar' | 'conversar'): ItemSaude {
+  const m = MAPA_ITEM[tipo];
+  return {
+    chave: `${tipo}:${alvo.tipo}:${alvo.id ?? 0}`,
+    tipo,
+    titulo,
+    texto,
+    desde: iso(desde),
+    alvo,
+    ficha: m.ficha,
+    acao: acao ?? (m.sozinha ? 'aplicar' : 'conversar'),
+  };
+}
+
+/**
+ * Painel "Saúde do condomínio" (R4): calculado ao vivo do que o banco e a telemetria já guardam. Cada grupo corre
+ * com prazo de 4 s; o que falha vem `naoVerificado` ("não consegui ler agora"), nunca como "tudo certo". Ao console vai
+ * só nome e unidade (ele já vê): nunca CPF, e-mail, telefone ou foto.
+ */
+@Injectable()
+export class SaudeService {
+  private readonly logger = new Logger(SaudeService.name);
+  private readonly cache = new Map<number, { em: number; painel: PainelSaude }>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly suporte: SuporteService,
+  ) {}
+
+  /** Esquece o painel guardado do condomínio (ex.: o síndico mudou o interruptor). */
+  limparCache(idCondominio: number): void {
+    this.cache.delete(idCondominio);
+  }
+
+  async levantar(idCondominio: number, opcoes: { semCache?: boolean; tipos?: TipoItemSaude[] } = {}): Promise<PainelSaude> {
+    const agora = Date.now();
+    const filtro = opcoes.tipos?.length ? new Set(opcoes.tipos) : null;
+    if (!opcoes.semCache) {
+      const c = this.cache.get(idCondominio);
+      if (c && agora - c.em < CACHE_MS) {
+        return filtro ? { ...c.painel, grupos: c.painel.grupos.filter((g) => filtro.has(g.tipo)) } : c.painel;
+      }
+    }
+
+    const quer = (t: TipoItemSaude) => !filtro || filtro.has(t);
+    const grupos: GrupoSaude[] = [];
+    const juntar = async (tipos: TipoItemSaude[], fn: () => Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>>) => {
+      const ativos = tipos.filter(quer);
+      if (!ativos.length) return;
+      const r = await comPrazo(fn, PRAZO_GRUPO_MS);
+      if (!r.ok) {
+        this.logger.warn(`Saúde ${idCondominio}: ${ativos.join(', ')} não lido (${r.motivo}).`);
+        for (const t of ativos) grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: 0, itens: [], naoVerificado: true });
+        return;
+      }
+      for (const t of ativos) {
+        const itens = r.valor[t] ?? [];
+        if (!itens.length) continue;
+        grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: itens.length, itens: itens.slice(0, MAX_ITENS) });
+      }
+    };
+
+    const agoraD = new Date(agora);
+    const pUltima = comPrazo(() => this.ultimaVarredura(idCondominio), PRAZO_GRUPO_MS);
+    await Promise.all([
+      juntar(['foto_ruim', 'foto_a_refazer'], () => this.fotos(idCondominio, agoraD, quer('foto_ruim'), quer('foto_a_refazer'))),
+      juntar(['rosto_erro', 'rosto_pendente'], () => this.rostos(idCondominio, agoraD)),
+      juntar(['aguardando_aceite', 'sem_app'], () => this.contas(idCondominio)),
+      juntar(['agente_offline', 'aparelho_offline', 'relogio'], () => this.aparelhos(idCondominio)),
+      juntar(['pin_erro'], () => this.pins(idCondominio, agoraD)),
+      juntar(['encomenda_sem_aviso'], () => this.encomendas(idCondominio, agoraD)),
+    ]);
+    grupos.sort((a, b) => ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo));
+    const ult = await pUltima;
+    const painel: PainelSaude = {
+      geradoEm: agoraD.toISOString(),
+      ultimaVarreduraEm: ult.ok ? ult.valor : null,
+      grupos,
+    };
+    if (!filtro) this.cache.set(idCondominio, { em: agora, painel });
+    return painel;
+  }
+
+  async resumo(idCondominio: number): Promise<ResumoGrupoSaude[]> {
+    const p = await this.levantar(idCondominio);
+    return p.grupos.map((g) => ({ tipo: g.tipo, titulo: g.titulo, total: g.total, ...(g.naoVerificado ? { naoVerificado: true } : {}) }));
+  }
+
+  private async ultimaVarredura(idCondominio: number): Promise<string | null> {
+    const v = await this.prisma.saude_Varreduras.findFirst({
+      where: { id_condominio: idCondominio, terminada_em: { not: null } },
+      orderBy: { terminada_em: 'desc' },
+      select: { terminada_em: true },
+    });
+    return iso(v?.terminada_em ?? null);
+  }
+
+  // ---------------------------------------------------------------- fotos
+
+  /**
+   * `foto_ruim`: veredito da varredura que ainda vale (mesma `ref` da foto atual) de quem ainda tem base (morador:
+   * aceite relido em lote, sem a marca do operador). `foto_a_refazer`: foto nova pedida nos últimos 30 dias e a foto
+   * ainda é a mesma; esconde o `foto_ruim` da mesma pessoa.
+   */
+  private async fotos(idCondominio: number, agora: Date, querRuim: boolean, querRefazer: boolean): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const [ruins, pedidos] = await Promise.all([
+      this.prisma.saude_Fotos.findMany({
+        where: { id_condominio: idCondominio, estado: 'ruim' },
+        select: { pessoa_tipo: true, pessoa_id: true, ref: true, motivo: true, avaliada_em: true },
+      }),
+      this.prisma.diagnostico_Envios.findMany({
+        where: {
+          id_condominio: idCondominio, tipo: 'foto_nova', resultado: 'enviado', alvo_tipo: 'morador',
+          criado_em: { gte: new Date(agora.getTime() - FOTO_PEDIDA_JANELA_MS) },
+        },
+        select: { alvo_id: true, ref: true, criado_em: true },
+        orderBy: { criado_em: 'desc' },
+      }),
+    ]);
+
+    const porTipo = (t: PessoaTipo) => [...new Set(ruins.filter((r) => r.pessoa_tipo === t).map((r) => r.pessoa_id))];
+    const idsMoradores = [...new Set([...porTipo('morador'), ...pedidos.map((p) => p.alvo_id)])];
+    const sel = { id: true, nome: true, foto_pessoa: true } as const;
+    const [moradores, pessoas, prestadores, visitantes] = await Promise.all([
+      idsMoradores.length
+        ? this.prisma.moradores.findMany({
+          where: { id: { in: idsMoradores }, id_condominio: idCondominio },
+          select: { ...sel, bloco: true, apartamento: true, id_user: true, face_sync_error: true },
+        })
+        : [],
+      porTipo('pessoa').length
+        ? this.prisma.pessoas.findMany({ where: { id: { in: porTipo('pessoa') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
+        : [],
+      porTipo('prestador').length
+        ? this.prisma.prestadores_servico.findMany({ where: { id: { in: porTipo('prestador') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
+        : [],
+      porTipo('visitante').length
+        ? this.prisma.visitantes.findMany({ where: { id: { in: porTipo('visitante') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
+        : [],
+    ]);
+    const mor = new Map<number, any>(moradores.map((m: any) => [m.id, m]));
+    const autorizados = moradores.length ? await lerBiometriaAutorizada(this.prisma, moradores.map((m: any) => m.id_user)) : new Map<number, boolean>();
+
+    const refazer: ItemSaude[] = [];
+    const refazendo = new Set<number>();
+    for (const p of pedidos) {
+      if (refazendo.has(p.alvo_id)) continue;
+      const m = mor.get(p.alvo_id);
+      if (!m || !m.foto_pessoa || !p.ref || refFoto(m.foto_pessoa) !== p.ref) continue;
+      refazendo.add(m.id);
+      refazer.push(item('foto_a_refazer', { tipo: 'morador', id: m.id }, rotulo(m.nome, m.bloco, m.apartamento),
+        'Foto nova pedida pelo app; esperando o morador mandar.', p.criado_em));
+    }
+
+    const ruim: ItemSaude[] = [];
+    const tabelas: Record<PessoaTipo, Map<number, any>> = {
+      morador: mor,
+      pessoa: new Map(pessoas.map((x: any) => [x.id, x])),
+      prestador: new Map(prestadores.map((x: any) => [x.id, x])),
+      visitante: new Map(visitantes.map((x: any) => [x.id, x])),
+    };
+    for (const r of ruins) {
+      const tipo = r.pessoa_tipo as PessoaTipo;
+      const p = tabelas[tipo]?.get(r.pessoa_id);
+      if (!p || !p.foto_pessoa || refFoto(p.foto_pessoa) !== r.ref) continue;
+      if (tipo === 'morador') {
+        if (refazendo.has(p.id)) continue;
+        if (p.face_sync_error === REVOGADO_PELO_OPERADOR || autorizados.get(p.id_user) !== true) continue;
+      }
+      ruim.push(item('foto_ruim', { tipo, id: p.id }, tipo === 'morador' ? rotulo(p.nome, p.bloco, p.apartamento) : p.nome,
+        'A foto do cadastro não serve para o reconhecimento facial.', r.avaliada_em));
+    }
+    return { ...(querRuim ? { foto_ruim: ruim } : {}), ...(querRefazer ? { foto_a_refazer: refazer } : {}) };
+  }
+
+  // ---------------------------------------------------------------- rostos
+
+  private async rostos(idCondominio: number, agora: Date): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const status = { in: ['error', 'pending'] };
+    const sel = { id: true, nome: true, face_sync_status: true, updated_at: true } as const;
+    const [moradores, pessoas, prestadores, visitantes] = await Promise.all([
+      this.prisma.moradores.findMany({
+        where: { id_condominio: idCondominio, face_sync_status: status },
+        select: { ...sel, bloco: true, apartamento: true },
+      }),
+      this.prisma.pessoas.findMany({ where: { id_condominio: idCondominio, face_sync_status: status, bloqueado: 0 }, select: sel }),
+      this.prisma.prestadores_servico.findMany({
+        where: {
+          id_condominio: idCondominio, face_sync_status: status, bloqueado: 0,
+          OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: agora } }],
+        },
+        select: sel,
+      }),
+      this.prisma.visitantes.findMany({
+        where: { id_condominio: idCondominio, face_sync_status: status, bloqueado: 0, data_hora_termino: { gte: agora } },
+        select: sel,
+      }),
+    ]);
+    const erro: ItemSaude[] = [];
+    const pendente: ItemSaude[] = [];
+    const limite = agora.getTime() - PENDENTE_APOS_MS;
+    const somar = (tipo: PessoaTipo, linhas: any[], titulo: (x: any) => string) => {
+      for (const x of linhas) {
+        const alvo: Alvo = { tipo, id: x.id };
+        if (x.face_sync_status === 'error') {
+          erro.push(item('rosto_erro', alvo, titulo(x), 'O facial não aceitou o rosto deste cadastro.', x.updated_at));
+        } else if (x.face_sync_status === 'pending' && x.updated_at && new Date(x.updated_at).getTime() < limite) {
+          pendente.push(item('rosto_pendente', alvo, titulo(x), 'O rosto está esperando para ir ao facial há mais de 30 minutos.', x.updated_at));
+        }
+      }
+    };
+    somar('morador', moradores, (x) => rotulo(x.nome, x.bloco, x.apartamento));
+    somar('pessoa', pessoas, (x) => x.nome);
+    somar('prestador', prestadores, (x) => x.nome);
+    somar('visitante', visitantes, (x) => x.nome);
+    return { rosto_erro: erro, rosto_pendente: pendente };
+  }
+
+  // ---------------------------------------------------------------- contas (aceite e app)
+
+  /**
+   * `aguardando_aceite`: morador com conta que entra no app, sem nenhuma resposta de biometria e sem a marca do
+   * operador (quem recusou não entra: é escolha dele). `sem_app`: morador maior com conta e sem aparelho registrado.
+   */
+  private async contas(idCondominio: number): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const moradores: any[] = await this.prisma.moradores.findMany({
+      where: { id_condominio: idCondominio },
+      select: {
+        id: true, nome: true, bloco: true, apartamento: true, id_user: true, face_sync_error: true, data_nascimento: true,
+        created_at: true, user: { select: { login: true, fcm_token: true } },
+      },
+      orderBy: [{ bloco: 'asc' }, { apartamento: 'asc' }, { nome: 'asc' }],
+    });
+    const comConta = moradores.filter((m) => m.id_user != null && !!String(m.user?.login ?? '').trim());
+    if (!comConta.length) return { aguardando_aceite: [], sem_app: [] };
+    const idsUser = [...new Set(comConta.map((m) => Number(m.id_user)))];
+    const [respostas, devices] = await Promise.all([
+      lerBiometriaAutorizada(this.prisma, idsUser),
+      this.prisma.users_Devices.findMany({ where: { id_user: { in: idsUser } }, select: { id_user: true } }),
+    ]);
+    const comAparelho = new Set<number>(devices.map((d: any) => Number(d.id_user)));
+    const aguardando: ItemSaude[] = [];
+    const semApp: ItemSaude[] = [];
+    for (const m of comConta) {
+      const alvo: Alvo = { tipo: 'morador', id: m.id };
+      const titulo = rotulo(m.nome, m.bloco, m.apartamento);
+      if (!respostas.has(Number(m.id_user)) && m.face_sync_error !== REVOGADO_PELO_OPERADOR) {
+        aguardando.push(item('aguardando_aceite', alvo, titulo, 'Ainda não respondeu sobre a biometria no app.', m.created_at));
+      }
+      const maior = !m.data_nascimento || calcularIdade(m.data_nascimento) >= 18;
+      if (maior && !comAparelho.has(Number(m.id_user)) && !String(m.user?.fcm_token ?? '').trim()) {
+        semApp.push(item('sem_app', alvo, titulo, 'Tem conta, mas o app não está instalado em nenhum celular.', m.created_at));
+      }
+    }
+    return { aguardando_aceite: aguardando, sem_app: semApp };
+  }
+
+  // ---------------------------------------------------------------- aparelhos
+
+  /** Do estado do suporte. Agente offline vira um item só (os aparelhos dependem dele para responder). */
+  private async aparelhos(idCondominio: number): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const est = await this.suporte.estado(idCondominio);
+    if (!est.agente.online) {
+      return {
+        agente_offline: [item('agente_offline', { tipo: 'portaria', id: null }, 'Computador da portaria',
+          'O computador da portaria não está respondendo; os aparelhos dependem dele.', est.agente.ultimoPollEm)],
+        aparelho_offline: [],
+        relogio: [],
+      };
+    }
+    const offline: ItemSaude[] = [];
+    const relogio: ItemSaude[] = [];
+    for (const a of est.aparelhos) {
+      if (a.ativo === false) continue;
+      const alvo: Alvo = { tipo: 'aparelho', id: a.id };
+      if (a.online === false) offline.push(item('aparelho_offline', alvo, a.nome, `${a.nome} está offline.`, null));
+      const d = a.relogioDesvioS;
+      if (d != null && Math.abs(d) > DESVIO_RELOGIO_MAX_S) {
+        relogio.push(item('relogio', alvo, a.nome,
+          `O relógio está ${Math.round(Math.abs(d))} segundos ${d > 0 ? 'adiantado' : 'atrasado'}.`, null));
+      }
+    }
+    return { agente_offline: [], aparelho_offline: offline, relogio };
+  }
+
+  // ---------------------------------------------------------------- PIN
+
+  /** Credencial com erro ou conflito, não removida, de visita ainda valendo. `erro` → regravar; `conflito` → chat. */
+  private async pins(idCondominio: number, agora: Date): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const creds: any[] = await this.prisma.facial_Credenciais.findMany({
+      where: { id_condominio: idCondominio, status: { in: ['erro', 'conflito'] }, removido_em: null },
+      select: { id_pessoa: true, id_visita: true, status: true, atualizado_em: true },
+      orderBy: { atualizado_em: 'desc' },
+    });
+    if (!creds.length) return { pin_erro: [] };
+    const idsVisita = [...new Set(creds.map((c) => c.id_visita))];
+    const visitas: any[] = await this.prisma.visitantes.findMany({
+      where: {
+        id: { in: idsVisita }, id_condominio: idCondominio, bloqueado: 0,
+        OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: agora } }],
+      },
+      select: { id: true, nome: true },
+    });
+    const valendo = new Map<number, any>(visitas.map((v) => [v.id, v]));
+    const porPessoa = new Map<number, { conflito: boolean; nome: string; desde: Date }>();
+    for (const c of creds) {
+      const v = valendo.get(c.id_visita);
+      if (!v) continue;
+      const atual = porPessoa.get(c.id_pessoa);
+      const conflito = c.status === 'conflito';
+      if (!atual) porPessoa.set(c.id_pessoa, { conflito, nome: v.nome, desde: c.atualizado_em });
+      else if (conflito) atual.conflito = true;
+    }
+    const itens: ItemSaude[] = [];
+    for (const [idPessoa, p] of porPessoa) {
+      itens.push(item('pin_erro', { tipo: 'pessoa', id: idPessoa }, p.nome,
+        p.conflito ? 'O PIN desta visita está em conflito com outro no facial.' : 'O PIN desta visita não foi gravado no facial.',
+        p.desde, p.conflito ? 'conversar' : 'aplicar'));
+    }
+    return { pin_erro: itens };
+  }
+
+  // ---------------------------------------------------------------- encomendas
+
+  private async encomendas(idCondominio: number, agora: Date): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const linhas: any[] = await this.prisma.encomendas.findMany({
+      where: {
+        id_condominio: idCondominio, status: 'Aguardando',
+        OR: [{ notificado: 0 }, { notificado: null }],
+        created_at: { lt: new Date(agora.getTime() - ENCOMENDA_APOS_MS) },
+      },
+      select: { id: true, destinatario_bloco: true, destinatario_apto: true, created_at: true },
+      orderBy: { created_at: 'asc' },
+    });
+    return {
+      encomenda_sem_aviso: linhas.map((e) => {
+        const u = unidade(e.destinatario_bloco, e.destinatario_apto);
+        return item('encomenda_sem_aviso', { tipo: 'encomenda', id: e.id }, u ? `Encomenda para ${u}` : 'Encomenda',
+          'Está na portaria há mais de 2 horas e o morador não foi avisado.', e.created_at);
+      }),
+    };
+  }
+}
