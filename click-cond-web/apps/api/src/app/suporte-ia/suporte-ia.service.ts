@@ -140,7 +140,7 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
       type: 'object',
       properties: {
         texto: { type: 'string', description: 'O que disseram para identificar, ex.: "Ana 204", "bloco B 12", "facial da entrada".' },
-        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho'], description: 'Opcional. Na dúvida NÃO passe tipo: sem ele a busca olha tudo (visitante, morador, prestador, aparelho). Passe só quando tiver certeza do tipo.' },
+        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'encomenda', 'delivery', 'porteiro'], description: 'Opcional. Na dúvida NÃO passe tipo: sem ele a busca olha tudo (visitante, morador, prestador, aparelho). Passe só quando tiver certeza do tipo.' },
       },
       required: ['texto'],
     },
@@ -148,12 +148,12 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
   {
     name: 'diagnosticar',
     description:
-      'Roda uma ficha de diagnóstico e devolve o que foi verificado, os achados (em ordem de provável causa) e as correções oferecidas (id, título, autonomia). Ficha pessoa: morador, visitante, pessoa ou prestador; use exatamente o tipo e o id do candidato devolvido por buscar (ex.: tipo "pessoa"). Ficha aparelhos: um aparelho (alvo_tipo aparelho e o id) ou todos os aparelhos e o agente da portaria (alvo_tipo portaria, sem alvo_id). O console mostra o resultado ao porteiro, com os botões das correções.',
+      'Roda uma ficha de diagnóstico e devolve o que foi verificado, os achados (em ordem de provável causa) e as correções oferecidas (id, título, autonomia). Ficha pessoa: morador, visitante, pessoa ou prestador; use exatamente o tipo e o id do candidato devolvido por buscar (ex.: tipo "pessoa"). Ficha aparelhos: um aparelho (alvo_tipo aparelho e o id) ou todos os aparelhos e o agente da portaria (alvo_tipo portaria, sem alvo_id). Ficha convite: PIN, QR ou convite de visitante que não funciona (alvo pessoa ou visitante). Ficha entrega: encomenda ou delivery (alvo encomenda ou delivery e o id). Ficha login: porteiro que não consegue entrar no sistema (alvo porteiro e o id). O console mostra o resultado ao porteiro, com os botões das correções.',
     parameters: {
       type: 'object',
       properties: {
-        ficha: { type: 'string', enum: ['pessoa', 'aparelhos'] },
-        alvo_tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'portaria'] },
+        ficha: { type: 'string', enum: ['pessoa', 'aparelhos', 'convite', 'entrega', 'login'] },
+        alvo_tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'portaria', 'encomenda', 'delivery', 'porteiro'] },
         alvo_id: { type: 'number', description: 'Id do candidato escolhido no buscar. Obrigatório, menos para portaria.' },
       },
       required: ['ficha', 'alvo_tipo'],
@@ -182,8 +182,11 @@ const ERRO_VERIFICAR = { erro: 'não foi possível verificar agora', aviso: 'Dig
 const ALVOS_POR_FICHA: Record<string, readonly TipoAlvo[]> = {
   pessoa: ['morador', 'visitante', 'pessoa', 'prestador'],
   aparelhos: ['aparelho', 'portaria'],
+  convite: ['pessoa', 'visitante'],
+  entrega: ['encomenda', 'delivery'],
+  login: ['porteiro'],
 };
-const TIPOS_BUSCA: readonly TipoAlvo[] = ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho'];
+const TIPOS_BUSCA: readonly TipoAlvo[] = ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'encomenda', 'delivery', 'porteiro'];
 
 /** A conversa deixou de estar `aberta` com IA (arquivada, operadora assumiu) no meio do turno: o turno para. */
 class ConversaEncerradaNoTurno extends Error {
@@ -787,6 +790,7 @@ Regras:
 - Não inicie de novo um passo a passo que você acabou de iniciar, a não ser que peçam para recomeçar.
 - Para problema de aparelho, facial, agente ou internet, use diagnosticar com a ficha aparelhos (alvo_tipo portaria, ou o aparelho achado com buscar) em vez de estado_portaria — não use os dois. estado_portaria fica para perguntas gerais sobre a portaria.
 - Use diagnosticar quando contarem um problema com uma pessoa (não entra, o facial não reconhece, o PIN não funciona) ou com um aparelho: primeiro buscar para achar quem ou qual é; com mais de um candidato, pergunte qual é antes de diagnosticar (nunca escolha por conta própria). Para aparelho ou para a portaria inteira, use a ficha aparelhos.
+- Escolha da ficha: PIN, QR ou convite que não funciona → ficha convite; encomenda ou delivery (aviso, retirada, atraso) → ficha entrega; porteiro que não consegue entrar no sistema → ficha login. Nunca repita o PIN inteiro na resposta: no máximo os 2 últimos dígitos.
 - Depois do diagnóstico, explique o achado principal em 1 ou 2 frases e diga o que você fez ou qual botão clicar (o botão aparece na mensagem do diagnóstico com o título da correção).
 - Correções do diagnóstico: as de autonomia "sozinha" você pode aplicar com corrigir; as de "confirmar" você não aplica — diga ao porteiro para clicar no botão com o título; as de "guia" iniciam o passo a passo; as de "escalar" pedem chamar_atendente. ${
       conversa.aberta_por_tipo === 'sindico'

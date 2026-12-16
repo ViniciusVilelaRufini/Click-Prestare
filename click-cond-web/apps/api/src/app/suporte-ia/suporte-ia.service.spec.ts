@@ -504,6 +504,44 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
     expect(resultadoNaChamada(ia, 2)).toMatchObject({ candidatos: [], aviso: expect.any(String) });
   });
 
+  it('o PIN 123456 não abre: buscar (pessoa) → diagnosticar convite; o prompt não manda repetir o PIN', async () => {
+    const { servico, conversas, ia, busca, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'O PIN 123456 não abre')]);
+    busca.buscar.mockResolvedValue([{ tipo: 'pessoa', id: 77, rotulo: 'Carlos — visitante, A 106' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: '123456' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'convite', alvo_tipo: 'pessoa', alvo_id: 77 } }]))
+      .mockResolvedValueOnce(resposta('O convite venceu.'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledWith('convite', CTX_IA, { tipo: 'pessoa', id: 77 });
+    const instrucao: string = ia.gerarComFerramentas.mock.calls[0][2];
+    expect(instrucao).toMatch(/PIN, QR ou convite.*ficha convite/);
+    expect(instrucao).toMatch(/nunca repita o PIN inteiro/i);
+  });
+
+  it('morador do 106 não recebeu aviso da encomenda: diagnosticar entrega; tipo errado vira o do candidato', async () => {
+    const { servico, conversas, ia, busca, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'o morador do 106 não recebeu aviso da encomenda')]);
+    busca.buscar.mockResolvedValue([{ tipo: 'encomenda', id: 9, rotulo: 'Encomenda — A 106' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: '106' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'entrega', alvo_tipo: 'delivery', alvo_id: 9 } }]))
+      .mockResolvedValueOnce(resposta('Reenviei o aviso.'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledWith('entrega', CTX_IA, { tipo: 'encomenda', id: 9 });
+    expect(ia.gerarComFerramentas.mock.calls[0][2]).toMatch(/encomenda ou delivery.*ficha entrega/);
+  });
+
+  it('porteiro que não entra no sistema: ficha login com alvo porteiro', async () => {
+    const { servico, ia, diagnostico } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'login', alvo_tipo: 'porteiro', alvo_id: 5 } }]))
+      .mockResolvedValueOnce(resposta('ok'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenCalledWith('login', CTX_IA, { tipo: 'porteiro', id: 5 });
+    expect(ia.gerarComFerramentas.mock.calls[0][2]).toMatch(/não consegue entrar no sistema.*ficha login/);
+  });
+
   it('dois candidatos → não diagnostica sem alvo_id: diagnosticar exige alvo_id (só portaria vai sem)', async () => {
     const { servico, ia, diagnostico, conversas } = montar();
     const decl = (await (async () => {
@@ -511,7 +549,8 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
       return ia.gerarComFerramentas.mock.calls[0][1].find((f: any) => f.name === 'diagnosticar');
     })());
     expect(decl.parameters.properties.alvo_id).toBeDefined();
-    expect(decl.parameters.properties.ficha.enum).toEqual(['pessoa', 'aparelhos']);
+    expect(decl.parameters.properties.ficha.enum).toEqual(['pessoa', 'aparelhos', 'convite', 'entrega', 'login']);
+    for (const t of ['encomenda', 'delivery', 'porteiro']) expect(decl.parameters.properties.alvo_tipo.enum).toContain(t);
 
     ia.gerarComFerramentas.mockReset();
     conversas.gravarDaIa.mockClear();
