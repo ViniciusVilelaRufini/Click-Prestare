@@ -70,6 +70,7 @@ describe('DashboardPageComponent — Módulo Guarita', () => {
   it('com Guarita: botão do portão no painel e alertas a cada consulta de 4 s do painel', () => {
     const { fixture, guaritaApi, el } = render([guarita]);
     expect(el.querySelector('[data-guarita-abrir]')?.textContent?.trim()).toBe('Abrir Garagem entrada');
+    expect(el.querySelector('[data-guarita-abrir]')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     expect(guaritaApi.alertas).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(4_000);
     expect(guaritaApi.alertas).toHaveBeenCalledTimes(2);

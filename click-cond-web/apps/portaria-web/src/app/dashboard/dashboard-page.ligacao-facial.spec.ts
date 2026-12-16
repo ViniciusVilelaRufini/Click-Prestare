@@ -92,6 +92,7 @@ describe('Dashboard — ligação com o facial dentro do painel Liberar (render)
     expect(nome.value).toBe('Érica Lima');
     expect(q('[data-teste="unidade-escolhida"]')!.textContent).toContain('Bloco A · Apto 106');
     expect(Array.from(el.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Abrir portão')).toBe(true);
+    expect(Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Abrir portão')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
   });
 
   it('X durante a ligação: a gaveta fecha, a chamada continua e o que foi digitado vai para o painel global', async () => {

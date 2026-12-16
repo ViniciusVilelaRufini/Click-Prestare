@@ -984,7 +984,7 @@
             @if (interfone.chamadaHospedada()) {
               <div class="flex flex-wrap gap-2">
                 @if (interfone.estado() === 'em_chamada') {
-                  <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">
+                  <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()" data-tela-bloqueado>
                     {{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
                   </button>
                 }

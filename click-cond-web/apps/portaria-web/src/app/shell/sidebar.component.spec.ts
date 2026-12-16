@@ -7,6 +7,7 @@ import { NetworkStatusService } from '../core/network-status.service';
 import { ThemeService } from '../shared/theme.service';
 import { InterfoneStore } from '../interfone/interfone.store';
 import { ConfirmService } from '../shared/confirm.service';
+import { executarComando } from '../ajuda/tela/comandos-tela';
 
 describe('SidebarComponent — itens do menu por papel', () => {
   let info: any;
@@ -77,7 +78,15 @@ describe('SidebarComponent — Sair pede confirmação', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: AuthService, useValue: { porteiroInfo: () => ({ turno: 'Diurno' }), logout } },
+        {
+          provide: AuthService,
+          useValue: {
+            porteiroInfo: () => ({ turno: 'Diurno', nome: 'Porteiro' }),
+            logout,
+            temMultiplosCondominios: () => false,
+            condominioNome: () => 'Residencial',
+          },
+        },
         { provide: ThemeService, useValue: { isLight: signal(false), toggleTheme: jest.fn() } },
         { provide: InterfoneStore, useValue: { ativo: signal(false) } },
         { provide: ConfirmService, useValue: { ask } },
@@ -97,5 +106,18 @@ describe('SidebarComponent — Sair pede confirmação', () => {
     const { s, logout } = montar(false);
     await s.sair();
     expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('a Prestare vendo a tela não aciona o Sair: o botão é bloqueado e o comando clicar é recusado', () => {
+    const { ask } = montar(true);
+    const fixture = TestBed.createComponent(SidebarComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    if (!el.isConnected) document.body.appendChild(el);
+    const sair = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Sair')!;
+    expect(sair.closest('[data-tela-bloqueado]')).not.toBeNull();
+    expect(executarComando('clicar', sair, undefined)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    fixture.destroy();
   });
 });

@@ -266,6 +266,7 @@ describe('PainelChamadaComponent', () => {
       const abrir = botao('ABRIR PORTÃO') as HTMLButtonElement;
       expect(abrir).not.toBeNull();
       expect(abrir.disabled).toBe(false);
+      expect(abrir.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
       expect(el.querySelector('input[type="radio"]')).toBeNull();
       expect(botao('MUDO')).not.toBeNull();
       expect(botao('ENCERRAR')).not.toBeNull();
@@ -304,6 +305,7 @@ describe('PainelChamadaComponent', () => {
       await fixture.whenStable();
       const barra = el.querySelector('[data-teste="faixa-recolhida"]') as HTMLElement;
       expect(barra.textContent).toContain('Facial principal');
+      expect(botao('ABRIR PORTÃO')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
       botao('ABRIR PORTÃO')!.click();
       expect(api.abrir).toHaveBeenCalledWith(82);
     });

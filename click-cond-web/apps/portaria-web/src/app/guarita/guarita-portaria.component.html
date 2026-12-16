@@ -44,7 +44,7 @@
     } @else {
     <div class="px-5 py-3.5 flex flex-wrap items-center gap-2">
       @for (p of portoes(); track chave(p)) {
-        <button type="button" (click)="abrir(p)" [disabled]="abrindo() !== null"
+        <button type="button" (click)="abrir(p)" [disabled]="abrindo() !== null" data-tela-bloqueado
           [attr.data-guarita-abrir]="chave(p)"
           class="ps-btn ps-btn-sm disabled:opacity-50 disabled:cursor-not-allowed">
           @if (abrindo() === chave(p)) {

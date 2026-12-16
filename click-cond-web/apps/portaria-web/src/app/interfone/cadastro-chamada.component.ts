@@ -322,6 +322,7 @@ export function mascaraCpf(valor: string): string {
                 type="button"
                 class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs disabled:opacity-40"
                 data-teste="confirmar-cpf-outra-pessoa"
+                [attr.data-tela-bloqueado]="c.abrir ? '' : null"
                 [disabled]="store.cadastrando() || (c.abrir && !podeAbrirAqui())"
                 (click)="confirmarCpfDeOutraPessoa()"
               >É a mesma pessoa — {{ c.abrir ? 'cadastrar e abrir' : 'cadastrar' }}</button>
@@ -354,6 +355,7 @@ export function mascaraCpf(valor: string): string {
             class="ps-btn flex-1 disabled:opacity-40"
             [disabled]="!podeAbrirAqui() || store.cadastrando()"
             (click)="enviar(true)"
+            data-tela-bloqueado
           >Cadastrar e abrir portão</button>
           <button
             type="button"

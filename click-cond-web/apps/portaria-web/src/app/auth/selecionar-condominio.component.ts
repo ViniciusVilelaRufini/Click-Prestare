@@ -109,6 +109,7 @@ import { ThemeService } from '../shared/theme.service';
         <button
           type="button"
           (click)="sair()"
+          data-tela-bloqueado
           class="ps-label mt-6 w-full text-center hover:text-[var(--ink)] transition-colors"
         >
           Sair da conta

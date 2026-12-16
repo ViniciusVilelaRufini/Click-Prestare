@@ -82,7 +82,7 @@ export function textoDoAlcance(p: PedidoResumo): string | null {
       @if (store.emChamada(); as c) {
         <div class="flex flex-wrap gap-2 px-5 py-4">
           @if (temPortao(c)) {
-            <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir() || escolhendoMotivo()"
+            <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir() || escolhendoMotivo()" data-tela-bloqueado
               (click)="escolhendoMotivo.set(true)">{{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}</button>
           }
           <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="store.estado() !== 'em_chamada'" (click)="store.alternarMudo()">
@@ -92,7 +92,7 @@ export function textoDoAlcance(p: PedidoResumo): string | null {
         </div>
 
         @if (escolhendoMotivo()) {
-          <form class="px-5 pb-5 space-y-3 border-t border-[var(--line-100)] pt-4" (submit)="$event.preventDefault(); confirmarAbrir()"
+          <form class="px-5 pb-5 space-y-3 border-t border-[var(--line-100)] pt-4" (submit)="$event.preventDefault(); confirmarAbrir()" data-tela-bloqueado
             aria-labelledby="titulo-motivo-abrir">
             <p id="titulo-motivo-abrir" class="ps-label">Motivo da abertura (vai para a auditoria)</p>
             <div class="grid gap-1.5 min-[640px]:grid-cols-2" role="radiogroup" aria-labelledby="titulo-motivo-abrir">

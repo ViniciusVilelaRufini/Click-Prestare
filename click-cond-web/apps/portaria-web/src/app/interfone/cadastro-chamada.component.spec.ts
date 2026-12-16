@@ -183,6 +183,8 @@ describe('CadastroChamadaComponent', () => {
     api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'pessoa_bloqueada' }) as never);
     await digitar('campo-nome', 'Érica Lima');
     expect(botao('Cadastrar e abrir portão')!.disabled).toBe(false);
+    expect(botao('Cadastrar e abrir portão')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
+    expect(botao('Cadastrar')!.closest('[data-tela-bloqueado]')).toBeNull(); // só cadastrar não abre nada
     botao('Cadastrar e abrir portão')!.click();
     await estavel();
     expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ abrir: true });

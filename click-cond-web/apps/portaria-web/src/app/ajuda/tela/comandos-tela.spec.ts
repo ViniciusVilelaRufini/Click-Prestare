@@ -1,4 +1,4 @@
-import { DURACAO_DESTAQUE_MS, executarComando, linkExterno } from './comandos-tela';
+import { DURACAO_DESTAQUE_MS, SELETOR_BLOQUEADO, executarComando, linkExterno } from './comandos-tela';
 
 /** Comandos da operadora executados no elemento real do console (o nó vem do mirror do rrweb). */
 describe('comandos da tela', () => {
@@ -160,5 +160,59 @@ describe('comandos da tela', () => {
     const caixa = criar((d) => d.createElement('div'));
     expect(executarComando('rolar', caixa, { x: 0, y: 120 })).toBe(true);
     expect(caixa.scrollTop).toBe(120);
+  });
+
+  describe('elementos bloqueados (data-tela-bloqueado, guia, vídeo, canvas) não aceitam comando', () => {
+    function bloqueado(attr = 'data-tela-bloqueado') {
+      const caixa = criar((d) => d.createElement('section'));
+      caixa.setAttribute(attr, '');
+      const botao = document.createElement('button');
+      botao.textContent = 'Abrir portão';
+      const campo = document.createElement('input');
+      caixa.append(botao, campo);
+      const clique = jest.fn();
+      botao.addEventListener('click', clique);
+      caixa.addEventListener('click', clique);
+      return { caixa, botao, campo, clique };
+    }
+
+    it('clicar num nó dentro de [data-tela-bloqueado] (e no texto dele) é ignorado', () => {
+      const { botao, clique } = bloqueado();
+      expect(executarComando('clicar', botao, undefined)).toBe(false);
+      expect(executarComando('clicar', botao.firstChild, undefined)).toBe(false);
+      expect(clique).not.toHaveBeenCalled();
+    });
+
+    it('clicar no próprio [data-tela-bloqueado] é ignorado', () => {
+      const { caixa, clique } = bloqueado();
+      expect(executarComando('clicar', caixa, undefined)).toBe(false);
+      expect(clique).not.toHaveBeenCalled();
+    });
+
+    it('o botão marcado ele mesmo também é recusado', () => {
+      const botao = criar((d) => d.createElement('button'));
+      botao.setAttribute('data-tela-bloqueado', '');
+      const clique = jest.fn();
+      botao.addEventListener('click', clique);
+      expect(executarComando('clicar', botao, undefined)).toBe(false);
+      expect(clique).not.toHaveBeenCalled();
+    });
+
+    it('digitar e destacar dentro de bloqueado são ignorados', () => {
+      const { campo, botao } = bloqueado();
+      expect(executarComando('digitar', campo, 'x')).toBe(false);
+      expect(campo.value).toBe('');
+      expect(executarComando('destacar', botao, undefined)).toBe(false);
+      expect(document.querySelector('[data-tela-destaque]')).toBeNull();
+    });
+
+    it('vale para a área do guia, vídeo e canvas (o mesmo seletor da gravação)', () => {
+      const { botao, clique } = bloqueado('data-guia-livre');
+      expect(executarComando('clicar', botao, undefined)).toBe(false);
+      const video = criar((d) => d.createElement('video'));
+      expect(executarComando('clicar', video, undefined)).toBe(false);
+      expect(clique).not.toHaveBeenCalled();
+      expect(SELETOR_BLOQUEADO).toBe('video, canvas, [data-guia-livre], [data-tela-bloqueado]');
+    });
   });
 });

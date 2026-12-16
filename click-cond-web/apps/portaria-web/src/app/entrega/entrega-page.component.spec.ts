@@ -325,6 +325,7 @@ describe('EntregaPageComponent — página do entregador no portão', () => {
     responderPortao();
     preencher();
     enviar({ ...estado('liberado', { pode_abrir: true }), pedido: PEDIDO });
+    expect(botao('Abrir portão')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     botao('Abrir portão')!.click();
     const req = http.expectOne({ method: 'POST', url: URL_ABRIR });
     expect(req.request.body).toEqual({ pedido: PEDIDO });
@@ -357,6 +358,7 @@ describe('EntregaPageComponent — página do entregador no portão', () => {
     responderPortao();
     preencher();
     enviar({ ...estado('aberto', { pode_sair: true }), pedido: PEDIDO });
+    expect(botao('Abrir para sair')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     botao('Abrir para sair')!.click();
     const req = http.expectOne({ method: 'POST', url: URL_SAIR });
     expect(req.request.body).toEqual({ pedido: PEDIDO });

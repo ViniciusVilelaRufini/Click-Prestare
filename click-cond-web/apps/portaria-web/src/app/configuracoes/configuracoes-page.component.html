@@ -204,8 +204,9 @@
     </div>
   } @else if (abaAtual() === 'regras') {
     @if (ehSindico()) {
-      <!-- Acesso direto da Prestare à tela do console. Só síndico. -->
-      <section class="ps-panel p-6 mb-4 animate-fadeIn" aria-labelledby="acesso-direto-titulo">
+      <!-- Acesso direto da Prestare à tela do console. Só síndico. data-tela-bloqueado: a Prestare, vendo a tela,
+           não enxerga nem aciona a própria chave. -->
+      <section class="ps-panel p-6 mb-4 animate-fadeIn" aria-labelledby="acesso-direto-titulo" data-tela-bloqueado>
         <div class="flex items-start justify-between gap-4">
           <div class="space-y-1 min-w-0">
             <div class="flex items-center gap-2">

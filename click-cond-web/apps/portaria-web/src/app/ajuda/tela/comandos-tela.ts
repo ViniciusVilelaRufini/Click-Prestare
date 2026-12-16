@@ -1,7 +1,9 @@
 /**
  * Comandos da operadora da Prestare executados no console (suporte remoto, forma A). O nó vem do mirror do rrweb
  * (o id que a operadora viu no replay). Regras:
- *  - nó inexistente, fora da página ou dentro da faixa do suporte: ignorado;
+ *  - nó inexistente, fora da página, dentro da faixa do suporte ou dentro (ou igual) de um elemento bloqueado
+ *    (SELETOR_BLOQUEADO: vídeo, canvas, guia e `data-tela-bloqueado`, como a chave do acesso direto, os botões que
+ *    abrem portão e o Sair): ignorado — só rolar passa;
  *  - nunca navega para fora do domínio: link externo (ou javascript:, mailto:, tel:), formulário que envia para fora
  *    e window.open para outro domínio durante o clique são barrados;
  *  - digitar não escreve em senha nem em arquivo, e respeita disabled, readonly e maxlength.
@@ -25,8 +27,18 @@ export function elementoDoNo(no: Node | null | undefined): HTMLElement | null {
   return el;
 }
 
+/**
+ * Elementos que nunca saem na gravação (viram um retângulo vazio no replay) e nunca recebem comando. Nada que abre
+ * porta ou portão pode ser acionado por fora das regras: esses botões levam `data-tela-bloqueado`.
+ */
+export const SELETOR_BLOQUEADO = 'video, canvas, [data-guia-livre], [data-tela-bloqueado]';
+
 function dentroDaFaixa(el: Element): boolean {
   return !!el.closest('[data-tela-faixa]');
+}
+
+function bloqueado(el: Element): boolean {
+  return !!el.closest(SELETOR_BLOQUEADO);
 }
 
 /** URL fora do console: outro domínio ou protocolo que não é http(s). */
@@ -147,6 +159,7 @@ export function executarComando(tipo: TipoComando, no: Node | null | undefined, 
   if (tipo === 'rolar' && no.nodeType === Node.DOCUMENT_NODE) return rolar(no, null, valor);
   const el = elementoDoNo(no);
   if (!el || dentroDaFaixa(el)) return false;
+  if (tipo !== 'rolar' && bloqueado(el)) return false;
   switch (tipo) {
     case 'destacar':
       return destacar(el);

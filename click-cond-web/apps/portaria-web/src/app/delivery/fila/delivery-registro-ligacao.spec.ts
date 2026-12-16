@@ -61,6 +61,7 @@ describe('DeliveryRegistroComponent: ligar para o facial', () => {
     fixture.detectChanges();
     expect(el.querySelector('video')).toBeTruthy();
     expect(itf.espelharVideo).toHaveBeenCalledWith(el.querySelector('video'));
+    expect(botao('Abrir portão')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     botao('Abrir portão')!.click();
     botao('Mudo')!.click();
     botao('Encerrar')!.click();

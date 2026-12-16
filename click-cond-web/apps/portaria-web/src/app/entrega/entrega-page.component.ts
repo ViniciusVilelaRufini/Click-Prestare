@@ -263,7 +263,7 @@ function situacaoFinal(e: EstadoEntrega): boolean {
                   <h2 class="ps-h1">Liberado</h2>
                   <p class="text-sm text-slate-400">O morador liberou a entrada.</p>
                   @if (estado()?.pode_abrir) {
-                    <button type="button" (click)="abrir()" [disabled]="abrindo()"
+                    <button type="button" (click)="abrir()" [disabled]="abrindo()" data-tela-bloqueado
                       class="ps-btn ps-btn-lg w-full disabled:opacity-40 disabled:pointer-events-none">Abrir portão</button>
                   }
                 }
@@ -271,7 +271,7 @@ function situacaoFinal(e: EstadoEntrega): boolean {
                   <h2 class="ps-h1">Portão aberto. Pode entrar.</h2>
                   @if (estado()?.pode_sair) {
                     <p class="text-sm text-slate-400">Na saída, se o portão não abrir por dentro, use o botão abaixo.</p>
-                    <button type="button" (click)="sair()" [disabled]="abrindo()"
+                    <button type="button" (click)="sair()" [disabled]="abrindo()" data-tela-bloqueado
                       class="ps-btn ps-btn-lg w-full disabled:opacity-40 disabled:pointer-events-none">Abrir para sair</button>
                   }
                 }

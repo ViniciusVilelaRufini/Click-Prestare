@@ -7,6 +7,7 @@ import { ConfiguracoesPageComponent } from './configuracoes-page.component';
 import { AuthService } from '../auth/auth.service';
 import { ConfirmService } from '../shared/confirm.service';
 import { API_BASE } from '../shared/api.config';
+import { executarComando } from '../ajuda/tela/comandos-tela';
 
 const URL_ATUAL = `${API_BASE}/condominios/1/suporte/tela/atual`;
 const URL_PATCH = `${API_BASE}/condominios/1/suporte/tela/acesso-direto`;
@@ -60,6 +61,19 @@ describe('ConfiguracoesPageComponent — acesso direto da Prestare à tela', () 
     fixture.detectChanges();
     expect(el.textContent).toContain('Permitir que a Prestare acesse a tela sem pedir');
     expect(chave(el)?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('a Prestare vendo a tela não aciona a chave: a seção é bloqueada e o comando clicar é recusado', () => {
+    const { fixture, el } = render(SINDICO);
+    http.expectOne({ method: 'GET', url: URL_ATUAL }).flush({ sessao: null, acesso_direto: true });
+    fixture.detectChanges();
+    const botao = chave(el)!;
+    expect(botao.closest('section')!.hasAttribute('data-tela-bloqueado')).toBe(true);
+    if (!botao.isConnected) document.body.appendChild(el);
+    expect(executarComando('clicar', botao, undefined)).toBe(false);
+    fixture.detectChanges();
+    http.expectNone((r) => r.url === URL_PATCH);
+    expect(botao.getAttribute('aria-checked')).toBe('true');
   });
 
   it('quem não é síndico não vê a chave nem consulta', () => {

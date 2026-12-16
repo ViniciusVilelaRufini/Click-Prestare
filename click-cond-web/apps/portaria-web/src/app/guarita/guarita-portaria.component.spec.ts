@@ -61,6 +61,7 @@ describe('GuaritaPortariaComponent — portões', () => {
     expect(el.style.display).toBe('block');
     const textos = Array.from(el.querySelectorAll('[data-guarita-abrir]')).map((b) => b.textContent?.trim());
     expect(textos).toEqual(['Abrir Garagem entrada', 'Abrir Garagem saída']);
+    for (const b of Array.from(el.querySelectorAll('[data-guarita-abrir]'))) expect(b.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     expect(el.textContent).toContain('Integração não validada em aparelho');
   });
 

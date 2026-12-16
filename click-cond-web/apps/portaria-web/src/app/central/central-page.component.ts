@@ -58,7 +58,7 @@ export type AbaCentral = 'atendimento' | 'historico' | 'ligar';
             </span>
           }
           <span class="ps-cap hidden min-[640px]:inline">{{ auth.operador()?.nome }}</span>
-          <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="sair()">Sair</button>
+          <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="sair()" data-tela-bloqueado>Sair</button>
         </div>
       </header>
 

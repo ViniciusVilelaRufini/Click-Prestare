@@ -236,9 +236,11 @@ describe('Central — tela', () => {
     await tique();
     sip.ultima!.atender();
     f.detectChanges();
+    expect(botao(f, 'Abrir portão')!.closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     botao(f, 'Abrir portão')!.click();
     f.detectChanges();
     const confirmar = () => botao(f, 'Confirmar e abrir')!;
+    expect(confirmar().closest('[data-tela-bloqueado]')).not.toBeNull(); // a Prestare vendo a tela não abre portão
     expect(confirmar().disabled).toBe(true);
     const radios = [...el(f).querySelectorAll('input[name="motivo-abrir"]')] as HTMLInputElement[];
     expect(radios).toHaveLength(6);
@@ -299,6 +301,7 @@ describe('Central — tela', () => {
     const f = montar(tokenDeTeste());
     const router = TestBed.inject(Router);
     const nav = jest.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    expect(botao(f, 'Sair')!.closest('[data-tela-bloqueado]')).not.toBeNull();
     botao(f, 'Sair')!.click();
     f.detectChanges();
     expect(localStorage.getItem('central_token')).toBeNull();

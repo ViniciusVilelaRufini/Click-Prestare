@@ -34,7 +34,7 @@
       @if (modoLigacao()) {
         <div class="flex flex-wrap gap-2">
           @if (interfone.estado() === 'em_chamada') {
-            <button type="button" class="ps-btn ps-btn-sm flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">{{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}</button>
+            <button type="button" class="ps-btn ps-btn-sm flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()" data-tela-bloqueado>{{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}</button>
           }
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="!podeTirarFoto() || interfone.fotografando() || preparandoRegistro()" (click)="tirarFoto()">{{ interfone.fotografando() ? 'Tirando foto…' : 'Tirar foto' }}</button>
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40" [disabled]="interfone.estado() !== 'em_chamada'" (click)="interfone.alternarMudo()">{{ interfone.mudo() ? 'Tirar mudo' : 'Mudo' }}</button>

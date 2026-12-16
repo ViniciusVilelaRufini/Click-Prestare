@@ -102,7 +102,7 @@ const CLASSES_FAIXA =
             <p class="ps-cap tabular-nums">{{ situacao() }}</p>
           </div>
           @if (comPortao(c) && store.estado() === 'em_chamada') {
-            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao">
+            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao" data-tela-bloqueado>
               {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
             </button>
           }
@@ -135,7 +135,7 @@ const CLASSES_FAIXA =
         @if (!recolhida() && chamadaAqui(); as c) {
           <div class="flex flex-wrap gap-2 px-4 py-4">
             @if (comPortao(c) && store.estado() === 'em_chamada') {
-              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao">
+              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()" data-guia="interfone-abrir-portao" data-tela-bloqueado>
                 {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
               </button>
             }
