@@ -13,6 +13,12 @@ import { DiagnosticoService } from './diagnostico.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
 import { FichaAparelhos } from './fichas/ficha-aparelhos';
 import { FichaConvite } from './fichas/ficha-convite';
+import { FichaEntrega } from './fichas/ficha-entrega';
+import { FichaLogin } from './fichas/ficha-login';
+import { EncomendasModule } from '../encomendas/encomendas.module';
+import { EncomendasService } from '../encomendas/encomendas.service';
+import { AuthModule } from '../auth/auth.module';
+import { AuthService } from '../auth/auth.service';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { AgentVersionService } from '../facial/agent-version.service';
 
@@ -41,12 +47,21 @@ class FakeFacial {}
 @Module({ providers: [{ provide: SuporteService, useValue: { estado: jest.fn() } }], exports: [SuporteService] })
 class FakeSuporte {}
 
-it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', async () => {
+@Module({ providers: [{ provide: EncomendasService, useValue: {} }], exports: [EncomendasService] })
+class FakeEncomendas {}
+@Module({ providers: [{ provide: AuthService, useValue: {} }], exports: [AuthService] })
+class FakeAuth {}
+
+it('o DiagnosticoModule resolve as dependências e registra as 5 fichas', async () => {
   const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
     .overrideModule(FacialModule)
     .useModule(FakeFacial)
     .overrideModule(SuporteModule)
     .useModule(FakeSuporte)
+    .overrideModule(EncomendasModule)
+    .useModule(FakeEncomendas)
+    .overrideModule(AuthModule)
+    .useModule(FakeAuth)
     .compile();
   await m.init();
   const diag: any = m.get(DiagnosticoService);
@@ -54,6 +69,8 @@ it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', asy
   expect(diag.fichas.get('pessoa')).toBe(ficha);
   expect(diag.fichas.get('aparelhos')).toBe(m.get(FichaAparelhos));
   expect(diag.fichas.get('convite')).toBe(m.get(FichaConvite));
+  expect(diag.fichas.get('entrega')).toBe(m.get(FichaEntrega));
+  expect(diag.fichas.get('login')).toBe(m.get(FichaLogin));
   expect((m.get(FichaConvite) as any).agente).toBe(m.get(AgentBridgeService, { strict: false }));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
