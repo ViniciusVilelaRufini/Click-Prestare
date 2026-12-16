@@ -48,6 +48,10 @@ const ROTEIRO = {
   fotoPrestador: 'editar-prestador',
   novaVisitaVisitante: 'nova-visita-visitante',
   novaVisitaPrestador: 'nova-visita-prestador',
+  // Prestadores_servico é a tela "Funcionários" (/prestadores/cadastro), não a "Prestadores" (/prestadores, que
+  // lista visitas com is_prestador). Essa tela muda foto e dias de acesso, mas não a validade (término).
+  fotoFuncionario: 'cadastrar-foto-facial-funcionario',
+  editarFuncionario: 'editar-funcionario',
 } as const;
 
 /** Frase curta do achado por motivo (a verificação usa TEXTO_MOTIVO_FOTO). */
@@ -413,9 +417,16 @@ export class FichaPessoa implements Ficha {
     if (bloqueado) {
       verificacoes.push(verif('visita', 'Visita', 'nao_se_aplica', 'Bloqueado: a visita não vale enquanto estiver bloqueado.'));
     } else {
-      const a = this.facial.autorizacaoVisitanteAgora(v);
+      let a: ReturnType<FacialService['autorizacaoVisitanteAgora']> | null = null;
+      try {
+        a = this.facial.autorizacaoVisitanteAgora(v);
+      } catch {
+        a = null;
+      }
       const agora = Date.now();
-      if (a.autorizado) {
+      if (!a) {
+        verificacoes.push(verif('visita', 'Visita', 'nao_verificado', 'Não consegui conferir a visita agora.'));
+      } else if (a.autorizado) {
         acessoOk = true;
         verificacoes.push(verif('visita', 'Visita', 'ok', a.dentroDoCondominio && !(v.liberado === 1 && a.dentroJanela && a.diaAutorizado)
           ? 'Está dentro do condomínio; o rosto vale para sair.'
@@ -598,13 +609,13 @@ export class FichaPessoa implements Ficha {
         }) as unknown as Promise<any>,
       PRAZO_CONSULTA_MS,
     );
-    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei esse prestador neste condomínio.');
+    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei esse funcionário neste condomínio.');
     const s = rCad.valor;
     const nome = primeiroNome(s.nome);
     const unidade = unidadeDe(s.apartamento?.bloco, s.apartamento?.apto);
     const achados: Achado[] = [];
     const verificacoes: Verificacao[] = [
-      verif('cadastro', 'Cadastro', 'ok', `Prestador cadastrado${unidade ? ` para a unidade ${unidade}` : ''}.`),
+      verif('cadastro', 'Cadastro', 'ok', `Funcionário cadastrado${unidade ? ` para a unidade ${unidade}` : ''}.`),
     ];
     const bloqueado = Number(s.bloqueado ?? 0) === 1;
     verificacoes.push(this.bloqueio(bloqueado, nome, achados));
@@ -614,25 +625,41 @@ export class FichaPessoa implements Ficha {
     let acessoOk = false;
     const termino = ms(s.data_hora_termino);
     const dias = String(s.dias_semana ?? '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+    let noDia: boolean | null;
+    try {
+      noDia = this.facial.prestadorNoDiaAutorizado(s);
+    } catch {
+      noDia = null;
+    }
+    const ajustarDias: CorrecaoOferecida = {
+      codigo: 'ajustar_dias', titulo: 'Mudar os dias de acesso (passo a passo)', autonomia: 'guia', roteiroId: ROTEIRO.editarFuncionario,
+    };
     if (bloqueado) {
       verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'nao_se_aplica', 'Bloqueado: os dias não valem enquanto estiver bloqueado.'));
     } else if (termino !== null && termino <= Date.now()) {
-      const t = `O acesso do prestador venceu em ${diaHora(s.data_hora_termino)}.`;
+      // A tela de Funcionários não muda a validade: só achado (o escalar vem por último, como sempre).
+      const t = `O acesso do funcionário venceu em ${diaHora(s.data_hora_termino)}.`;
       verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
-      achados.push({ p: P.acesso, t: `O acesso de ${nome} venceu em ${diaHora(s.data_hora_termino)}.` });
-      extras.push(this.renovar(ROTEIRO.novaVisitaPrestador));
-    } else if (this.facial.prestadorNoDiaAutorizado(s)) {
+      achados.push({
+        p: P.acesso,
+        t: `O acesso de ${nome} venceu em ${diaHora(s.data_hora_termino)}; a validade não muda pela tela Funcionários, chame um atendente.`,
+      });
+    } else if (noDia === null) {
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'nao_verificado', 'Não consegui conferir os dias de acesso agora.'));
+    } else if (noDia) {
       acessoOk = true;
       verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'ok',
         `Hoje é dia permitido (${dias.join(', ')})${termino !== null ? `; vale até ${diaHora(s.data_hora_termino)}` : ''}.`));
     } else if (!dias.length) {
-      const t = 'O prestador está sem nenhum dia de acesso marcado.';
+      const t = 'O funcionário está sem nenhum dia de acesso marcado.';
       verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
       achados.push({ p: P.acesso, t: `${nome} está sem nenhum dia de acesso marcado no cadastro.` });
+      extras.push(ajustarDias);
     } else {
-      const t = `Hoje não é dia de acesso do prestador (dias permitidos: ${dias.join(', ')}).`;
+      const t = `Hoje não é dia de acesso do funcionário (dias permitidos: ${dias.join(', ')}).`;
       verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
       achados.push({ p: P.acesso, t: `Hoje não é dia de acesso de ${nome} (dias permitidos: ${dias.join(', ')}).` });
+      extras.push(ajustarDias);
     }
 
     const cons = await this.consentimentoTerceiro(
@@ -654,7 +681,7 @@ export class FichaPessoa implements Ficha {
       syncError: s.face_sync_error ?? null,
       enrolledAt: s.face_enrolled_at ?? null,
       textoRetirado: () => 'O rosto foi retirado dos faciais.',
-      roteiroFoto: ROTEIRO.fotoPrestador,
+      roteiroFoto: ROTEIRO.fotoFuncionario,
       extras,
       sincronizar: () => this.facial.syncPrestadorServico(s.id),
       historico: () => this.historicoPorColuna(idCondominio, 'id_prestador', s.id),

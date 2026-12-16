@@ -619,14 +619,30 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     ]);
     expect(v(r, 'prestador_dias').estado).toBe('problema');
     expect(r.achados[0]).toBe('Hoje não é dia de acesso de Diego (dias permitidos: seg, sex).');
-    expect(codigos(r)).toEqual(['escalar']);
+    // Prestadores_servico é a tela Funcionários: os dias mudam no editar-funcionario.
+    expect(codigos(r)).toEqual(['ajustar_dias', 'escalar']);
+    expect(r.correcoes[0]).toMatchObject({ autonomia: 'guia', roteiroId: 'editar-funcionario' });
   });
 
-  it('prestador com término vencido: renovar_visita de prestador', async () => {
+  it('funcionário (Prestadores_servico) com término vencido: achado + escalar (a tela não muda a validade)', async () => {
     const { ficha } = montar({ prestador: prestadorBase({ data_hora_termino: emDias(-1) }) });
     const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
     expect(v(r, 'prestador_dias').texto).toMatch(/venceu em 15\/12/);
-    expect(r.correcoes.find((c) => c.codigo === 'renovar_visita')!.roteiroId).toBe('nova-visita-prestador');
+    expect(r.achados[0]).toMatch(/a validade não muda pela tela Funcionários, chame um atendente/);
+    expect(codigos(r)).toEqual(['escalar']);
+  });
+
+  it('regra do sync que lança vira nao_verificado (visita e dias de acesso)', async () => {
+    const a = montar({ visitante: { ...visitanteBase(), face_sync_status: 'pending' } });
+    a.facial.autorizacaoVisitanteAgora = () => { throw new Error('x'); };
+    const ra = await a.ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(v(ra, 'visita').estado).toBe('nao_verificado');
+    expect(codigos(ra)).toEqual(['escalar']);
+    const b = montar({ prestador: prestadorBase({ face_sync_status: 'pending' }) });
+    b.facial.prestadorNoDiaAutorizado = () => { throw new Error('x'); };
+    const rb = await b.ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(v(rb, 'prestador_dias').estado).toBe('nao_verificado');
+    expect(codigos(rb)).toEqual(['escalar']);
   });
 
   it('prestador no dia com gravação pendente: regravar chama syncPrestadorServico', async () => {
@@ -657,13 +673,16 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     expect(v(r, 'consentimento').texto).toMatch(/não confirma que é maior de idade/);
   });
 
-  it('foto ruim de visitante: foto_no_balcao com editar-visitante; de prestador, editar-prestador', async () => {
+  it('foto_no_balcao: visitante editar-visitante; visita de prestador editar-prestador; Prestadores_servico foto de funcionário', async () => {
     const a = montar({ visitante: visitanteBase(), veredito: { estado: 'ruim', motivo: 'escuro' } });
     const ra = await a.ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
     expect(ra.correcoes.find((c) => c.codigo === 'foto_no_balcao')!.roteiroId).toBe('editar-visitante');
+    const c = montar({ pessoa: pessoaBase([visitaBase()], { tipo_pessoa: 'prestador' }), veredito: { estado: 'ruim', motivo: 'escuro' } });
+    const rc = await c.ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(rc.correcoes.find((x) => x.codigo === 'foto_no_balcao')!.roteiroId).toBe('editar-prestador');
     const b = montar({ prestador: prestadorBase(), veredito: { estado: 'sem_foto' } });
     const rb = await b.ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
-    expect(rb.correcoes.find((c) => c.codigo === 'foto_no_balcao')!.roteiroId).toBe('editar-prestador');
+    expect(rb.correcoes.find((x) => x.codigo === 'foto_no_balcao')!.roteiroId).toBe('cadastrar-foto-facial-funcionario');
   });
 
   it('pessoa só com foto de registro do interfone: vale como sem foto, sem chamar o Rekognition', async () => {
