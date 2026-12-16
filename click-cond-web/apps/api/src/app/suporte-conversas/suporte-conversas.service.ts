@@ -1,5 +1,6 @@
 import { BadRequestException, HttpException, Injectable, Logger, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { comLock, executarComLock } from '../common/lock-distribuido';
 
@@ -149,6 +150,7 @@ export class SuporteConversasService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly realtime?: RealtimeGateway,
+    @Optional() private readonly diagnostico?: DiagnosticoService,
   ) {}
 
   definirRespondedor(fn: RespondedorIa | null): void {
@@ -284,12 +286,44 @@ export class SuporteConversasService implements OnModuleInit {
   async mensagens(idConversa: number, depoisDe?: number): Promise<Mensagem[]> {
     const where: any = { id_conversa: idConversa };
     if (depoisDe !== undefined && depoisDe !== null) where.id = { gt: depoisDe };
+    let lista: Mensagem[];
     if (depoisDe !== undefined && depoisDe !== null) {
-      return (await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 })).map(paraMensagem);
+      lista = (await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 })).map(paraMensagem);
+    } else {
+      // Sem cursor: as 200 mais recentes (em ordem cronológica), não as 200 mais antigas.
+      const recentes = await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'desc' }, take: 200 });
+      lista = recentes.reverse().map(paraMensagem);
     }
-    // Sem cursor: as 200 mais recentes (em ordem cronológica), não as 200 mais antigas.
-    const recentes = await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'desc' }, take: 200 });
-    return recentes.reverse().map(paraMensagem);
+    return this.comEstadoAtualDoDiagnostico(idConversa, lista);
+  }
+
+  /**
+   * A mensagem `diagnostico` guarda um retrato do momento da gravação. Na leitura, sobrescreve (sem gravar nada)
+   * o estado/texto das correções e acrescenta `resolveu`, com os valores atuais da execução (do condomínio da conversa).
+   */
+  private async comEstadoAtualDoDiagnostico(idConversa: number, lista: Mensagem[]): Promise<Mensagem[]> {
+    const diag = lista.filter((m: any) => m.tipo === 'diagnostico' && m.dados?.execucao?.id);
+    if (!diag.length || !this.diagnostico) return lista;
+    try {
+      const conversa = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+      if (!conversa) return lista;
+      const estados = await this.diagnostico.estadosAtuais(diag.map((m: any) => String(m.dados.execucao.id)), conversa.id_condominio);
+      return lista.map((m: any) => {
+        if (m.tipo !== 'diagnostico' || !m.dados?.execucao?.id) return m;
+        const atual = estados.get(String(m.dados.execucao.id));
+        if (!atual) return m;
+        const correcoes = Array.isArray(m.dados.execucao.correcoes)
+          ? m.dados.execucao.correcoes.map((c: any) => {
+              const a = atual.correcoes.find((x) => x.id === c.id || x.codigo === c.codigo);
+              return a ? { ...c, estado: a.estado, texto: a.texto } : c;
+            })
+          : m.dados.execucao.correcoes;
+        return { ...m, dados: { ...m.dados, execucao: { ...m.dados.execucao, correcoes, resolveu: atual.resolveu } } };
+      });
+    } catch (err: any) {
+      this.logger.warn(`Falha ao atualizar estado do diagnóstico da conversa ${idConversa}: ${err?.message ?? err}`);
+      return lista;
+    }
   }
 
   async enviar(idConversa: number, autor: AutorMensagem, texto: string): Promise<Mensagem> {

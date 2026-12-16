@@ -180,6 +180,32 @@ export class DiagnosticoService {
     return !!linha;
   }
 
+  /**
+   * Estado atual das execuções (só leitura, uma consulta): correções com estado/texto de agora e o "Resolveu?".
+   * Só linhas do condomínio informado; id sem linha não aparece no resultado.
+   */
+  async estadosAtuais(
+    ids: string[],
+    idCondominio: number,
+  ): Promise<Map<string, { correcoes: CorrecaoPublica[]; resolveu: boolean | null }>> {
+    const saida = new Map<string, { correcoes: CorrecaoPublica[]; resolveu: boolean | null }>();
+    const unicos = [...new Set(ids.filter((i) => typeof i === 'string' && i))];
+    if (!unicos.length) return saida;
+    const linhas: any[] = await this.prisma.diagnostico_Execucoes.findMany({
+      where: { id: { in: unicos }, id_condominio: idCondominio },
+      select: { id: true, correcoes: true, resolveu: true },
+    });
+    for (const l of linhas) {
+      let correcoes: CorrecaoPublica[] = [];
+      try {
+        const j = typeof l.correcoes === 'string' ? JSON.parse(l.correcoes) : l.correcoes;
+        if (Array.isArray(j)) correcoes = j;
+      } catch { /* linha ilegível: mantém sem correções */ }
+      saida.set(l.id, { correcoes, resolveu: l.resolveu === null || l.resolveu === undefined ? null : !!l.resolveu });
+    }
+    return saida;
+  }
+
   async marcarResolveu(idExecucao: string, idCondominio: number, resolveu: boolean): Promise<void> {
     await this.prisma.diagnostico_Execucoes.updateMany({
       where: { id: idExecucao, id_condominio: idCondominio },
