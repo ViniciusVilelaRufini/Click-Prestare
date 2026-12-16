@@ -184,7 +184,7 @@
   - sem tela de bloqueio nem UAC (D3).
 - **Portão:** a operadora com "Controlar" ligado clica em **qualquer** programa do PC, inclusive o console aberto no botão de liberar e o software do fabricante do facial. Fora do console não há como bloquear botões. O clique sai como se fosse o usuário logado.
 - **Mitigações:**
-  - "Controlar" começa desligado;
+  - o visor abre já em "Controlar" (mudou em 16/12, ver "Mudanças durante a execução"); "Ver" continua a um clique;
   - a faixa mostra "controlando";
   - cada clique é auditado com a posição e o **programa e título da janela** clicada, que o CRM manda como `rotulo`, como na forma A. **Obrigatório** (decisão do dono): clique sem `rotulo` é auditado com "janela não identificada", nunca sem registro;
   - o síndico pode desligar a entrada direta;
@@ -404,7 +404,7 @@ tela?: { habilitada: boolean; iniciar: Array<{ sid: number; sessao: number; oper
 - **Do ajudante para a API:**
   - `tela:quadro (meta, Buffer)` com ack. `meta = {sid, seq, x, y, w, h, larg, alt, completo}`, inteiros ≥ 0, `larg ≤ 1280`, `alt ≤ 1280`.
   - `tela:cursor {sid, x, y, processo?, titulo?}`, com `x`/`y` de 0 a 1.
-  - `tela:pc-estado {sid, bloqueada}`.
+  - `tela:pc-estado {sid, bloqueada}`, ou `{sid, local:true, mouse, teclado}` quando o nativo descartou um comando porque o porteiro está usando o mouse ou o teclado (≤ 1/s).
   - `tela:encerrar-pc {sid}`.
 - **Da API para o ajudante** (sala `tela-pc:<sid>`): `tela:estado`, `tela:comando-pc`, `tela:quadro-pedido {sid}`.
 - **Do CRM para a API:** `tela:comando-pc`, com `tipo` em `'mover'|'clicar'|'rolar'|'tecla'|'texto'|'destacar'` e os campos:
@@ -412,7 +412,7 @@ tela?: { habilitada: boolean; iniciar: Array<{ sid: number; sessao: number; oper
   {sid, tipo, x?, y?, botao?: 'esquerdo'|'direito'|'meio', duplo?: boolean,
    delta?: number, tecla?: string, mods?: Array<'ctrl'|'alt'|'shift'|'win'>, texto?: string, rotulo?: string}
   ```
-- **Da API para o CRM** (sala `tela:<sid>`): `tela:quadro` e `tela:cursor` (`volatile`), `tela:pc-estado`, e `tela:estado` com `pc?: 'aguardando'|'conectado'|'bloqueada'`.
+- **Da API para o CRM** (sala `tela:<sid>`): `tela:quadro` e `tela:cursor` (`volatile`), `tela:pc-estado` (o `local` vai `volatile` e não mexe no estado nem no marcador), e `tela:estado` com `pc?: 'aguardando'|'conectado'|'bloqueada'`.
 - `TECLAS_PC`: lista fechada em `tela-pc.ts` (Task 1), compartilhada com o CRM por cópia, com teste de igualdade. Inclui:
   - letras, dígitos, F1–F12;
   - Enter, Tab, Escape, Backspace, Delete, Insert;
@@ -611,6 +611,7 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
 4. **Mensagens do nativo:**
    - `cursor` → `tela:cursor` (`volatile`);
    - `bloqueada` → `tela:pc-estado`;
+   - `local` → `tela:pc-estado {local:true}` (`volatile`, ≤ 1/s) e aviso no log (≤ 1 a cada 10 s);
    - `encerrar` → `tela:encerrar-pc` (ack de 3 s), depois encerra;
    - processo nativo saiu sem pedido → também `tela:encerrar-pc`, com o motivo "faixa fechada".
 5. **Socket caiu:** o socket.io reconecta sozinho com o mesmo token. Sem conexão por 25 s, encerra localmente (a API encerra pela graça).
@@ -724,9 +725,27 @@ decodificador() → Transform que emite { cabecalho, jpeg }   // nativo.js
 
 ---
 
+## Mudanças durante a execução (16/12)
+
+O que mudou em relação às Tasks acima, nas ondas de correção das revisões. O código e os testes são a referência.
+
+1. **`tela\api.txt` e a porta relida.** O agente (SYSTEM) grava `tela\api.txt` com a `API_URL` do `.env` ao lado do `porta.txt`, e regrava se a URL mudar. O ajudante lê o `api.txt` a cada `iniciar`, recusa início com URL diferente (ou sem o arquivo) e conecta sempre na URL do arquivo, nunca na do canal local. A porta do canal é relida do `porta.txt` a cada religação.
+2. **Atalho Ctrl+Shift+F12.** `RegisterHotKey` (MOD_NOREPEAT) na faixa; o `WM_HOTKEY` chama o mesmo Encerrar do botão. A faixa só cita o atalho quando o registro funcionou.
+3. **Prioridade da entrada local (≈ 1 s).** Ganchos `WH_MOUSE_LL`/`WH_KEYBOARD_LL` no thread da UI anotam o último evento físico (sem o bit INJECTED). mover, clicar e rolar caem com mouse ou teclado físico há menos de 1 s; tecla e texto, com teclado físico há menos de 1 s. Cada descarte vira `{t:'local'}` ao Node (≤ 1/s), que repassa à operadora como `tela:pc-estado {local:true}`; o visor mostra "O porteiro está usando o mouse/teclado; seus comandos esperam ele parar." por 2 s. O CRM manda `mover` só com botão apertado (arrastar), no máximo a cada 100 ms.
+4. **A auditoria bloqueia o comando.** clicar, tecla, texto, destacar e o rolar que cai na janela de 10 s usam `registrarObrigatorio`: sem registro, o comando não vai ao PC e a operadora recebe "auditoria indisponível: comando não enviado". O `mover` não é auditado e passa.
+5. **Faixa invisível ou minimizada encerra.** No tique de 1 s, faixa invisível, minimizada (`IsIconic`) ou `WS_EX_LAYERED` com alfa baixo (abaixo de 64, ou ilegível) → `PararCaptura` e `encerrar`. Visível, ela é recolocada no topo e ao centro do monitor principal (sem `SWP_NOMOVE`).
+6. **403 com `codigo`.** Os 403 da tela trazem `codigo` estável (`tela_pc_nao_liberada`, `acesso_direto_desligado`) além da mensagem; o CRM decide pelo `codigo`.
+7. **O visor abre em Controlar.** Ruling do controlador: na forma A o dono reclamou que o clique "só destacava" e aceitou controle total (Decisão do dono 2), por isso a D8 mudou. Se o servidor recusar o controle, o visor fica em Ver com o aviso. Faixa, auditoria, Encerrar e a prioridade local seguem.
+8. **Combinações de teclas não são bloqueadas** (Win+L, Alt+F4 etc.), pelo controle total aceito. No Mac, Cmd vira Ctrl (Cmd+C/V viram Ctrl+C/V no PC).
+9. **Arrastar não arrasta.** O contrato não tem apertar e soltar separados: o `mover` com botão apertado só leva o cursor; o clique sai inteiro no fim. Arrastar janelas ou selecionar com o mouse fica fora.
+10. **Reconexão entre réplicas.** A réplica antiga que vê o socket velho cair, com a marca já dizendo "conectado por outro socket", não avisa "aguardando" nem abre a graça; no CRM, um quadro recebido troca "aguardando" por "conectado".
+11. **Reabrir com o ajudante que nunca conectou.** `iniciar-pc` numa sessão já aberta, sem marcador do ajudante, põe o início de novo na fila do poll (token novo) em vez de esperar o tick de 90 s.
+
+---
+
 ## Riscos e decisões registradas
 
-- **Portão e atribuição (D8), aceito pelo dono:** com "Controlar", a operadora age como o usuário logado em qualquer programa, inclusive no que abre o portão. Mitigações: faixa, controle desligado por padrão, auditoria obrigatória com programa e janela clicada, chave do síndico e Encerrar. Sem bloqueio técnico.
+- **Portão e atribuição (D8), aceito pelo dono:** com "Controlar", a operadora age como o usuário logado em qualquer programa, inclusive no que abre o portão. Mitigações: faixa, prioridade da entrada local, auditoria obrigatória com programa e janela clicada, chave do síndico e Encerrar. Sem bloqueio técnico.
 - **Só o PC do agente:** a forma B mostra apenas a máquina onde o agente está instalado. O dono confirmou que no Boa Vista e nos próximos o agente roda no PC do porteiro. Condomínio que fuja disso não deve ser liberado no interruptor.
 - **Antivírus:** captura de tela e `SendInput` vindos de exe sem assinatura podem ser marcados. A escolha de exe C# em vez de PowerShell reduz o risco, mas não zera (bancada, item 10). Assinar o código fica junto da pendência de assinatura do release (varredura de 24/11, Q2).
 - **`schtasks /Run` com principal de grupo:** o comportamento nas sessões já abertas é verificado na bancada. Se falhar, o ajudante sobe no próximo logon.
