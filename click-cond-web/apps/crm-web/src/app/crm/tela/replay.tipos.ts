@@ -12,6 +12,8 @@ export interface CampoReplay {
 export interface AlvoReplay {
   id: number;
   campo: CampoReplay | null;
+  /** O que foi clicado, em palavras (aria-label, title ou texto curto), só para a auditoria; nunca o valor de um campo. */
+  rotulo?: string | null;
 }
 
 /** Replay ao vivo da tela do console (rrweb). A implementação real fica em replay-vivo.ts, carregada sob demanda. */

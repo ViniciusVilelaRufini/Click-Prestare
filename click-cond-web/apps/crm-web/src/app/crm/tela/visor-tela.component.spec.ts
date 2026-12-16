@@ -248,6 +248,87 @@ describe('VisorTelaComponent', () => {
     expect(q('[data-modo-ver]').classList).toContain('is-active');
   });
 
+  it('o comando leva o rótulo do alvo (para a auditoria), no destacar e no clicar', async () => {
+    const { clicar, snapshot } = await render();
+    await snapshot();
+    replay.alvoEm.mockReturnValue({ id: 42, campo: null, rotulo: 'Abrir cadastro' });
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 });
+    expect(socket.comando).toHaveBeenLastCalledWith({ sid: 7, tipo: 'destacar', alvo: 42, rotulo: 'Abrir cadastro' });
+    await clicar('[data-modo-controlar]');
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 });
+    expect(socket.comando).toHaveBeenLastCalledWith({ sid: 7, tipo: 'clicar', alvo: 42, rotulo: 'Abrir cadastro' });
+  });
+
+  it('digitar leva o rótulo do campo, nunca o valor no rótulo', async () => {
+    const { clicar, snapshot, q } = await render({ ...SESSAO, controle: true });
+    await snapshot();
+    replay.alvoEm.mockReturnValue({ id: 55, campo: { rotulo: 'Nome do visitante', senha: false }, rotulo: 'Nome do visitante' });
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 });
+    const campo = q<HTMLInputElement>('[data-campo-texto]');
+    campo.value = 'Maria';
+    campo.dispatchEvent(new Event('input'));
+    campo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await flush();
+    expect(socket.comando).toHaveBeenLastCalledWith({ sid: 7, tipo: 'digitar', alvo: 55, valor: 'Maria', rotulo: 'Nome do visitante' });
+  });
+
+  it('abrir o mesmo campo de novo esquece o último valor: digitar o mesmo texto vai outra vez', async () => {
+    const { clicar, snapshot, q, fixture } = await render({ ...SESSAO, controle: true });
+    await snapshot();
+    replay.alvoEm.mockReturnValue({ id: 55, campo: { rotulo: 'Nome', senha: false } });
+    const digitar = async (v: string) => {
+      const campo = q<HTMLInputElement>('[data-campo-texto]');
+      campo.value = v;
+      campo.dispatchEvent(new Event('input'));
+      campo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await flush();
+      fixture.detectChanges();
+    };
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 });
+    await digitar('abc');
+    await clicar('[data-camada]', { clientX: 5, clientY: 6 }); // o porteiro pode ter mudado o campo nesse meio tempo
+    await digitar('abc');
+    expect(socket.comando.mock.calls.filter(([c]: any) => c.tipo === 'digitar')).toHaveLength(2);
+  });
+
+  it('fechar com ✕ com o controle ligado desliga o controle (best-effort); sem controle não chama', async () => {
+    const r1 = await render({ ...SESSAO, controle: true });
+    await r1.clicar('[data-fechar]');
+    expect(api.controle).toHaveBeenCalledWith(7, false);
+    expect(r1.fechou).toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const r2 = await render();
+    await r2.clicar('[data-fechar]');
+    expect(api.controle).not.toHaveBeenCalled();
+  });
+
+  it('fechar com ✕: erro ao desligar o controle não impede fechar', async () => {
+    const { clicar, fechou } = await render({ ...SESSAO, controle: true });
+    api.controle.mockReturnValue(throwError(() => ({ status: 0 })));
+    await clicar('[data-fechar]');
+    expect(fechou).toHaveBeenCalled();
+  });
+
+  it('20 s sem snapshot: avisa que o console não está enviando a tela; com snapshot, não', async () => {
+    const r1 = await render();
+    await jest.advanceTimersByTimeAsync(19_000);
+    r1.fixture.detectChanges();
+    expect(r1.q('[data-fase]').textContent).toContain('Aguardando a tela');
+    await jest.advanceTimersByTimeAsync(1_500);
+    r1.fixture.detectChanges();
+    expect(r1.q('[data-fase]').textContent).toContain('O console não está enviando a tela.');
+    // O snapshot chega depois: a tela aparece normalmente.
+    await r1.snapshot();
+    expect(r1.q('[data-fase]')).toBeNull();
+    TestBed.resetTestingModule();
+    const r2 = await render();
+    await r2.snapshot();
+    await jest.advanceTimersByTimeAsync(30_000);
+    r2.fixture.detectChanges();
+    expect(r2.q('[data-fase]')).toBeNull();
+    expect(r2.el.textContent).not.toContain('não está enviando');
+  });
+
   it('erro do controle aparece no aviso', async () => {
     const { clicar, q } = await render();
     api.controle.mockReturnValue(throwError(() => ({ status: 409, error: { message: 'sessão não é sua' } })));

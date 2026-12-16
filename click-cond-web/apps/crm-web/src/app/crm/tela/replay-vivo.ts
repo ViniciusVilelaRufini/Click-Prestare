@@ -5,7 +5,10 @@ import type { AlvoReplay, CampoReplay, ReplayVivoLike } from './replay.tipos';
 /** Tipos de input que não recebem texto (clicar basta). */
 const SEM_TEXTO = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color']);
 
-/** Elemento do console sob o clique → campo de texto (ou null). */
+/**
+ * Elemento do console sob o clique → campo de texto (ou null). Só input de texto e textarea: o comando `digitar` do
+ * console só escreve neles (contenteditable não é campo).
+ */
 export function campoDe(el: Element | null): CampoReplay | null {
   if (!el) return null;
   const tag = el.tagName.toLowerCase();
@@ -14,11 +17,42 @@ export function campoDe(el: Element | null): CampoReplay | null {
     const tipo = (el.getAttribute('type') || 'text').toLowerCase();
     if (SEM_TEXTO.has(tipo)) return null;
     senha = tipo === 'password';
-  } else if (tag !== 'textarea' && el.getAttribute('contenteditable') !== 'true' && el.getAttribute('contenteditable') !== '') {
+  } else if (tag !== 'textarea') {
     return null;
   }
   const rotulo = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || 'campo').trim().slice(0, 60);
   return { rotulo: rotulo || 'campo', senha };
+}
+
+/** Rótulo do alvo do comando: até 60 caracteres. */
+const MAX_ROTULO = 60;
+/** Quanto subir procurando aria-label/title (o ícone dentro do botão). */
+const NIVEIS_ROTULO = 5;
+const CAMPOS = 'input, textarea, select';
+const CLICAVEIS = 'button, a, [role="button"], [role="link"], [role="menuitem"], [role="tab"], label, summary';
+
+function textoCurto(t: string | null | undefined): string | null {
+  const s = (t ?? '').replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, MAX_ROTULO) : null;
+}
+
+/**
+ * O que a operadora clicou, em palavras, para a auditoria do comando: aria-label, title ou o texto curto do botão
+ * ou link (o que ela viu no replay). Campo de formulário só pelo aria-label, title, placeholder ou name: nunca o
+ * valor nem o texto de dentro dele.
+ */
+export function rotuloDe(el: Element | null): string | null {
+  if (!el) return null;
+  let n: Element | null = el;
+  for (let i = 0; n && i < NIVEIS_ROTULO; n = n.parentElement, i++) {
+    const nome = textoCurto(n.getAttribute('aria-label')) ?? textoCurto(n.getAttribute('title'));
+    if (nome) return nome;
+    if (n.matches(CAMPOS)) return textoCurto(n.getAttribute('placeholder')) ?? textoCurto(n.getAttribute('name'));
+    if (n.matches(CLICAVEIS)) break;
+  }
+  const base = el.closest(CLICAVEIS) ?? el;
+  if (base.closest(CAMPOS)) return null;
+  return textoCurto(base.textContent);
 }
 
 /**
@@ -99,7 +133,7 @@ export class ReplayVivo implements ReplayVivoLike {
     const mirror = r.getMirror();
     for (let n: Node | null = el; n; n = n.parentNode) {
       const id = mirror.getId(n as any);
-      if (Number.isInteger(id) && id >= 0) return { id, campo: campoDe(el) };
+      if (Number.isInteger(id) && id >= 0) return { id, campo: campoDe(el), rotulo: rotuloDe(el) };
     }
     return null;
   }

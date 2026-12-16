@@ -54,6 +54,8 @@ export interface ComandoTela {
   tipo: TipoComando;
   alvo: number;
   valor?: string | { x: number; y: number };
+  /** O que foi clicado (aria-label, title ou texto curto, até 60): só para a auditoria. Nunca o valor digitado. */
+  rotulo?: string;
 }
 
 /** Ack dos eventos do socket. */

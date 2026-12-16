@@ -15,6 +15,9 @@ export const SINAL_MS = 30_000;
 export const DIGITAR_MS = 1_200;
 /** Eventos guardados enquanto o snapshot não chega. */
 const MAX_PENDENTES = 5_000;
+/** Sem snapshot neste tempo, o visor avisa que o console não está enviando a tela. */
+export const ESPERA_SNAPSHOT_MS = 20_000;
+export const TEXTO_SEM_TELA = 'O console não está enviando a tela.';
 
 type Fase = 'conectando' | 'aguardando' | 'ao_vivo' | 'encerrada' | 'erro';
 
@@ -74,7 +77,10 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
   readonly teto = signal<string | null>(null);
   readonly mudandoControle = signal(false);
   readonly destacarProximo = signal(false);
-  readonly campo = signal<{ alvo: number; rotulo: string } | null>(null);
+  /** Campo aberto para digitar: `rotulo` é o que a caixa mostra; `rotuloAlvo` vai no comando (auditoria). */
+  readonly campo = signal<{ alvo: number; rotulo: string; rotuloAlvo?: string } | null>(null);
+  /** Passou ESPERA_SNAPSHOT_MS sem a tela chegar. */
+  readonly semTela = signal(false);
   readonly texto = signal('');
   readonly marca = signal<{ x: number; y: number; n: number } | null>(null);
 
@@ -82,7 +88,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
   readonly textoFase = computed(() => {
     switch (this.fase()) {
       case 'conectando': return 'Conectando…';
-      case 'aguardando': return 'Aguardando a tela do console…';
+      case 'aguardando': return this.semTela() ? TEXTO_SEM_TELA : 'Aguardando a tela do console…';
       case 'encerrada': return `Sessão encerrada${this.motivo() ? ': ' + this.motivo() : '.'}`;
       case 'erro': return this.motivo() || 'Não foi possível abrir a tela.';
       default: return '';
@@ -102,6 +108,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
   private timerSinal?: ReturnType<typeof setInterval>;
   private timerDigitar?: ReturnType<typeof setTimeout>;
   private timerMarca?: ReturnType<typeof setTimeout>;
+  private timerSemTela?: ReturnType<typeof setTimeout>;
   private naSala = false;
   private destruido = false;
   private ultimoDigitado = new Map<number, string>();
@@ -125,6 +132,9 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     this.timerSinal = setInterval(() => {
       if (this.doc.visibilityState === 'visible') this.mandarSinal();
     }, SINAL_MS);
+    this.timerSemTela = setTimeout(() => {
+      if (this.fase() === 'conectando' || this.fase() === 'aguardando') this.semTela.set(true);
+    }, ESPERA_SNAPSHOT_MS);
     this.naSala = true;
     void this.socket.entrar(sid).then((r) => {
       if (this.destruido || this.fase() === 'encerrada') return;
@@ -177,6 +187,8 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
       const depois = this.pendentes;
       this.pendentes = [];
       this.replay.montar(this.hostRef.nativeElement, eventos, depois);
+      clearTimeout(this.timerSemTela);
+      this.semTela.set(false);
       this.fase.set('ao_vivo');
       this.ajustar();
     } catch {
@@ -214,18 +226,21 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     this.marcar(x, y);
     const alvo = this.replay.alvoEm(x, y);
     if (!alvo) return;
+    const rotulo = alvo.rotulo ? { rotulo: alvo.rotulo } : {};
     if (!this.controle() || this.destacarProximo()) {
       this.destacarProximo.set(false);
-      void this.enviar({ sid: this.sessao.id, tipo: 'destacar', alvo: alvo.id });
+      void this.enviar({ sid: this.sessao.id, tipo: 'destacar', alvo: alvo.id, ...rotulo });
       return;
     }
-    void this.enviar({ sid: this.sessao.id, tipo: 'clicar', alvo: alvo.id });
+    void this.enviar({ sid: this.sessao.id, tipo: 'clicar', alvo: alvo.id, ...rotulo });
     this.mandarTextoPendente();
     if (alvo.campo?.senha) {
       this.campo.set(null);
       this.aviso.set('Campo de senha: só o porteiro digita.');
     } else if (alvo.campo) {
-      this.campo.set({ alvo: alvo.id, rotulo: alvo.campo.rotulo });
+      // O porteiro pode ter mudado o campo desde o último envio: o mesmo texto precisa poder ir de novo.
+      this.ultimoDigitado.delete(alvo.id);
+      this.campo.set({ alvo: alvo.id, rotulo: alvo.campo.rotulo, ...(alvo.rotulo ? { rotuloAlvo: alvo.rotulo } : {}) });
       this.texto.set('');
       setTimeout(() => this.campoTextoRef?.nativeElement.focus());
     } else {
@@ -268,7 +283,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     const valor = this.texto();
     if (this.ultimoDigitado.get(c.alvo) === valor) return;
     this.ultimoDigitado.set(c.alvo, valor);
-    void this.enviar({ sid: this.sessao.id, tipo: 'digitar', alvo: c.alvo, valor });
+    void this.enviar({ sid: this.sessao.id, tipo: 'digitar', alvo: c.alvo, valor, ...(c.rotuloAlvo ? { rotulo: c.rotuloAlvo } : {}) });
   }
 
   private async enviar(c: ComandoTela): Promise<void> {
@@ -322,7 +337,12 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     });
   }
 
+  /** ✕: a sessão continua (o servidor encerra por falta de sinal), mas o controle não fica ligado sem ninguém olhando. */
   fecharVisor(): void {
+    const aberta = this.fase() !== 'encerrada' && this.fase() !== 'erro';
+    if (aberta && this.controle()) {
+      this.api.controle(this.sessao.id, false).subscribe({ error: () => undefined });
+    }
     this.pararTudo();
     this.fechar.emit();
   }
@@ -340,6 +360,7 @@ export class VisorTelaComponent implements AfterViewInit, OnDestroy {
     clearInterval(this.timerSinal);
     clearTimeout(this.timerDigitar);
     clearTimeout(this.timerMarca);
+    clearTimeout(this.timerSemTela);
     this.timerSinal = undefined;
     this.timerDigitar = undefined;
     this.tiradores.forEach((t) => t());
