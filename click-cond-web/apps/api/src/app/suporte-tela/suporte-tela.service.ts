@@ -269,9 +269,12 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     if (acesso === null) throw new NotFoundException('condomínio não encontrado');
     const console_ = await this.consoleDo(idCondominio, alvoSocketId);
     if (!console_) throw new NotFoundException('console não está aberto');
+    let conversaDoAlvo: number | null = null;
     if (idConversa != null) {
       const c = await this.conversas?.porId(idConversa);
       if (!c || c.id_condominio !== idCondominio) throw new NotFoundException('conversa não encontrada');
+      // Só a conversa aberta pela pessoa do console alvo recebe as mensagens de sistema; outra é ignorada.
+      if (c.aberta_por_tipo === console_.tipo && c.aberta_por_id === Number(console_.id)) conversaDoAlvo = idConversa;
     }
     const r = await this.travadoNoConsole(idCondominio, alvoSocketId, async () => {
       const aberta = await this.atualDoConsole(idCondominio, alvoSocketId);
@@ -281,13 +284,15 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         return { sessao: aberta, nova: false };
       }
       if (!acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+      // Relida dentro do lock, logo antes de criar: o síndico pode ter desligado a chave no meio do caminho.
+      if (!(await this.acessoDireto(idCondominio))) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
       const agora = new Date();
       const l = await this.prisma.suporte_Telas.create({
         data: {
           id_condominio: idCondominio,
           forma: 'console',
           origem: 'prestare',
-          id_conversa: idConversa ?? null,
+          id_conversa: conversaDoAlvo,
           alvo_tipo: console_.tipo,
           alvo_id: Number(console_.id) || null,
           alvo_nome: String(console_.nome ?? '').slice(0, MAX_NOME) || 'Console',

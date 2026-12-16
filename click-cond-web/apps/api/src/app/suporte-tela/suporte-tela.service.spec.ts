@@ -209,6 +209,36 @@ describe('SuporteTelaService', () => {
       await expect(servico.iniciarPelaPrestare(3, ana, 'sock-nada')).rejects.toBeInstanceOf(NotFoundException);
       await expect(servico.iniciarPelaPrestare(3, ana, 'sock-porteiro', 41)).rejects.toBeInstanceOf(NotFoundException);
     });
+
+    it('o síndico desliga a chave entre a 1ª leitura e o create: relida dentro do lock → 403, nada criado', async () => {
+      const { servico, telas, condominio, prisma } = montar();
+      const original = prisma.condominios.findFirst.getMockImplementation();
+      prisma.condominios.findFirst.mockImplementation(async (args: any) => {
+        const r = await original(args);
+        condominio.tela_acesso_direto = 0; // desligou logo depois da 1ª leitura
+        return r;
+      });
+      const erro: any = await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro').catch((e) => e);
+      expect(erro).toBeInstanceOf(ForbiddenException);
+      expect(erro.message).toBe('o síndico desligou o acesso direto');
+      expect(telas).toHaveLength(0);
+      expect(prisma.condominios.findFirst).toHaveBeenCalledTimes(2);
+    });
+
+    it('conversa aberta por outra pessoa (não o console alvo): a sessão nasce sem conversa', async () => {
+      const { servico, conversas } = montar();
+      // A conversa 40 é do porteiro 5; o alvo aqui é o console do síndico 9.
+      const s = await servico.iniciarPelaPrestare(3, ana, 'sock-sindico', 40);
+      expect(s.id_conversa).toBeNull();
+      expect(conversas.gravarSistema).not.toHaveBeenCalled();
+    });
+
+    it('conversa aberta pelo próprio console alvo: a sessão fica com a conversa', async () => {
+      const { servico, conversas } = montar();
+      const s = await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro', 40);
+      expect(s.id_conversa).toBe(40);
+      expect(conversas.gravarSistema).toHaveBeenCalledWith(40, TEXTO_COMECOU);
+    });
   });
 
   describe('encerrar', () => {
