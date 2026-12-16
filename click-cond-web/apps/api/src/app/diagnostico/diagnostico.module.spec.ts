@@ -1,0 +1,44 @@
+import { Global, Module } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ConsentimentosService } from '../consentimentos/consentimentos.service';
+import { FacialModule } from '../facial/facial.module';
+import { FacialService } from '../facial/facial.service';
+import { SuporteModule } from '../suporte/suporte.module';
+import { SuporteService } from '../suporte/suporte.service';
+import { DiagnosticoModule } from './diagnostico.module';
+import { DiagnosticoService } from './diagnostico.service';
+import { FichaPessoa } from './fichas/ficha-pessoa';
+
+@Global()
+@Module({
+  providers: [
+    { provide: PrismaService, useValue: {} },
+    { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
+    { provide: ConsentimentosService, useValue: { autorizouBiometria: async () => true } },
+  ],
+  exports: [PrismaService, AuditoriaService, ConsentimentosService],
+})
+class G {}
+
+// Os módulos de verdade trazem o facial inteiro: aqui só os serviços que a ficha usa.
+@Module({ providers: [{ provide: FacialService, useValue: { syncMorador: jest.fn() } }], exports: [FacialService] })
+class FakeFacial {}
+@Module({ providers: [{ provide: SuporteService, useValue: { estado: jest.fn() } }], exports: [SuporteService] })
+class FakeSuporte {}
+
+it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', async () => {
+  const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
+    .overrideModule(FacialModule)
+    .useModule(FakeFacial)
+    .overrideModule(SuporteModule)
+    .useModule(FakeSuporte)
+    .compile();
+  await m.init();
+  const diag: any = m.get(DiagnosticoService);
+  const ficha = m.get(FichaPessoa);
+  expect(diag.fichas.get('pessoa')).toBe(ficha);
+  expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
+  await m.close();
+});
