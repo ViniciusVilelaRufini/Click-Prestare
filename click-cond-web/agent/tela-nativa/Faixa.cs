@@ -154,7 +154,18 @@ namespace PrestareTela
 
         private void NoTopo()
         {
-            Win.SetWindowPos(Handle, Win.HWND_TOPMOST, 0, 0, 0, 0, Win.SWP_NOMOVE | Win.SWP_NOSIZE | Win.SWP_NOACTIVATE);
+            Recolocar(Handle, Width, Height, 0);
+        }
+
+        /// <summary>Por cima de tudo, no topo e ao centro do monitor principal, no tamanho dado. Chamado pela UI
+        /// (reafirmar) e pelo tique de 1 s do Programa (outro thread, com SWP_ASYNCWINDOWPOS): arrastada para fora
+        /// da tela por outro programa, ela volta.</summary>
+        public static void Recolocar(IntPtr h, int largura, int altura, uint extra)
+        {
+            if (h == IntPtr.Zero || largura <= 0 || altura <= 0) return;
+            Rectangle tela = Screen.PrimaryScreen.Bounds;
+            int x = tela.X + (tela.Width - largura) / 2;
+            Win.SetWindowPos(h, Win.HWND_TOPMOST, x, tela.Y, largura, altura, Win.SWP_NOACTIVATE | extra);
         }
 
         /// <summary>Botão Encerrar ou Ctrl+Shift+F12: desliga captura e entrada já, sai em até 2 s e avisa o Node

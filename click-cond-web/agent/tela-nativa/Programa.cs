@@ -5,8 +5,9 @@
 //   prestare-tela.exe --autoteste  uma captura em memória e uma linha JSON; sai com 0
 //
 // Invariante: sem faixa, sem captura. PodeCapturar só vira true no Shown da faixa e volta a false no Encerrar
-// (botão ou Ctrl+Shift+F12), no fechamento, no {"sair":true} e quando a faixa deixa de estar visível (conferido
-// a cada 1 s). Fim do stdin (o Node morreu) encerra o processo. Os ganchos da entrada local (LocalPrimeiro.cs)
+// (botão ou Ctrl+Shift+F12), no fechamento, no {"sair":true} e quando a faixa fica invisível, minimizada ou
+// transparente (conferido a cada 1 s, quando ela também volta ao topo e ao centro do monitor principal). Fim do
+// stdin (o Node morreu) encerra o processo. Os ganchos da entrada local (LocalPrimeiro.cs)
 // ficam no thread da UI, servidos pelo laço de mensagens do Application.Run.
 using System;
 using System.Collections.Generic;
@@ -31,6 +32,11 @@ namespace PrestareTela
         private static int tiques;
         private static int noTique;
         private static IntPtr hwndFaixa = IntPtr.Zero;
+        private static int larguraFaixa;
+        private static int alturaFaixa;
+        /// <summary>Abaixo disso (de 255) a faixa conta como escondida. A nossa nunca é WS_EX_LAYERED: quem pôs
+        /// foi outro programa.</summary>
+        private const byte ALFA_MINIMO = 64;
         private static int avisouInvisivel;
 
         public static bool PodeCapturar { get { return podeCapturar; } }
@@ -67,7 +73,10 @@ namespace PrestareTela
             faixa = new Faixa();
             faixa.HandleCreated += delegate
             {
-                hwndFaixa = faixa.Handle; // o tique (outro thread) só lê o HWND, nunca a propriedade do Form
+                // o tique (outro thread) só lê o HWND e o tamanho guardados aqui, nunca as propriedades do Form
+                larguraFaixa = faixa.Width;
+                alturaFaixa = faixa.Height;
+                hwndFaixa = faixa.Handle;
                 Thread leitor = new Thread(LerEntrada);
                 leitor.IsBackground = true;
                 leitor.Start();
@@ -198,6 +207,18 @@ namespace PrestareTela
             }
         }
 
+        /// <summary>Invisível, minimizada ou WS_EX_LAYERED com alfa baixo (ou ilegível): o porteiro não vê a faixa.</summary>
+        private static bool FaixaEscondida(IntPtr h)
+        {
+            if (!Win.IsWindowVisible(h) || Win.IsIconic(h)) return true;
+            int ex = Win.GetWindowLong(h, Win.GWL_EXSTYLE);
+            if ((ex & Win.WS_EX_LAYERED) == 0) return false;
+            uint chave, flags;
+            byte alfa;
+            if (!Win.GetLayeredWindowAttributes(h, out chave, out alfa, out flags)) return true;
+            return (flags & Win.LWA_ALPHA) != 0 && alfa < ALFA_MINIMO;
+        }
+
         private static void TiqueDoCursor(object _)
         {
             if (!podeCapturar) return;
@@ -208,14 +229,16 @@ namespace PrestareTela
                 // A cada 1 s confere a área de trabalho também fora dos pedidos de quadro.
                 if (++tiques % 5 == 0)
                 {
-                    // Faixa escondida (por outro programa, por exemplo): sem faixa, sem captura nem entrada.
+                    // Faixa escondida, minimizada ou transparente (por outro programa, por exemplo): sem faixa,
+                    // sem captura nem entrada. Visível, volta ao topo e ao centro do monitor principal.
                     IntPtr h = hwndFaixa;
-                    if (h != IntPtr.Zero && !Win.IsWindowVisible(h))
+                    if (h != IntPtr.Zero && FaixaEscondida(h))
                     {
                         PararCaptura();
                         if (Interlocked.Exchange(ref avisouInvisivel, 1) == 0) Protocolo.Evento("encerrar");
                         return;
                     }
+                    if (h != IntPtr.Zero) Faixa.Recolocar(h, larguraFaixa, alturaFaixa, Win.SWP_ASYNCWINDOWPOS);
                     bool normal = Win.AreaNormal();
                     lock (travaCaptura) captura.MarcarBloqueio(!normal);
                 }

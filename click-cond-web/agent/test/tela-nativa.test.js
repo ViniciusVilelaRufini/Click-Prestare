@@ -180,6 +180,33 @@ test('--captura: quadro só depois de faixa_visivel; completo, depois igual ou r
   }
 });
 
+test('--captura: a faixa visível passa pelos tiques de 1 s (conferência e recentralização) sem encerrar', { skip: pular }, async () => {
+  const p = spawn(EXE, ['--captura'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  let buf = Buffer.alloc(0);
+  p.stdout.on('data', (d) => (buf = Buffer.concat([buf, d])));
+  const esperar = async (pred, ms) => {
+    const fim = Date.now() + ms;
+    while (Date.now() < fim) {
+      const r = registros(buf).find(pred);
+      if (r) return r;
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    return null;
+  };
+  try {
+    assert.ok(await esperar((r) => r.cab.t === 'faixa_visivel', 10000), 'faixa_visivel não chegou');
+    await new Promise((res) => setTimeout(res, 2500));
+    assert.ok(!registros(buf).some((r) => r.cab.t === 'encerrar'), 'a faixa visível foi tomada por escondida');
+    assert.equal(p.exitCode, null);
+    p.stdin.write('{"quadro":{"completo":true}}\n');
+    assert.ok(await esperar((r) => ['quadro', 'igual', 'erro'].includes(r.cab.t), 10000), 'a captura parou');
+    p.stdin.write('{"sair":true}\n');
+    assert.equal(await esperarSaida(p, 10000), 0);
+  } finally {
+    if (p.exitCode === null) p.kill();
+  }
+});
+
 // ------------------------------------------------------------ revisão T4-6 (o que dá para conferir sem bancada)
 
 const fonte = (f) => fs.readFileSync(path.join(RAIZ, 'tela-nativa', f), 'utf8');
@@ -235,8 +262,37 @@ test('Encerrar não bloqueia: o relógio de saída de 2 s é armado antes de esc
   assert.match(enc, /ThreadPool\.QueueUserWorkItem/);
 });
 
-test('faixa invisível no tique de 1 s para a captura', () => {
-  const tique = metodo(fonte('Programa.cs'), 'private static void TiqueDoCursor(');
-  assert.match(tique, /IsWindowVisible/);
+test('faixa invisível, minimizada ou transparente no tique de 1 s para a captura e encerra', () => {
+  const programa = fonte('Programa.cs');
+  const tique = metodo(programa, 'private static void TiqueDoCursor(');
+  assert.match(tique, /FaixaEscondida\(h\)/);
   assert.match(tique, /PararCaptura\(\)/);
+  assert.match(tique, /Protocolo\.Evento\("encerrar"\)/);
+  const escondida = metodo(programa, 'private static bool FaixaEscondida(');
+  assert.match(escondida, /IsWindowVisible/);
+  assert.match(escondida, /IsIconic/);
+  assert.match(escondida, /WS_EX_LAYERED/);
+  assert.match(escondida, /GetLayeredWindowAttributes/);
+  assert.match(escondida, /LWA_ALPHA/);
+  const nativo = fonte('Nativo.cs');
+  assert.match(nativo, /static extern bool IsIconic\(/);
+  assert.match(nativo, /GWL_EXSTYLE = -20/);
+  assert.match(nativo, /LWA_ALPHA = 0x2/);
+  assert.match(nativo, /SWP_ASYNCWINDOWPOS = 0x4000/);
+});
+
+test('a faixa é recolocada no topo ao centro do monitor principal a cada 1 s (sem SWP_NOMOVE)', () => {
+  const programa = fonte('Programa.cs');
+  const tique = metodo(programa, 'private static void TiqueDoCursor(');
+  // escondida é conferida antes de recolocar: SetWindowPos numa minimizada mexeria só na posição restaurada
+  assert.ok(tique.indexOf('FaixaEscondida(h)') >= 0 && tique.indexOf('FaixaEscondida(h)') < tique.indexOf('Faixa.Recolocar('));
+  assert.match(tique, /SWP_ASYNCWINDOWPOS/, 'outro thread: o tique não espera a UI');
+  const faixa = fonte('Faixa.cs');
+  const recolocar = metodo(faixa, 'public static void Recolocar(');
+  assert.match(recolocar, /Screen\.PrimaryScreen\.Bounds/);
+  assert.match(recolocar, /HWND_TOPMOST/);
+  assert.ok(!/SWP_NOMOVE/.test(recolocar), 'reposiciona: sem SWP_NOMOVE');
+  const noTopo = metodo(faixa, 'private void NoTopo()');
+  assert.match(noTopo, /Recolocar\(/);
+  assert.ok(!/SWP_NOMOVE/.test(noTopo));
 });

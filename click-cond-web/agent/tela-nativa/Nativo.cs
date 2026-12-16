@@ -81,6 +81,9 @@ namespace PrestareTela
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_SHOWWINDOW = 0x0040;
+        public const uint SWP_ASYNCWINDOWPOS = 0x4000;
+        public const int GWL_EXSTYLE = -20;
+        public const uint LWA_ALPHA = 0x2;
 
         // Ganchos de baixo nível (entrada local tem prioridade) e o atalho Ctrl+Shift+F12.
         public const int WH_KEYBOARD_LL = 13;
@@ -115,6 +118,15 @@ namespace PrestareTela
 
         [DllImport("user32.dll")]
         public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint crKey, out byte bAlpha, out uint dwFlags);
 
         public const uint GA_ROOT = 2;
         public const int UOI_NAME = 2;
