@@ -140,7 +140,7 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
       type: 'object',
       properties: {
         texto: { type: 'string', description: 'O que disseram para identificar, ex.: "Ana 204", "bloco B 12", "facial da entrada".' },
-        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'encomenda', 'delivery', 'porteiro'], description: 'Opcional. Na dúvida NÃO passe tipo: sem ele a busca olha tudo (visitante, morador, prestador, aparelho). Passe só quando tiver certeza do tipo.' },
+        tipo: { type: 'string', enum: ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'encomenda', 'delivery', 'porteiro'], description: 'Opcional. Para encomenda, delivery ou porteiro, passe o tipo e só a unidade ou o nome (ex.: tipo encomenda, texto "A 106"; tipo porteiro, texto "João"). Para pessoas e aparelhos, na dúvida NÃO passe tipo: sem ele a busca olha tudo (visitante, morador, prestador, aparelho).' },
       },
       required: ['texto'],
     },
@@ -664,8 +664,10 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       alvoId = n;
       // Tipo trocado pelo modelo: o id bate com exatamente um candidato do buscar → vale o tipo dele.
       const tipos = saida.candidatos.get(n);
-      if (tipos && !tipos.has(alvoTipo) && tipos.size === 1 && aceitos.includes([...tipos][0] as TipoAlvo)) {
-        alvoTipo = [...tipos][0] as TipoAlvo;
+      if (tipos && !tipos.has(alvoTipo)) {
+        const atendidos = [...tipos].filter((t) => aceitos.includes(t as TipoAlvo));
+        if (atendidos.length === 1 && tipos.size === 1) alvoTipo = atendidos[0] as TipoAlvo;
+        else if (!atendidos.length) return { erro: `esse candidato é ${[...tipos].join(' ou ')}; a ficha ${ficha} atende ${aceitos.join(', ')}` };
       }
     }
     const execucao = await this.diagnostico.executar(ficha, this.contextoIa(conversa), { tipo: alvoTipo, id: alvoId });
@@ -790,7 +792,7 @@ Regras:
 - Não inicie de novo um passo a passo que você acabou de iniciar, a não ser que peçam para recomeçar.
 - Para problema de aparelho, facial, agente ou internet, use diagnosticar com a ficha aparelhos (alvo_tipo portaria, ou o aparelho achado com buscar) em vez de estado_portaria — não use os dois. estado_portaria fica para perguntas gerais sobre a portaria.
 - Use diagnosticar quando contarem um problema com uma pessoa (não entra, o facial não reconhece, o PIN não funciona) ou com um aparelho: primeiro buscar para achar quem ou qual é; com mais de um candidato, pergunte qual é antes de diagnosticar (nunca escolha por conta própria). Para aparelho ou para a portaria inteira, use a ficha aparelhos.
-- Escolha da ficha: PIN, QR ou convite que não funciona → ficha convite; encomenda ou delivery (aviso, retirada, atraso) → ficha entrega; porteiro que não consegue entrar no sistema → ficha login. Nunca repita o PIN inteiro na resposta: no máximo os 2 últimos dígitos.
+- Escolha da ficha: PIN, QR ou convite que não funciona → ficha convite; encomenda ou delivery (aviso, retirada, atraso) → ficha entrega; porteiro que não consegue entrar no sistema → ficha login. Para encomenda, delivery ou porteiro, chame buscar com o tipo e só a unidade ou o nome (ex.: tipo encomenda, texto "A 106"). Nunca repita o PIN inteiro na resposta: no máximo os 2 últimos dígitos.
 - Depois do diagnóstico, explique o achado principal em 1 ou 2 frases e diga o que você fez ou qual botão clicar (o botão aparece na mensagem do diagnóstico com o título da correção).
 - Correções do diagnóstico: as de autonomia "sozinha" você pode aplicar com corrigir; as de "confirmar" você não aplica — diga ao porteiro para clicar no botão com o título; as de "guia" iniciam o passo a passo; as de "escalar" pedem chamar_atendente. ${
       conversa.aberta_por_tipo === 'sindico'

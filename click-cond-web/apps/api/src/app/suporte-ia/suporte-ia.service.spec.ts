@@ -532,6 +532,26 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
     expect(ia.gerarComFerramentas.mock.calls[0][2]).toMatch(/encomenda ou delivery.*ficha entrega/);
   });
 
+  it('id de candidato cujo tipo a ficha não atende: erro ao modelo e a ficha não roda', async () => {
+    const { servico, ia, busca, diagnostico } = montar();
+    busca.buscar.mockResolvedValue([{ tipo: 'encomenda', id: 9, rotulo: 'Encomenda — A 106' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: '106' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'login', alvo_tipo: 'porteiro', alvo_id: 9 } }]))
+      .mockResolvedValueOnce(resposta('ok'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 2).erro).toMatch(/candidato é encomenda; a ficha login atende porteiro/);
+    expect(diagnostico.executar).not.toHaveBeenCalled();
+  });
+
+  it('a descrição do buscar cita encomenda, delivery e porteiro', async () => {
+    const { servico, ia } = montar();
+    await servico.responder(42);
+    const decl = ia.gerarComFerramentas.mock.calls[0][1].find((f: any) => f.name === 'buscar');
+    expect(decl.parameters.properties.tipo.description).toMatch(/encomenda, delivery ou porteiro/);
+    expect(ia.gerarComFerramentas.mock.calls[0][2]).toMatch(/Para encomenda, delivery ou porteiro, chame buscar com o tipo/);
+  });
+
   it('porteiro que não entra no sistema: ficha login com alvo porteiro', async () => {
     const { servico, ia, diagnostico } = montar();
     ia.gerarComFerramentas
