@@ -1,6 +1,7 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { DiagnosticoService } from './diagnostico.service';
 import { FotoQualidadeService } from './foto-qualidade.service';
+import { FotoNaHoraController } from './foto-na-hora.controller';
 import { BuscaAlvoService } from './busca-alvo.service';
 import { EnviosService } from './envios.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
@@ -25,6 +26,7 @@ import { PlantaoModule } from '../plantao/plantao.module';
  */
 @Module({
   imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule],
+  controllers: [FotoNaHoraController],
   providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
   exports: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService],
 })
