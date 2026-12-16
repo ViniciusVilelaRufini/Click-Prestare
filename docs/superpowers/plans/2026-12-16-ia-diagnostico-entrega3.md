@@ -1,4 +1,4 @@
-# IA que resolve — Entrega 3 (conta do app, interfone, pedir foto nova, lembrete de biometria) Implementation Plan
+# IA que resolve — Entrega 3 (conta do app, interfone, pedir foto nova, lembrete de biometria, Reconhecimento facial no app) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development. Steps use checkbox (`- [ ]`) syntax.
 
@@ -8,6 +8,8 @@
 - Na ficha `pessoa`:
   - pedir foto nova ao morador pelo app, com o estado "foto a refazer";
   - lembrar o morador de responder sobre a biometria.
+
+- No app: opção "Reconhecimento facial" para o próprio titular autorizar ou revogar a biometria a qualquer momento (decisão do dono, 16/12).
 
 Toda correção que chega a uma pessoa de fora é `confirmar`, auditada e tem teto.
 
@@ -50,7 +52,9 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`) e a `click-c
 | Redefinições | `schema.prisma:2146` `Redefinicoes_Senha` (papel, id_conta, criado_em, usado_em, expira_em); papéis em `mobile-auth.service.ts:3654-3672` | existe |
 | Condomínio ativo/em análise | `schema.prisma:246-250` `Condominios.ativo` + `aprovado_em` (0 + nulo = em análise; 0 + preenchido = desativado) | existe |
 | Consentimento | `consentimentos/consentimentos.service.ts:114` `pendentes(user)`: `precisaAceitar` = privacidade ausente ou desatualizada **ou** revogada pelo operador; `:447` `autorizouBiometria` | a regra está presa ao JwtPayload, **falta método por idUser** |
-| Onde o morador responde a biometria | app `lib/pages/shared/aceite_privacidade.dart:23-60` (`PortaDeEntrada`): a tela só aparece com `precisaAceitar`. Não há outra tela para mudar a resposta (`apiRegistrarConsentimento` só é chamado ali) | lembrete só funciona quando o app vai perguntar |
+| Onde o morador responde a biometria | app `lib/pages/shared/aceite_privacidade.dart:23-60` (`PortaDeEntrada`): a tela só aparece com `precisaAceitar`. Não há outra tela para mudar a resposta (`apiRegistrarConsentimento`, em `lib/controllers/controller_consentimento.dart:28`, só é chamado ali) | lembrete só funciona quando o app vai perguntar; **falta a tela no app** (Task 9) |
+| Rotas do titular | `consentimentos/consentimentos.controller.ts`, com `UsuarioAppGuard`: `GET pendentes` (`:19`; devolve `biometria.{respondida, aceita}`), `POST /consentimentos` (`:24`; grava privacidade **e** biometria juntas), `POST revogar-biometria` (`:39`, titular). `revogarBiometria` (`consentimentos.service.ts:268`) grava a recusa, tira o rosto (`unsyncMorador`) e apaga a foto (banco e storage) | revogar já existe; **falta aceitar só a biometria** sem regravar a privacidade |
+| Telas do app | `lib/pages/shared/configuracoes/configuracoes_view.dart` (seções "Notificações" `:299` e "Conta" `:312`; "Testar notificação" `:344`); Perfil do morador = `EditMorador` (aberto por `_editProfile`, `lib/pages/sindico/list_condominiums.dart:494`); teste de tela de consentimento em `test/aceite_privacidade_test.dart` | ponto de entrada da opção nova |
 | Foto pelo app | app `lib/pages/shared/morador/edit_morador.dart:102-131` → `updateMoradorApi` (`/moradores/update`) → `MobileAuthService.saveMorador` (`mobile-auth.service.ts:5312`), que grava `foto_pessoa` em `:5476` | **bug:** o update não chama `facial.syncMorador`. O `tickSyncRetry` (`facial/facial.service.ts:1024`) só refaz `onlyPending`, então foto trocada pelo app não chega ao facial de quem já estava `synced` |
 | Destino do toque no push | app `lib/services/destino_push.dart` | `type` desconhecido só abre o app, então os pushes novos não exigem versão nova |
 | Quem pode tocar | `interfone/interfone-push.service.ts:246` `podemTocar(ids, {ignorarPreferencia})`; `:266` `podemReceberPedido`; versões em `:12,17,23` | existe |
@@ -95,8 +99,11 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`) e a `click-c
   - **Apaga o token morto** (`esquecerToken`), como todo envio normal já faz. Se o token ficasse, o `podemTocar` contaria um celular que não existe e a ficha diria "pode tocar".
   - `diagnosticarPush` (autoatendimento) não muda.
   - O teste usa o alerta comum (FCM). No iPhone ele não testa o VoIP do interfone: a ficha confere `voip_token` à parte e o texto do resultado diz isso.
-- **R6. Lembrete de biometria.** Só quando o app vai de fato perguntar: `situacaoBiometria(idUser).precisaAceitar && !revogadaPeloOperador && !respondida`, com morador maior de idade, conta com aparelho e consentimento não recusado.
+- **R6. Lembrete de biometria** (aprovado pelo dono em 16/12).
+  - Porteiro e síndico podem enviar (e a operadora no CRM, regra 8.2 do spec): correção `confirmar`, **não** `soSindico`, auditada pelo motor (`SUPORTE_IA`) e registrada em `diagnostico_envios`.
+  - Só quando o app vai de fato perguntar: `situacaoBiometria(idUser).precisaAceitar && !revogadaPeloOperador && !respondida`, com morador maior de idade, conta com aparelho e consentimento não recusado.
   - Nunca a quem recusou, a quem foi revogado pelo operador ou a menor.
+  - No máximo 1 a cada 7 dias.
   - O texto diz que pode recusar e que PIN e portaria continuam.
 - **R7. Pedir foto nova.** Só com `podeTerRosto` (cadastro, idade e consentimento ok), foto `ruim`, `sem_foto` ou só de registro, morador maior e conta com aparelho.
   - Texto: "abra o app > Perfil > Editar > foto" (spec 8.5).
@@ -117,6 +124,24 @@ Caminhos relativos a `click-cond-web/` (API em `apps/api/src/app/`) e a `click-c
   - Nenhum deles importa `DiagnosticoModule` nem `SuporteIaModule` (conferido em `interfone.module.ts:40`, `moradores.module.ts:18` e `plantao.module.ts`), então não há ciclo.
   - `diagnostico.module.spec.ts` sobrescreve os três com dublês.
 - **R12. Painel.** "Foto a refazer" na lista de Moradores do console e no painel "Saúde do condomínio" fica para a Entrega 4. Nesta entrega o estado aparece na ficha e na IA.
+- **R13. "Reconhecimento facial" no app** (aprovado pelo dono em 16/12).
+  - **Rota nova do titular:** `POST /consentimentos/biometria` `{aceito: boolean}`, no `ConsentimentosController` (`UsuarioAppGuard`, só token de usuário do app).
+    - `aceito: true` → `ConsentimentosService.responderBiometria(user, true)`:
+      - grava **só** a linha `biometria` (versão atual, aceito=1). Não regrava a privacidade: o titular não deu esse aceite agora;
+      - limpa `REVOGADO_PELO_OPERADOR` dos cadastros dele, como o `registrar` já faz (R5b);
+      - sobe os rostos (`enviarRostosAposAceite`).
+    - `aceito: false` → o `revogarBiometria(user)` de sempre: grava a recusa, tira o rosto dos faciais pelo `unsyncMorador`, como a revogação do operador, e apaga a foto. A rota antiga `revogar-biometria` continua.
+  - **Estado:** a tela lê o `GET /consentimentos/pendentes` que já existe (`biometria.aceita` e `respondida`). Não precisa de rota nova de leitura.
+  - **Onde fica:**
+    - tela nova `ReconhecimentoFacialPage`;
+    - entrada em Configurações (seção "Conta");
+    - entrada no Perfil do morador (`EditMorador`, perto da foto).
+    - Aparece para qualquer conta do app: o consentimento é da pessoa, e vale para os cadastros de morador dela.
+  - **Revogar** pede confirmação e diz o efeito: o rosto sai dos faciais e a foto do reconhecimento é apagada. Para voltar, autorize de novo e envie foto nova em Perfil > Editar.
+  - **Autorizar** sem foto no cadastro diz para enviar a foto em Perfil > Editar.
+  - **Menor:** sem conta no app (Cláusula 8.3); o termo do responsável segue pelo caminho de hoje.
+  - **Publicação:** só emulador e `flutter test`. TestFlight e Play Store só quando o dono pedir.
+  - Com a tela, quem recusou passa a ter caminho de volta: a ficha Pessoa orienta "em Configurações > Reconhecimento facial (app atualizado)". O lembrete continua sem ir a quem recusou (R6).
 
 ## Global Constraints
 
@@ -142,6 +167,11 @@ As das Entregas 1 e 2, e mais:
 4. Lembrete de biometria nunca é oferecido a quem recusou, a quem foi revogado pelo operador, a menor ou a quem não tem celular.
 5. Push de teste com token morto → o aparelho sai de `Users_Devices` e o `podemTocar` seguinte não conta mais aquele celular. `diagnosticarPush` não muda.
 6. Foto trocada pelo app → `syncMorador` chamado uma vez. Mesma foto reenviada (app manda a URL atual) → não chama.
+7. `POST /consentimentos/biometria`:
+   - token de portaria ou CRM é recusado;
+   - aceitar não grava linha de privacidade;
+   - revogar tira o rosto (`unsyncMorador`) e apaga a foto, como a rota de revogação de hoje;
+   - a tela do app só revoga depois da confirmação.
 
 ---
 
@@ -455,10 +485,10 @@ Testes:
 - Texto: "Pedido enviado ao celular de <Nome>. Quando ela trocar a foto no app, o rosto vai ao facial sozinho."
 
 **Consentimento** (`:362-387`). Pendente (o ramo "Aguardando…") e a R6 satisfeita:
-- `lembrar_biometria` (`confirmar`), título "Lembrar <Nome> de responder sobre a biometria no app", fora do teto de 7 dias.
+- `lembrar_biometria` (`confirmar`, sem `soSindico`: porteiro, síndico ou operadora confirmam; R6), título "Lembrar <Nome> de responder sobre a biometria no app", fora do teto de 7 dias.
 - Executa `envios.enviar('lembrete_biometria', {morador}, …)` → `enviarParaUsuario(idUser, "<Condomínio>: reconhecimento facial", "Abra o app para responder se autoriza o reconhecimento facial na portaria. Você pode aceitar ou recusar; a entrada por PIN e pela portaria continua.", {type:'biometria_lembrete'})`.
 - Sem aparelho (nunca entrou) → não oferece; o achado vira "<Nome> ainda não entrou no app; sem isso não responde sobre a biometria" e a F3 cobre o acesso.
-- Recusou ou foi revogado → não oferece (o texto atual continua).
+- Recusou ou foi revogado → não oferece o lembrete. O texto do achado de recusa (`ficha-pessoa.ts:381`) passa a ser: "<Nome> recusou a biometria no app. Só <Nome> pode mudar isso, em Configurações > Reconhecimento facial (app atualizado)." O caso revogado ganha a mesma orientação.
 
 Testes:
 - `foto de lado com app → pedir_foto_app confirmar antes de foto_no_balcao`;
@@ -468,7 +498,8 @@ Testes:
 - `sem consentimento → nem foto, nem pedir_foto_app`;
 - `menor com termo → sem pedir_foto_app`;
 - `pendente com app → lembrar_biometria`;
-- `recusou → sem lembrete`;
+- `recusou → sem lembrete e achado aponta Configurações > Reconhecimento facial`;
+- `lembrar_biometria não é soSindico (porteiro confirma pelo motor)`;
 - `revogado pelo operador → sem lembrete`;
 - `sem aparelho → sem lembrete e achado de entrar no app`;
 - `lembrete no teto de 7 dias não é oferecido`;
@@ -476,7 +507,74 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(diagnostico): pedir foto nova pelo app e lembrar o aceite da biometria`.
 
-### Task 9: IA usa as fichas novas
+### Task 9: "Reconhecimento facial" no app (titular autoriza ou revoga)
+
+**Files:**
+- API: `consentimentos/consentimentos.service.ts`, `consentimentos.controller.ts` (+ `consentimentos.biometria-titular.spec.ts`).
+- App (`C:/w/ia-entrega3/click-cond-app/click-cond-app`):
+  - `lib/controllers/controller_consentimento.dart`;
+  - Create `lib/pages/shared/configuracoes/reconhecimento_facial_page.dart`;
+  - `lib/pages/shared/configuracoes/configuracoes_view.dart` (tile na seção "Conta");
+  - `lib/pages/shared/morador/edit_morador.dart` (linha "Reconhecimento facial" perto da foto);
+  - Create `test/reconhecimento_facial_page_test.dart`.
+
+**Interfaces (Produces):**
+```ts
+// API (UsuarioAppGuard) — POST /consentimentos/biometria  body { aceito: boolean }  → 200 { ok: true, aceita: boolean }
+ConsentimentosService.responderBiometria(user: JwtPayload, aceito: boolean): Promise<{ ok: true; aceita: boolean }>
+//  aceito=true : consentimentos.create({tipo:'biometria', versao: POLITICA_VERSAO, aceito:1}),
+//                moradores.updateMany(REVOGADO_PELO_OPERADOR → null), void enviarRostosAposAceite(idUser)
+//  aceito=false: revogarBiometria(user)  (mesma revogação do titular de hoje)
+```
+```dart
+// controller_consentimento.dart
+Future<Map?> apiSituacaoBiometria();              // GET /consentimentos/pendentes → body['biometria'] ({respondida, aceita}); erro → null
+Future<bool> apiResponderBiometria(bool aceito);  // POST /consentimentos/biometria
+// reconhecimento_facial_page.dart
+class ReconhecimentoFacialPage extends StatefulWidget { final Future<Map?> Function()? carregar; final Future<bool> Function(bool)? responder; } // injetáveis para teste
+```
+
+**Comportamento da tela** (tema Prestare Dark, componentes do app: `AppSpacing`, `_SettingsTile`, `displayMessage`):
+- **Estado** vindo de `apiSituacaoBiometria`:
+  - "Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial";
+  - "Não autorizado";
+  - "Você ainda não respondeu";
+  - sem rede → "Não foi possível carregar agora" e "Tentar de novo".
+- **Texto fixo** (Art. 9º e 11): finalidade (abrir a portaria pelo rosto), que é opcional, que dá para mudar a qualquer momento e que a entrada por PIN e pela portaria continua. Link para a política de privacidade (mesma URL da Configurações).
+- **Botão "Autorizar o reconhecimento facial"** (quando não autorizado) → `apiResponderBiometria(true)`. Ao dar certo: "Autorizado. Se o seu cadastro estiver sem foto, envie uma em Perfil > Editar."
+- **Botão "Revogar a autorização"** (quando autorizado) abre a confirmação: "Seu rosto será retirado dos faciais do condomínio e a foto do reconhecimento será apagada. Para voltar a usar, autorize de novo e envie uma foto nova em Perfil > Editar."
+  - Botões "Revogar" e "Cancelar".
+  - Só depois do "Revogar" chama `apiResponderBiometria(false)`.
+- Erro do servidor → mensagem e o estado não muda. Botão desabilitado enquanto envia (sem clique duplo).
+- **Entradas:** tile "Reconhecimento facial" (ícone `PhosphorIcons.scan` ou equivalente existente) na seção "Conta" da `ConfiguracoesView`, e linha clicável no `EditMorador`.
+
+**Testes API:**
+- `aceitar grava só biometria e não grava privacidade`;
+- `aceitar limpa REVOGADO_PELO_OPERADOR e chama enviarRostosAposAceite`;
+- `revogar chama revogarBiometria do titular (rosto sai via unsyncMorador, foto apagada)`;
+- `token de portaria recusado pelo UsuarioAppGuard`;
+- `pendentes depois de aceitar → biometria.aceita=true`.
+
+**Testes do app** (`flutter test`, no padrão de `test/aceite_privacidade_test.dart`):
+- `mostra Autorizado / Não autorizado / ainda não respondeu`;
+- `revogar pede confirmação e só chama responder(false) depois do Revogar`;
+- `Cancelar não chama nada`;
+- `autorizar chama responder(true) e mostra o aviso da foto`;
+- `erro mantém o estado e mostra mensagem`;
+- `botão desabilitado enquanto envia`;
+- `ConfiguracoesView tem o tile Reconhecimento facial`.
+
+- [ ] Steps TDD: API primeiro (teste → FAIL → implementar → PASS, `tsc`), depois o app (`flutter test test/reconhecimento_facial_page_test.dart` e a suíte inteira `flutter test`).
+- [ ] Emulador (Voltz_35, `-gpu host -cores 4`, APK x86_64 com `install -r`) apontando para a API com a rota nova, com morador de teste:
+  - autorizar → rosto volta a `synced`;
+  - revogar → `face_sync_status='revoked'`, foto apagada e rosto fora do facial.
+
+  **Sem TestFlight e sem Play Store:** só quando o dono pedir.
+- [ ] Commits:
+  - `feat(consentimentos): titular aceita ou revoga a biometria pelo app`;
+  - `feat(app): tela Reconhecimento facial no Perfil e nas Configurações`.
+
+### Task 10: IA usa as fichas novas
 
 **Files:** `suporte-ia/suporte-ia.service.ts` (+spec).
 
@@ -494,7 +592,8 @@ Testes:
   - interfone que não toca, morador que não atende ou autorização que não chega no celular → buscar tipo unidade com só a unidade (ou o morador) → ficha `interfone`;
   - foto ruim: a ficha pessoa oferece pedir foto nova pelo app (botão) ou tirar no balcão (passo a passo);
   - correções que mandam aviso, e-mail ou link a alguém são sempre botão: nunca diga que enviou antes do botão;
-  - nunca cite nome de outros moradores da unidade nem de visitantes.
+  - nunca cite nome de outros moradores da unidade nem de visitantes;
+  - morador que quer autorizar ou revogar a biometria faz isso no app, em Configurações > Reconhecimento facial (só ele; a portaria não muda isso).
 
 Testes:
 - `"o morador Ana do 204 não recebe notificação" → buscar → diagnosticar app`;
@@ -505,7 +604,7 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(suporte-ia): IA usa as fichas do app e do interfone`.
 
-### Task 10: Verificação, SQL no RDS, publicação e teste em produção
+### Task 11: Verificação, SQL no RDS, publicação e teste em produção
 
 - [ ] `scratchpad/verifica.sh` (o da Entrega 1) verde, com a falha conhecida de relatórios: tsc, jest de api, crm e console, build dos três, boot da API.
 - [ ] Revisão final do branch com o Review Focus acima.
@@ -517,6 +616,7 @@ Testes:
   - ficha pessoa de alguém com foto ruim, para ver o botão "Pedir foto nova".
   - **Não clicar** em push de teste, pedir foto, lembrete, link ou avisar síndico sem o dono (chegam a pessoas reais).
 - [ ] Teste do bug da foto pelo app no emulador (Voltz_35) com morador de teste: trocar a foto em Perfil > Editar e conferir `face_sync_status` voltando a `synced` com a foto nova.
+- [ ] App: `flutter test` verde. Teste da tela "Reconhecimento facial" no emulador contra a API publicada, com morador de teste (autorizar e revogar). **App novo só no emulador:** TestFlight e Play Store só quando o dono pedir.
 - [ ] Relatório `docs/operacao/ia-diagnostico-entrega3-2026-12-16.md` e memória.
 
 ## Lacunas conhecidas (não entram nesta entrega)
@@ -524,13 +624,17 @@ Testes:
 - **Push não registrado:** registro de envio de push e e-mail do sistema continua fora (spec 4.7). Só os envios desta entrega ficam em `diagnostico_envios`.
 - **Login com e-mail errado:** tentativa com e-mail que não é de nenhuma conta não vai ao `audit_logs`; a ficha avisa isso no texto.
 - **Badge "foto a refazer"** na lista de Moradores e no painel: Entrega 4 (R12).
-- **Recusa da biometria sem volta pelo app:** o morador que recusou não tem tela no app para mudar de ideia (ver pergunta 2).
+- **App antigo:** até a versão com a tela "Reconhecimento facial" chegar às lojas (só quando o dono pedir), quem recusou continua sem caminho de volta nos aparelhos com o app antigo.
 
-## Perguntas ao dono
+## Decisões do dono (16/12)
 
-1. **Lembrete de biometria (LGPD).** A portaria pode mandar ao morador um push lembrando de responder sobre o reconhecimento facial?
-   - Proposta: só quando o app vai mesmo perguntar, nunca depois de recusa ou de revogação, no máximo 1 a cada 7 dias, com texto dizendo que ele pode recusar e que PIN e portaria continuam.
-   - Ou prefere que só o síndico possa mandar, ou que não exista?
-2. **Morador que recusou a biometria não tem como mudar de ideia no app.** A pergunta só volta se a política mudar ou se o condomínio revogar.
-   - Criamos no Perfil do app uma opção "Reconhecimento facial" para aceitar ou recusar a qualquer momento? Isso exige versão nova do app.
-   - Até lá, a ficha só orienta e escala.
+1. **Lembrete de biometria:** porteiro e síndico podem enviar (`confirmar`, não `soSindico`), auditado, com os limites da R6:
+   - só quando o app vai perguntar;
+   - nunca depois de recusa ou de revogação;
+   - 1 a cada 7 dias;
+   - texto dizendo que pode recusar e que PIN e portaria continuam.
+
+   Aplicado na R6 e na Task 8.
+2. **Opção "Reconhecimento facial" no app:** o próprio titular aceita ou revoga a biometria a qualquer momento. Aplicado na R13 e na Task 9. Teste em `flutter test` e no emulador; TestFlight e Play Store só quando o dono pedir.
+
+Sem perguntas em aberto.
