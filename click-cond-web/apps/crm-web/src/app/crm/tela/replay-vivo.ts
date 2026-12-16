@@ -26,33 +26,55 @@ export function campoDe(el: Element | null): CampoReplay | null {
 
 /** Rótulo do alvo do comando: até 60 caracteres. */
 const MAX_ROTULO = 60;
+/** Sem rótulo confiável (texto de algo que não é clicável, campo sem nome): a auditoria diz só isto. */
+export const SEM_ROTULO = 'elemento sem rótulo';
 /** Quanto subir procurando aria-label/title (o ícone dentro do botão). */
 const NIVEIS_ROTULO = 5;
-const CAMPOS = 'input, textarea, select';
-const CLICAVEIS = 'button, a, [role="button"], [role="link"], [role="menuitem"], [role="tab"], label, summary';
+/** Onde se digita: o texto de dentro é dado (valor, nome de morador), nunca rótulo. */
+const CAMPOS = 'input, textarea, select, option, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
+/** Só o texto destes vira rótulo (é o que o botão diz); `label` também, sem os campos de dentro. */
+const CLICAVEIS = 'button, a, [role="button"], [role="menuitem"], [role="tab"]';
+const COM_TEXTO = `${CLICAVEIS}, label`;
 
 function textoCurto(t: string | null | undefined): string | null {
   const s = (t ?? '').replace(/\s+/g, ' ').trim();
   return s ? s.slice(0, MAX_ROTULO) : null;
 }
 
+/** Texto do nó sem o conteúdo de campos (valor de textarea, opções do select, contenteditable). */
+function textoSemCampos(n: Node): string {
+  let s = '';
+  n.childNodes.forEach((c) => {
+    if (c.nodeType === Node.TEXT_NODE) s += ` ${c.textContent ?? ''} `;
+    else if (c.nodeType === Node.ELEMENT_NODE && !(c as Element).matches(CAMPOS)) s += textoSemCampos(c);
+  });
+  return s;
+}
+
 /**
- * O que a operadora clicou, em palavras, para a auditoria do comando: aria-label, title ou o texto curto do botão
- * ou link (o que ela viu no replay). Campo de formulário só pelo aria-label, title, placeholder ou name: nunca o
- * valor nem o texto de dentro dele.
+ * O que a operadora clicou, em palavras, para a auditoria do comando (LGPD: nada do que está escrito na tela fora
+ * de botões). Ordem:
+ *  - campo (input, textarea, select, contenteditable, role=textbox): só aria-label, placeholder ou name;
+ *  - aria-label ou title do nó ou de um ancestral próximo (o ícone dentro do botão);
+ *  - o texto do botão, link, item de menu ou aba (ou de um label, sem os campos de dentro).
+ * Sem nada disso: SEM_ROTULO — o texto de um elemento comum (nome de morador numa linha) nunca entra.
  */
-export function rotuloDe(el: Element | null): string | null {
-  if (!el) return null;
+export function rotuloDe(el: Element | null): string {
+  if (!el) return SEM_ROTULO;
+  const achado = el.closest(CAMPOS);
+  const campo = achado?.matches('option') ? (achado.closest('select') ?? achado) : achado;
+  if (campo) {
+    return textoCurto(campo.getAttribute('aria-label')) ?? textoCurto(campo.getAttribute('placeholder')) ??
+      textoCurto(campo.getAttribute('name')) ?? SEM_ROTULO;
+  }
   let n: Element | null = el;
   for (let i = 0; n && i < NIVEIS_ROTULO; n = n.parentElement, i++) {
     const nome = textoCurto(n.getAttribute('aria-label')) ?? textoCurto(n.getAttribute('title'));
     if (nome) return nome;
-    if (n.matches(CAMPOS)) return textoCurto(n.getAttribute('placeholder')) ?? textoCurto(n.getAttribute('name'));
-    if (n.matches(CLICAVEIS)) break;
+    if (n.matches(COM_TEXTO)) break;
   }
-  const base = el.closest(CLICAVEIS) ?? el;
-  if (base.closest(CAMPOS)) return null;
-  return textoCurto(base.textContent);
+  const base = el.closest(COM_TEXTO);
+  return (base && textoCurto(textoSemCampos(base))) || SEM_ROTULO;
 }
 
 /**
