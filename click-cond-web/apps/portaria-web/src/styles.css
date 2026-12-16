@@ -331,6 +331,15 @@ html.light {
   .ps-seg button.on {
     color: var(--on-brand);
   }
+  /* Segmentado que não cabe (coluna estreita, painel de ajuda aberto): rola para o lado em vez de vazar por cima do
+     painel vizinho. Os botões não encolhem (min-width: auto do flex), então só a faixa rola. */
+  .ps-seg.ps-seg-rola {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
   .ps-seg-pill {
     position: absolute;
     top: 0;
