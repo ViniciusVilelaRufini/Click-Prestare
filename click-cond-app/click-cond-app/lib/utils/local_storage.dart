@@ -282,6 +282,12 @@ void setUserPhoto(String url) {
   }
 }
 
+/// Esquece o avatar guardado (a foto foi apagada no servidor).
+void clearUserPhoto() {
+  _inMemoryPhoto = '';
+  _guardar('photo', '');
+}
+
 String getUserType() {
   return _storage.getItem('loginType') ?? '';
 }

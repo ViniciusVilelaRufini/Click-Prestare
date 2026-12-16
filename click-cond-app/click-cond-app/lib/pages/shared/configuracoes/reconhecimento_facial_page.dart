@@ -91,7 +91,8 @@ class _ReconhecimentoFacialPageState extends State<ReconhecimentoFacialPage> {
     final confirmou = await showAppConfirmDialog(
       context,
       title: 'Revogar a autorização',
-      message: 'Seu rosto será retirado dos faciais do condomínio e a foto do reconhecimento será apagada. '
+      message: 'A foto do reconhecimento será apagada e o rosto do seu cadastro de morador, se houver, '
+          'será retirado dos faciais do condomínio. '
           'Para voltar a usar, autorize de novo e envie uma foto nova em Perfil > Editar.',
       confirmLabel: 'Revogar',
       cancelLabel: 'Cancelar',
@@ -167,7 +168,7 @@ class _ReconhecimentoFacialPageState extends State<ReconhecimentoFacialPage> {
         ? (
             PhosphorIcons.checkCircle,
             AppColors.signalOk(context),
-            'Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial',
+            'Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial (se você tiver cadastro de morador)',
           )
         : respondida
             ? (PhosphorIcons.prohibit, AppColors.signalDanger(context), 'Não autorizado')
@@ -258,8 +259,8 @@ class _ReconhecimentoFacialPageState extends State<ReconhecimentoFacialPage> {
         item(
           PhosphorIcons.arrowsClockwise,
           'Você decide',
-          'Você pode autorizar ou revogar a qualquer momento, nesta tela. Ao revogar, seu rosto sai dos '
-              'faciais do condomínio e a foto do reconhecimento é apagada.',
+          'Você pode autorizar ou revogar a qualquer momento, nesta tela. Ao revogar, a foto do reconhecimento é apagada e o rosto do seu '
+              'cadastro de morador, se houver, sai dos faciais do condomínio.',
         ),
         Align(
           alignment: Alignment.centerLeft,

@@ -11,6 +11,7 @@ import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/utils/contato_edicao.dart';
+import 'package:click/utils/foto_cadastro_morador.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/troca_email.dart';
 import 'package:click/widgets/alerts/modal_cupertino.dart';
@@ -163,14 +164,17 @@ class _EditMoradorPageState extends State<EditMorador> {
     );
     if (!mounted || changed) return;
     try {
-      final obj = await apiGetDetails("moradores", 0);
+      Future<Map<dynamic, dynamic>> buscar() async {
+        final obj = await apiGetDetails("moradores", 0);
+        return obj as Map<dynamic, dynamic>;
+      }
+      final foto = await relerFotoAposReconhecimento(
+        buscar: buscar,
+        gravarAvatar: setUserPhoto,
+        limparAvatar: clearUserPhoto,
+      );
       if (!mounted || changed) return;
-      final photoVal = (obj['foto_pessoa'] ?? obj['photo'] ?? obj['profile_image'])?.toString().trim();
-      setState(() {
-        imageFile = photoVal != null && photoVal.isNotEmpty && photoVal != 'null' && photoVal != 'undefined'
-            ? photoVal
-            : null;
-      });
+      setState(() => imageFile = foto);
     } catch (_) {
       // Sem rede: a foto mostrada fica como estava.
     }

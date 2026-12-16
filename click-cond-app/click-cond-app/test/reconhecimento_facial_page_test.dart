@@ -56,7 +56,7 @@ void main() {
   group('mostra Autorizado / Não autorizado / ainda não respondeu', () {
     testWidgets('autorizado', (t) async {
       await montar(t, situacao: autorizado);
-      expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial'), findsOneWidget);
+      expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial (se você tiver cadastro de morador)'), findsOneWidget);
       expect(btnRevogar, findsOneWidget);
       expect(btnAutorizar, findsNothing);
     });
@@ -105,8 +105,8 @@ void main() {
     await t.tap(btnRevogar);
     await t.pumpAndSettle();
     expect(
-      find.text('Seu rosto será retirado dos faciais do condomínio e a foto do reconhecimento será apagada. '
-          'Para voltar a usar, autorize de novo e envie uma foto nova em Perfil > Editar.'),
+      find.text('A foto do reconhecimento será apagada e o rosto do seu cadastro de morador, se houver, '
+          'será retirado dos faciais do condomínio. Para voltar a usar, autorize de novo e envie uma foto nova em Perfil > Editar.'),
       findsOneWidget,
     );
     expect(chamadas, isEmpty);
@@ -131,7 +131,7 @@ void main() {
     await t.tap(find.text('CANCELAR'));
     await t.pumpAndSettle();
     expect(chamadas, isEmpty);
-    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial'), findsOneWidget);
+    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial (se você tiver cadastro de morador)'), findsOneWidget);
     expect(habilitado(t, const Key('rf-botao')), isTrue);
   });
 
@@ -147,7 +147,7 @@ void main() {
     expect(find.text('Autorizado. Se o seu cadastro estiver sem foto, envie uma em Perfil > Editar.'), findsOneWidget);
     await t.tap(find.text('OK'));
     await t.pumpAndSettle();
-    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial'), findsOneWidget);
+    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial (se você tiver cadastro de morador)'), findsOneWidget);
   });
 
   testWidgets('erro mantém o estado e mostra mensagem', (t) async {
@@ -170,7 +170,7 @@ void main() {
     expect(find.textContaining('Não foi possível salvar agora'), findsOneWidget);
     await t.tap(find.text('OK'));
     await t.pumpAndSettle();
-    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial'), findsOneWidget);
+    expect(find.text('Autorizado: seu rosto pode abrir a portaria pelo reconhecimento facial (se você tiver cadastro de morador)'), findsOneWidget);
   });
 
   testWidgets('botão desabilitado enquanto envia', (t) async {
