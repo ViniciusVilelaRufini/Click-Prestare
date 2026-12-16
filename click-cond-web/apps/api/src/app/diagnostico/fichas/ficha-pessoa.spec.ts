@@ -3,6 +3,7 @@ import { FichaPessoa, PRAZO_CONSULTA_MS } from './ficha-pessoa';
 import { ContextoFicha, QuemAge, ResultadoFicha } from '../diagnostico.tipos';
 import { VereditoFoto } from '../foto-qualidade.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../../common/idade.util';
+import { FacialService } from '../../facial/facial.service';
 
 const AGORA = new Date('2026-12-16T15:00:00.000Z'); // 12:00 em Brasília
 const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
@@ -19,6 +20,13 @@ interface Opcoes {
   acessos?: any[] | Error;
   desconhecidos?: any[] | Error;
   vinculo?: any;
+  areas?: Set<number>;
+  visitante?: any;
+  pessoa?: any;
+  prestador?: any;
+  historico?: any[];
+  terceiroAutorizou?: boolean;
+  terceiroConsulta?: { declarado: boolean; biometria: boolean; maiorIdade: boolean };
 }
 
 const moradorBase = () => ({
@@ -34,6 +42,7 @@ const moradorBase = () => ({
   foto_pessoa: 'moradores/ana.jpg',
   face_sync_status: 'synced',
   face_sync_error: null,
+  face_enrolled_at: minutosAtras(600),
 });
 
 const estadoBase = () => ({
@@ -53,21 +62,48 @@ const resolveOuLanca = <T>(v: T | Error) => jest.fn(async () => {
 
 function montar(o: Opcoes = {}) {
   const morador = 'morador' in o ? o.morador : moradorBase();
+  const desconhecidos = o.desconhecidos ?? [];
   const prisma: any = {
     moradores: { findFirst: jest.fn(async () => morador) },
+    visitantes: { findFirst: jest.fn(async () => o.visitante ?? null) },
+    pessoas: { findFirst: jest.fn(async () => o.pessoa ?? null) },
+    visitas: {},
+    prestadores_servico: { findFirst: jest.fn(async () => o.prestador ?? null) },
     apartamentos_Users: { findFirst: jest.fn(async () => ('vinculo' in o ? o.vinculo : { id_apto: 3 })) },
     consentimentos: { findMany: jest.fn(async () => o.ultimosConsentimentos ?? []) },
-    acessos_Facial: { findMany: resolveOuLanca(o.desconhecidos ?? []) },
+    acessos_Facial: {
+      // tipo_pessoa 'desconhecido' = contagem dos não identificados; o resto = histórico de terceiro.
+      findMany: jest.fn(async (q: any) => {
+        if (q?.where?.tipo_pessoa === 'desconhecido') {
+          if (desconhecidos instanceof Error) throw desconhecidos;
+          return desconhecidos;
+        }
+        return o.historico ?? [];
+      }),
+    },
   };
+  const real = FacialService.prototype as any;
   const facial: any = {
     syncMorador: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f1' })),
+    syncVisitante: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f2' })),
+    syncPessoa: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f3' })),
+    syncPrestadorServico: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f4' })),
     listAcessosPessoa: resolveOuLanca(o.acessos ?? []),
+    gatedAreaDeviceIds: jest.fn(async () => o.areas ?? new Set<number>()),
+    vagasVigentesComPrazoRemoto: jest.fn(async () => new Set<number>()),
+    // As regras de verdade (sem `this`): a ficha não pode divergir do sync.
+    autorizacaoVisitanteAgora: real.autorizacaoVisitanteAgora,
+    prestadorNoDiaAutorizado: real.prestadorNoDiaAutorizado,
   };
   const consentimentos: any = { autorizouBiometria: resolveOuLanca(o.autorizou ?? true) };
+  const terceiros: any = {
+    autorizouBiometria: jest.fn(async () => o.terceiroAutorizou ?? true),
+    consultar: jest.fn(async () => o.terceiroConsulta ?? { declarado: false, biometria: false, maiorIdade: false }),
+  };
   const suporte: any = { estado: jest.fn(async () => o.estado ?? estadoBase()) };
   const fotos: any = { avaliar: resolveOuLanca(o.veredito ?? { estado: 'boa' }) };
-  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos);
-  return { ficha, prisma, facial, consentimentos, suporte, fotos };
+  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros);
+  return { ficha, prisma, facial, consentimentos, suporte, fotos, terceiros };
 }
 
 const v = (r: ResultadoFicha, codigo: string) => r.verificacoes.find((x) => x.codigo === codigo)!;
@@ -346,10 +382,329 @@ describe('FichaPessoa (morador)', () => {
     expect(codigos(r)).toContain('regravar_rosto');
   });
 
-  it('alvo que ainda não é morador: não verificado (Task 6)', async () => {
+  it('alvo sem id: não verificado e só escalar', async () => {
     const { ficha } = montar();
-    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 3 });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: null });
     expect(r.verificacoes[0].estado).toBe('nao_verificado');
+    expect(codigos(r)).toEqual(['escalar']);
+  });
+
+  it('"não identificado" com achado que avisa que pode ser de outra pessoa', async () => {
+    const { ficha } = montar({ desconhecidos: [{ timestamp: minutosAtras(10) }] });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(r.achados.some((a) => /não entrou pelo facial nas últimas 24 h/.test(a) && /pode ser de outra pessoa/.test(a))).toBe(true);
+  });
+
+  it('"não identificado" não sugere regravar se a pessoa entrou pelo facial nas últimas 24 h', async () => {
+    const { ficha } = montar({
+      desconhecidos: [{ timestamp: minutosAtras(10) }],
+      acessos: [{ id_condominio: 1, evento: 'entrada', observacao: null, timestamp: minutosAtras(120) }],
+    });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  it('"não identificado" não sugere regravar se o rosto foi gravado há menos de 10 min (ou sem data)', async () => {
+    for (const enrolled of [minutosAtras(5), null]) {
+      const { ficha } = montar({ desconhecidos: [{ timestamp: minutosAtras(3) }], morador: { ...moradorBase(), face_enrolled_at: enrolled } });
+      const r = await ficha.conferir(ctx, alvo);
+      expect(codigos(r)).not.toContain('regravar_rosto');
+    }
+  });
+
+  it('"não identificado" não sugere regravar se o histórico não pôde ser lido', async () => {
+    const { ficha } = montar({ desconhecidos: [{ timestamp: minutosAtras(10) }], acessos: new Error('db') });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(v(r, 'tentativas').estado).toBe('nao_verificado');
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  describe('regravar: o que o sync devolve vira frase certa', () => {
+    const rodar = async (retorno: any) => {
+      const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+      facial.syncMorador.mockResolvedValueOnce(retorno);
+      const r = await ficha.conferir(ctx, alvo);
+      return r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    };
+    it('photo_unreachable', async () => {
+      const out = await rodar({ ok: false, reason: 'photo_unreachable' });
+      expect(out).toEqual({ ok: false, texto: 'Não consegui ler a foto do cadastro; tire uma foto nova.' });
+    });
+    it('remocao_pendente', async () => {
+      const out = await rodar({ ok: false, removed: false, reason: 'remocao_pendente' });
+      expect(out.ok).toBe(false);
+      expect(out.texto).toMatch(/não deve ter rosto/);
+      expect(out.texto).toMatch(/tenta de novo sozinho/);
+    });
+    it('{ok:true, removed:true}: concluído, a pessoa não deve ter rosto', async () => {
+      const out = await rodar({ ok: true, removed: true, reason: 'sem_unidade' });
+      expect(out.ok).toBe(true);
+      expect(out.texto).toMatch(/Pelas regras do cadastro, Ana não deve ter rosto no facial agora/);
+    });
+  });
+
+  it('facial de área com reserva fora do ar não conta para morador comum', async () => {
+    const estado = estadoBase();
+    estado.aparelhos.push({ id: 3, nome: 'Facial Piscina', tipo: 'facial', ativo: true, online: false });
+    const { ficha, facial } = montar({ estado, areas: new Set([3]) });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(facial.gatedAreaDeviceIds).toHaveBeenCalledWith(1);
+    expect(v(r, 'aparelhos').estado).toBe('ok');
+    expect(r.achados.some((a) => /Piscina/.test(a))).toBe(false);
+  });
+
+  it('só faciais de área com reserva: para morador comum não há facial ativo e não regrava', async () => {
+    const estado = estadoBase();
+    estado.aparelhos = [{ id: 3, nome: 'Facial Piscina', tipo: 'facial', ativo: true, online: true }];
+    const { ficha } = montar({ estado, areas: new Set([3]), morador: { ...moradorBase(), face_sync_status: 'pending' } });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(v(r, 'aparelhos').estado).toBe('alerta');
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  it('morador-funcionário: facial de área com reserva conta', async () => {
+    const estado = estadoBase();
+    estado.aparelhos.push({ id: 3, nome: 'Facial Piscina', tipo: 'facial', ativo: true, online: false });
+    const { ficha, facial } = montar({ estado, areas: new Set([3]), morador: { ...moradorBase(), tipo: 'Funcionario' } });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(facial.gatedAreaDeviceIds).not.toHaveBeenCalled();
+    expect(r.achados.some((a) => /O facial Facial Piscina está fora do ar/.test(a))).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------ Task 6: terceiros
+
+const DIA = 24 * 3600_000;
+const emDias = (d: number) => new Date(AGORA.getTime() + d * DIA);
+
+const visitanteBase = () => ({
+  id: 70, id_condominio: 1, nome: 'Bruno Lima', doc_identificacao: '999', is_prestador: 0,
+  data_hora_inicio: emDias(-1), data_hora_termino: emDias(1), data_entrada: null, data_saida: null,
+  liberado: 1, bloqueado: 0, dias_semana: null,
+  foto_pessoa: 'visitantes/bruno.jpg', face_sync_status: 'synced', face_sync_error: null, face_enrolled_at: emDias(-1),
+  apartamento: { bloco: 'B', apto: '12' },
+});
+
+const visitaBase = (extra: any = {}) => ({
+  id: 500, liberado: 1, bloqueado: 0, data_hora_inicio: emDias(-1), data_hora_termino: emDias(1),
+  data_entrada: null, data_saida: null, dias_semana: null, auth_status: null, auth_solicitado_em: null,
+  auth_respondido_em: null, auth_respondido_por: null, created_at: emDias(-1), updated_at: emDias(-1), is_prestador: 0,
+  apartamento: { bloco: 'C', apto: '31' },
+  ...extra,
+});
+
+const pessoaBase = (visitas: any[] = [visitaBase()], extra: any = {}) => ({
+  id: 2000001, id_condominio: 1, nome: 'Carla Dias', doc_identificacao: '123', tipo_pessoa: 'visitante', bloqueado: 0,
+  foto_pessoa: 'visitantes/carla.jpg', face_sync_status: 'synced', face_sync_error: null, face_enrolled_at: emDias(-1),
+  visitas,
+  ...extra,
+});
+
+// 16/12/2026 é quarta-feira ('qua').
+const prestadorBase = (extra: any = {}) => ({
+  id: 40, id_condominio: 1, nome: 'Diego Reis', dias_semana: 'seg,qua,sex', data_hora_termino: emDias(30), bloqueado: 0,
+  foto_pessoa: 'prestadores/diego.jpg', face_sync_status: 'synced', face_sync_error: null, face_enrolled_at: emDias(-1),
+  apartamento: { bloco: 'A', apto: '101' },
+  ...extra,
+});
+
+describe('FichaPessoa (visitante, pessoa e prestador)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA }));
+  afterEach(() => {
+    jest.useRealTimers();
+    delete process.env['PESSOAS_MIGRATION_ENABLED'];
+  });
+
+  it('visitante em dia: verificações na ordem, tudo ok, procura só no condomínio', async () => {
+    const { ficha, prisma } = montar({ visitante: visitanteBase() });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(r.verificacoes.map((x) => x.codigo)).toEqual([
+      'cadastro', 'bloqueado', 'visita', 'consentimento', 'foto', 'gravacao', 'aparelhos', 'tentativas',
+    ]);
+    expect(r.verificacoes.every((x) => x.estado === 'ok')).toBe(true);
+    expect(r.rotulo).toBe('Bruno Lima — B 12');
+    expect(prisma.visitantes.findFirst.mock.calls[0][0].where).toEqual({ id: 70, id_condominio: 1 });
+    expect(codigos(r)).toEqual(['escalar']);
+  });
+
+  it('visita vencida (visitante): achado + renovar_visita, sem regravar e sem avaliar a foto', async () => {
+    const { ficha, fotos } = montar({
+      visitante: { ...visitanteBase(), data_hora_inicio: emDias(-3), data_hora_termino: emDias(-2), face_sync_status: 'pending' },
+    });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(v(r, 'visita').estado).toBe('problema');
+    expect(r.achados[0]).toMatch(/A visita de Bruno venceu em 14\/12/);
+    expect(r.correcoes.find((c) => c.codigo === 'renovar_visita')).toMatchObject({ autonomia: 'guia', roteiroId: 'nova-visita-visitante' });
+    expect(codigos(r)).not.toContain('regravar_rosto');
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+  });
+
+  it('visita vencida (pessoa): renovar_visita; prestador usa o roteiro de prestador', async () => {
+    const vencida = visitaBase({ data_hora_inicio: emDias(-3), data_hora_termino: emDias(-2) });
+    const { ficha } = montar({ pessoa: pessoaBase([vencida], { tipo_pessoa: 'prestador', face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'visita').texto).toMatch(/A última visita venceu em 14\/12/);
+    expect(r.correcoes.find((c) => c.codigo === 'renovar_visita')!.roteiroId).toBe('nova-visita-prestador');
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  it('visita sem término conta como vencida', async () => {
+    const { ficha } = montar({ pessoa: pessoaBase([visitaBase({ data_hora_termino: null })]) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'visita').texto).toMatch(/sem término/);
+    expect(codigos(r)).toContain('renovar_visita');
+  });
+
+  it('visita com saída registrada: problema e renovar_visita', async () => {
+    const { ficha } = montar({ pessoa: pessoaBase([visitaBase({ data_entrada: emDias(-0.1), data_saida: emDias(-0.05), liberado: 0 })]) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'visita').texto).toMatch(/saída registrada/);
+    expect(codigos(r)).toContain('renovar_visita');
+  });
+
+  it('visita que ainda vai começar não é vencida: sem renovar', async () => {
+    const { ficha } = montar({ pessoa: pessoaBase([visitaBase({ data_hora_inicio: emDias(2), data_hora_termino: emDias(3) })]) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'visita').texto).toMatch(/só começa em 18\/12/);
+    expect(codigos(r)).not.toContain('renovar_visita');
+  });
+
+  it('pessoa bloqueada: achado do síndico e nenhuma correção além de escalar', async () => {
+    const { ficha, fotos } = montar({ pessoa: pessoaBase([visitaBase()], { bloqueado: 1, face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'bloqueado').estado).toBe('problema');
+    expect(r.achados[0]).toBe('Carla está bloqueado no condomínio; só o síndico desbloqueia.');
+    expect(codigos(r)).toEqual(['escalar']);
+    expect(r.correcoes.some((c) => /desbloq/i.test(c.codigo + c.titulo))).toBe(false);
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+  });
+
+  it('visitante e prestador bloqueados: sem correção de desbloqueio', async () => {
+    const a = montar({ visitante: { ...visitanteBase(), bloqueado: 1 } });
+    const ra = await a.ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(codigos(ra)).toEqual(['escalar']);
+    expect(ra.achados[0]).toMatch(/está bloqueado no condomínio; só o síndico desbloqueia/);
+    const b = montar({ prestador: prestadorBase({ bloqueado: 1 }) });
+    const rb = await b.ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(codigos(rb)).toEqual(['escalar']);
+    expect(v(rb, 'bloqueado').estado).toBe('problema');
+  });
+
+  it('pessoa com visita ativa e gravação pendente: regravar chama syncPessoa', async () => {
+    const { ficha, facial } = montar({ pessoa: pessoaBase([visitaBase()], { face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'visita').estado).toBe('ok');
+    expect(facial.vagasVigentesComPrazoRemoto).toHaveBeenCalled();
+    const out = await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.syncPessoa).toHaveBeenCalledWith(2000001);
+    expect(out.ok).toBe(true);
+  });
+
+  it('syncPessoa devolve inactive/revoked: frase sem dizer que regravou', async () => {
+    const { ficha, facial } = montar({ pessoa: pessoaBase([visitaBase()], { face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    const reg = r.correcoes.find((c) => c.codigo === 'regravar_rosto')!;
+    facial.syncPessoa.mockResolvedValueOnce({ ok: true, syncState: 'inactive' });
+    expect((await reg.executar!(ia)).ok).toBe(false);
+    facial.syncPessoa.mockResolvedValueOnce({ ok: true, syncState: 'revoked' });
+    expect((await reg.executar!(ia)).texto).toMatch(/não deve ter rosto/);
+  });
+
+  it('prestador fora do dia: achado do dia, sem regravar', async () => {
+    const { ficha } = montar({ prestador: prestadorBase({ dias_semana: 'seg,sex', face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(r.verificacoes.map((x) => x.codigo)).toEqual([
+      'cadastro', 'bloqueado', 'prestador_dias', 'consentimento', 'foto', 'gravacao', 'aparelhos', 'tentativas',
+    ]);
+    expect(v(r, 'prestador_dias').estado).toBe('problema');
+    expect(r.achados[0]).toBe('Hoje não é dia de acesso de Diego (dias permitidos: seg, sex).');
+    expect(codigos(r)).toEqual(['escalar']);
+  });
+
+  it('prestador com término vencido: renovar_visita de prestador', async () => {
+    const { ficha } = montar({ prestador: prestadorBase({ data_hora_termino: emDias(-1) }) });
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(v(r, 'prestador_dias').texto).toMatch(/venceu em 15\/12/);
+    expect(r.correcoes.find((c) => c.codigo === 'renovar_visita')!.roteiroId).toBe('nova-visita-prestador');
+  });
+
+  it('prestador no dia com gravação pendente: regravar chama syncPrestadorServico', async () => {
+    const { ficha, facial } = montar({ prestador: prestadorBase({ face_sync_status: 'pending' }) });
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(v(r, 'prestador_dias').estado).toBe('ok');
+    await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.syncPrestadorServico).toHaveBeenCalledWith(40);
+  });
+
+  it('terceiro sem declaração: não avalia a foto, sem regravar, achado diz que PIN e portaria continuam', async () => {
+    const { ficha, fotos, terceiros } = montar({ visitante: { ...visitanteBase(), face_sync_status: 'pending' }, terceiroAutorizou: false });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(terceiros.autorizouBiometria).toHaveBeenCalledWith({ idCondominio: 1, tipoPessoa: 'visitante', idPessoa: 70, doc: '999' });
+    expect(v(r, 'consentimento').texto).toBe('Falta a declaração de consentimento da biometria no cadastro.');
+    expect(r.achados[0]).toMatch(/PIN, interfone ou portaria continua/);
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  it('terceiro com declaração sem maioridade: frase da maioridade', async () => {
+    const { ficha } = montar({
+      prestador: prestadorBase(),
+      terceiroAutorizou: false,
+      terceiroConsulta: { declarado: true, biometria: true, maiorIdade: false },
+    });
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(v(r, 'consentimento').texto).toMatch(/não confirma que é maior de idade/);
+  });
+
+  it('foto ruim de visitante: foto_no_balcao com editar-visitante; de prestador, editar-prestador', async () => {
+    const a = montar({ visitante: visitanteBase(), veredito: { estado: 'ruim', motivo: 'escuro' } });
+    const ra = await a.ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(ra.correcoes.find((c) => c.codigo === 'foto_no_balcao')!.roteiroId).toBe('editar-visitante');
+    const b = montar({ prestador: prestadorBase(), veredito: { estado: 'sem_foto' } });
+    const rb = await b.ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(rb.correcoes.find((c) => c.codigo === 'foto_no_balcao')!.roteiroId).toBe('editar-prestador');
+  });
+
+  it('pessoa só com foto de registro do interfone: vale como sem foto, sem chamar o Rekognition', async () => {
+    const { ficha, fotos } = montar({ pessoa: pessoaBase([visitaBase()], { foto_pessoa: 'visitantes/registro/x.jpg', face_sync_status: null }) });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+    expect(v(r, 'foto').texto).toMatch(/só de registro/);
+    expect(codigos(r)).toEqual(['foto_no_balcao', 'escalar']);
+  });
+
+  it('histórico do terceiro pela coluna tipada, só motivo e horário (sem nome)', async () => {
+    const { ficha, prisma } = montar({
+      pessoa: pessoaBase(),
+      historico: [{ evento: 'negado', nome_pessoa: 'Carla Dias (Sem visita/autorização ativa)', timestamp: minutosAtras(30) }],
+    });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    const q = prisma.acessos_Facial.findMany.mock.calls.map((c: any[]) => c[0]).find((x: any) => x.where.id_pessoa_ref);
+    expect(q.where).toMatchObject({ id_condominio: 1, id_pessoa_ref: 2000001 });
+    const t = v(r, 'tentativas').texto;
+    expect(t).toMatch(/1 negada \(última às 11:30: Sem visita\/autorização ativa\)/);
+    expect(t).not.toMatch(/Carla Dias/);
+  });
+
+  it('visitante legado com a migração de Pessoas ligada: não oferece regravar (o id seria lido como visita)', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { ficha } = montar({ visitante: { ...visitanteBase(), face_sync_status: 'pending' } });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(codigos(r)).not.toContain('regravar_rosto');
+  });
+
+  it('visitante legado sem a migração: regravar chama syncVisitante', async () => {
+    const { ficha, facial } = montar({ visitante: { ...visitanteBase(), face_sync_status: 'pending' } });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.syncVisitante).toHaveBeenCalledWith(70);
+  });
+
+  it('terceiro de outro condomínio: só cadastro com problema', async () => {
+    const { ficha } = montar();
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
+    expect(v(r, 'cadastro').estado).toBe('problema');
     expect(codigos(r)).toEqual(['escalar']);
   });
 });

@@ -3765,7 +3765,7 @@ export class FacialService {
   // ==========================================================================
 
   /** IDs dos terminais faciais de áreas com controle de acesso por reserva. */
-  private async gatedAreaDeviceIds(idCondominio: number): Promise<Set<number>> {
+  async gatedAreaDeviceIds(idCondominio: number): Promise<Set<number>> {
     const areas = await this.prisma.areas_Sociais.findMany({
       where: { id_condominio: idCondominio, controle_acesso_facial: 1 },
       select: { id: true },
@@ -4185,7 +4185,7 @@ export class FacialService {
    * Janela, dia da semana e "está dentro" do visitante legado agora — o que decide se o rosto pode
    * ficar no aparelho. Usado no início do sync e na releitura antes de cada enqueue (Q1).
    */
-  private autorizacaoVisitanteAgora(visitante: any) {
+  autorizacaoVisitanteAgora(visitante: any) {
     // O rosto do visitante só fica no aparelho enquanto ele está AUTORIZADO —
     // liberado=1 E dentro da janela de validade, OU atualmente DENTRO (entrou e
     // ainda não saiu, p/ poder sair). Sem isso, um visitante já sem liberação
@@ -5070,7 +5070,7 @@ export class FacialService {
    * uma entrada. Só consulta quando há autorização remota; falha na consulta
    * = sem vaga (vale a regra curta — erra para o lado de fechar).
    */
-  private async vagasVigentesComPrazoRemoto(visitas: any[]): Promise<Set<number>> {
+  async vagasVigentesComPrazoRemoto(visitas: any[]): Promise<Set<number>> {
     const ids = (visitas ?? [])
       .filter((v) => ehAutorizacaoRemota(v))
       .map((v) => Number(v.id));
@@ -5640,7 +5640,7 @@ export class FacialService {
    * Restrição de dia da semana do prestador de serviço (horário de Brasília p/ bater com o
    * aparelho). Vazio = NENHUM dia permitido (semântica da tela de cadastro).
    */
-  private prestadorNoDiaAutorizado(prest: {
+  prestadorNoDiaAutorizado(prest: {
     dias_semana: string | null;
     bloqueado?: number | null;
     data_hora_termino?: Date | string | null;

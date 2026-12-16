@@ -3,12 +3,26 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FacialService } from '../../facial/facial.service';
 import { moradorSemUnidade } from '../../facial/morador-sem-unidade.util';
 import {
+  contextoVisita,
+  diaPermitido,
+  dentroDoCondominio,
+  liberaNoTerminal,
+  prazoRemotoEfetivoMs,
+  remotaConsumida,
+  visitaAtiva,
+  visitaBloqueada,
+} from '../../facial/escolha-visita.util';
+import {
   ConsentimentosService,
   REVOGADO_PELO_OPERADOR,
   lerBiometriaAutorizada,
 } from '../../consentimentos/consentimentos.service';
+import { AlvoTerceiro, ConsentimentosTerceirosService } from '../../consentimentos/consentimentos-terceiros.service';
 import { SuporteService } from '../../suporte/suporte.service';
 import { calcularIdade, temTermoResponsavel } from '../../common/idade.util';
+import { TOLERANCIA_JANELA_MS } from '../../common/janela-visita';
+import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
+import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
 import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-qualidade.service';
 import { MotivoRosto } from '../../interfone/foto-rosto';
 import {
@@ -24,8 +38,17 @@ export const PRAZO_CONSULTA_MS = 4_000;
 export const PRAZO_FOTO_MS = 8_000;
 const JANELA_TENTATIVAS_MS = 24 * 3600_000;
 const JANELA_NAO_IDENTIFICADO_MS = 2 * 3600_000;
+/** "Não identificado" só sugere regravar se o rosto foi gravado há mais que isto. */
+const GRAVADO_HA_MAIS_DE_MS = 10 * 60_000;
 const LIMITE_HISTORICO = 100;
-const ROTEIRO_FOTO_MORADOR = 'cadastrar-foto-facial-morador';
+
+const ROTEIRO = {
+  fotoMorador: 'cadastrar-foto-facial-morador',
+  fotoVisitante: 'editar-visitante',
+  fotoPrestador: 'editar-prestador',
+  novaVisitaVisitante: 'nova-visita-visitante',
+  novaVisitaPrestador: 'nova-visita-prestador',
+} as const;
 
 /** Frase curta do achado por motivo (a verificação usa TEXTO_MOTIVO_FOTO). */
 const ACHADO_FOTO: Record<MotivoRosto, string> = {
@@ -38,12 +61,18 @@ const ACHADO_FOTO: Record<MotivoRosto, string> = {
   borrado: 'A foto está borrada',
 };
 
-/** Por que o rosto saiu dos faciais (`face_sync_error` com `face_sync_status='revoked'`). */
+/** Por que o rosto do morador saiu dos faciais (`face_sync_error` com `face_sync_status='revoked'`). */
 const MOTIVO_RETIRADO: Record<string, string> = {
   [REVOGADO_PELO_OPERADOR]: 'a biometria foi revogada pelo condomínio',
   menor_de_idade: 'é menor de idade sem o termo do responsável',
   sem_unidade: 'o morador ficou sem unidade',
 };
+
+/** Prioridade dos achados (menor = causa mais provável). */
+const P = {
+  cadastro: 0, bloqueado: 1, acesso: 2, consentimento: 3, idade: 4, foto: 5, gravacao: 6, aparelho: 7,
+  baixaConfianca: 8, naoIdentificado: 9,
+} as const;
 
 type Resultado<T> = { ok: true; valor: T } | { ok: false; motivo: 'prazo' | 'erro' };
 
@@ -67,38 +96,66 @@ async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<
 const textoFalha = (r: { motivo: 'prazo' | 'erro' }, oQue: string) =>
   r.motivo === 'prazo' ? `Não consegui ${oQue}: demorou demais.` : `Não consegui ${oQue} agora.`;
 
-const hora = (d: Date) =>
+const hora = (d: Date | string) =>
   new Date(d).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+const diaHora = (d: Date | string) =>
+  `${new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })} às ${hora(d)}`;
 
 const primeiroNome = (nome: string) => String(nome ?? '').trim().split(/\s+/)[0] || 'a pessoa';
-const unidadeDe = (m: { bloco?: string | null; apartamento?: string | null }) =>
-  [m.bloco, m.apartamento].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ');
+const unidadeDe = (bloco?: string | null, apto?: string | null) =>
+  [bloco, apto].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ');
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+const ms = (d: Date | string | null | undefined): number | null => (d ? new Date(d).getTime() : null);
+/** Motivo que o webhook grava entre parênteses no fim do nome do evento ("Ana (Bloqueado por ...)"). */
+const motivoDoNome = (nome: unknown): string | null => /\(([^()]+)\)\s*$/.exec(String(nome ?? ''))?.[1]?.trim() || null;
 
 const verif = (codigo: string, titulo: string, estado: EstadoVerificacao, texto: string): Verificacao =>
   ({ codigo, titulo, estado, texto });
 
 const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 
+interface EventoAcesso { evento: string; observacao: string | null; timestamp: Date | string }
+interface Achado { p: number; t: string }
+
+/** O que a parte de cada tipo entrega ao núcleo comum (foto, gravação, aparelhos, tentativas, correções). */
+interface Perfil {
+  id: number;
+  nome: string;
+  rotulo: string;
+  verificacoes: Verificacao[];
+  achados: Achado[];
+  /** Cadastro, bloqueio, acesso, idade e consentimento ok: o rosto pode ir ao facial. */
+  podeTerRosto: boolean;
+  foto: string | null;
+  /** Foto existe mas é só de registro (snapshot do interfone): para o facial vale como sem foto. */
+  fotoSoDeRegistro?: boolean;
+  status: string | null;
+  syncError: string | null;
+  enrolledAt: Date | null;
+  textoRetirado: (syncError: string | null) => string;
+  roteiroFoto: string;
+  /** Correções próprias do tipo (ex.: renovar_visita), antes de foto_no_balcao. */
+  extras: CorrecaoOferecida[];
+  /** Sync do tipo; null = não dá para regravar por aqui. */
+  sincronizar: (() => Promise<any>) | null;
+  historico: () => Promise<EventoAcesso[]>;
+  /** Morador comum não é gravado nos faciais de área com reserva: ficam fora da conta. */
+  excluiAreasComReserva: boolean;
+}
+
 /** Linha de Moradores com só o que a ficha lê (nada de CPF, e-mail ou telefone). */
 interface MoradorFicha {
-  id: number;
-  id_condominio: number | null;
-  nome: string;
-  bloco: string | null;
-  apartamento: string | null;
-  id_user: number;
-  data_nascimento: Date | null;
-  extra2: string | null;
-  foto_pessoa: string | null;
-  face_sync_status: string | null;
-  face_sync_error: string | null;
+  id: number; id_condominio: number | null; nome: string; bloco: string | null; apartamento: string | null;
+  id_user: number; tipo: string | null; data_nascimento: Date | null; extra2: string | null; foto_pessoa: string | null;
+  face_sync_status: string | null; face_sync_error: string | null; face_enrolled_at: Date | null;
 }
+
+const CAMPOS_ROSTO = { foto_pessoa: true, face_sync_status: true, face_sync_error: true, face_enrolled_at: true } as const;
 
 /**
  * Ficha F1 — pessoa e acesso pelo facial. Só lê; a única correção que age (`regravar_rosto`) usa o
- * `syncMorador` de sempre, com o lock e as travas de consentimento/idade/unidade dele.
- * Critérios de "pode ter rosto no facial" iguais aos do `syncMoradorComLock` (mesmos helpers).
+ * sync de sempre do tipo, com o lock e as travas dele. Os critérios de "pode ter rosto no facial" são
+ * os do `FacialService` (mesmos helpers; nada copiado).
  */
 @Injectable()
 export class FichaPessoa implements Ficha {
@@ -112,82 +169,138 @@ export class FichaPessoa implements Ficha {
     private readonly consentimentos: ConsentimentosService,
     private readonly suporte: SuporteService,
     private readonly fotos: FotoQualidadeService,
+    private readonly terceiros: ConsentimentosTerceirosService,
   ) {}
 
   async conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> {
-    if (alvo.tipo === 'morador' && alvo.id != null) return this.conferirMorador(ctx, alvo.id);
+    if (alvo.id == null || !this.alvos.includes(alvo.tipo)) {
+      return {
+        rotulo: '',
+        verificacoes: [verif('cadastro', 'Cadastro', 'nao_verificado', 'Não sei qual cadastro verificar.')],
+        achados: [],
+        correcoes: [ESCALAR],
+      };
+    }
+    const idCondominio = ctx.idCondominio;
+    // Independentes do cadastro: correm em paralelo desde já.
+    const pEstado = comPrazo(() => this.suporte.estado(idCondominio), PRAZO_CONSULTA_MS);
+    const pDesconhecidos = comPrazo(() => this.naoIdentificados(idCondominio), PRAZO_CONSULTA_MS);
+
+    let perfil: Perfil | ResultadoFicha;
+    if (alvo.tipo === 'morador') perfil = await this.perfilMorador(idCondominio, alvo.id);
+    else if (alvo.tipo === 'visitante') perfil = await this.perfilVisitante(idCondominio, alvo.id);
+    else if (alvo.tipo === 'pessoa') perfil = await this.perfilPessoa(idCondominio, alvo.id);
+    else perfil = await this.perfilPrestador(idCondominio, alvo.id);
+    if (!('podeTerRosto' in perfil)) return perfil;
+    return this.concluir(idCondominio, perfil, pEstado, pDesconhecidos);
+  }
+
+  // ---------------------------------------------------------------- consultas comuns
+
+  private naoIdentificados(idCondominio: number): Promise<Array<{ timestamp: Date }>> {
+    return this.prisma.acessos_Facial.findMany({
+      where: {
+        id_condominio: idCondominio,
+        tipo_pessoa: 'desconhecido',
+        tipo_dispositivo: 'facial',
+        timestamp: { gte: new Date(Date.now() - JANELA_NAO_IDENTIFICADO_MS) },
+        // Só rosto: QR/tag/PIN não identificados não dizem nada sobre o rosto da pessoa.
+        OR: [{ origem: 'facial' }, { origem: null }],
+      },
+      select: { timestamp: true },
+      orderBy: { timestamp: 'desc' },
+      take: 200,
+    }) as unknown as Promise<Array<{ timestamp: Date }>>;
+  }
+
+  /** Eventos da pessoa pela coluna tipada (sem cair no `id_pessoa` legado: os ids das tabelas se misturam). */
+  private async historicoPorColuna(
+    idCondominio: number,
+    coluna: 'id_visitante' | 'id_pessoa_ref' | 'id_prestador',
+    id: number,
+  ): Promise<EventoAcesso[]> {
+    const rows: any[] = await this.prisma.acessos_Facial.findMany({
+      where: { id_condominio: idCondominio, [coluna]: id, timestamp: { gte: new Date(Date.now() - JANELA_TENTATIVAS_MS) } },
+      select: { evento: true, nome_pessoa: true, timestamp: true },
+      orderBy: { timestamp: 'desc' },
+      take: LIMITE_HISTORICO,
+    });
+    return rows.map((r) => ({ evento: r.evento, observacao: motivoDoNome(r.nome_pessoa), timestamp: r.timestamp }));
+  }
+
+  private semCadastro(rCad: Resultado<unknown>, texto: string): ResultadoFicha {
     return {
       rotulo: '',
-      verificacoes: [verif('cadastro', 'Cadastro', 'nao_verificado', 'Ainda não sei verificar esse tipo de cadastro.')],
-      achados: [],
+      verificacoes: [
+        rCad.ok
+          ? verif('cadastro', 'Cadastro', 'problema', texto)
+          : verif('cadastro', 'Cadastro', 'nao_verificado', textoFalha(rCad, 'ler o cadastro')),
+      ],
+      achados: rCad.ok ? [texto] : [],
       correcoes: [ESCALAR],
     };
   }
 
-  private async conferirMorador(ctx: ContextoFicha, idMorador: number): Promise<ResultadoFicha> {
-    const idCondominio = ctx.idCondominio;
+  /** Consentimento de terceiro (declaração aceita + maior de idade), a regra do sync. */
+  private async consentimentoTerceiro(alvo: AlvoTerceiro, nome: string, achados: Achado[]): Promise<{ v: Verificacao; ok: boolean }> {
+    const r = await comPrazo(() => this.terceiros.autorizouBiometria(alvo), PRAZO_CONSULTA_MS);
+    if (!r.ok) return { ok: false, v: verif('consentimento', 'Biometria', 'nao_verificado', textoFalha(r, 'conferir a declaração da biometria')) };
+    if (r.valor) return { ok: true, v: verif('consentimento', 'Biometria', 'ok', 'A declaração da biometria (autorização e maioridade) está no cadastro.') };
+    // Só para a frase.
+    const c = await comPrazo(() => this.terceiros.consultar(alvo), PRAZO_CONSULTA_MS);
+    const resto = ' A entrada por PIN, interfone ou portaria continua.';
+    let texto = 'Falta a declaração de consentimento da biometria no cadastro.';
+    let achado = `Falta a declaração de consentimento da biometria no cadastro de ${nome}, por isso o rosto não vai ao facial.`;
+    if (c.ok && c.valor.declarado && !c.valor.biometria) {
+      texto = 'A declaração no cadastro diz que a biometria não foi autorizada.';
+      achado = `A declaração no cadastro de ${nome} diz que a biometria não foi autorizada, por isso o rosto não vai ao facial.`;
+    } else if (c.ok && c.valor.declarado && !c.valor.maiorIdade) {
+      texto = 'A declaração no cadastro não confirma que é maior de idade.';
+      achado = `A declaração no cadastro de ${nome} não confirma que é maior de idade, por isso o rosto não vai ao facial.`;
+    }
+    achados.push({ p: P.consentimento, t: achado + resto });
+    return { ok: false, v: verif('consentimento', 'Biometria', 'problema', texto) };
+  }
 
-    // Independentes do cadastro: correm em paralelo desde já.
-    const pEstado = comPrazo(() => this.suporte.estado(idCondominio), PRAZO_CONSULTA_MS);
-    const pDesconhecidos = comPrazo(
-      () =>
-        this.prisma.acessos_Facial.findMany({
-          where: {
-            id_condominio: idCondominio,
-            tipo_pessoa: 'desconhecido',
-            tipo_dispositivo: 'facial',
-            timestamp: { gte: new Date(Date.now() - JANELA_NAO_IDENTIFICADO_MS) },
-            // Só rosto: QR/tag/PIN não identificados não dizem nada sobre o rosto do morador.
-            OR: [{ origem: 'facial' }, { origem: null }],
-          },
-          select: { timestamp: true },
-          orderBy: { timestamp: 'desc' },
-          take: 200,
-        }) as Promise<Array<{ timestamp: Date }>>,
-      PRAZO_CONSULTA_MS,
-    );
+  private bloqueio(bloqueado: boolean, nome: string, achados: Achado[]): Verificacao {
+    if (!bloqueado) return verif('bloqueado', 'Bloqueio', 'ok', 'Não está bloqueado.');
+    achados.push({ p: P.bloqueado, t: `${nome} está bloqueado no condomínio; só o síndico desbloqueia.` });
+    return verif('bloqueado', 'Bloqueio', 'problema', 'Está bloqueado no condomínio; só o síndico desbloqueia.');
+  }
 
-    // 1. cadastro
+  private renovar(roteiroId: string): CorrecaoOferecida {
+    return { codigo: 'renovar_visita', titulo: 'Fazer uma nova visita (passo a passo)', autonomia: 'guia', roteiroId };
+  }
+
+  // ---------------------------------------------------------------- morador
+
+  private async perfilMorador(idCondominio: number, idMorador: number): Promise<Perfil | ResultadoFicha> {
     const rCad = await comPrazo(
       () =>
         this.prisma.moradores.findFirst({
           where: { id: idMorador, id_condominio: idCondominio },
           select: {
-            id: true, id_condominio: true, nome: true, bloco: true, apartamento: true, id_user: true,
-            data_nascimento: true, extra2: true, foto_pessoa: true, face_sync_status: true, face_sync_error: true,
+            id: true, id_condominio: true, nome: true, bloco: true, apartamento: true, id_user: true, tipo: true,
+            data_nascimento: true, extra2: true, ...CAMPOS_ROSTO,
           },
-        }) as Promise<MoradorFicha | null>,
+        }) as unknown as Promise<MoradorFicha | null>,
       PRAZO_CONSULTA_MS,
     );
-    if (!rCad.ok || !rCad.valor) {
-      return {
-        rotulo: '',
-        verificacoes: [
-          rCad.ok
-            ? verif('cadastro', 'Cadastro', 'problema', 'Não achei esse morador neste condomínio.')
-            : verif('cadastro', 'Cadastro', 'nao_verificado', textoFalha(rCad, 'ler o cadastro')),
-        ],
-        achados: rCad.ok ? ['Não achei esse morador neste condomínio.'] : [],
-        correcoes: [ESCALAR],
-      };
-    }
+    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei esse morador neste condomínio.');
     const m = rCad.valor;
     const nome = primeiroNome(m.nome);
-    const unidade = unidadeDe(m);
-    const rotulo = unidade ? `${m.nome} — ${unidade}` : m.nome;
-
-    // Achados por prioridade (menor = causa mais provável).
-    const achados: Array<{ p: number; t: string }> = [];
-    const achar = (p: number, t: string) => achados.push({ p, t });
+    const unidade = unidadeDe(m.bloco, m.apartamento);
+    const achados: Achado[] = [];
     const verificacoes: Verificacao[] = [];
 
+    // 1. cadastro
     const rSemUnidade = await comPrazo(() => moradorSemUnidade(this.prisma as any, m), PRAZO_CONSULTA_MS);
     let cadastroOk = false;
     if (!rSemUnidade.ok) {
       verificacoes.push(verif('cadastro', 'Cadastro', 'nao_verificado', textoFalha(rSemUnidade, 'conferir a unidade')));
     } else if (rSemUnidade.valor) {
       verificacoes.push(verif('cadastro', 'Cadastro', 'problema', 'O morador está sem unidade, por isso o rosto não vai ao facial.'));
-      achar(0, `${nome} está sem unidade no cadastro, por isso o rosto não vai ao facial.`);
+      achados.push({ p: P.cadastro, t: `${nome} está sem unidade no cadastro, por isso o rosto não vai ao facial.` });
     } else {
       cadastroOk = true;
       verificacoes.push(verif('cadastro', 'Cadastro', 'ok', `Morador cadastrado${unidade ? ` na unidade ${unidade}` : ''}.`));
@@ -197,14 +310,14 @@ export class FichaPessoa implements Ficha {
     let idadeOk = false;
     if (!m.data_nascimento) {
       verificacoes.push(verif('idade', 'Idade', 'problema', 'Sem data de nascimento, o rosto não vai ao facial.'));
-      achar(2, `${nome} está sem data de nascimento no cadastro, por isso o rosto não vai ao facial.`);
+      achados.push({ p: P.idade, t: `${nome} está sem data de nascimento no cadastro, por isso o rosto não vai ao facial.` });
     } else if (calcularIdade(m.data_nascimento) < 18) {
       if (temTermoResponsavel(m.extra2)) {
         idadeOk = true;
         verificacoes.push(verif('idade', 'Idade', 'ok', 'Menor de idade, com o termo do responsável aceito.'));
       } else {
         verificacoes.push(verif('idade', 'Idade', 'problema', 'É menor de idade e o responsável ainda não aceitou o termo da biometria no app.'));
-        achar(2, `${nome} é menor de idade e o responsável ainda não aceitou o termo da biometria no app.`);
+        achados.push({ p: P.idade, t: `${nome} é menor de idade e o responsável ainda não aceitou o termo da biometria no app.` });
       }
     } else {
       idadeOk = true;
@@ -216,7 +329,7 @@ export class FichaPessoa implements Ficha {
     if (m.face_sync_error === REVOGADO_PELO_OPERADOR) {
       verificacoes.push(verif('consentimento', 'Biometria', 'problema',
         'A biometria foi revogada pelo condomínio; só volta quando o morador aceitar de novo no app.'));
-      achar(1, `A biometria de ${nome} foi revogada pelo condomínio; só volta quando ${nome} aceitar de novo no app.`);
+      achados.push({ p: P.consentimento, t: `A biometria de ${nome} foi revogada pelo condomínio; só volta quando ${nome} aceitar de novo no app.` });
     } else {
       const rAut = await comPrazo(() => this.consentimentos.autorizouBiometria(m.id_user), PRAZO_CONSULTA_MS);
       if (!rAut.ok) {
@@ -227,63 +340,387 @@ export class FichaPessoa implements Ficha {
       } else {
         // Só para a frase: recusou (último registro "não") ou nunca respondeu.
         const rUlt = await comPrazo(() => lerBiometriaAutorizada(this.prisma, [m.id_user]), PRAZO_CONSULTA_MS);
-        const recusou = rUlt.ok && rUlt.valor.get(m.id_user) === false;
-        if (recusou) {
+        if (rUlt.ok && rUlt.valor.get(m.id_user) === false) {
           verificacoes.push(verif('consentimento', 'Biometria', 'problema',
             'O morador recusou a biometria no app; só ele pode mudar isso no app.'));
-          achar(1, `${nome} recusou a biometria no app, por isso o rosto não vai ao facial. Só ${nome} pode mudar isso no app.`);
+          achados.push({ p: P.consentimento, t: `${nome} recusou a biometria no app, por isso o rosto não vai ao facial. Só ${nome} pode mudar isso no app.` });
         } else {
           verificacoes.push(verif('consentimento', 'Biometria', 'problema', 'Aguardando o morador aceitar a biometria no app.'));
-          achar(1, `${nome} ainda não aceitou a biometria no app, por isso o rosto não vai ao facial.`);
+          achados.push({ p: P.consentimento, t: `${nome} ainda não aceitou a biometria no app, por isso o rosto não vai ao facial.` });
         }
       }
     }
 
-    // 4. foto — só com cadastro, idade e consentimento ok (sem isso a foto nem vai ao Rekognition)
-    const podeTerRosto = cadastroOk && idadeOk && consentimentoOk;
+    return {
+      id: m.id,
+      nome,
+      rotulo: unidade ? `${m.nome} — ${unidade}` : m.nome,
+      verificacoes,
+      achados,
+      podeTerRosto: cadastroOk && idadeOk && consentimentoOk,
+      foto: m.foto_pessoa,
+      status: m.face_sync_status ?? null,
+      syncError: m.face_sync_error ?? null,
+      enrolledAt: m.face_enrolled_at ?? null,
+      textoRetirado: (e) => {
+        const motivo = MOTIVO_RETIRADO[e ?? ''];
+        return `O rosto foi retirado dos faciais${motivo ? ` porque ${motivo}` : ''}.`;
+      },
+      roteiroFoto: ROTEIRO.fotoMorador,
+      extras: [],
+      sincronizar: () => this.facial.syncMorador(m.id),
+      historico: async () => {
+        const lista: any[] = await this.facial.listAcessosPessoa('morador', m.id, LIMITE_HISTORICO);
+        return lista.filter((a) => a.id_condominio === idCondominio);
+      },
+      // Mesma regra do syncMoradorComLock: só o morador-funcionário é gravado nos faciais de área com reserva.
+      excluiAreasComReserva: String(m.tipo ?? '').toLowerCase() !== 'funcionario',
+    };
+  }
+
+  // ---------------------------------------------------------------- visitante (tabela Visitantes, legado)
+
+  private async perfilVisitante(idCondominio: number, id: number): Promise<Perfil | ResultadoFicha> {
+    const rCad = await comPrazo(
+      () =>
+        this.prisma.visitantes.findFirst({
+          where: { id, id_condominio: idCondominio },
+          select: {
+            id: true, id_condominio: true, nome: true, doc_identificacao: true, is_prestador: true,
+            data_hora_inicio: true, data_hora_termino: true, data_entrada: true, data_saida: true,
+            liberado: true, bloqueado: true, dias_semana: true, ...CAMPOS_ROSTO,
+            apartamento: { select: { bloco: true, apto: true } },
+          },
+        }) as unknown as Promise<any>,
+      PRAZO_CONSULTA_MS,
+    );
+    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei esse visitante neste condomínio.');
+    const v = rCad.valor;
+    const nome = primeiroNome(v.nome);
+    const ehPrestador = v.is_prestador === 1;
+    const unidade = unidadeDe(v.apartamento?.bloco, v.apartamento?.apto);
+    const achados: Achado[] = [];
+    const verificacoes: Verificacao[] = [
+      verif('cadastro', 'Cadastro', 'ok', `${ehPrestador ? 'Prestador' : 'Visitante'} cadastrado${unidade ? ` para a unidade ${unidade}` : ''}.`),
+    ];
+    const bloqueado = v.bloqueado === 1;
+    verificacoes.push(this.bloqueio(bloqueado, nome, achados));
+
+    // Janela, dia e "está dentro": a regra do syncVisitante (autorizacaoVisitanteAgora).
+    const roteiroNovaVisita = ehPrestador ? ROTEIRO.novaVisitaPrestador : ROTEIRO.novaVisitaVisitante;
+    const extras: CorrecaoOferecida[] = [];
+    let acessoOk = false;
+    if (bloqueado) {
+      verificacoes.push(verif('visita', 'Visita', 'nao_se_aplica', 'Bloqueado: a visita não vale enquanto estiver bloqueado.'));
+    } else {
+      const a = this.facial.autorizacaoVisitanteAgora(v);
+      const agora = Date.now();
+      if (a.autorizado) {
+        acessoOk = true;
+        verificacoes.push(verif('visita', 'Visita', 'ok', a.dentroDoCondominio && !(v.liberado === 1 && a.dentroJanela && a.diaAutorizado)
+          ? 'Está dentro do condomínio; o rosto vale para sair.'
+          : `Visita valendo agora${v.data_hora_termino ? ` até ${diaHora(v.data_hora_termino)}` : ''}.`));
+      } else if (v.liberado !== 1 || v.data_saida) {
+        const t = v.data_saida ? 'A visita já teve a saída registrada.' : 'A visita não está liberada.';
+        verificacoes.push(verif('visita', 'Visita', 'problema', t));
+        achados.push({ p: P.acesso, t: `${t} Para ${nome} entrar de novo, faça uma nova visita.` });
+        extras.push(this.renovar(roteiroNovaVisita));
+      } else if (!a.dentroJanela && v.data_hora_inicio && agora < new Date(v.data_hora_inicio).getTime()) {
+        const t = `A visita só começa em ${diaHora(v.data_hora_inicio)}.`;
+        verificacoes.push(verif('visita', 'Visita', 'problema', t));
+        achados.push({ p: P.acesso, t });
+      } else if (!a.dentroJanela) {
+        const t = `A visita venceu em ${diaHora(v.data_hora_termino)}.`;
+        verificacoes.push(verif('visita', 'Visita', 'problema', t));
+        achados.push({ p: P.acesso, t: `A visita de ${nome} venceu em ${diaHora(v.data_hora_termino)}.` });
+        extras.push(this.renovar(roteiroNovaVisita));
+      } else {
+        const t = 'Hoje não é um dia permitido para essa visita.';
+        verificacoes.push(verif('visita', 'Visita', 'problema', t));
+        achados.push({ p: P.acesso, t: `Hoje não é um dia permitido para a visita de ${nome}.` });
+      }
+    }
+
+    const cons = await this.consentimentoTerceiro(
+      { idCondominio, tipoPessoa: ehPrestador ? 'prestador' : 'visitante', idPessoa: v.id, doc: v.doc_identificacao },
+      nome,
+      achados,
+    );
+    verificacoes.push(cons.v);
+
+    return {
+      id: v.id,
+      nome,
+      rotulo: unidade ? `${v.nome} — ${unidade}` : v.nome,
+      verificacoes,
+      achados,
+      podeTerRosto: !bloqueado && acessoOk && cons.ok,
+      foto: v.foto_pessoa,
+      status: v.face_sync_status ?? null,
+      syncError: v.face_sync_error ?? null,
+      enrolledAt: v.face_enrolled_at ?? null,
+      textoRetirado: () => 'O rosto foi retirado dos faciais.',
+      roteiroFoto: ehPrestador ? ROTEIRO.fotoPrestador : ROTEIRO.fotoVisitante,
+      extras,
+      // Com a migração de Pessoas ligada, syncVisitante lê o id como Visitas.id: outra pessoa. Não regravar.
+      sincronizar: pessoasMigrationEnabled(this.prisma) ? null : () => this.facial.syncVisitante(v.id),
+      historico: () => this.historicoPorColuna(idCondominio, 'id_visitante', v.id),
+      excluiAreasComReserva: false,
+    };
+  }
+
+  // ---------------------------------------------------------------- pessoa (Pessoas + Visitas)
+
+  private async perfilPessoa(idCondominio: number, id: number): Promise<Perfil | ResultadoFicha> {
+    const rCad = await comPrazo(
+      () =>
+        this.prisma.pessoas.findFirst({
+          where: { id, id_condominio: idCondominio },
+          select: {
+            id: true, id_condominio: true, nome: true, doc_identificacao: true, tipo_pessoa: true, bloqueado: true,
+            ...CAMPOS_ROSTO,
+            visitas: {
+              where: { id_condominio: idCondominio },
+              select: {
+                id: true, liberado: true, bloqueado: true, data_hora_inicio: true, data_hora_termino: true,
+                data_entrada: true, data_saida: true, dias_semana: true, auth_status: true, auth_solicitado_em: true,
+                auth_respondido_em: true, auth_respondido_por: true, created_at: true, updated_at: true, is_prestador: true,
+                apartamento: { select: { bloco: true, apto: true } },
+              },
+              orderBy: { id: 'desc' },
+              take: 50,
+            },
+          },
+        }) as unknown as Promise<any>,
+      PRAZO_CONSULTA_MS,
+    );
+    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei essa pessoa neste condomínio.');
+    const p = rCad.valor;
+    const nome = primeiroNome(p.nome);
+    const visitas: any[] = (p.visitas ?? []).map((x: any) => ({ ...x, pessoa: { bloqueado: p.bloqueado } }));
+    const ehPrestador = p.tipo_pessoa === 'prestador';
+    const roteiroNovaVisita = ehPrestador ? ROTEIRO.novaVisitaPrestador : ROTEIRO.novaVisitaVisitante;
+    const achados: Achado[] = [];
+    const vagas = await comPrazo(() => this.facial.vagasVigentesComPrazoRemoto(visitas), PRAZO_CONSULTA_MS);
+    const vctx = contextoVisita(Date.now(), vagas.ok ? vagas.valor : undefined);
+    const ativa = visitas.find((v) => visitaAtiva(v, vctx)) ?? null;
+    const referencia = ativa ?? visitas[0] ?? null;
+    const unidade = unidadeDe(referencia?.apartamento?.bloco, referencia?.apartamento?.apto);
+
+    const verificacoes: Verificacao[] = [
+      verif('cadastro', 'Cadastro', 'ok', `${ehPrestador ? 'Prestador' : 'Visitante'} cadastrado${unidade ? ` (unidade ${unidade})` : ''}.`),
+    ];
+    const bloqueado = p.bloqueado === 1;
+    verificacoes.push(this.bloqueio(bloqueado, nome, achados));
+
+    const extras: CorrecaoOferecida[] = [];
+    let acessoOk = false;
+    if (bloqueado) {
+      verificacoes.push(verif('visita', 'Visita', 'nao_se_aplica', 'Bloqueado: nenhuma visita vale enquanto estiver bloqueado.'));
+    } else if (ativa) {
+      acessoOk = true;
+      verificacoes.push(verif('visita', 'Visita', 'ok', dentroDoCondominio(ativa, vctx.agora) && !liberaNoTerminal(ativa, vctx)
+        ? 'Está dentro do condomínio; o rosto vale para sair.'
+        : `Visita valendo agora${ativa.data_hora_termino ? ` até ${diaHora(ativa.data_hora_termino)}` : ''}.`));
+    } else if (!referencia) {
+      verificacoes.push(verif('visita', 'Visita', 'problema', 'Não tem visita cadastrada.'));
+      achados.push({ p: P.acesso, t: `${nome} não tem visita cadastrada. Para entrar, faça uma nova visita.` });
+      extras.push(this.renovar(roteiroNovaVisita));
+    } else {
+      const r = this.porQueVisitaNaoVale(referencia, vctx);
+      verificacoes.push(verif('visita', 'Visita', 'problema', r.texto));
+      achados.push({ p: P.acesso, t: r.vencida ? `${r.texto} Para ${nome} entrar, faça uma nova visita.` : r.texto });
+      if (r.vencida) extras.push(this.renovar(roteiroNovaVisita));
+    }
+
+    const cons = await this.consentimentoTerceiro(
+      { idCondominio, tipoPessoa: ehPrestador ? 'prestador' : 'visitante', idPessoa: p.id, doc: p.doc_identificacao },
+      nome,
+      achados,
+    );
+    verificacoes.push(cons.v);
+
+    return {
+      id: p.id,
+      nome,
+      rotulo: unidade ? `${p.nome} — ${unidade}` : p.nome,
+      verificacoes,
+      achados,
+      podeTerRosto: !bloqueado && acessoOk && cons.ok,
+      // Foto só de registro (snapshot do interfone) nunca vai ao facial: vale como sem foto.
+      foto: p.foto_pessoa,
+      fotoSoDeRegistro: ehFotoSoDeRegistro(p.foto_pessoa),
+      status: p.face_sync_status ?? null,
+      syncError: p.face_sync_error ?? null,
+      enrolledAt: p.face_enrolled_at ?? null,
+      textoRetirado: () => 'O rosto foi retirado dos faciais.',
+      roteiroFoto: ehPrestador ? ROTEIRO.fotoPrestador : ROTEIRO.fotoVisitante,
+      extras,
+      sincronizar: () => this.facial.syncPessoa(p.id),
+      historico: () => this.historicoPorColuna(idCondominio, 'id_pessoa_ref', p.id),
+      excluiAreasComReserva: false,
+    };
+  }
+
+  /** Por que a visita mais recente não vale agora (mesma ordem do `liberaEntrada`). */
+  private porQueVisitaNaoVale(v: any, ctx: ReturnType<typeof contextoVisita>): { texto: string; vencida: boolean } {
+    if (visitaBloqueada(v)) return { texto: 'A visita está bloqueada; só o síndico desbloqueia.', vencida: false };
+    if (v.data_saida) return { texto: 'A última visita já teve a saída registrada.', vencida: true };
+    if (v.liberado !== 1) return { texto: 'A última visita não está liberada.', vencida: true };
+    if (remotaConsumida(v, ctx)) return { texto: 'A autorização do morador já foi usada na entrada.', vencida: true };
+    const inicio = ms(v.data_hora_inicio);
+    const termino = ms(v.data_hora_termino);
+    if (inicio !== null && ctx.agora < inicio - TOLERANCIA_JANELA_MS) {
+      return { texto: `A próxima visita só começa em ${diaHora(v.data_hora_inicio)}.`, vencida: false };
+    }
+    if (termino === null) return { texto: 'A última visita está sem término, por isso conta como vencida.', vencida: true };
+    if (ctx.agora > termino + TOLERANCIA_JANELA_MS) {
+      return { texto: `A última visita venceu em ${diaHora(v.data_hora_termino)}.`, vencida: true };
+    }
+    const prazo = prazoRemotoEfetivoMs(v, ctx);
+    if (prazo !== null && ctx.agora > prazo) return { texto: 'A autorização do morador expirou.', vencida: true };
+    if (!diaPermitido(v, ctx)) return { texto: 'Hoje não é um dia permitido para essa visita.', vencida: false };
+    return { texto: 'A visita não vale agora.', vencida: false };
+  }
+
+  // ---------------------------------------------------------------- prestador (Prestadores_servico)
+
+  private async perfilPrestador(idCondominio: number, id: number): Promise<Perfil | ResultadoFicha> {
+    const rCad = await comPrazo(
+      () =>
+        this.prisma.prestadores_servico.findFirst({
+          where: { id, id_condominio: idCondominio },
+          select: {
+            id: true, id_condominio: true, nome: true, dias_semana: true, data_hora_termino: true, bloqueado: true,
+            ...CAMPOS_ROSTO,
+            apartamento: { select: { bloco: true, apto: true } },
+          },
+        }) as unknown as Promise<any>,
+      PRAZO_CONSULTA_MS,
+    );
+    if (!rCad.ok || !rCad.valor) return this.semCadastro(rCad, 'Não achei esse prestador neste condomínio.');
+    const s = rCad.valor;
+    const nome = primeiroNome(s.nome);
+    const unidade = unidadeDe(s.apartamento?.bloco, s.apartamento?.apto);
+    const achados: Achado[] = [];
+    const verificacoes: Verificacao[] = [
+      verif('cadastro', 'Cadastro', 'ok', `Prestador cadastrado${unidade ? ` para a unidade ${unidade}` : ''}.`),
+    ];
+    const bloqueado = Number(s.bloqueado ?? 0) === 1;
+    verificacoes.push(this.bloqueio(bloqueado, nome, achados));
+
+    // Dias e término: a regra do syncPrestadorServico (prestadorNoDiaAutorizado).
+    const extras: CorrecaoOferecida[] = [];
+    let acessoOk = false;
+    const termino = ms(s.data_hora_termino);
+    const dias = String(s.dias_semana ?? '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+    if (bloqueado) {
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'nao_se_aplica', 'Bloqueado: os dias não valem enquanto estiver bloqueado.'));
+    } else if (termino !== null && termino <= Date.now()) {
+      const t = `O acesso do prestador venceu em ${diaHora(s.data_hora_termino)}.`;
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
+      achados.push({ p: P.acesso, t: `O acesso de ${nome} venceu em ${diaHora(s.data_hora_termino)}.` });
+      extras.push(this.renovar(ROTEIRO.novaVisitaPrestador));
+    } else if (this.facial.prestadorNoDiaAutorizado(s)) {
+      acessoOk = true;
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'ok',
+        `Hoje é dia permitido (${dias.join(', ')})${termino !== null ? `; vale até ${diaHora(s.data_hora_termino)}` : ''}.`));
+    } else if (!dias.length) {
+      const t = 'O prestador está sem nenhum dia de acesso marcado.';
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
+      achados.push({ p: P.acesso, t: `${nome} está sem nenhum dia de acesso marcado no cadastro.` });
+    } else {
+      const t = `Hoje não é dia de acesso do prestador (dias permitidos: ${dias.join(', ')}).`;
+      verificacoes.push(verif('prestador_dias', 'Dias de acesso', 'problema', t));
+      achados.push({ p: P.acesso, t: `Hoje não é dia de acesso de ${nome} (dias permitidos: ${dias.join(', ')}).` });
+    }
+
+    const cons = await this.consentimentoTerceiro(
+      { idCondominio, tipoPessoa: 'prestador', idPessoa: s.id, doc: null },
+      nome,
+      achados,
+    );
+    verificacoes.push(cons.v);
+
+    return {
+      id: s.id,
+      nome,
+      rotulo: unidade ? `${s.nome} — ${unidade}` : s.nome,
+      verificacoes,
+      achados,
+      podeTerRosto: !bloqueado && acessoOk && cons.ok,
+      foto: s.foto_pessoa,
+      status: s.face_sync_status ?? null,
+      syncError: s.face_sync_error ?? null,
+      enrolledAt: s.face_enrolled_at ?? null,
+      textoRetirado: () => 'O rosto foi retirado dos faciais.',
+      roteiroFoto: ROTEIRO.fotoPrestador,
+      extras,
+      sincronizar: () => this.facial.syncPrestadorServico(s.id),
+      historico: () => this.historicoPorColuna(idCondominio, 'id_prestador', s.id),
+      excluiAreasComReserva: false,
+    };
+  }
+
+  // ---------------------------------------------------------------- núcleo comum
+
+  private async concluir(
+    idCondominio: number,
+    pf: Perfil,
+    pEstado: Promise<Resultado<Awaited<ReturnType<SuporteService['estado']>>>>,
+    pDesconhecidos: Promise<Resultado<Array<{ timestamp: Date }>>>,
+  ): Promise<ResultadoFicha> {
+    const { nome, podeTerRosto, achados } = pf;
+    const verificacoes = [...pf.verificacoes];
+    const achar = (p: number, t: string) => achados.push({ p, t });
+
+    // foto — só com tudo acima ok (sem isso a foto nem vai ao Rekognition)
     let foto: VereditoFoto | null = null;
     if (!podeTerRosto) {
       verificacoes.push(verif('foto', 'Foto', 'nao_se_aplica', 'Não conferi a foto: sem o que falta acima, o rosto não vai ao facial.'));
+    } else if (pf.fotoSoDeRegistro) {
+      foto = { estado: 'sem_foto' };
+      verificacoes.push(verif('foto', 'Foto', 'problema', 'A foto do cadastro é só de registro (do interfone) e não vale para o facial.'));
+      achar(P.foto, `${nome} só tem foto de registro do interfone, que não vale para o facial. Precisa tirar uma foto de frente.`);
     } else {
-      const rFoto = await comPrazo(() => this.fotos.avaliar(m.foto_pessoa), PRAZO_FOTO_MS);
+      const rFoto = await comPrazo(() => this.fotos.avaliar(pf.foto), PRAZO_FOTO_MS);
       foto = rFoto.ok ? rFoto.valor : { estado: 'nao_verificado', motivo: rFoto.motivo === 'prazo' ? 'demorou demais' : 'deu erro' };
       if (foto.estado === 'boa') {
         verificacoes.push(verif('foto', 'Foto', 'ok', 'A foto do cadastro está boa para o facial.'));
       } else if (foto.estado === 'sem_foto') {
-        verificacoes.push(verif('foto', 'Foto', 'problema', 'O morador está sem foto no cadastro.'));
-        achar(3, `${nome} está sem foto no cadastro. Precisa tirar uma foto de frente.`);
+        verificacoes.push(verif('foto', 'Foto', 'problema', 'Está sem foto no cadastro.'));
+        achar(P.foto, `${nome} está sem foto no cadastro. Precisa tirar uma foto de frente.`);
       } else if (foto.estado === 'ruim') {
         verificacoes.push(verif('foto', 'Foto', 'problema', `A foto não serve: ${TEXTO_MOTIVO_FOTO[foto.motivo]}.`));
-        achar(3, `${ACHADO_FOTO[foto.motivo]}, por isso o facial pode não reconhecer. Precisa de uma foto nova, de frente.`);
+        achar(P.foto, `${ACHADO_FOTO[foto.motivo]}, por isso o facial pode não reconhecer. Precisa de uma foto nova, de frente.`);
       } else {
         verificacoes.push(verif('foto', 'Foto', 'nao_verificado', `Não consegui conferir a foto: ${foto.motivo}.`));
       }
     }
 
-    // 5. gravação no facial
-    const status = m.face_sync_status ?? null;
+    // gravação no facial
+    const status = pf.status;
+    const G = 'Gravação no facial';
     if (status === 'synced') {
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'ok', 'O rosto está gravado nos faciais.'));
+      verificacoes.push(verif('gravacao', G, 'ok', 'O rosto está gravado nos faciais.'));
     } else if (status === 'pending') {
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'problema', 'O rosto ainda não chegou ao facial (gravação pendente).'));
-      if (podeTerRosto) achar(4, `O rosto de ${nome} ainda não chegou ao facial.`);
+      verificacoes.push(verif('gravacao', G, 'problema', 'O rosto ainda não chegou ao facial (gravação pendente).'));
+      if (podeTerRosto) achar(P.gravacao, `O rosto de ${nome} ainda não chegou ao facial.`);
     } else if (status === 'error') {
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'problema', 'O facial recusou a foto na gravação.'));
-      if (podeTerRosto) achar(4, `O facial recusou a foto de ${nome} na gravação.`);
+      verificacoes.push(verif('gravacao', G, 'problema', 'O facial recusou a foto na gravação.'));
+      if (podeTerRosto) achar(P.gravacao, `O facial recusou a foto de ${nome} na gravação.`);
     } else if (status === 'revoked') {
-      const motivo = MOTIVO_RETIRADO[m.face_sync_error ?? ''];
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'problema',
-        `O rosto foi retirado dos faciais${motivo ? ` porque ${motivo}` : ''}.`));
+      verificacoes.push(verif('gravacao', G, 'problema', pf.textoRetirado(pf.syncError)));
       // Motivo já resolvido (ex.: ganhou unidade) e o rosto não voltou.
-      if (podeTerRosto) achar(4, `O rosto de ${nome} foi retirado dos faciais e ainda não voltou.`);
-    } else if (!m.foto_pessoa) {
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'nao_se_aplica', 'Sem foto, não há rosto para gravar.'));
+      if (podeTerRosto) achar(P.gravacao, `O rosto de ${nome} foi retirado dos faciais e ainda não voltou.`);
+    } else if (!pf.foto) {
+      verificacoes.push(verif('gravacao', G, 'nao_se_aplica', 'Sem foto, não há rosto para gravar.'));
     } else {
-      verificacoes.push(verif('gravacao', 'Gravação no facial', 'problema', 'O rosto ainda não foi gravado nos faciais.'));
-      if (podeTerRosto) achar(4, `O rosto de ${nome} ainda não foi gravado nos faciais.`);
+      verificacoes.push(verif('gravacao', G, 'problema', 'O rosto ainda não foi gravado nos faciais.'));
+      if (podeTerRosto) achar(P.gravacao, `O rosto de ${nome} ainda não foi gravado nos faciais.`);
     }
 
-    // 6. aparelhos e agente
+    // aparelhos e agente
     const rEstado = await pEstado;
     let agenteOffline = false;
     let semFacialNoAr = false;
@@ -291,8 +728,14 @@ export class FichaPessoa implements Ficha {
       verificacoes.push(verif('aparelhos', 'Faciais e agente', 'nao_verificado', textoFalha(rEstado, 'ver os aparelhos')));
     } else {
       const est = rEstado.valor;
+      // Morador comum não é gravado nos faciais de área com reserva (o motor de reservas cuida): fora da conta.
+      let deArea = new Set<number>();
+      if (pf.excluiAreasComReserva) {
+        const r = await comPrazo(() => this.facial.gatedAreaDeviceIds(idCondominio), PRAZO_CONSULTA_MS);
+        if (r.ok) deArea = r.valor;
+      }
       agenteOffline = est.agente?.online === false;
-      const faciais = (est.aparelhos ?? []).filter((a) => a.tipo === 'facial' && a.ativo);
+      const faciais = (est.aparelhos ?? []).filter((a) => a.tipo === 'facial' && a.ativo && !deArea.has(a.id));
       const fora = faciais.filter((a) => a.online === false);
       semFacialNoAr = faciais.length === 0 || fora.length === faciais.length;
       const problemas: string[] = [];
@@ -306,28 +749,25 @@ export class FichaPessoa implements Ficha {
       } else {
         verificacoes.push(verif('aparelhos', 'Faciais e agente', 'ok', 'Os faciais e o agente estão no ar.'));
       }
-      if (agenteOffline) achar(5, 'O agente da portaria (programa no computador) está fora do ar; sem ele o facial não recebe o rosto.');
-      for (const a of fora) achar(5, `O facial ${a.nome} está fora do ar.`);
+      if (agenteOffline) achar(P.aparelho, 'O agente da portaria (programa no computador) está fora do ar; sem ele o facial não recebe o rosto.');
+      for (const a of fora) achar(P.aparelho, `O facial ${a.nome} está fora do ar.`);
     }
 
-    // 7. tentativas (só contagem e horário)
+    // tentativas (só contagem e horário)
     const desde24h = Date.now() - JANELA_TENTATIVAS_MS;
-    const [rHist, rDesc] = await Promise.all([
-      comPrazo(() => this.facial.listAcessosPessoa('morador', m.id, LIMITE_HISTORICO), PRAZO_CONSULTA_MS),
-      pDesconhecidos,
-    ]);
+    const [rHist, rDesc] = await Promise.all([comPrazo(pf.historico, PRAZO_CONSULTA_MS), pDesconhecidos]);
     let naoIdentificados = 0;
+    let liberadas24h: number | null = null;
     const partes: string[] = [];
     let alerta = false;
     if (rHist.ok) {
-      const ev = (rHist.valor as any[]).filter(
-        (a) => a.id_condominio === idCondominio && new Date(a.timestamp).getTime() >= desde24h,
-      );
+      const ev = rHist.valor.filter((a) => new Date(a.timestamp).getTime() >= desde24h);
       const liberadas = ev.filter((a) => a.evento !== 'negado');
       const negadas = ev.filter((a) => a.evento === 'negado');
       const baixa = negadas.filter((a) => /baixa confian/i.test(String(a.observacao ?? '')));
+      liberadas24h = liberadas.length;
       if (!ev.length) {
-        partes.push('Nenhuma tentativa de ' + nome + ' no facial nas últimas 24 h.');
+        partes.push(`Nenhuma tentativa de ${nome} no facial nas últimas 24 h.`);
       } else {
         const lib = liberadas.length
           ? `${plural(liberadas.length, 'liberada', 'liberadas')} (última às ${hora(liberadas[0].timestamp)})`
@@ -341,7 +781,7 @@ export class FichaPessoa implements Ficha {
         partes.push(`Nas últimas 24 h: ${lib} e ${neg}.`);
       }
       if (baixa.length) {
-        achar(6, `O facial negou ${nome} por baixa confiança ${plural(baixa.length, 'vez', 'vezes')} nas últimas 24 h.`);
+        achar(P.baixaConfianca, `O facial negou ${nome} por baixa confiança ${plural(baixa.length, 'vez', 'vezes')} nas últimas 24 h.`);
       }
     } else {
       partes.push(textoFalha(rHist, 'ler o histórico de acessos'));
@@ -358,48 +798,71 @@ export class FichaPessoa implements Ficha {
     } else {
       partes.push('Não consegui contar os rostos não identificados.');
     }
-    const estadoTent: EstadoVerificacao = !rHist.ok ? 'nao_verificado' : alerta ? 'alerta' : 'ok';
-    verificacoes.push(verif('tentativas', 'Tentativas', estadoTent, partes.join(' ')));
+    verificacoes.push(verif('tentativas', 'Tentativas', !rHist.ok ? 'nao_verificado' : alerta ? 'alerta' : 'ok', partes.join(' ')));
 
-    // Correções
+    // correções
     const correcoes: CorrecaoOferecida[] = [];
     const fotoServe = !!foto && foto.estado !== 'ruim' && foto.estado !== 'sem_foto';
-    const precisaRegravar = status !== 'synced' || naoIdentificados > 0;
+    // Já gravado: o "não identificado" (que pode ser de outra pessoa) só pesa se a pessoa não entrou pelo
+    // facial nas últimas 24 h e o rosto foi gravado há mais de 10 min.
+    const gravadoHaTempo = !!pf.enrolledAt && Date.now() - new Date(pf.enrolledAt).getTime() > GRAVADO_HA_MAIS_DE_MS;
+    const suspeitaNaoIdentificado = status === 'synced' && naoIdentificados > 0 && liberadas24h === 0 && gravadoHaTempo;
+    const precisaRegravar = status !== 'synced' || suspeitaNaoIdentificado;
     const aparelhoPermite = !agenteOffline && !semFacialNoAr;
-    if (podeTerRosto && fotoServe && precisaRegravar && aparelhoPermite) {
+    if (pf.sincronizar && podeTerRosto && fotoServe && precisaRegravar && aparelhoPermite) {
       if (status === 'synced') {
-        achar(7, `O rosto de ${nome} está gravado, mas houve rosto não identificado nas últimas 2 h; regravar pode ajudar.`);
+        achar(P.naoIdentificado,
+          `O rosto de ${nome} está gravado, mas ${nome} não entrou pelo facial nas últimas 24 h e o facial registrou ` +
+            'rosto não identificado nas últimas 2 h (pode ser de outra pessoa); regravar pode ajudar.');
       }
+      const sincronizar = pf.sincronizar;
       correcoes.push({
         codigo: 'regravar_rosto',
         titulo: 'Regravar o rosto no facial',
         autonomia: 'sozinha',
-        executar: (quem: QuemAge) => this.regravar(m.id, nome, quem),
+        executar: (quem: QuemAge) => this.regravar(pf.id, nome, sincronizar, quem),
       });
     }
+    correcoes.push(...pf.extras);
     if (foto && (foto.estado === 'ruim' || foto.estado === 'sem_foto')) {
-      correcoes.push({
-        codigo: 'foto_no_balcao',
-        titulo: 'Tirar a foto agora (passo a passo)',
-        autonomia: 'guia',
-        roteiroId: ROTEIRO_FOTO_MORADOR,
-      });
+      correcoes.push({ codigo: 'foto_no_balcao', titulo: 'Tirar a foto agora (passo a passo)', autonomia: 'guia', roteiroId: pf.roteiroFoto });
     }
     correcoes.push(ESCALAR);
 
     return {
-      rotulo,
+      rotulo: pf.rotulo,
       verificacoes,
       achados: achados.sort((a, b) => a.p - b.p).map((a) => a.t),
       correcoes,
     };
   }
 
-  private async regravar(idMorador: number, nome: string, quem: QuemAge): Promise<{ ok: boolean; texto: string }> {
-    this.logger.log(`Regravando rosto do morador ${idMorador} (pedido por ${quem.tipo})`);
-    const r: any = await this.facial.syncMorador(idMorador);
+  private async regravar(
+    id: number,
+    nome: string,
+    sincronizar: () => Promise<any>,
+    quem: QuemAge,
+  ): Promise<{ ok: boolean; texto: string }> {
+    this.logger.log(`Regravando rosto (${id}) a pedido de ${quem.tipo}`);
+    const r: any = await sincronizar();
+    // Concluído pelas regras do sync: a pessoa não deve ter rosto agora e ele saiu (ou não havia).
+    if (r?.ok && (r?.removed || r?.syncState === 'revoked')) {
+      return { ok: true, texto: `Pelas regras do cadastro, ${nome} não deve ter rosto no facial agora; o rosto foi retirado dos faciais.` };
+    }
+    if (r?.ok && r?.syncState === 'inactive') {
+      return { ok: false, texto: `Não regravei: ${nome} não tem visita valendo agora, então o rosto não vai ao facial.` };
+    }
     if (r?.ok && r?.status === 'synced') {
       return { ok: true, texto: `Regravei o rosto de ${nome} nos faciais. Peça para tentar de novo em 1 minuto.` };
+    }
+    if (r?.reason === 'photo_unreachable') {
+      return { ok: false, texto: 'Não consegui ler a foto do cadastro; tire uma foto nova.' };
+    }
+    if (r?.reason === 'remocao_pendente') {
+      return {
+        ok: false,
+        texto: `Pelas regras do cadastro, ${nome} não deve ter rosto no facial agora, mas algum facial não respondeu para retirar; o sistema tenta de novo sozinho.`,
+      };
     }
     if (r?.skipped) {
       if (r.reason === 'no_facial_devices') return { ok: false, texto: 'Não regravei: o condomínio não tem facial ativo.' };
@@ -411,6 +874,6 @@ export class FichaPessoa implements Ficha {
     if (r?.status === 'error') {
       return { ok: false, texto: `O facial recusou a foto de ${nome}. Precisa de uma foto nova, de frente.` };
     }
-    return { ok: false, texto: `Não consegui gravar agora: algum facial não respondeu. O sistema tenta de novo sozinho.` };
+    return { ok: false, texto: 'Não consegui gravar agora: algum facial não respondeu. O sistema tenta de novo sozinho.' };
   }
 }

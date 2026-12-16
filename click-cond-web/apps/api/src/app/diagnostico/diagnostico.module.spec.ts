@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ConsentimentosService } from '../consentimentos/consentimentos.service';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { FacialModule } from '../facial/facial.module';
 import { FacialService } from '../facial/facial.service';
 import { SuporteModule } from '../suporte/suporte.module';
@@ -17,8 +18,9 @@ import { FichaPessoa } from './fichas/ficha-pessoa';
     { provide: PrismaService, useValue: {} },
     { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
     { provide: ConsentimentosService, useValue: { autorizouBiometria: async () => true } },
+    { provide: ConsentimentosTerceirosService, useValue: { autorizouBiometria: async () => true } },
   ],
-  exports: [PrismaService, AuditoriaService, ConsentimentosService],
+  exports: [PrismaService, AuditoriaService, ConsentimentosService, ConsentimentosTerceirosService],
 })
 class G {}
 
@@ -40,5 +42,6 @@ it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', asy
   const ficha = m.get(FichaPessoa);
   expect(diag.fichas.get('pessoa')).toBe(ficha);
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
+  expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
   await m.close();
 });
