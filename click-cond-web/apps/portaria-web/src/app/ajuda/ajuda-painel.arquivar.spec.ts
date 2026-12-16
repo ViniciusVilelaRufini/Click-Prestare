@@ -87,6 +87,22 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     TestBed.resetTestingModule();
   });
 
+  it('coluna: abrir o painel publica --ajuda-coluna (360px) e fechar remove; o painel é filho do fluxo a partir de 1024 px', async () => {
+    const raiz = document.documentElement.style;
+    raiz.removeProperty('--ajuda-coluna');
+    await montar(null);
+    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
+    q<HTMLButtonElement>('ajuda-botao')!.click();
+    await assentar();
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
+    await assentar();
+    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('360px');
+    expect(q('ajuda-painel')!.className).toContain('min-[1024px]:relative');
+    await clicar('ajuda-fechar');
+    expect(q('ajuda-painel')).toBeNull();
+    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
+  });
+
   it('o menu "⋯" renderiza as 4 ações', async () => {
     await abrirPainel(ATUAL());
     expect(q('ajuda-menu-lista')).toBeNull();

@@ -18,6 +18,7 @@ export const CONSULTA_SEM_SOCKET_MS = 5000;
   standalone: true,
   imports: [AjudaPainelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'contents' },
   template: `
     @if (ajuda.disponivel()) {
       @if (!ajuda.aberto()) {

@@ -144,7 +144,7 @@ export function posicionarBalao(
         [style.top.px]="posicao().top"
         [style.left.px]="posicao().left"
         [style.width.px]="posicao().largura"
-        [style.right]="posicao().top === null ? 'calc(1rem + var(--chamada-coluna, 0px))' : null"
+        [style.right]="posicao().top === null ? 'calc(1rem + var(--chamada-coluna, 0px) + var(--ajuda-coluna, 0px))' : null"
         [style.bottom]="posicao().top === null ? 'calc(4.5rem + var(--chamada-faixa, 0px))' : null"
       >
         <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">

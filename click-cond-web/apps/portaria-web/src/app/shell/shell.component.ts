@@ -60,12 +60,13 @@ import { GuiaOverlayComponent } from '../ajuda/guia/guia-overlay.component';
         <router-outlet />
       </main>
 
+      <!-- Ajuda do suporte: botão flutuante que respeita a coluna e a faixa do interfone (CSS vars). Aberta, a partir de
+           1024 px é uma coluna de 360 px (empurra o main), logo à esquerda da coluna do interfone. -->
+      <app-ajuda-botao />
+
       <!-- Interfone pelo app (só login de porteiro com o módulo ligado). Último filho do flex: a partir de 1100 px
            vira coluna de 380 px que empurra o main (flex-1 min-w-0); abaixo, faixa presa embaixo. -->
       <app-painel-chamada />
-
-      <!-- Ajuda do suporte: botão flutuante que respeita a coluna e a faixa do interfone (CSS vars). -->
-      <app-ajuda-botao />
 
       <!-- Passo a passo da Ajuda (z-180/181): acima de gavetas e modais, abaixo do painel da Ajuda e do interfone. -->
       <app-guia-overlay />

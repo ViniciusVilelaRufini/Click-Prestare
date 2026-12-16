@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import {
   AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VERIFICACOES_VISIVEIS, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem,
@@ -10,13 +10,22 @@ export const DIGITANDO_MAX_MS = 50_000;
 /** Depois deste tempo sem resposta o aviso vira "Verificando…" (a IA está consultando as fichas). */
 export const VERIFICANDO_APOS_MS = 4_000;
 
-/** Painel de chat do suporte: 360 px à direita no desktop, tela cheia abaixo de 900 px. Texto sempre por interpolação. */
+/** Largura da coluna e variável no <html> (`--ajuda-coluna`), somada à `--chamada-coluna` por quem fica ao lado das colunas. */
+export const LARGURA_COLUNA_AJUDA_PX = 360;
+export const VAR_COLUNA_AJUDA = '--ajuda-coluna';
+const CONSULTA_COLUNA_AJUDA = '(min-width: 1024px)';
+
+/**
+ * Painel de chat do suporte: a partir de 1024 px é uma coluna de 360 px, filha do flex do shell (empurra o conteúdo, à esquerda
+ * da coluna do interfone); abaixo, fica sobreposto (360 px à direita, tela cheia abaixo de 900 px). Texto sempre por interpolação.
+ */
 @Component({
   selector: 'app-ajuda-painel',
   standalone: true,
   imports: [DatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
+    class: 'contents',
     '(document:keydown.escape)': 'fecharMenu()',
     '(document:click)': 'cliqueFora($event)',
   },
@@ -25,8 +34,7 @@ export const VERIFICANDO_APOS_MS = 4_000;
       data-teste="ajuda-painel"
       role="dialog"
       aria-label="Ajuda — Suporte Prestare"
-      class="fixed z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] inset-0 min-[900px]:inset-auto min-[900px]:top-0 min-[900px]:w-[360px]"
-      style="right: var(--chamada-coluna, 0px); bottom: var(--chamada-faixa, 0px)"
+      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px] min-[1024px]:relative min-[1024px]:top-auto min-[1024px]:right-auto min-[1024px]:bottom-auto min-[1024px]:h-[calc(100vh-var(--chamada-faixa,0px))]min-[1024px]:shrink-0"
     >
       <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)] relative">
         @if (ajuda.arquivadasAberta()) {
@@ -226,7 +234,22 @@ export class AjudaPainelComponent {
   /** Prazo do aviso por id de mensagem: recarregar a lista não reinicia a contagem. */
   private prazoDigitando: { id: number; ate: number } | null = null;
 
+  /** A partir de 1024 px o painel é coluna que empurra o conteúdo; abaixo, fica sobreposto. */
+  private readonly consultaColuna = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(CONSULTA_COLUNA_AJUDA) : null;
+  protected readonly emColuna = signal(this.consultaColuna ? this.consultaColuna.matches : true);
+
   constructor() {
+    const virar = (e: { matches: boolean }) => this.emColuna.set(e.matches);
+    this.consultaColuna?.addEventListener?.('change', virar);
+    // Publica a largura da coluna no <html> (o guia e as gavetas descontam); fechar o painel devolve o espaço.
+    effect(() => {
+      document.documentElement.style.setProperty(VAR_COLUNA_AJUDA, this.emColuna() ? `${LARGURA_COLUNA_AJUDA_PX}px` : '0px');
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.consultaColuna?.removeEventListener?.('change', virar);
+      document.documentElement.style.removeProperty(VAR_COLUNA_AJUDA);
+    });
     // Rola para a última mensagem sempre que a lista muda.
     effect(() => {
       this.ajuda.mensagens();

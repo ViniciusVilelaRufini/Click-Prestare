@@ -746,7 +746,7 @@ html.light {
     position: fixed;
     top: 0;
     /* Abre ao lado da coluna da chamada do interfone (o painel publica a largura dela no <html>). */
-    right: var(--chamada-coluna, 0px);
+    right: calc(var(--chamada-coluna, 0px) + var(--ajuda-coluna, 0px));
     /* Faixa do interfone (< 1100 px): a gaveta acaba acima dela. */
     bottom: var(--chamada-faixa, 0px);
     width: min(440px, 100%);
