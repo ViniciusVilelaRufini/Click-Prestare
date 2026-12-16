@@ -220,6 +220,42 @@ describe('RealtimeGateway — tela do console', () => {
       await expect(gw.telaSnapshot(alvo, { sid: 1, parte: 0, total: 1, dados: 5 })).resolves.toEqual({ ok: false });
     });
 
+    it('mantém a ordem por socket: o 2º lote não passa o 1º mesmo se a leitura da sessão dele voltar antes', async () => {
+      const { gw, sessoes, servico, emitidos } = montar();
+      sessoes.set(1, sessao());
+      const alvo = await conectar(gw, tokenPorteiro, 'sock-a');
+      // 1ª leitura lenta, 2ª rápida (sem fila, o lote B sairia antes do A).
+      let soltar!: () => void;
+      const lenta = new Promise<void>((r) => (soltar = r));
+      const original = servico.porId.getMockImplementation();
+      servico.porId
+        .mockImplementationOnce(async (id: number) => {
+          await lenta;
+          return original(id);
+        })
+        .mockImplementationOnce(async (id: number) => original(id));
+      const a = gw.telaEventos(alvo, { sid: 1, lote: ['A'] });
+      const b = gw.telaSnapshot(alvo, { sid: 1, parte: 0, total: 1, dados: 'B' });
+      await Promise.resolve();
+      await Promise.resolve();
+      soltar();
+      await Promise.all([a, b]);
+      const ordem = emitidos.filter((e) => e.evento === 'tela:eventos' || e.evento === 'tela:snapshot').map((e) => e.evento);
+      expect(ordem).toEqual(['tela:eventos', 'tela:snapshot']);
+    });
+
+    it('um lote que falha não trava a fila do socket', async () => {
+      const { gw, sessoes, servico, emitidos } = montar();
+      sessoes.set(1, sessao());
+      const alvo = await conectar(gw, tokenPorteiro, 'sock-a');
+      servico.porId.mockImplementationOnce(async () => {
+        throw new Error('banco fora');
+      });
+      await expect(gw.telaEventos(alvo, { sid: 1, lote: ['A'] })).resolves.toEqual({ ok: false });
+      await expect(gw.telaEventos(alvo, { sid: 1, lote: ['B'] })).resolves.toEqual({ ok: true });
+      expect(emitidos.filter((e) => e.evento === 'tela:eventos').map((e) => e.dados.lote)).toEqual([['B']]);
+    });
+
     it('depois de encerrada (transição nesta réplica) o lote não sai mais', async () => {
       const { gw, sessoes, transicoes, emitidos } = montar();
       sessoes.set(1, sessao());
@@ -279,6 +315,42 @@ describe('RealtimeGateway — tela do console', () => {
         { sid: 1, tipo: 'clicar', alvo: 4 },
         { sid: 1, tipo: 'rolar', alvo: 4, valor: { x: 0, y: 300 } },
       ]);
+    });
+
+    it('o rótulo do que foi clicado vai para a auditoria (detalhes e descrição), limpo e sem ir ao console', async () => {
+      const { gw, sessoes, emitidos, auditoria } = montar();
+      sessoes.set(1, sessao({ controle: true }));
+      const ana = await conectar(gw, tokenAna);
+      await expect(gw.telaComando(ana, { sid: 1, tipo: 'clicar', alvo: 4, rotulo: 'Salvar\r\n  morador' })).resolves.toEqual({ ok: true });
+      const reg = auditoria.registrar.mock.calls[0][0];
+      expect(reg.detalhes).toEqual({ sessao: 1, evento: 'comando', tipo: 'clicar', alvo: 4, rotulo: 'Salvar morador' });
+      expect(reg.descricao).toBe('Suporte da Prestare (Ana) clicou em «Salvar morador» na tela do console');
+      expect(emitidos[0].dados).toEqual({ sid: 1, tipo: 'clicar', alvo: 4 });
+    });
+
+    it('rótulo inválido (não texto, vazio ou maior que 80) é ignorado; o comando segue', async () => {
+      const { gw, sessoes, auditoria } = montar();
+      sessoes.set(1, sessao({ controle: true }));
+      const ana = await conectar(gw, tokenAna);
+      for (const rotulo of [42, '   ', 'x'.repeat(81), { a: 1 }]) {
+        await expect(gw.telaComando(ana, { sid: 1, tipo: 'clicar', alvo: 4, rotulo })).resolves.toEqual({ ok: true });
+      }
+      for (const [reg] of auditoria.registrar.mock.calls) {
+        expect(reg.detalhes).toEqual({ sessao: 1, evento: 'comando', tipo: 'clicar', alvo: 4 });
+        expect(reg.descricao).toBe('Suporte da Prestare (Ana) clicou na tela do console');
+      }
+      await expect(gw.telaComando(ana, { sid: 1, tipo: 'clicar', alvo: 4, rotulo: 'y'.repeat(80) })).resolves.toEqual({ ok: true });
+      expect(auditoria.registrar.mock.calls.at(-1)[0].detalhes.rotulo).toBe('y'.repeat(80));
+    });
+
+    it('digitar com rótulo: descrição diz o campo, nunca o valor', async () => {
+      const { gw, sessoes, auditoria } = montar();
+      sessoes.set(1, sessao({ controle: true }));
+      const ana = await conectar(gw, tokenAna);
+      await gw.telaComando(ana, { sid: 1, tipo: 'digitar', alvo: 30, valor: 'segredo123', rotulo: 'Nome do visitante' });
+      const reg = auditoria.registrar.mock.calls[0][0];
+      expect(reg.descricao).toBe('Suporte da Prestare (Ana) digitou no campo «Nome do visitante» na tela do console');
+      expect(JSON.stringify(reg)).not.toContain('segredo123');
     });
 
     it('outra operadora, console, tipo ou alvo inválido → recusado', async () => {
@@ -448,6 +520,13 @@ describe('RealtimeGateway — tela do console', () => {
       const fora = await conectar(gw, tokenPorteiroOutroCond, 'sock-e');
       await expect(gw.telaRetomar(fora, { sid: 1 })).resolves.toMatchObject({ ok: false });
       expect(servico.trocarSocket).not.toHaveBeenCalled();
+    });
+
+    it('socket de console que nunca mandou console:onde desconecta sem consultar a sessão', async () => {
+      const { gw, servico } = montar();
+      const s = await conectar(gw, tokenPorteiro, 'sock-y', null);
+      await gw.handleDisconnect(s);
+      expect(servico.atualDoConsole).not.toHaveBeenCalled();
     });
 
     it('console que não é alvo de sessão nenhuma desconecta sem agendar nada', async () => {

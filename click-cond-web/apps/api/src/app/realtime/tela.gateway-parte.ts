@@ -38,6 +38,8 @@ const TETO_REDIS_MS = 2_000;
 export const MAX_PEDACO = 300_000;
 export const MAX_PARTES = 400;
 export const MAX_DIGITAR = 5_000;
+/** Rótulo do alvo do comando (aria-label, title ou texto curto que a operadora viu), só para a auditoria. */
+export const MAX_ROTULO = 80;
 const MAX_ROTA = 200;
 
 export const TIPOS_COMANDO = ['destacar', 'clicar', 'digitar', 'rolar'] as const;
@@ -129,12 +131,31 @@ const DESCRICAO_COMANDO: Record<TipoComando, string> = {
   rolar: 'rolou',
 };
 
+/** Com o rótulo do alvo: "clicou em «Salvar»". */
+const DESCRICAO_COM_ROTULO: Record<TipoComando, string> = {
+  destacar: 'destacou',
+  clicar: 'clicou em',
+  digitar: 'digitou no campo',
+  rolar: 'rolou',
+};
+
+/** Rótulo do alvo: texto de até MAX_ROTULO, sem quebras nem caracteres de controle; senão null (o comando segue). */
+function rotuloValido(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const limpo = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!limpo || limpo.length > MAX_ROTULO) return null;
+  return limpo;
+}
+
 export class TelaNoSocket implements PresencaConsoles {
   logger: Pick<Logger, 'warn' | 'log' | 'error'> = new Logger('TelaNoSocket');
   private readonly consolesLocais = new Map<string, ConsoleLocal>();
   /** sid → timer da graça do console alvo que caiu. */
   private readonly gracas = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly cache = new Map<number, { s: SessaoTela | null; em: number }>();
+  /** Fila do repasse por socket: lotes e partes do snapshot saem na ordem em que chegaram. */
+  private readonly filas = new Map<string, Promise<unknown>>();
   private servico: ServicoTela | null = null;
   private auditoria: AuditoriaTela | null = null;
   private assinatura?: Subscription;
@@ -284,7 +305,29 @@ export class TelaNoSocket implements PresencaConsoles {
 
   // ------------------------------------------------------------ console → operadora
 
-  async eventos(client: Socket, dados: any): Promise<Resposta> {
+  /** Encadeia o repasse do mesmo socket: a leitura da sessão de um lote não deixa o seguinte passar na frente. */
+  private emFila(client: Socket, fn: () => Promise<Resposta>): Promise<Resposta> {
+    const anterior = this.filas.get(client.id) ?? Promise.resolve();
+    const atual = anterior.then(fn, fn).catch((err: any) => {
+      this.logger.warn(`Repasse da tela (${client.id}): ${err?.message ?? err}`);
+      return NAO;
+    });
+    this.filas.set(client.id, atual);
+    void atual.then(() => {
+      if (this.filas.get(client.id) === atual) this.filas.delete(client.id);
+    });
+    return atual;
+  }
+
+  eventos(client: Socket, dados: any): Promise<Resposta> {
+    return this.emFila(client, () => this.repassarEventos(client, dados));
+  }
+
+  snapshot(client: Socket, dados: any): Promise<Resposta> {
+    return this.emFila(client, () => this.repassarSnapshot(client, dados));
+  }
+
+  private async repassarEventos(client: Socket, dados: any): Promise<Resposta> {
     const sid = sidValido(dados?.sid);
     const lote = dados?.lote;
     if (!sid || (!Array.isArray(lote) && typeof lote !== 'string')) return NAO;
@@ -293,7 +336,7 @@ export class TelaNoSocket implements PresencaConsoles {
     return { ok: true };
   }
 
-  async snapshot(client: Socket, dados: any): Promise<Resposta> {
+  private async repassarSnapshot(client: Socket, dados: any): Promise<Resposta> {
     const sid = sidValido(dados?.sid);
     const total = dados?.total;
     const parte = dados?.parte;
@@ -393,6 +436,10 @@ export class TelaNoSocket implements PresencaConsoles {
     const s = await this.sessao(sid, true);
     if (!s || s.status !== 'ativa' || s.operador_id !== op.id) return recusa('sessão não é sua ou não está ativa');
     if (tipo !== 'destacar' && !s.controle) return recusa('controle desligado');
+    const rotulo = rotuloValido(dados?.rotulo);
+    const detalhes: Record<string, unknown> = { sessao: sid, evento: 'comando', tipo, alvo };
+    if (rotulo) detalhes['rotulo'] = rotulo;
+    const acao = rotulo ? `${DESCRICAO_COM_ROTULO[tipo]} «${rotulo}»` : DESCRICAO_COMANDO[tipo];
     await this.auditoria
       ?.registrar({
         id_condominio: s.id_condominio,
@@ -402,8 +449,8 @@ export class TelaNoSocket implements PresencaConsoles {
         acao: 'SUPORTE_REMOTO',
         modulo: 'suporte-tela',
         entidade_id: sid,
-        descricao: `Suporte da Prestare (${op.nome}) ${DESCRICAO_COMANDO[tipo]} na tela do console`,
-        detalhes: { sessao: sid, evento: 'comando', tipo, alvo },
+        descricao: `Suporte da Prestare (${op.nome}) ${acao} na tela do console`,
+        detalhes,
       })
       .catch(() => undefined);
     const enviado: Record<string, unknown> = { sid, tipo, alvo };
@@ -435,8 +482,11 @@ export class TelaNoSocket implements PresencaConsoles {
   async aoDesconectar(client: Socket): Promise<void> {
     const c = client.data?.console as ConsoleDoSocket | undefined;
     if (!c) return;
+    this.filas.delete(client.id);
     try {
-      if (this.consolesLocais.delete(client.id)) await this.removerDoRedis(c.idCondominio, client.id);
+      // Sem presença local (nunca mandou console:onde) o socket não pode ser alvo de sessão: nada a consultar.
+      if (!this.consolesLocais.delete(client.id)) return;
+      await this.removerDoRedis(c.idCondominio, client.id);
       const servico = this.servico;
       if (!servico) return;
       const s = await servico.atualDoConsole(c.idCondominio, client.id);
