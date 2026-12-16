@@ -27,6 +27,7 @@ import {
   MOTIVO_PC_ENCERROU,
   MOTIVO_PC_NAO_RESPONDEU,
   PC_NUNCA_CONECTOU_MS,
+  REENTREGA_PC_MIN_MS,
   PC_DESCONECTADO_MS,
   PC_PENDENTE_TTL_MS,
   PC_TOKEN_FOLGA_MS,
@@ -446,7 +447,9 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     if (!nova) {
       // A operadora reabriu e o ajudante nunca conectou (o início pode ter se perdido no caminho até o agente):
       // entrega de novo no próximo poll, com token novo, em vez de esperar o tick de 90 s encerrar.
-      if (await this.ajudanteNuncaConectou(sessao.id)) await this.porNaFilaDoPoll(idCondominio, sessao.id);
+      const desde = new Date(sessao.inicio ?? (sessao as any).criada_em ?? 0).getTime();
+      const subindo = Number.isFinite(desde) && Date.now() - desde < REENTREGA_PC_MIN_MS;
+      if (!subindo && (await this.ajudanteNuncaConectou(sessao.id))) await this.porNaFilaDoPoll(idCondominio, sessao.id);
       return sessao;
     }
     await this.porNaFilaDoPoll(idCondominio, sessao.id);

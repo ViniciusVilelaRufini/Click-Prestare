@@ -53,6 +53,11 @@ export function proibidoTela(codigo: string, message: string): ForbiddenExceptio
 /** Ajudante que nunca conectou nesse tempo desde o início: a sessão é encerrada pelo tick. */
 export const PC_NUNCA_CONECTOU_MS = 90_000;
 /**
+ * Reabrir uma sessão cujo ajudante nunca conectou só reentrega o início depois deste tempo: antes disso o ajudante
+ * pode estar abrindo a faixa, e o token novo apagaria o dele (ele cairia no handshake).
+ */
+export const REENTREGA_PC_MIN_MS = 20_000;
+/**
  * Ajudante marcado como desconectado há mais que isso: o tick encerra ("o computador desconectou"). A graça do
  * socket (30 s) decide antes; isto cobre a réplica que morreu no meio da graça.
  */

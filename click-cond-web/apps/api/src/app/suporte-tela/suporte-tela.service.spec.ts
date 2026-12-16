@@ -21,6 +21,7 @@ import {
   CODIGO_PC_NAO_LIBERADA,
   chavePcPendente,
   hashTokenPc,
+  REENTREGA_PC_MIN_MS,
 } from './tela-pc';
 
 const AGORA = new Date('2026-12-16T12:00:00.000Z');
@@ -561,9 +562,15 @@ describe('SuporteTelaService', () => {
       });
 
       it('sessão já aberta e o ajudante nunca conectou: o início volta à fila do poll (sem esperar o tick de 90 s)', async () => {
-        const { servico, auditoria, transicoes } = montar();
+        const { servico, auditoria, transicoes, telas } = montar();
         await servico.iniciarPc(3, ana, alvoPc);
         await expect(servico.pegarIniciosPc(3)).resolves.toHaveLength(1);
+        // Reabrir logo em seguida (duplo clique, ajudante ainda subindo): NÃO reentrega — um token novo apagaria o
+        // do ajudante que está abrindo a faixa, e ele cairia no handshake.
+        await expect(servico.iniciarPc(3, ana, alvoPc)).resolves.toMatchObject({ id: 1 });
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+        // Passado o tempo de o ajudante subir sem nunca conectar: reabrir reentrega.
+        telas[0].inicio = new Date(Date.now() - REENTREGA_PC_MIN_MS - 1_000);
         await expect(servico.iniciarPc(3, ana, alvoPc)).resolves.toMatchObject({ id: 1 });
         expect(JSON.parse(memoria(servico).get(chavePcPendente(3))!.valor)).toEqual([1]);
         await expect(servico.pegarIniciosPc(3)).resolves.toEqual([expect.objectContaining({ sid: 1, sessao: 2 })]);
