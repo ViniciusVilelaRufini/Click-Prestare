@@ -1,4 +1,5 @@
 import { FichaEntrega } from './ficha-entrega';
+import { ALCANCAVEL_PELO_AVISO } from '../../encomendas/encomendas.service';
 import { ContextoFicha, QuemAge } from '../diagnostico.tipos';
 
 const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
@@ -79,7 +80,7 @@ describe('FichaEntrega', () => {
   it('app_unidade não traz nomes nem dados pessoais', async () => {
     const { ficha } = montar({ comApp: 1, moradores: 3 });
     const r = await ficha.conferir(ctx, { tipo: 'encomenda', id: 5 });
-    expect(verif(r, 'app_unidade').texto).toBe('1 de 3 moradores da unidade podem receber o aviso no app.');
+    expect(verif(r, 'app_unidade').texto).toBe('1 de 3 moradores da unidade podem receber o aviso de encomendas.');
   });
 
   it('executar reenviar_aviso chama notificar com operador do condomínio', async () => {
@@ -148,5 +149,33 @@ describe('FichaEntrega', () => {
     const r = await ficha.conferir(ctx, { tipo: 'delivery', id: 8 });
     expect(verif(r, 'autorizacao').estado).toBe('ok');
     expect(r.correcoes.every((c) => !c.executar)).toBe(true);
+  });
+
+  it('"pode receber" usa a regra do aviso (token ou telefone), não Users_Devices', async () => {
+    const { ficha, prisma } = montar({ comApp: 1 });
+    await ficha.conferir(ctx, { tipo: 'encomenda', id: 5 });
+    const w = prisma.users.count.mock.calls.map((c: any) => c[0].where).find((x: any) => x.notif_encomendas);
+    expect(w.AND).toEqual([ALCANCAVEL_PELO_AVISO]);
+    expect(JSON.stringify(w)).not.toContain('devices');
+    expect(JSON.stringify(ALCANCAVEL_PELO_AVISO)).toContain('phone');
+    expect(JSON.stringify(ALCANCAVEL_PELO_AVISO)).toContain('fcm_token');
+  });
+
+  it('corrigir_unidade só para Aguardando/Esperando', async () => {
+    const retirada = { id: 5, status: 'Retirada', notificado: 1, notificado_em: minAtras(60), destinatario_apto: '999', destinatario_bloco: 'A', id_condominio: 1 };
+    const r1 = await montar({ encomenda: retirada, apto: null, moradores: 0 }).ficha.conferir(ctx, { tipo: 'encomenda', id: 5 });
+    expect(codigos(r1)).not.toContain('corrigir_unidade');
+    const r2 = await montar({ encomenda: { ...retirada, status: 'Esperando' }, apto: null, moradores: 0 }).ficha.conferir(ctx, { tipo: 'encomenda', id: 5 });
+    expect(codigos(r2)).toContain('corrigir_unidade');
+  });
+
+  it('delivery parado sem eventos conta desde chegou_em, não updated_at', async () => {
+    const { ficha } = montar({
+      delivery: { id: 8, status: 'CHEGOU', id_apartamento: 3, created_at: minAtras(60), updated_at: minAtras(1), chegou_em: minAtras(30) },
+      eventos: [], comApp: 1,
+    });
+    const r = await ficha.conferir(ctx, { tipo: 'delivery', id: 8 });
+    expect(verif(r, 'status').estado).toBe('alerta');
+    expect(verif(r, 'status').texto).toContain('30 min');
   });
 });

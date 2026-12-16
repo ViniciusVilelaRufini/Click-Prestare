@@ -46,6 +46,17 @@ type DestinoEncomenda = {
 };
 
 /**
+ * Quem o aviso de encomenda alcança: tem token de push ou telefone (WhatsApp) — a mesma regra
+ * que `avisarUnidade` aplica a cada morador. Usada também pela ficha de diagnóstico.
+ */
+export const ALCANCAVEL_PELO_AVISO = {
+  OR: [
+    { AND: [{ fcm_token: { not: null } }, { fcm_token: { not: '' } }] },
+    { AND: [{ phone: { not: null } }, { phone: { not: '' } }] },
+  ],
+};
+
+/**
  * Quem mora na unidade de destino (texto apto/bloco da encomenda): pela ficha
  * em Moradores OU pelo vínculo em Apartamentos_Users, que é o que o resto do
  * sistema usa. Só por Moradores, quem foi ligado à unidade pelo vínculo ficava

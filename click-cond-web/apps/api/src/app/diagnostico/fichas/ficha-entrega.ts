@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { EncomendasService, whereDaUnidade } from '../../encomendas/encomendas.service';
+import { ALCANCAVEL_PELO_AVISO, EncomendasService, whereDaUnidade } from '../../encomendas/encomendas.service';
 import type { JwtPayload } from '../../auth/jwt-payload.interface';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
@@ -38,13 +38,6 @@ const hora = (d: Date | string) =>
 function operadorDe(quem: QuemAge, idCondominio: number): JwtPayload {
   return { sub: quem.id ?? 0, nome: quem.nome, id_condominio: idCondominio };
 }
-
-const COM_APARELHO = {
-  OR: [
-    { AND: [{ fcm_token: { not: null } }, { fcm_token: { not: '' } }] },
-    { devices: { some: {} } },
-  ],
-};
 
 @Injectable()
 export class FichaEntrega implements Ficha {
@@ -87,7 +80,7 @@ export class FichaEntrega implements Ficha {
   ): Promise<{ moradores: number; comApp: number } | null> {
     const [tot, app] = await Promise.all([
       comPrazo(() => this.prisma.users.count({ where: { OR: onde } }), PRAZO_CONSULTA_MS),
-      comPrazo(() => this.prisma.users.count({ where: { OR: onde, notif_encomendas: 1, AND: [COM_APARELHO] } as any }), PRAZO_CONSULTA_MS),
+      comPrazo(() => this.prisma.users.count({ where: { OR: onde, notif_encomendas: 1, AND: [ALCANCAVEL_PELO_AVISO] } as any }), PRAZO_CONSULTA_MS),
     ]);
     if (!tot.ok || !app.ok) return null;
     return { moradores: tot.valor, comApp: app.valor };
@@ -96,8 +89,8 @@ export class FichaEntrega implements Ficha {
   private verificacaoApp(c: { moradores: number; comApp: number } | null): Verificacao {
     if (!c) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'nao_verificado', texto: 'Não consegui consultar os moradores da unidade.' };
     if (c.moradores === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'nao_se_aplica', texto: 'A unidade não tem moradores cadastrados.' };
-    if (c.comApp === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'problema', texto: 'Nenhum morador da unidade tem o app instalado com o aviso de encomendas ligado.' };
-    return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'ok', texto: `${c.comApp} de ${c.moradores} moradores da unidade podem receber o aviso no app.` };
+    if (c.comApp === 0) return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'problema', texto: 'Nenhum morador da unidade tem como receber o aviso de encomendas (app ou WhatsApp) ligado.' };
+    return { codigo: 'app_unidade', titulo: 'App da unidade', estado: 'ok', texto: `${c.comApp} de ${c.moradores} moradores da unidade podem receber o aviso de encomendas.` };
   }
 
   // ---------- encomenda ----------
@@ -177,7 +170,7 @@ export class FichaEntrega implements Ficha {
         executar: (q) => this.reenviar(ctx, id, q),
       });
     }
-    if (apto.ok && (!apto.valor || (contagem && contagem.moradores === 0))) {
+    if ((e.status === 'Aguardando' || e.status === 'Esperando') && apto.ok && (!apto.valor || (contagem && contagem.moradores === 0))) {
       correcoes.push({ codigo: 'corrigir_unidade', titulo: 'Corrigir a unidade da encomenda', autonomia: 'guia', roteiroId: 'corrigir-unidade-encomenda' });
     }
     if (problema) correcoes.push(ESCALAR);
@@ -242,7 +235,7 @@ export class FichaEntrega implements Ficha {
 
     const ativo = ATIVOS.includes(d.status);
     const rotuloStatus = ROTULO_STATUS_DELIVERY[d.status] ?? d.status;
-    const ultimo = ev.ok && ev.valor[0]?.created_at ? ev.valor[0].created_at : d.updated_at;
+    const ultimo = ev.ok && ev.valor[0]?.created_at ? ev.valor[0].created_at : (d.chegou_em ?? d.created_at);
     const parado = minutosDesde(ultimo);
     const parouAlerta = ATIVOS_PARADOS.includes(d.status) && parado != null && parado > PARADO_ALERTA_MIN;
 
