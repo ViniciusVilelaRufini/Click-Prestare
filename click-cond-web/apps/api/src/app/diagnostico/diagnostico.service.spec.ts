@@ -209,4 +209,169 @@ describe('DiagnosticoService', () => {
     jest.setSystemTime(AGORA.getTime() + 15 * 60_000 + 1000);
     expect(servico.consultar(ex.correcoes[2].id, 1)).toBeNull();
   });
+
+  describe('após reinício da API (correção fora da memória)', () => {
+    /** Prisma falso com estado: a mesma "tabela" sobrevive à troca do serviço (o reinício). */
+    function banco() {
+      const linhas = new Map<string, any>();
+      const tabela = {
+        create: jest.fn(async ({ data }: any) => {
+          linhas.set(data.id, { ...data, criada_em: new Date(Date.now()) });
+          return data;
+        }),
+        findFirst: jest.fn(async ({ where }: any) => {
+          const l = linhas.get(where.id);
+          return l && (where.id_condominio === undefined || where.id_condominio === l.id_condominio) ? { ...l } : null;
+        }),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          const l = linhas.get(where.id);
+          if (!l || l.id_condominio !== where.id_condominio) return { count: 0 };
+          Object.assign(l, data);
+          return { count: 1 };
+        }),
+      };
+      return { linhas, tabela, prisma: { diagnostico_Execucoes: tabela } as any };
+    }
+
+    type Corr = { codigo: string; autonomia: 'confirmar' | 'guia'; soSindico?: boolean };
+    const PADRAO: Corr[] = [
+      { codigo: 'reenviar', autonomia: 'confirmar' },
+      { codigo: 'so_sind', autonomia: 'confirmar', soSindico: true },
+      { codigo: 'guia', autonomia: 'guia' },
+    ];
+
+    function servicoCom(prisma: any, opcoes: { correcoes?: Corr[]; executar?: jest.Mock; alvoEfetivo?: any } = {}) {
+      const executar = opcoes.executar ?? jest.fn(async () => ({ ok: true, texto: 'Reenviado.' }));
+      const auditoria: any = { registrar: jest.fn(async () => undefined) };
+      const servico = new DiagnosticoService(prisma, auditoria);
+      const conferir = jest.fn(async () => ({
+        ...(opcoes.alvoEfetivo ? { alvo: opcoes.alvoEfetivo } : {}),
+        rotulo: 'João - 101',
+        verificacoes: [],
+        achados: [],
+        correcoes: (opcoes.correcoes ?? PADRAO).map((c) => ({
+          codigo: c.codigo, titulo: c.codigo, autonomia: c.autonomia, soSindico: c.soSindico,
+          ...(c.autonomia === 'guia' ? { roteiroId: 'r1' } : { executar }),
+        })),
+      }));
+      servico.registrar({ id: 'pessoa', alvos: ['morador'], conferir });
+      return { servico, auditoria, conferir, executar };
+    }
+
+    async function diagnosticarEReiniciar(opcoes: Parameters<typeof servicoCom>[1] = {}) {
+      const b = banco();
+      const antes = servicoCom(b.prisma);
+      const ex = await antes.servico.executar('pessoa', ctx(), alvo);
+      // "Deploy": processo novo, memória vazia, mesmo banco.
+      const depois = servicoCom(b.prisma, opcoes);
+      return { ...b, ex, antes, depois };
+    }
+
+    const estadoNaLinha = (linhas: Map<string, any>, id: string, codigo: string) =>
+      JSON.parse(linhas.get(id).correcoes).find((c: any) => c.codigo === codigo);
+
+    it('aplica a correção conferindo a ficha de novo e grava o estado na linha original (sem linha nova)', async () => {
+      const { ex, linhas, tabela, antes, depois } = await diagnosticarEReiniciar();
+      jest.setSystemTime(AGORA.getTime() + 5 * 60_000);
+      const r = await depois.servico.corrigir(ex.correcoes[0].id, ctx());
+      expect(r).toEqual({ ok: true, texto: 'Reenviado.', estado: 'aplicada' });
+      expect(depois.conferir).toHaveBeenCalledTimes(1);
+      expect(depois.conferir).toHaveBeenCalledWith({ idCondominio: 1, quem: porteiro, idConversa: 77 }, alvo);
+      expect(depois.executar).toHaveBeenCalledWith(porteiro);
+      expect(antes.executar).not.toHaveBeenCalled();
+      expect(tabela.create).toHaveBeenCalledTimes(1);
+      expect(estadoNaLinha(linhas, ex.id, 'reenviar')).toMatchObject({ id: ex.correcoes[0].id, estado: 'aplicada', texto: 'Reenviado.' });
+      expect(estadoNaLinha(linhas, ex.id, 'so_sind').estado).toBe('oferecida');
+      expect(depois.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+        acao: 'SUPORTE_IA', id_condominio: 1,
+        detalhes: expect.objectContaining({ execucao: ex.id, codigo: 'reenviar', alvo, reconstruida: true }),
+      }));
+      // Segundo clique: já está na memória, nada roda de novo.
+      const r2 = await depois.servico.corrigir(ex.correcoes[0].id, ctx());
+      expect(r2.estado).toBe('aplicada');
+      expect(depois.conferir).toHaveBeenCalledTimes(1);
+      expect(depois.executar).toHaveBeenCalledTimes(1);
+      // Outra correção da mesma execução usa o mesmo JSON: a primeira continua 'aplicada' na linha.
+      await depois.servico.corrigir(ex.correcoes[1].id, ctx(sindico));
+      expect(estadoNaLinha(linhas, ex.id, 'reenviar').estado).toBe('aplicada');
+      expect(estadoNaLinha(linhas, ex.id, 'so_sind').estado).toBe('aplicada');
+    });
+
+    it('a ficha não oferece mais a correção -> "A situação mudou"', async () => {
+      const { ex, linhas, depois } = await diagnosticarEReiniciar({ correcoes: [{ codigo: 'guia', autonomia: 'guia' }] });
+      const r = await depois.servico.corrigir(ex.correcoes[0].id, ctx());
+      expect(r).toEqual({ ok: false, texto: 'A situação mudou; peça o diagnóstico de novo.', estado: 'oferecida' });
+      expect(depois.executar).not.toHaveBeenCalled();
+      expect(estadoNaLinha(linhas, ex.id, 'reenviar').estado).toBe('oferecida');
+    });
+
+    it('a ficha passou a diagnosticar outro cadastro -> "A situação mudou"', async () => {
+      const { ex, depois } = await diagnosticarEReiniciar({ alvoEfetivo: { tipo: 'pessoa', id: 99 } });
+      expect((await depois.servico.corrigir(ex.correcoes[0].id, ctx())).texto).toBe('A situação mudou; peça o diagnóstico de novo.');
+      expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('mais de 15 min, id inexistente ou código desconhecido -> expirou, sem conferir a ficha', async () => {
+      const { ex, depois } = await diagnosticarEReiniciar();
+      const expirou = 'Essa correção expirou; peça o diagnóstico de novo.';
+      expect((await depois.servico.corrigir(`${'0'.repeat(32)}.reenviar`, ctx())).texto).toBe(expirou);
+      expect((await depois.servico.corrigir(`${ex.id}.nao_existe`, ctx())).texto).toBe(expirou);
+      expect((await depois.servico.corrigir('lixo', ctx())).texto).toBe(expirou);
+      jest.setSystemTime(AGORA.getTime() + 15 * 60_000 + 1000);
+      expect(await depois.servico.corrigir(ex.correcoes[0].id, ctx())).toEqual({ ok: false, texto: expirou, estado: 'falhou' });
+      expect(depois.conferir).not.toHaveBeenCalled();
+      expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('outro condomínio -> 403, sem conferir a ficha', async () => {
+      const { ex, depois } = await diagnosticarEReiniciar();
+      await expect(depois.servico.corrigir(ex.correcoes[0].id, ctx(porteiro, 2))).rejects.toBeInstanceOf(ForbiddenException);
+      expect(depois.conferir).not.toHaveBeenCalled();
+      expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('porteiro + soSindico -> 403 também na reconstrução; síndico aplica', async () => {
+      const { ex, linhas, depois } = await diagnosticarEReiniciar();
+      await expect(depois.servico.corrigir(ex.correcoes[1].id, ctx(porteiro))).rejects.toBeInstanceOf(ForbiddenException);
+      expect(depois.conferir).not.toHaveBeenCalled();
+      expect((await depois.servico.corrigir(ex.correcoes[1].id, ctx(sindico))).ok).toBe(true);
+      expect(estadoNaLinha(linhas, ex.id, 'so_sind').estado).toBe('aplicada');
+      // Já na memória: o porteiro continua recusado.
+      await expect(depois.servico.corrigir(ex.correcoes[1].id, ctx(porteiro))).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('correção que ficou "só síndico" desde o diagnóstico recusa o porteiro', async () => {
+      const { ex, depois } = await diagnosticarEReiniciar({ correcoes: [{ codigo: 'reenviar', autonomia: 'confirmar', soSindico: true }] });
+      await expect(depois.servico.corrigir(ex.correcoes[0].id, ctx(porteiro))).rejects.toBeInstanceOf(ForbiddenException);
+      expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('já aplicada antes do reinício: responde aplicada sem conferir nem executar', async () => {
+      const b = banco();
+      const antes = servicoCom(b.prisma);
+      const ex = await antes.servico.executar('pessoa', ctx(), alvo);
+      await antes.servico.corrigir(ex.correcoes[0].id, ctx());
+      const depois = servicoCom(b.prisma);
+      expect(await depois.servico.corrigir(ex.correcoes[0].id, ctx())).toEqual({ ok: true, texto: 'Reenviado.', estado: 'aplicada' });
+      expect(depois.conferir).not.toHaveBeenCalled();
+      expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('clique duplo concorrente na reconstrução confere a ficha e executa uma vez só', async () => {
+      let liberar!: () => void;
+      const executar = jest.fn(() => new Promise<{ ok: boolean; texto: string }>((res) => { liberar = () => res({ ok: true, texto: 'ok' }); }));
+      const { ex, linhas, depois } = await diagnosticarEReiniciar({ executar });
+      const id = ex.correcoes[0].id;
+      const a = depois.servico.corrigir(id, ctx());
+      const b = depois.servico.corrigir(id, ctx());
+      await jest.advanceTimersByTimeAsync(0);
+      expect(executar).toHaveBeenCalledTimes(1);
+      liberar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect([ra.texto, rb.texto].sort()).toEqual(['Essa correção já está em andamento.', 'ok']);
+      expect(depois.conferir).toHaveBeenCalledTimes(1);
+      expect(executar).toHaveBeenCalledTimes(1);
+      expect(estadoNaLinha(linhas, ex.id, 'reenviar').estado).toBe('aplicada');
+    });
+  });
 });

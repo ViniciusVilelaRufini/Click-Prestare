@@ -13,6 +13,9 @@ import {
 const TETO_FICHA_MS = 30_000;
 const VALIDADE_CORRECAO_MS = 15 * 60_000;
 const TEXTO_EXPIROU = 'Essa correção expirou; peça o diagnóstico de novo.';
+const TEXTO_MUDOU = 'A situação mudou; peça o diagnóstico de novo.';
+/** Folga para relógio do banco um pouco à frente do da API (criada_em no "futuro" além disso = linha suspeita). */
+const FOLGA_RELOGIO_MS = 2 * 60_000;
 const DIA_MS = 86_400_000;
 
 interface EntradaCorrecao {
@@ -24,6 +27,21 @@ interface EntradaCorrecao {
   /** Todas as correções da execução (para regravar o JSON da linha). */
   todas: CorrecaoPublica[];
   venceEm: number;
+  /** Reconstruída do banco depois de a API reiniciar (a ficha foi conferida de novo); vai na auditoria. */
+  reconstruida?: boolean;
+}
+
+type RespostaCorrecao = { ok: boolean; texto: string; estado: CorrecaoPublica['estado'] };
+
+interface LinhaExecucao {
+  id: string;
+  id_condominio: number;
+  ficha: string;
+  alvo_tipo: string;
+  alvo_id: number | null;
+  id_conversa: number | null;
+  correcoes: string;
+  criada_em: Date;
 }
 
 @Injectable()
@@ -33,6 +51,8 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
   /** Por processo (o EB roda uma instância): id desconhecido após reinício = expirou. */
   private readonly correcoes = new Map<string, EntradaCorrecao>();
   private readonly emAndamento = new Set<string>();
+  /** Reexecução da ficha em curso por execução (clique duplo após reinício confere a ficha uma vez só). */
+  private readonly reexecucoes = new Map<string, Promise<void>>();
   private timers: Array<ReturnType<typeof setTimeout>> = [];
 
   constructor(private readonly prisma: PrismaService, private readonly auditoria: AuditoriaService) {}
@@ -91,16 +111,7 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     const publicas: CorrecaoPublica[] = [];
     const entradas: EntradaCorrecao[] = [];
     for (const c of resultado.correcoes ?? []) {
-      const publica: CorrecaoPublica = {
-        id: `${id}.${c.codigo}`,
-        codigo: c.codigo,
-        titulo: c.titulo,
-        autonomia: c.autonomia,
-        // Guia de tela do síndico: o porteiro não tem a tela, então a correção é "só síndico" também.
-        soSindico: !!c.soSindico || (c.autonomia === 'guia' && !!c.roteiroId && !!roteiroPorId(c.roteiroId)?.soSindico),
-        ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
-        estado: 'oferecida',
-      };
+      const publica = correcaoPublica(id, c);
       publicas.push(publica);
       entradas.push({ idExecucao: id, idCondominio: ctx.idCondominio, alvo, oferecida: c, publica, todas: publicas, venceEm });
     }
@@ -139,24 +150,25 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     return execucao;
   }
 
-  async corrigir(
-    idCorrecao: string,
-    ctx: ContextoFicha,
-  ): Promise<{ ok: boolean; texto: string; estado: CorrecaoPublica['estado'] }> {
+  async corrigir(idCorrecao: string, ctx: ContextoFicha): Promise<RespostaCorrecao> {
     const agora = Date.now();
-    const e = this.correcoes.get(idCorrecao);
-    if (!e || e.venceEm < agora) {
-      if (e) this.correcoes.delete(idCorrecao);
+    let e = this.correcoes.get(idCorrecao);
+    if (e && e.venceEm < agora) {
+      this.correcoes.delete(idCorrecao);
       return { ok: false, texto: TEXTO_EXPIROU, estado: 'falhou' };
     }
-    if (e.idCondominio !== ctx.idCondominio) throw new ForbiddenException('Correção de outro condomínio.');
-    const tipoQuem = ctx.quem.tipo;
-    if (e.publica.soSindico && tipoQuem !== 'sindico' && tipoQuem !== 'operadora') {
-      throw new ForbiddenException('Só o síndico pode confirmar essa correção.');
+    if (!e) {
+      // Fora da memória (a API reiniciou, ex.: deploy, entre o diagnóstico e o clique): reconstrói do banco.
+      const r = await this.reconstruir(idCorrecao, ctx, agora);
+      if ('resposta' in r) return r.resposta;
+      e = r.entrada;
     }
-    if (e.publica.autonomia === 'confirmar' && !['porteiro', 'sindico', 'operadora'].includes(tipoQuem)) {
-      throw new ForbiddenException('Essa correção precisa de confirmação de uma pessoa.');
-    }
+    return this.aplicar(idCorrecao, e, ctx);
+  }
+
+  /** Checagens de condomínio/permissão/autonomia, trava do clique duplo, execução, gravação na linha e auditoria. */
+  private async aplicar(idCorrecao: string, e: EntradaCorrecao, ctx: ContextoFicha): Promise<RespostaCorrecao> {
+    this.checarPermissao(e.idCondominio, e.publica, ctx);
     if (e.publica.estado === 'aplicada') {
       return { ok: true, texto: e.publica.texto ?? 'Essa correção já foi aplicada.', estado: 'aplicada' };
     }
@@ -186,13 +198,16 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
         .catch((err: any) => this.logger.warn(`Falha ao gravar correções de ${e.idExecucao}: ${err?.message ?? err}`));
       try {
         await this.auditoria.registrar({
-        id_condominio: e.idCondominio,
-        usuario_nome: ctx.quem.nome,
-        acao: 'SUPORTE_IA',
-        modulo: 'suporte-ia',
-        entidade_id: e.alvo.id ?? undefined,
-        descricao: `Correção '${e.publica.codigo}' ${r.ok ? 'aplicada' : 'falhou'} (pedida por ${ctx.quem.tipo})`,
-        detalhes: { execucao: e.idExecucao, codigo: e.publica.codigo, alvo: e.alvo, quem: ctx.quem, ok: r.ok },
+          id_condominio: e.idCondominio,
+          usuario_nome: ctx.quem.nome,
+          acao: 'SUPORTE_IA',
+          modulo: 'suporte-ia',
+          entidade_id: e.alvo.id ?? undefined,
+          descricao: `Correção '${e.publica.codigo}' ${r.ok ? 'aplicada' : 'falhou'} (pedida por ${ctx.quem.tipo})`,
+          detalhes: {
+            execucao: e.idExecucao, codigo: e.publica.codigo, alvo: e.alvo, quem: ctx.quem, ok: r.ok,
+            ...(e.reconstruida ? { reconstruida: true } : {}),
+          },
         });
       } catch (err: any) {
         this.logger.warn(`Falha ao auditar correção ${idCorrecao}: ${err?.message ?? err}`);
@@ -200,6 +215,115 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
       return { ok: r.ok, texto: r.texto, estado: e.publica.estado };
     } finally {
       this.emAndamento.delete(idCorrecao);
+    }
+  }
+
+  private checarPermissao(idCondominio: number, publica: CorrecaoPublica, ctx: ContextoFicha): void {
+    if (idCondominio !== ctx.idCondominio) throw new ForbiddenException('Correção de outro condomínio.');
+    const tipoQuem = ctx.quem.tipo;
+    if (publica.soSindico && tipoQuem !== 'sindico' && tipoQuem !== 'operadora') {
+      throw new ForbiddenException('Só o síndico pode confirmar essa correção.');
+    }
+    if (publica.autonomia === 'confirmar' && !['porteiro', 'sindico', 'operadora'].includes(tipoQuem)) {
+      throw new ForbiddenException('Essa correção precisa de confirmação de uma pessoa.');
+    }
+  }
+
+  /**
+   * Correção fora da memória: lê a linha da execução (mesmo condomínio, criada há menos de 15 min, correção
+   * ainda não aplicada), confere a ficha de novo sobre o mesmo alvo e, se ela ainda oferece a mesma correção,
+   * usa o executor novo; o estado continua sendo gravado na linha ORIGINAL (console/CRM leem dela).
+   * A reexecução interna não grava linha nova: a conferência é só para recuperar o executor, o diagnóstico que
+   * o porteiro viu é o da linha original, e a auditoria da correção sai marcada com `reconstruida`.
+   */
+  private async reconstruir(
+    idCorrecao: string,
+    ctx: ContextoFicha,
+    agora: number,
+  ): Promise<{ entrada: EntradaCorrecao } | { resposta: RespostaCorrecao }> {
+    const expirou = { resposta: { ok: false, texto: TEXTO_EXPIROU, estado: 'falhou' as const } };
+    const ponto = String(idCorrecao ?? '').indexOf('.');
+    const idExecucao = ponto > 0 ? idCorrecao.slice(0, ponto) : '';
+    const codigo = ponto > 0 ? idCorrecao.slice(ponto + 1) : '';
+    if (!/^[0-9a-f]{32}$/.test(idExecucao) || !codigo) return expirou;
+
+    let linha: LinhaExecucao | null;
+    try {
+      linha = (await this.prisma.diagnostico_Execucoes.findFirst({
+        where: { id: idExecucao },
+        select: {
+          id: true, id_condominio: true, ficha: true, alvo_tipo: true, alvo_id: true,
+          id_conversa: true, correcoes: true, criada_em: true,
+        },
+      })) as LinhaExecucao | null;
+    } catch (err: any) {
+      this.logger.warn(`Falha ao ler a execução ${idExecucao}: ${err?.message ?? err}`);
+      return expirou;
+    }
+    if (!linha) return expirou;
+    if (linha.id_condominio !== ctx.idCondominio) throw new ForbiddenException('Correção de outro condomínio.');
+    const criada = linha.criada_em instanceof Date ? linha.criada_em.getTime() : new Date(linha.criada_em as any).getTime();
+    const idade = agora - criada;
+    if (!Number.isFinite(idade) || idade > VALIDADE_CORRECAO_MS || idade < -FOLGA_RELOGIO_MS) return expirou;
+    const antiga = lerCorrecoes(linha.correcoes).find((c) => c?.codigo === codigo);
+    if (!antiga) return expirou;
+
+    // Mesmas recusas do caminho normal, antes de conferir a ficha de novo (quem não pode não dispara consulta).
+    this.checarPermissao(linha.id_condominio, antiga, ctx);
+    if (antiga.estado === 'aplicada') {
+      return { resposta: { ok: true, texto: antiga.texto ?? 'Essa correção já foi aplicada.', estado: 'aplicada' } };
+    }
+    if (antiga.autonomia === 'guia' || antiga.autonomia === 'escalar') {
+      return { resposta: { ok: false, texto: 'Essa correção não é aplicada automaticamente.', estado: antiga.estado } };
+    }
+
+    // Outro clique terminou a reconstrução enquanto esta lia o banco.
+    const pronta = this.correcoes.get(idCorrecao);
+    if (pronta) return { entrada: pronta };
+    let emCurso = this.reexecucoes.get(linha.id);
+    if (!emCurso) {
+      emCurso = this.reexecutar(linha, ctx, criada).finally(() => this.reexecucoes.delete(linha!.id));
+      this.reexecucoes.set(linha.id, emCurso);
+    }
+    await emCurso;
+    const e = this.correcoes.get(idCorrecao);
+    if (!e) return { resposta: { ok: false, texto: TEXTO_MUDOU, estado: antiga.estado } };
+    return { entrada: e };
+  }
+
+  /** Confere a ficha da linha de novo e registra na memória as correções que ela ainda oferece. Nunca lança. */
+  private async reexecutar(linha: LinhaExecucao, ctx: ContextoFicha, criada: number): Promise<void> {
+    const f = this.fichas.get(linha.ficha);
+    const alvo: Alvo = { tipo: linha.alvo_tipo as Alvo['tipo'], id: linha.alvo_id ?? null };
+    if (!f || !f.alvos.includes(alvo.tipo)) return;
+    const ctxFicha: ContextoFicha = { idCondominio: linha.id_condominio, quem: ctx.quem, idConversa: linha.id_conversa ?? null };
+    const resultado = await this.conferirComTeto(f, ctxFicha, alvo);
+    // A ficha passou a diagnosticar outro cadastro: a correção agiria em outra pessoa.
+    const efetivo = resultado.alvo ?? alvo;
+    if (efetivo.tipo !== alvo.tipo || (efetivo.id ?? null) !== alvo.id) return;
+    // Outra correção desta execução já reconstruída: compartilha o mesmo JSON para uma não apagar a outra.
+    const irma = [...this.correcoes.values()].find((x) => x.idExecucao === linha.id);
+    const todas = irma?.todas ?? lerCorrecoes(linha.correcoes);
+    for (const c of resultado.correcoes ?? []) {
+      const publica = todas.find((p) => p?.codigo === c.codigo);
+      if (!publica) continue;
+      const id = `${linha.id}.${c.codigo}`;
+      if (this.correcoes.has(id)) continue;
+      const nova = correcaoPublica(linha.id, c);
+      if (nova.autonomia !== publica.autonomia) continue;
+      publica.id = id;
+      // Ficou "só síndico" desde o diagnóstico: vale o mais restrito.
+      if (nova.soSindico) publica.soSindico = true;
+      this.correcoes.set(id, {
+        idExecucao: linha.id,
+        idCondominio: linha.id_condominio,
+        alvo,
+        oferecida: c,
+        publica,
+        todas,
+        venceEm: criada + VALIDADE_CORRECAO_MS,
+        reconstruida: true,
+      });
     }
   }
 
@@ -281,6 +405,28 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+}
+
+function correcaoPublica(idExecucao: string, c: CorrecaoOferecida): CorrecaoPublica {
+  return {
+    id: `${idExecucao}.${c.codigo}`,
+    codigo: c.codigo,
+    titulo: c.titulo,
+    autonomia: c.autonomia,
+    // Guia de tela do síndico: o porteiro não tem a tela, então a correção é "só síndico" também.
+    soSindico: !!c.soSindico || (c.autonomia === 'guia' && !!c.roteiroId && !!roteiroPorId(c.roteiroId)?.soSindico),
+    ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
+    estado: 'oferecida',
+  };
+}
+
+function lerCorrecoes(json: unknown): CorrecaoPublica[] {
+  try {
+    const j = typeof json === 'string' ? JSON.parse(json) : json;
+    return Array.isArray(j) ? j.filter((c) => c && typeof c === 'object') : [];
+  } catch {
+    return [];
   }
 }
 
