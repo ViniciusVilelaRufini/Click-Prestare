@@ -94,7 +94,20 @@ describe('SuporteIaService', () => {
   it('registra-se como respondedor das conversas no init', () => {
     const { servico, conversas } = montar();
     servico.onModuleInit();
-    expect(conversas.definirRespondedor).toHaveBeenCalledWith(expect.any(Function));
+    expect(conversas.definirRespondedor).toHaveBeenCalledWith(expect.any(Function), expect.any(Function));
+    servico.onModuleDestroy();
+  });
+
+  it('informa às conversas se a IA está ligada (SUPORTE_IA e configuração)', () => {
+    const { servico, conversas, ia } = montar();
+    servico.onModuleInit();
+    const ligada = conversas.definirRespondedor.mock.calls[0][1] as () => boolean;
+    expect(ligada()).toBe(true);
+    process.env['SUPORTE_IA'] = '0';
+    expect(ligada()).toBe(false);
+    delete process.env['SUPORTE_IA'];
+    ia.isConfigured = false;
+    expect(ligada()).toBe(false);
     servico.onModuleDestroy();
   });
 

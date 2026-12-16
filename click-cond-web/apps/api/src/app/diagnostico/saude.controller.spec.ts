@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { SKIP_AUDIT_KEY } from '../common/interceptors/skip-audit.decorator';
 import { SaudeController } from './saude.controller';
 import { DiagnosticoModule } from './diagnostico.module';
@@ -15,6 +15,7 @@ function montar() {
     resumo: jest.fn(async () => []),
     lerVarredura: jest.fn(async () => ({ ligada: true, ultimaVarreduraEm: null })),
     definirVarredura: jest.fn(async (_id: number, ligada: boolean) => ({ ligada })),
+    resolver: jest.fn(async () => ({ acao: 'chat', idExecucao: 'a'.repeat(32), rotulo: 'Zé — 101' })),
   };
   return { saude, ctrl: new SaudeController(saude) };
 }
@@ -90,6 +91,54 @@ describe('SaudeController (GET condominios/:id/saude e /resumo)', () => {
 
     it('PATCH tem SkipAudit (a auditoria CONFIG sai do serviço)', () => {
       expect(Reflect.getMetadata(SKIP_AUDIT_KEY, SaudeController.prototype.definirVarredura)).toBe(true);
+    });
+  });
+
+  describe('Resolver (POST condominios/:id/saude/resolver)', () => {
+    it('porteiro: quem = porteiro com o id do funcionário; corpo vira a chave', async () => {
+      const { ctrl, saude } = montar();
+      await expect(ctrl.resolver(3, { tipo: 'rosto_erro', alvo_tipo: 'morador', alvo_id: 7 }, porteiro)).resolves.toMatchObject({ acao: 'chat' });
+      expect(saude.resolver).toHaveBeenCalledWith(3, { tipo: 'rosto_erro', alvo: { tipo: 'morador', id: 7 } }, { tipo: 'porteiro', id: 5, nome: 'Carlos' });
+    });
+
+    it('síndico: quem = síndico com o id do usuário', async () => {
+      const { ctrl, saude } = montar();
+      await ctrl.resolver(3, { tipo: 'agente_offline', alvo_tipo: 'portaria', alvo_id: null }, sindico);
+      expect(saude.resolver).toHaveBeenCalledWith(3, { tipo: 'agente_offline', alvo: { tipo: 'portaria', id: null } }, { tipo: 'sindico', id: 9, nome: 'Marta' });
+    });
+
+    it('morador → 403; CRM → 403; outro condomínio → 403', async () => {
+      const { ctrl, saude } = montar();
+      const corpo = { tipo: 'rosto_erro', alvo_tipo: 'morador', alvo_id: 7 };
+      await expect(ctrl.resolver(3, corpo, morador)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(ctrl.resolver(3, corpo, crm)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(ctrl.resolver(4, corpo, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(saude.resolver).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ tipo: 'xyz', alvo_tipo: 'morador', alvo_id: 7 }],
+      [{ tipo: 'rosto_erro', alvo_tipo: '', alvo_id: 7 }],
+      [{ tipo: 'rosto_erro', alvo_tipo: 'morador', alvo_id: 'sete' }],
+      [{ tipo: 'rosto_erro', alvo_tipo: 'morador', alvo_id: -1 }],
+      [undefined],
+    ])('corpo inválido (%p) → 400', async (corpo) => {
+      const { ctrl, saude } = montar();
+      await expect(ctrl.resolver(3, corpo as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);
+      expect(saude.resolver).not.toHaveBeenCalled();
+    });
+
+    it('item que sumiu → 404 do serviço passa adiante', async () => {
+      const { ctrl, saude } = montar();
+      saude.resolver.mockRejectedValue(new NotFoundException('Esse item já foi resolvido.'));
+      await expect(ctrl.resolver(3, { tipo: 'rosto_erro', alvo_tipo: 'morador', alvo_id: 7 }, porteiro)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('Throttle de 20/min e SkipAudit (a auditoria SUPORTE_IA sai do motor)', () => {
+      const fn = SaudeController.prototype.resolver;
+      expect(Reflect.getMetadata(SKIP_AUDIT_KEY, fn)).toBe(true);
+      const chaves = Reflect.getMetadataKeys(fn);
+      expect(chaves.filter((k) => String(k).startsWith('THROTTLER:LIMIT')).map((k) => Reflect.getMetadata(k, fn))).toContain(20);
     });
   });
 });

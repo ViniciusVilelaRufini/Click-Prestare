@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuporteService } from '../suporte/suporte.service';
 import { lerBiometriaAutorizada, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
 import { calcularIdade } from '../common/idade.util';
-import { Alvo, Ficha } from './diagnostico.tipos';
+import { Alvo, Ficha, QuemAge } from './diagnostico.tipos';
+import { DiagnosticoService } from './diagnostico.service';
 import { comPrazo } from './fichas/ficha-pessoa';
 import { refFoto } from './envios.service';
 
@@ -31,6 +32,11 @@ export interface PainelSaude {
   grupos: GrupoSaude[];
 }
 export interface ResumoGrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; naoVerificado?: boolean }
+/** Resposta do botão Resolver (R6): correção `sozinha` aplicada na hora, ou o chat abre com o diagnóstico pronto. */
+export type RespostaResolver =
+  | { acao: 'aplicada'; ok: boolean; texto: string; idExecucao: string }
+  | { acao: 'chat'; idExecucao: string; rotulo: string };
+export const TEXTO_ITEM_RESOLVIDO = 'Esse item já foi resolvido.';
 
 /**
  * Cada tipo de item do painel (R4) e o "voltou" da varredura (R10):
@@ -137,6 +143,7 @@ export class SaudeService {
     private readonly prisma: PrismaService,
     private readonly suporte: SuporteService,
     private readonly auditoria: AuditoriaService,
+    @Optional() private readonly diagnostico?: DiagnosticoService,
   ) {}
 
   /** Interruptor da varredura (R16) e a última passada terminada. */
@@ -181,7 +188,38 @@ export class SaudeService {
     this.cache.delete(idCondominio);
   }
 
-  async levantar(idCondominio: number, opcoes: { semCache?: boolean; tipos?: TipoItemSaude[] } = {}): Promise<PainelSaude> {
+  /**
+   * Botão Resolver (R6). O corpo é só a chave: o item é relido agora (sem cache, só o grupo dele e sem o corte dos 50
+   * primeiros) e a ficha, o alvo e a correção vêm do `MAPA_ITEM`. Roda a ficha com quem clicou (`origem:'painel'`).
+   * Só aplica a correção `sozinha` do mapa quando a ficha a oferece com o mesmo código e autonomia `sozinha` (e o
+   * item pede "aplicar"); `confirmar`, `guia` e o resto viram chat. A auditoria `SUPORTE_IA` sai do motor.
+   */
+  async resolver(idCondominio: number, chave: { tipo: TipoItemSaude; alvo: Alvo }, quem: QuemAge): Promise<RespostaResolver> {
+    const m = Object.prototype.hasOwnProperty.call(MAPA_ITEM, chave?.tipo) ? MAPA_ITEM[chave.tipo] : null;
+    if (!m || !this.diagnostico) throw new NotFoundException(TEXTO_ITEM_RESOLVIDO);
+    const painel = await this.levantar(idCondominio, { semCache: true, tipos: [chave.tipo], semCorte: true });
+    const grupo = painel.grupos.find((g) => g.tipo === chave.tipo);
+    if (grupo?.naoVerificado) throw new ServiceUnavailableException('Não consegui conferir esse item agora. Tente de novo.');
+    const procurada = `${chave.tipo}:${chave.alvo?.tipo}:${chave.alvo?.id ?? 0}`;
+    const it = grupo?.itens.find((i) => i.chave === procurada);
+    if (!it) throw new NotFoundException(TEXTO_ITEM_RESOLVIDO);
+
+    const execucao = await this.diagnostico.executar(m.ficha, { idCondominio, quem, origem: 'painel' }, it.alvo);
+    const codigo = it.acao === 'aplicar' && m.sozinha ? resolverCodigo(m.sozinha, it.alvo) : null;
+    const correcao = codigo
+      ? execucao.correcoes.find(
+          (c) => c.codigo === codigo && c.autonomia === 'sozinha' && c.estado === 'oferecida' && (!c.soSindico || quem.tipo === 'sindico'),
+        )
+      : undefined;
+    if (correcao) {
+      const r = await this.diagnostico.corrigir(correcao.id, { idCondominio, quem, origem: 'painel' });
+      this.limparCache(idCondominio);
+      return { acao: 'aplicada', ok: r.ok, texto: r.texto, idExecucao: execucao.id };
+    }
+    return { acao: 'chat', idExecucao: execucao.id, rotulo: execucao.rotulo || it.titulo };
+  }
+
+  async levantar(idCondominio: number, opcoes: { semCache?: boolean; tipos?: TipoItemSaude[]; semCorte?: boolean } = {}): Promise<PainelSaude> {
     const agora = Date.now();
     const filtro = opcoes.tipos?.length ? new Set(opcoes.tipos) : null;
     if (!opcoes.semCache) {
@@ -205,7 +243,7 @@ export class SaudeService {
       for (const t of ativos) {
         const itens = r.valor[t] ?? [];
         if (!itens.length) continue;
-        grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: itens.length, itens: itens.slice(0, MAX_ITENS) });
+        grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: itens.length, itens: opcoes.semCorte ? itens : itens.slice(0, MAX_ITENS) });
       }
     };
 

@@ -1,4 +1,5 @@
 import { Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
@@ -6,6 +7,7 @@ import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DiagnosticoService } from '../diagnostico/diagnostico.service';
+import type { QuemAge } from '../diagnostico/diagnostico.tipos';
 import { Abridor, AutorMensagem, SuporteConversasService } from './suporte-conversas.service';
 
 /**
@@ -40,6 +42,11 @@ export class SuporteConversasController {
   }
 
   private autor(quem: Abridor): AutorMensagem {
+    return { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
+  }
+
+  /** O abridor como `quem` do motor (o mesmo que o painel Saúde grava como solicitante da execução). */
+  private quemAge(quem: Abridor): QuemAge {
     return { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
   }
 
@@ -79,6 +86,51 @@ export class SuporteConversasController {
         .catch(() => undefined);
     }
     return { conversa, mensagens: await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id }) };
+  }
+
+  /**
+   * Botão Resolver do painel Saúde (R6): a execução que o painel rodou vira a conversa de quem clicou, com o
+   * diagnóstico pronto e os botões funcionando, sem turno da IA. A execução precisa ser deste condomínio, de quem
+   * clicou, de até 15 min e ainda sem conversa (senão 404). Confere antes de criar a conversa (nenhuma conversa fica
+   * sem diagnóstico) e anexa sob o lock da conversa, antes de gravar (clique duplo: o segundo leva 404).
+   */
+  @Post('diagnostico')
+  @Throttle({ medium: { limit: 20, ttl: 60_000 } })
+  async abrirComDiagnostico(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Body() body: { idExecucao?: string },
+    @ReqUser() user: JwtPayload,
+  ): Promise<{ id_conversa: number }> {
+    const quem = this.abridor(idCondominio, user);
+    const quemAge = this.quemAge(quem);
+    const idExecucao = typeof body?.idExecucao === 'string' ? body.idExecucao : '';
+    const execucao = await this.diagnostico.execucaoAnexavel(idExecucao, idCondominio, quemAge);
+    if (!execucao) throw new NotFoundException('diagnóstico não encontrado');
+    const rotulo = String(execucao.rotulo ?? '').trim() || 'item do painel';
+    const { conversa, nova } = await this.servico.abrirComDiagnostico(
+      idCondominio,
+      quem,
+      `Resolver pelo painel Saúde: ${rotulo}`,
+      execucao,
+      async (idConversa) => !!(await this.diagnostico.anexarConversa(idExecucao, idCondominio, idConversa, quemAge)),
+    );
+    if (nova) {
+      await this.auditoria
+        .registrar({
+          id_condominio: idCondominio,
+          usuario_nome: quem.nome,
+          usuario_email: (user as any)?.email ?? undefined,
+          acao: 'SUPORTE_REMOTO',
+          modulo: 'suporte-conversa',
+          entidade_id: conversa.id,
+          descricao: quem.tipo === 'sindico'
+            ? 'Síndico abriu o diagnóstico do painel Saúde com o suporte da Prestare'
+            : 'Portaria abriu o diagnóstico do painel Saúde com o suporte da Prestare',
+          detalhes: { conversa: conversa.id, rota: '/saude', execucao: idExecucao },
+        })
+        .catch(() => undefined);
+    }
+    return { id_conversa: conversa.id };
   }
 
   /**

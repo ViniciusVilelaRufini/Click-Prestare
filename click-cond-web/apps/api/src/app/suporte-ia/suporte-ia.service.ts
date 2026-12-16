@@ -4,6 +4,7 @@ import type { ChamadaFerramenta, ConteudoGemini, DeclaracaoFerramenta } from '..
 import { BuscaAlvoService } from '../diagnostico/busca-alvo.service';
 import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import type { ContextoFicha, Execucao, TipoAlvo } from '../diagnostico/diagnostico.tipos';
+import { textoDiagnostico } from '../diagnostico/texto-diagnostico';
 import { SuporteService } from '../suporte/suporte.service';
 import { AUTOR_IA, Conversa, Mensagem, SuporteConversasService } from '../suporte-conversas/suporte-conversas.service';
 import { ROTEIROS_SUPORTE, roteiroPorId } from './roteiros';
@@ -275,7 +276,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     // O módulo das conversas não importa este (evita ciclo): ele só chama o respondedor registrado.
-    this.conversas.definirRespondedor((id) => this.responder(id));
+    this.conversas.definirRespondedor((id) => this.responder(id), () => iaDeSuporteLigada() && !!this.ia.isConfigured);
     // Índice do RAG calculado logo depois de subir, para a 1ª pergunta não pagar os embeddings no teto.
     this.aquecimento = setTimeout(() => {
       if (!iaDeSuporteLigada() || !this.ia.isConfigured) return;
@@ -834,11 +835,8 @@ function textoDoTrabalhoFeito(saida: Saida): string {
   return [...(saida.execucoes.length ? [TEXTO_VERIFICACOES] : []), ...saida.correcoesAplicadas.filter(Boolean)].join('\n');
 }
 
-/** Texto da mensagem `diagnostico` (o console desenha a partir de `dados.execucao`; o texto é o resumo). */
-export function textoDiagnostico(execucao: Execucao): string {
-  const rotulo = String(execucao?.rotulo ?? '').trim();
-  return rotulo ? `O que verifiquei: ${rotulo}` : 'O que verifiquei';
-}
+/** Texto da mensagem `diagnostico`: mora em `diagnostico/texto-diagnostico.ts` (puro; sem import circular). */
+export { textoDiagnostico };
 
 /** `dados` da mensagem `diagnostico` (objeto ou string JSON) → execução, ou null. */
 function lerExecucao(dados: unknown): Execucao | null {

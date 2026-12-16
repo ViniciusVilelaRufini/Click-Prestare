@@ -369,6 +369,19 @@ describe('DiagnosticoService: origem, chamado, problemas e "voltou"', () => {
       expect([null, 88]).toContain(linhas[0].id_conversa);
     });
 
+    it('execucaoAnexavel só lê: mesma regra do anexar, sem gravar a conversa', async () => {
+      const { servico, ex, linhas, tabela } = await comExecucao();
+      const antes = tabela.updateMany.mock.calls.length;
+      await expect(servico.execucaoAnexavel(ex.id, 1, porteiro)).resolves.toMatchObject({ id: ex.id, ficha: 'pessoa' });
+      await expect(servico.execucaoAnexavel(ex.id, 1, outroPorteiro)).resolves.toBeNull();
+      await expect(servico.execucaoAnexavel(ex.id, 2, porteiro)).resolves.toBeNull();
+      await expect(servico.execucaoAnexavel('xyz', 1, porteiro)).resolves.toBeNull();
+      jest.setSystemTime(AGORA.getTime() + 15 * 60_000 + 1000);
+      await expect(servico.execucaoAnexavel(ex.id, 1, porteiro)).resolves.toBeNull();
+      expect(tabela.updateMany.mock.calls.length).toBe(antes);
+      expect(linhas[0].id_conversa ?? null).toBeNull();
+    });
+
     it('o where do updateMany tem condomínio, conversa nula, quem e o prazo de 15 min', async () => {
       const { servico, ex, tabela } = await comExecucao();
       await servico.anexarConversa(ex.id, 1, 88, porteiro);

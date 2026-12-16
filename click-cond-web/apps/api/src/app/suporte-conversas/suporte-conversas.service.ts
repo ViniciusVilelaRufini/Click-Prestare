@@ -4,6 +4,8 @@ import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { comLock, executarComLock } from '../common/lock-distribuido';
 import { RETENCAO_SUPORTE_DIAS } from '../common/retencao-suporte';
+import type { Execucao } from '../diagnostico/diagnostico.tipos';
+import { textoDiagnostico } from '../diagnostico/texto-diagnostico';
 
 export const CAUSAS_SUPORTE = [
   'aparelho_facial', 'agente_local', 'internet_rede', 'cadastro_foto', 'regra_acesso',
@@ -165,6 +167,8 @@ function textoValido(texto: unknown): string {
 export class SuporteConversasService implements OnModuleInit {
   private readonly logger = new Logger(SuporteConversasService.name);
   private respondedor: RespondedorIa | null = null;
+  /** A IA de suporte está ligada e configurada agora (registrado junto com o respondedor). */
+  private iaLigada: () => boolean = () => true;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -172,8 +176,21 @@ export class SuporteConversasService implements OnModuleInit {
     @Optional() private readonly diagnostico?: DiagnosticoService,
   ) {}
 
-  definirRespondedor(fn: RespondedorIa | null): void {
+  definirRespondedor(fn: RespondedorIa | null, ligada?: () => boolean): void {
     this.respondedor = fn;
+    this.iaLigada = ligada ?? (() => true);
+  }
+
+  /** A IA responde nesta conversa: há respondedor, ela está ligada e configurada, e a conversa segue com IA. */
+  private iaRespondeAqui(conversa: any): boolean {
+    if (!this.respondedor) return false;
+    let ligada = false;
+    try {
+      ligada = !!this.iaLigada();
+    } catch {
+      ligada = false;
+    }
+    return ligada && conversa?.status === 'aberta' && iaAtiva(conversa);
   }
 
   /** Dispara a IA sem esperar e sem deixar erro escapar (nem síncrono nem assíncrono). */
@@ -301,6 +318,86 @@ export class SuporteConversasService implements OnModuleInit {
       return { conversa: paraConversa(existente), nova: false };
     }
     throw new ServiceUnavailableException('Não foi possível abrir a conversa agora. Tente de novo.');
+  }
+
+  /**
+   * Botão Resolver do painel Saúde (R6): abre (ou reaproveita) a conversa de quem clicou, sob o mesmo lock do
+   * `abrirOuAtual`, e grava a mensagem dele e a mensagem `diagnostico` com a execução que o painel já rodou. **Não**
+   * dispara a IA: o diagnóstico está pronto e os botões funcionam (a execução é anexada à conversa pelo controller).
+   * O autor do diagnóstico é a IA quando ela responde nesta conversa (ela lê os ids das correções no histórico);
+   * senão, `sistema`. Avisa o console no fim.
+   * `anexar(idConversa)`: roda sob o lock, antes de gravar; `false` → 404 sem gravar nada (clique duplo: o segundo
+   * pedido acha a conversa do primeiro e a execução já anexada).
+   */
+  async abrirComDiagnostico(
+    idCondominio: number,
+    quem: Abridor,
+    texto: string,
+    execucao: Execucao,
+    anexar?: (idConversa: number) => Promise<boolean>,
+  ): Promise<{ conversa: Conversa; nova: boolean }> {
+    const limpo = textoValido(String(texto ?? '').slice(0, MAX_TEXTO));
+    const autor: AutorMensagem = { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome };
+    const gravar = async (linha: any, nova: boolean): Promise<{ conversa: Conversa; nova: boolean }> => {
+      if (anexar && !(await anexar(linha.id))) throw new NotFoundException('diagnóstico não encontrado');
+      const daIa = this.iaRespondeAqui(linha);
+      const agora = new Date();
+      await this.prisma.suporte_Mensagens.create({
+        data: { id_conversa: linha.id, autor_tipo: autor.tipo, autor_id: autor.id, autor_nome: autor.nome, tipo: 'texto', texto: limpo, criada_em: agora },
+      });
+      await this.prisma.suporte_Mensagens.create({
+        data: {
+          id_conversa: linha.id,
+          autor_tipo: daIa ? 'ia' : 'sistema',
+          autor_id: null,
+          autor_nome: daIa ? AUTOR_IA : 'Prestare',
+          tipo: 'diagnostico',
+          texto: textoDiagnostico(execucao).slice(0, MAX_TEXTO),
+          dados: JSON.stringify({ execucao }),
+          criada_em: agora,
+        },
+      });
+      if (!nova) await this.prisma.suporte_Conversas.updateMany({ where: { id: linha.id }, data: { atualizada_em: agora } });
+      return { conversa: paraConversa(linha), nova };
+    };
+
+    const r = await comLock(
+      this.prisma as any,
+      `suporte-conversa:${idCondominio}:${quem.tipo}:${quem.id}`,
+      async (): Promise<{ conversa: Conversa; nova: boolean }> => {
+        const existente = await this.procurarAtual(idCondominio, quem);
+        if (existente) return gravar(existente, false);
+        const agora = new Date();
+        // IA desligada ou sem configuração: a conversa já nasce só humana (sem "Falar com atendente" à toa).
+        const semIa = !this.iaRespondeAqui({ status: 'aberta', ia_ativa: 1 });
+        const linha = await this.prisma.suporte_Conversas.create({
+          data: {
+            id_condominio: idCondominio,
+            aberta_por_tipo: quem.tipo,
+            aberta_por_id: quem.id,
+            aberta_por_nome: quem.nome,
+            status: 'aberta',
+            contexto: limitarContexto({ rota: '/saude' }),
+            criada_em: agora,
+            atualizada_em: agora,
+            ...(semIa ? { ia_ativa: 0 } : {}),
+          },
+        });
+        return gravar(linha, true);
+      },
+      { esperaSegundos: 5 },
+    );
+    let saida: { conversa: Conversa; nova: boolean };
+    if (r.obtido) {
+      saida = r.valor;
+    } else {
+      // Não pegou o lock: quem está com ele provavelmente está abrindo a mesma conversa.
+      const existente = await this.procurarAtual(idCondominio, quem);
+      if (!existente) throw new ServiceUnavailableException('Não foi possível abrir a conversa agora. Tente de novo.');
+      saida = await gravar(existente, false);
+    }
+    this.avisarConsole(saida.conversa);
+    return saida;
   }
 
   /**

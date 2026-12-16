@@ -26,6 +26,8 @@ const PRAZO_CONSULTA_MS = 4_000;
 /** Execução do painel só pode ser anexada a uma conversa até 15 min depois de criada (R6). */
 const JANELA_ANEXAR_MS = 15 * 60_000;
 
+const SELECT_PUBLICA = { id: true, ficha: true, alvo_rotulo: true, verificacoes: true, achados: true, correcoes: true, duracao_ms: true } as const;
+
 interface EntradaCorrecao {
   idExecucao: string;
   idCondominio: number;
@@ -278,29 +280,44 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * R6: a execução do Resolver pode ser anexada a uma conversa por este `quem` (deste condomínio, criada por ele há
+   * menos de 15 min e ainda sem conversa)? Só leitura: o controller confere antes de criar a conversa, para não ficar
+   * conversa sem diagnóstico. Devolve a execução pública (sem `detalhe`, que não vai ao banco) ou null.
+   */
+  async execucaoAnexavel(idExecucao: string, idCondominio: number, quem: QuemAge): Promise<Execucao | null> {
+    const where = this.ondeAnexavel(idExecucao, idCondominio, quem);
+    if (!where) return null;
+    return this.lerPublica(await this.prisma.diagnostico_Execucoes.findFirst({ where, select: SELECT_PUBLICA }));
+  }
+
+  /**
    * R6: liga a execução feita pelo botão Resolver do painel à conversa do "Pedir ajuda" que o console acabou de
    * abrir. Só se a linha é deste condomínio, foi criada por este `quem` há menos de 15 min e ainda não tem conversa.
    * Devolve a execução pública (sem `detalhe`, que não vai ao banco) ou null.
    */
   async anexarConversa(idExecucao: string, idCondominio: number, idConversa: number, quem: QuemAge): Promise<Execucao | null> {
-    if (typeof idExecucao !== 'string' || !/^[0-9a-f]{32}$/.test(idExecucao)) return null;
-    const desde = new Date(Date.now() - JANELA_ANEXAR_MS);
-    const r = await this.prisma.diagnostico_Execucoes.updateMany({
-      where: {
-        id: idExecucao,
-        id_condominio: idCondominio,
-        id_conversa: null,
-        solicitante_tipo: quem.tipo,
-        solicitante_id: quem.id ?? null,
-        criada_em: { gte: desde },
-      },
-      data: { id_conversa: idConversa },
-    });
+    const where = this.ondeAnexavel(idExecucao, idCondominio, quem);
+    if (!where) return null;
+    const r = await this.prisma.diagnostico_Execucoes.updateMany({ where, data: { id_conversa: idConversa } });
     if (r.count !== 1) return null;
-    const linha: any = await this.prisma.diagnostico_Execucoes.findFirst({
-      where: { id: idExecucao, id_condominio: idCondominio },
-      select: { id: true, ficha: true, alvo_rotulo: true, verificacoes: true, achados: true, correcoes: true, duracao_ms: true },
-    });
+    return this.lerPublica(
+      await this.prisma.diagnostico_Execucoes.findFirst({ where: { id: idExecucao, id_condominio: idCondominio }, select: SELECT_PUBLICA }),
+    );
+  }
+
+  private ondeAnexavel(idExecucao: string, idCondominio: number, quem: QuemAge) {
+    if (typeof idExecucao !== 'string' || !/^[0-9a-f]{32}$/.test(idExecucao)) return null;
+    return {
+      id: idExecucao,
+      id_condominio: idCondominio,
+      id_conversa: null,
+      solicitante_tipo: quem.tipo,
+      solicitante_id: quem.id ?? null,
+      criada_em: { gte: new Date(Date.now() - JANELA_ANEXAR_MS) },
+    };
+  }
+
+  private lerPublica(linha: any): Execucao | null {
     if (!linha) return null;
     return {
       id: linha.id,
