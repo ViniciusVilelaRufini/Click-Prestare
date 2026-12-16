@@ -35,10 +35,11 @@ import { soDigitos } from '../shared/documento.util';
 import { rotuloUnidade } from '../shared/bloco-label.util';
 import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.component';
 
+import { FotoVereditoComponent } from '../shared/foto-veredito.component';
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent, FotoVereditoComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'

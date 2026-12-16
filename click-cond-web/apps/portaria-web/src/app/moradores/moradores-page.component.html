@@ -400,6 +400,7 @@
                     </p>
                   }
                 </div>
+                <app-foto-veredito [foto]="fotoPessoaBase64()" para="morador" [menor]="isMenorDeIdade(novo.data_nascimento)" />
 
                 @if (isMenorDeIdade(novo.data_nascimento)) {
                   <div class="p-2.5 rounded-lg border border-[var(--line-200)] text-[11px] text-amber-700 dark:text-amber-400 font-medium flex items-center justify-between gap-2">

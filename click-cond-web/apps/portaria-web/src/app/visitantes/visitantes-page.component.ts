@@ -46,12 +46,13 @@ import {
   VisitaParaStatus,
 } from '../core/status-visitante.util';
 import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotulo-status-visita.util';
+import { FotoVereditoComponent } from '../shared/foto-veredito.component';
 import { avisoVisitaDeUmDia, ComDiasSemana, ehVisitaRecorrente } from './recorrencia-visita.util';
 
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent, FotoVereditoComponent],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })

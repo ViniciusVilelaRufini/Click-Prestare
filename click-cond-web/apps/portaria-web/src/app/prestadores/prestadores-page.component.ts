@@ -19,10 +19,11 @@ import { papelDoToken } from '../auth/papel';
 import { fecharComEsc } from '../shared/fechar-com-esc';
 import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 
+import { FotoVereditoComponent } from '../shared/foto-veredito.component';
 @Component({
   selector: 'app-prestadores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe, FotoVereditoComponent],
   templateUrl: './prestadores-page.component.html',
 })
 export class PrestadoresPageComponent implements OnInit {

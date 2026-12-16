@@ -287,6 +287,7 @@
                   <input type="file" accept="image/*" class="hidden" (change)="onFileSelectedImage($event, 'pessoa')" />
                 </label>
               </div>
+              <app-foto-veredito [foto]="fotoPessoaBase64()" para="funcionario" />
               @if (fotoPessoaBase64()) {
                 <button type="button" (click)="removerFotoPessoa()"
                   class="text-left text-[11px] text-[var(--signal-danger)] hover:underline">
@@ -897,10 +898,13 @@
               <span class="text-lg font-semibold">{{ (editAcessoForm.nome || '?').charAt(0).toUpperCase() }}</span>
             }
           </div>
-          <label class="ps-btn ps-btn-sec ps-btn-sm cursor-pointer">
-            Trocar foto
-            <input type="file" accept="image/*" class="hidden" (change)="onFotoAcessoSelecionada($event)" />
-          </label>
+          <div class="flex flex-col gap-1 min-w-0">
+            <label class="ps-btn ps-btn-sec ps-btn-sm cursor-pointer">
+              Trocar foto
+              <input type="file" accept="image/*" class="hidden" (change)="onFotoAcessoSelecionada($event)" />
+            </label>
+            <app-foto-veredito [foto]="editAcessoFoto()" para="funcionario" />
+          </div>
         </div>
         <label class="block">
           <span class="ps-label mb-1.5 block">Nome *</span>
