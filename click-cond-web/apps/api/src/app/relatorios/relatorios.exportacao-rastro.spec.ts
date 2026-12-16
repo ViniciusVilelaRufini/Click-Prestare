@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { RelatoriosService } from './relatorios.service';
 import { RelatoriosController } from './relatorios.controller';
 import { MoradoresController } from '../moradores/moradores.controller';
@@ -120,29 +120,39 @@ describe('Auditoria — paginação e CSV (X3, X4)', () => {
 });
 
 describe('Moradores — exportação (X2)', () => {
+  // A exportação é do síndico ou do funcionário do app com a permissão "Apartamentos" (dono 12/12): o controller
+  // confere o tenant antes (assertOperadorCom) e virou assíncrono.
   function build() {
     const service: any = { exportExcel: jest.fn(async () => ({})) };
-    return { ctrl: new MoradoresController(service, {} as any), service };
+    const tenant: any = { assertOperadorCom: jest.fn(async () => undefined) };
+    return { ctrl: new MoradoresController(service, tenant), service };
   }
   const sindico: JwtPayload = { sub: 1, nome: 'S', typeAccess: 'Sindico' } as any;
+  const funcionario: JwtPayload = { sub: 3, nome: 'F', typeAccess: 'Funcionario' } as any;
   const porteiro: JwtPayload = { sub: 2, nome: 'P', tipo_sub: 'funcionario_portaria', id_condominio: 1 } as any;
 
-  it('síndico estrito pode desligar a máscara', () => {
+  it('síndico estrito pode desligar a máscara', async () => {
     const { ctrl, service } = build();
-    ctrl.exportExcel(1, sindico, 'false', 'Auditoria');
+    await ctrl.exportExcel(1, sindico, 'false', 'Auditoria');
     expect(service.exportExcel.mock.calls[0][1]).toMatchObject({ mascarar: false, finalidade: 'Auditoria', autor_id: 1, autor_tipo: 'user' });
   });
 
-  it('porteiro pede mascarar=false e a máscara é forçada (não recusa)', () => {
+  it('funcionário com a permissão pede mascarar=false e a máscara é forçada (não recusa)', async () => {
     const { ctrl, service } = build();
-    ctrl.exportExcel(1, porteiro, 'false', 'Conferência');
+    await ctrl.exportExcel(1, funcionario, 'false', 'Conferência');
     expect(service.exportExcel.mock.calls[0][1].mascarar).toBe(true);
   });
 
-  it('sem finalidade (ou só espaços) é 400 e não exporta', () => {
+  it('porteiro de turno não exporta o cadastro do prédio', async () => {
     const { ctrl, service } = build();
-    expect(() => ctrl.exportExcel(1, sindico, 'true')).toThrow(BadRequestException);
-    expect(() => ctrl.exportExcel(1, sindico, 'true', '   ')).toThrow(BadRequestException);
+    await expect(ctrl.exportExcel(1, porteiro, 'false', 'Conferência')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.exportExcel).not.toHaveBeenCalled();
+  });
+
+  it('sem finalidade (ou só espaços) é 400 e não exporta', async () => {
+    const { ctrl, service } = build();
+    await expect(ctrl.exportExcel(1, sindico, 'true')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctrl.exportExcel(1, sindico, 'true', '   ')).rejects.toBeInstanceOf(BadRequestException);
     expect(service.exportExcel).not.toHaveBeenCalled();
   });
 
