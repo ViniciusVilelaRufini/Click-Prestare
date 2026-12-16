@@ -64,7 +64,7 @@ describe('SuporteConversasController', () => {
     await expect(ctrl.listar(3, 1, undefined, sindico)).rejects.toBeInstanceOf(NotFoundException);
     servico.porId.mockResolvedValue(conv({ aberta_por_tipo: 'sindico', aberta_por_id: 9 }));
     await expect(ctrl.listar(3, 1, '4', sindico)).resolves.toEqual([]);
-    expect(servico.mensagens).toHaveBeenCalledWith(1, 4);
+    expect(servico.mensagens).toHaveBeenCalledWith(1, 4, expect.anything());
   });
 
   it('POST / grava auditoria SUPORTE_REMOTO sem o texto', async () => {

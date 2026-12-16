@@ -78,7 +78,7 @@ export class SuporteConversasController {
         })
         .catch(() => undefined);
     }
-    return { conversa, mensagens: await this.servico.mensagens(conversa.id) };
+    return { conversa, mensagens: await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id }) };
   }
 
   @Get('atual')
@@ -86,9 +86,15 @@ export class SuporteConversasController {
     const quem = this.abridor(idCondominio, user);
     const conversa = await this.servico.atual(idCondominio, quem);
     if (!conversa) return null;
-    const mensagens = await this.servico.mensagens(conversa.id);
+    const mensagens = await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id });
     const nao_lidas = mensagens.filter((m) => (m.autor_tipo === 'operadora' || m.autor_tipo === 'ia') && !m.lida_em).length;
     return { conversa, mensagens, nao_lidas };
+  }
+
+  /** "Arquivadas (N)": as 20 últimas conversas arquivadas de quem está logado. */
+  @Get('arquivadas')
+  async arquivadas(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+    return this.servico.arquivadas(idCondominio, this.abridor(idCondominio, user));
   }
 
   @Get(':id/mensagens')
@@ -99,9 +105,9 @@ export class SuporteConversasController {
     @ReqUser() user: JwtPayload,
   ) {
     const quem = this.abridor(idCondominio, user);
-    await this.minha(idCondominio, id, quem);
+    const conversa = await this.minha(idCondominio, id, quem);
     const n = depois !== undefined && depois !== '' ? Number(depois) : undefined;
-    return this.servico.mensagens(id, n !== undefined && Number.isInteger(n) && n >= 0 ? n : undefined);
+    return this.servico.mensagens(id, n !== undefined && Number.isInteger(n) && n >= 0 ? n : undefined, { limpaAteId: conversa.limpa_ate_id });
   }
 
   @Post(':id/mensagens')
@@ -132,6 +138,48 @@ export class SuporteConversasController {
     const r = await this.servico.pedirAtendente(id);
     if (r.mensagem) this.servico.avisarConsole(r.conversa);
     return r;
+  }
+
+  /** "Arquivar" e "Nova conversa": encerra a conversa pela portaria (a IA em curso é descartada). Idempotente. */
+  @Post(':id/arquivar')
+  @HttpCode(200)
+  async arquivar(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    const r = await this.servico.arquivar(id);
+    if (r.mensagem) {
+      this.servico.avisarConsole(r.conversa);
+      await this.auditoria
+        .registrar({
+          id_condominio: idCondominio,
+          usuario_nome: quem.nome,
+          usuario_email: (user as any)?.email ?? undefined,
+          acao: 'SUPORTE_REMOTO',
+          modulo: 'suporte-conversa',
+          entidade_id: id,
+          descricao: quem.tipo === 'sindico' ? 'Síndico arquivou a conversa com o suporte' : 'Portaria arquivou a conversa com o suporte',
+          detalhes: { conversa: id, arquivada: true },
+        })
+        .catch(() => undefined);
+    }
+    return r;
+  }
+
+  /** "Limpar tela": só esconde as mensagens para o console; o histórico fica para a Prestare no CRM. */
+  @Post(':id/limpar')
+  @HttpCode(200)
+  async limpar(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    return this.servico.limpar(id);
   }
 
   @Post(':id/lidas')

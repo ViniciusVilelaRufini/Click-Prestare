@@ -2849,6 +2849,10 @@ model Suporte_Conversas {
   ia_ativa        Int                @default(1) @db.TinyInt
   /// Quando o porteiro (ou a IA) chamou um atendente humano
   pediu_atendente_em DateTime?       @db.DateTime(3)
+  /// Quando a portaria arquivou a conversa (Nova conversa/Arquivar no console)
+  arquivada_em    DateTime?          @db.DateTime(3)
+  /// "Limpar tela": o console esconde mensagens com id <= este; CRM e IA veem tudo
+  limpa_ate_id    Int?
   condominio      Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_supconv_cond")
   mensagens       Suporte_Mensagens[]
 

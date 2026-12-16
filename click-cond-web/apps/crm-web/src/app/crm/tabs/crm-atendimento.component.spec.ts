@@ -97,6 +97,22 @@ describe('CrmAtendimentoComponent', () => {
     expect(selo(1)).toBe('Resolvida');
   });
 
+  it('conversa arquivada pela portaria mostra o selo na lista e no detalhe', () => {
+    const { el, fixture, clicar } = render();
+    api['atendimentoLista'].mockReturnValue(of([resumo(20, { status: 'resolvida', arquivada_em: min(3) }), RESUMOS[0]]));
+    api['atendimentoDetalhe'].mockImplementation((id: number) => {
+      const d: any = DETALHE(id, ['oi'], 'resolvida');
+      d.conversa.arquivada_em = min(3);
+      return of(d);
+    });
+    jest.advanceTimersByTime(3000);
+    fixture.detectChanges();
+    expect(el.querySelector('[data-conversa="20"] [data-arquivada]')!.textContent).toContain('Arquivada pela portaria');
+    expect(el.querySelector(`[data-conversa="${RESUMOS[0].id}"] [data-arquivada]`)).toBeNull();
+    clicar('[data-conversa="20"]');
+    expect(el.querySelector('[data-arquivada-detalhe]')!.textContent).toContain('Arquivada pela portaria');
+  });
+
   it('mensagem da IA identificada e guia mostra o título do roteiro', () => {
     const { el, clicar } = render();
     api['atendimentoDetalhe'].mockImplementation((id: number) => {

@@ -8,6 +8,7 @@ import { pacotePrincipal } from '../core/versao-nova.service';
 import { ColetorErros, caminhoSemQuery } from './coletor-erros';
 import { GuiaService } from './guia/guia.service';
 import { ehPorteiro } from '../auth/papel';
+import { ConfirmService } from '../shared/confirm.service';
 
 export interface ConversaSuporte {
   id: number;
@@ -92,6 +93,23 @@ export function execucaoDaMensagem(m: MensagemSuporte): ExecucaoDiag | null {
   };
 }
 
+/** Item da lista "Arquivadas" (a API manda as 20 últimas). */
+export interface ConversaArquivada {
+  id: number;
+  criada_em: string;
+  arquivada_em: string;
+  resumo: string;
+}
+
+/** Conversa arquivada aberta para leitura (sem envio, sem botões de correção). */
+export interface LeituraArquivada {
+  id: number;
+  resumo: string;
+  mensagens: MensagemSuporte[];
+}
+
+export const AVISO_ARQUIVAR_EM_ATENDIMENTO = 'Um atendente da Prestare está nesta conversa. Arquivar mesmo assim?';
+
 interface RespostaAtual {
   conversa: ConversaSuporte;
   mensagens: MensagemSuporte[];
@@ -138,6 +156,7 @@ export class AjudaService {
   private readonly router = inject(Router);
   private readonly coletor = inject(ColetorErros);
   private readonly guia = inject(GuiaService);
+  private readonly confirmar = inject(ConfirmService);
 
   readonly aberto = signal(false);
   /** false quando a sessão não pode pedir ajuda (403): o botão some. */
@@ -156,6 +175,13 @@ export class AjudaService {
   readonly naoLidas = computed(() =>
     this.aberto() ? 0 : this.mensagens().filter(ehRespostaNaoLida).length,
   );
+
+  /** Lista "Arquivadas" (null = ainda não carregada) e a tela dela aberta no painel. */
+  readonly arquivadas = signal<ConversaArquivada[] | null>(null);
+  readonly arquivadasAberta = signal(false);
+  /** Conversa arquivada aberta só para leitura (botão "Voltar" volta para a lista). */
+  readonly leitura = signal<LeituraArquivada | null>(null);
+  readonly arquivando = signal(false);
 
   /** Resultado por id de correção: some o botão e impede o duplo clique. */
   readonly estadoCorrecoes = signal<Record<string, EstadoCorrecao>>({});
@@ -197,6 +223,10 @@ export class AjudaService {
     this.estadoCorrecoes.set({});
     this.resolveuPorExecucao.set({});
     this.idEncerrada = null;
+    this.arquivadas.set(null);
+    this.arquivadasAberta.set(false);
+    this.leitura.set(null);
+    this.arquivando.set(false);
     this.disponivel.set(chave !== null && temCondominio);
     if (this.disponivel()) void this.carregar();
   }
@@ -250,6 +280,8 @@ export class AjudaService {
 
   fechar(): void {
     this.aberto.set(false);
+    this.arquivadasAberta.set(false);
+    this.leitura.set(null);
   }
 
   /** Busca o que chegou depois da última mensagem conhecida (evento do socket ou consulta de 5 s). */
@@ -374,6 +406,108 @@ export class AjudaService {
     } finally {
       this.chamandoAtendente.set(false);
     }
+  }
+
+  /**
+   * "Nova conversa" e "Arquivar": arquiva a conversa atual (a Prestare mantém o histórico) e deixa o painel
+   * vazio; a próxima mensagem abre conversa nova. Com atendente na conversa pede confirmação. O passo a passo
+   * em andamento (GuiaService) não é tocado. Devolve false se o porteiro desistiu ou deu erro.
+   */
+  async arquivar(): Promise<boolean> {
+    const c = this.conversa();
+    const base = this.base;
+    if (!base || this.arquivando()) return false;
+    if (c?.status === 'em_atendimento') {
+      const ok = await this.confirmar.ask({
+        title: 'Arquivar conversa',
+        message: AVISO_ARQUIVAR_EM_ATENDIMENTO,
+        confirmLabel: 'Arquivar',
+        variant: 'primary',
+      });
+      if (!ok) return false;
+    }
+    const g = this.geracao;
+    this.arquivando.set(true);
+    this.erro.set(null);
+    try {
+      if (c) await firstValueFrom(this.http.post(`${base}/${c.id}/arquivar`, {}));
+      if (g !== this.geracao) return false;
+      this.zerarConversa();
+      if (this.arquivadas() !== null) void this.carregarArquivadas();
+      return true;
+    } catch (e) {
+      if (g === this.geracao) this.erro.set(mensagemDoErro(e));
+      return false;
+    } finally {
+      if (g === this.geracao) this.arquivando.set(false);
+    }
+  }
+
+  /** Painel vazio, sem conversa: a próxima mensagem abre outra. Não mexe no passo a passo. */
+  private zerarConversa(): void {
+    this.conversa.set(null);
+    this.mensagens.set([]);
+    this.encerrada.set(false);
+    this.idEncerrada = null;
+    this.estadoCorrecoes.set({});
+    this.resolveuPorExecucao.set({});
+    this.arquivadasAberta.set(false);
+    this.leitura.set(null);
+  }
+
+  /** "Limpar tela": esconde as mensagens daqui; o histórico continua com a Prestare. */
+  async limparTela(): Promise<void> {
+    const c = this.conversa();
+    const base = this.base;
+    if (!base) return;
+    const g = this.geracao;
+    this.erro.set(null);
+    try {
+      if (c) await firstValueFrom(this.http.post(`${base}/${c.id}/limpar`, {}));
+      if (g !== this.geracao) return;
+      this.mensagens.set([]);
+      this.encerrada.set(false);
+      this.idEncerrada = null;
+    } catch (e) {
+      if (g === this.geracao) this.erro.set(mensagemDoErro(e));
+    }
+  }
+
+  async carregarArquivadas(): Promise<void> {
+    const base = this.base;
+    if (!base) return;
+    const g = this.geracao;
+    try {
+      const lista = await firstValueFrom(this.http.get<ConversaArquivada[]>(`${base}/arquivadas`));
+      if (g === this.geracao) this.arquivadas.set(Array.isArray(lista) ? lista : []);
+    } catch {
+      /* o contador é só conforto; abrir a lista tenta de novo */
+    }
+  }
+
+  async abrirArquivadas(): Promise<void> {
+    this.arquivadasAberta.set(true);
+    this.leitura.set(null);
+    await this.carregarArquivadas();
+  }
+
+  async lerArquivada(item: ConversaArquivada): Promise<void> {
+    const base = this.base;
+    if (!base) return;
+    const g = this.geracao;
+    this.erro.set(null);
+    try {
+      const mensagens = await firstValueFrom(this.http.get<MensagemSuporte[]>(`${base}/${item.id}/mensagens`));
+      if (g === this.geracao) this.leitura.set({ id: item.id, resumo: item.resumo, mensagens });
+    } catch (e) {
+      if (g === this.geracao) this.erro.set(mensagemDoErro(e));
+    }
+  }
+
+  /** "Voltar": da leitura para a lista; da lista para a conversa atual. */
+  voltar(): void {
+    if (this.leitura()) this.leitura.set(null);
+    else this.arquivadasAberta.set(false);
   }
 
   private async marcarLidas(): Promise<void> {

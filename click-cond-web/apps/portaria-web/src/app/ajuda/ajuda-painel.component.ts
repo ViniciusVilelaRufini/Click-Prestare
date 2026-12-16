@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem } from './ajuda.service';
 import { RoteiroGuia, roteiroGuiaPorId } from './guia/roteiros';
@@ -22,18 +22,46 @@ export const VERIFICANDO_APOS_MS = 4_000;
       class="fixed z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] inset-0 min-[900px]:inset-auto min-[900px]:top-0 min-[900px]:w-[360px]"
       style="right: var(--chamada-coluna, 0px); bottom: var(--chamada-faixa, 0px)"
     >
-      <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)]">
-        <h2 class="text-[15px] font-semibold text-[var(--ink)] m-0">Ajuda — Suporte Prestare</h2>
+      <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)] relative">
+        @if (ajuda.arquivadasAberta()) {
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-teste="ajuda-voltar" (click)="ajuda.voltar()">Voltar</button>
+          <h2 class="text-[15px] font-semibold text-[var(--ink)] m-0 flex-1 truncate">{{ ajuda.leitura() ? 'Conversa arquivada' : 'Arquivadas' }}</h2>
+        } @else {
+          <h2 class="text-[15px] font-semibold text-[var(--ink)] m-0 flex-1">Ajuda — Suporte Prestare</h2>
+        }
+        <button type="button" class="ps-ibtn" data-teste="ajuda-menu" aria-label="Mais opções" aria-haspopup="menu" [attr.aria-expanded]="menuAberto()" (click)="menuAberto.set(!menuAberto())">
+          <span aria-hidden="true" class="text-[18px] leading-none">⋯</span>
+        </button>
         <button type="button" class="ps-ibtn" data-teste="ajuda-fechar" aria-label="Fechar ajuda" (click)="ajuda.fechar()">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
+        @if (menuAberto()) {
+          <div role="menu" data-teste="ajuda-menu-lista" class="absolute right-3 top-[calc(100%-4px)] z-10 min-w-[190px] rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] py-1 shadow-lg flex flex-col">
+            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-nova" (click)="nova()">Nova conversa</button>
+            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivar" (click)="arquivar()">Arquivar</button>
+            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-limpar" (click)="limpar()">Limpar tela</button>
+            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivadas" (click)="arquivadas()">Arquivadas{{ ajuda.arquivadas() ? ' (' + ajuda.arquivadas()!.length + ')' : '' }}</button>
+          </div>
+        }
       </header>
 
+      @if (ajuda.arquivadasAberta() && !ajuda.leitura()) {
+        <div class="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-2" data-teste="ajuda-arquivadas">
+          @for (a of ajuda.arquivadas() ?? []; track a.id) {
+            <button type="button" class="text-left rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] px-3 py-2 flex flex-col gap-0.5" data-teste="ajuda-arquivada-item" (click)="ajuda.lerArquivada(a)">
+              <span class="text-[13px] text-[var(--ink)] break-words">{{ a.resumo || 'Conversa sem mensagem' }}</span>
+              <span class="text-[11px] text-[var(--ink-subtle)]">{{ a.arquivada_em | date: 'dd/MM/yyyy HH:mm' }}</span>
+            </button>
+          } @empty {
+            <p class="text-[13px] text-[var(--ink-muted)] m-0" data-teste="ajuda-arquivadas-vazio">Nenhuma conversa arquivada.</p>
+          }
+        </div>
+      } @else {
       <div #lista class="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-2" data-teste="ajuda-mensagens">
-        @if (!ajuda.mensagens().length) {
+        @if (!visiveis().length) {
           <p class="text-[13px] text-[var(--ink-muted)] m-0">Descreva o problema e o suporte da Prestare responde aqui.</p>
         }
-        @for (m of ajuda.mensagens(); track m.id) {
+        @for (m of visiveis(); track m.id) {
           @if (m.autor_tipo === 'ia') {
             <div class="flex flex-col max-w-[85%] items-start" data-teste="ajuda-mensagem-ia">
               <div
@@ -41,7 +69,7 @@ export const VERIFICANDO_APOS_MS = 4_000;
                 style="background: color-mix(in srgb, var(--brand) 10%, transparent)"
                 data-teste="ajuda-mensagem"
               >{{ m.texto }}</div>
-              @if (roteiroDe(m); as r) {
+              @if (!ajuda.leitura() && roteiroDe(m); as r) {
                 <button
                   type="button"
                   class="ps-btn ps-btn-sm mt-1.5"
@@ -60,7 +88,9 @@ export const VERIFICANDO_APOS_MS = 4_000;
                     </p>
                   }
                   @for (c of ex.correcoes; track c.id) {
-                    @if (estadoDe(c); as est) {
+                    @if (ajuda.leitura() && c.estado === 'oferecida') {
+                      <!-- arquivada: só leitura, sem botão -->
+                    } @else if (estadoDe(c); as est) {
                       <p class="text-[12px] text-[var(--ink)] m-0" data-teste="ajuda-correcao-resultado" role="status">{{ est.fase === 'feito' ? '✓ feito: ' : '' }}{{ est.texto }}</p>
                     } @else if (c.estado === 'aplicada') {
                       <p class="text-[12px] text-[var(--ink)] m-0" data-teste="ajuda-correcao-resultado">✓ feito: {{ c.texto || c.titulo }}</p>
@@ -82,7 +112,7 @@ export const VERIFICANDO_APOS_MS = 4_000;
                     }
                   } @else if (ex.resolveu !== null && ex.resolveu !== undefined) {
                     <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-resolveu-ok">Obrigado pela resposta.</p>
-                  } @else if (ex.correcoes.length || ex.verificacoes.length) {
+                  } @else if (!ajuda.leitura() && (ex.correcoes.length || ex.verificacoes.length)) {
                     <div class="flex items-center gap-2 pt-1" data-teste="ajuda-resolveu">
                       <span class="text-[12px] text-[var(--ink-muted)]">Resolveu?</span>
                       <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-teste="ajuda-resolveu-sim" (click)="ajuda.responderResolveu(ex.id, true)">Sim</button>
@@ -107,19 +137,21 @@ export const VERIFICANDO_APOS_MS = 4_000;
             </div>
           }
         }
-        @if (digitando()) {
+        @if (ajuda.leitura()) {
+          <!-- só leitura -->
+        } @else if (digitando()) {
           <p class="text-[12px] italic text-[var(--ink-muted)] m-0" data-teste="ajuda-digitando" aria-live="polite">{{ verificando() ? 'Verificando…' : 'Assistente está digitando…' }}</p>
         } @else if (ajuda.conversa() && aguardandoResposta()) {
           <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-enviada">
             Mensagem enviada — o suporte da Prestare vai responder aqui
           </p>
         }
-        @if (ajuda.encerrada()) {
+        @if (ajuda.encerrada() && !ajuda.leitura()) {
           <p class="text-[12px] font-semibold text-[var(--ink-muted)] m-0" data-teste="ajuda-encerrada">Atendimento encerrado</p>
         }
       </div>
 
-      @if (ajuda.iaAtiva()) {
+      @if (ajuda.iaAtiva() && !ajuda.leitura()) {
         <div class="flex items-center justify-between gap-2 px-4 py-2 border-t border-[var(--line-100)]">
           <span class="text-[12px] text-[var(--ink-muted)]">Quem responde agora é o Assistente Prestare (IA).</span>
           <button
@@ -137,6 +169,7 @@ export const VERIFICANDO_APOS_MS = 4_000;
         <p class="px-4 py-2 text-[12px] text-red-400 m-0" role="alert" data-teste="ajuda-erro">{{ erro }}</p>
       }
 
+      @if (!ajuda.leitura()) {
       <form class="flex gap-2 p-3 border-t border-[var(--line-100)]" (submit)="enviar($event)">
         <textarea
           data-teste="ajuda-texto"
@@ -150,12 +183,19 @@ export const VERIFICANDO_APOS_MS = 4_000;
         ></textarea>
         <button type="submit" class="ps-btn self-end" data-teste="ajuda-enviar" [disabled]="ajuda.enviando() || !texto().trim()">Enviar</button>
       </form>
+      } @else {
+        <p class="px-4 py-3 border-t border-[var(--line-100)] text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-somente-leitura">Conversa arquivada, só para leitura.</p>
+      }
+      }
     </aside>
   `,
 })
 export class AjudaPainelComponent {
   protected readonly ajuda = inject(AjudaService);
   protected readonly texto = signal('');
+  protected readonly menuAberto = signal(false);
+  /** Mensagens da tela: a conversa arquivada em leitura ou a conversa atual. */
+  protected readonly visiveis = computed(() => this.ajuda.leitura()?.mensagens ?? this.ajuda.mensagens());
   /** "Assistente está digitando…": a última mensagem é do porteiro, a IA atende e ainda não passou DIGITANDO_MAX_MS. */
   protected readonly digitando = signal(false);
   /** A última mensagem é do porteiro há mais de VERIFICANDO_APOS_MS sem resposta: o aviso vira "Verificando…". */
@@ -202,6 +242,26 @@ export class AjudaPainelComponent {
         });
       });
     });
+  }
+
+  protected async nova(): Promise<void> {
+    this.menuAberto.set(false);
+    if (await this.ajuda.arquivar()) this.texto.set('');
+  }
+
+  protected async arquivar(): Promise<void> {
+    this.menuAberto.set(false);
+    if (await this.ajuda.arquivar()) this.texto.set('');
+  }
+
+  protected async limpar(): Promise<void> {
+    this.menuAberto.set(false);
+    await this.ajuda.limparTela();
+  }
+
+  protected async arquivadas(): Promise<void> {
+    this.menuAberto.set(false);
+    await this.ajuda.abrirArquivadas();
   }
 
   /** O aviso só vale enquanto a última mensagem é nossa (ninguém do suporte respondeu depois). */

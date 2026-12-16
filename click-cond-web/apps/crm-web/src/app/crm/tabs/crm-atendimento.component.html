@@ -32,6 +32,9 @@
               }
               <span class="mt-1 flex items-center gap-2 text-xs text-ink-muted">
                 <span [class]="estado(c).classe" [attr.data-estado]="estado(c).chave">{{ estado(c).rotulo }}</span>
+                @if (c.arquivada_em) {
+                  <span class="rounded bg-surface-sunken px-1.5 py-0.5 text-[11px] font-semibold text-ink-soft" data-arquivada>Arquivada pela portaria</span>
+                }
                 @if (c.esperando_desde) {
                   <span>esperando há {{ espera(c.esperando_desde) }}</span>
                 }
@@ -49,6 +52,9 @@
           <div class="min-w-0">
             <p class="truncate text-sm font-semibold text-ink">{{ quem(d.conversa.aberta_por_tipo) }}: {{ d.conversa.aberta_por_nome }}</p>
             <span [class]="estado(d.conversa).classe" data-estado-detalhe>{{ estado(d.conversa).rotulo }}</span>
+            @if (d.conversa.arquivada_em) {
+              <span class="ml-2 rounded bg-surface-sunken px-1.5 py-0.5 text-[11px] font-semibold text-ink-soft" data-arquivada-detalhe>Arquivada pela portaria</span>
+            }
             @if (d.conversa.contexto?.rota) {
               <p class="truncate text-xs text-ink-muted">{{ d.conversa.contexto?.rota }}</p>
             }

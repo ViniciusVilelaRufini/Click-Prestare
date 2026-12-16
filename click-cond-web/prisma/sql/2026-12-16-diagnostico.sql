@@ -36,6 +36,26 @@ CREATE TABLE IF NOT EXISTS `fotos_avaliacao` (
   PRIMARY KEY (`hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Conferência: as duas tabelas devem aparecer com suas chaves.
+-- suporte_conversas: "Nova conversa/Arquivar" (arquivada_em) e "Limpar tela" (limpa_ate_id) do chat Pedir ajuda.
+-- Idempotente: confere o information_schema antes de cada ADD COLUMN. Rodar numa única sessão (usa @sql).
+SET @sql = IF(
+  (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'suporte_conversas' AND COLUMN_NAME = 'arquivada_em') = 0,
+  'ALTER TABLE `suporte_conversas` ADD COLUMN `arquivada_em` DATETIME(3) NULL',
+  'SELECT ''arquivada_em: ja existe'' AS passo');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @sql = IF(
+  (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'suporte_conversas' AND COLUMN_NAME = 'limpa_ate_id') = 0,
+  'ALTER TABLE `suporte_conversas` ADD COLUMN `limpa_ate_id` INT NULL',
+  'SELECT ''limpa_ate_id: ja existe'' AS passo');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- Conferência: as duas tabelas devem aparecer com suas chaves (e as 2 colunas novas de suporte_conversas).
 SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('diagnostico_execucoes', 'fotos_avaliacao');

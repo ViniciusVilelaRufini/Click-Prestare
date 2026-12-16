@@ -228,6 +228,8 @@ export interface AtendimentoResumo {
   causa: string | null;
   ia_ativa?: boolean;
   pediu_atendente_em?: string | null;
+  /** Quando a portaria arquivou a conversa (Nova conversa/Arquivar no console). */
+  arquivada_em?: string | null;
 }
 
 export interface AtendimentoConversa extends Omit<AtendimentoResumo, 'condominio_nome' | 'rota' | 'esperando_desde' | 'nao_lidas'> {

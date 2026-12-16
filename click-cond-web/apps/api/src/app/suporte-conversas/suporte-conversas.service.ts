@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, Logger, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -42,6 +42,10 @@ export interface Conversa {
   ia_ativa: boolean;
   /** Quando um atendente humano foi chamado (pelo porteiro, pela IA ou por falha da IA). */
   pediu_atendente_em: Date | null;
+  /** Quando a portaria arquivou a conversa ("Nova conversa"/"Arquivar"); null = não arquivada. */
+  arquivada_em: Date | null;
+  /** O console esconde as mensagens com id menor ou igual a este ("Limpar tela"); o CRM e a IA veem tudo. */
+  limpa_ate_id: number | null;
 }
 
 export interface Mensagem {
@@ -75,7 +79,21 @@ export interface ConversaResumo {
   causa: string | null;
   ia_ativa: boolean;
   pediu_atendente_em: Date | null;
+  arquivada_em: Date | null;
 }
+
+export interface ConversaArquivada {
+  id: number;
+  criada_em: Date;
+  arquivada_em: Date;
+  /** 1a mensagem do porteiro/síndico, até 80 caracteres. */
+  resumo: string;
+}
+
+export const TEXTO_ARQUIVADA = 'Conversa arquivada pela portaria';
+export const COMO_RESOLVEU_ARQUIVADA = 'Arquivada pela portaria';
+const MAX_RESUMO = 80;
+const MAX_ARQUIVADAS = 20;
 
 const DIA_MS = 86_400_000;
 const ABERTAS = ['aberta', 'em_atendimento'];
@@ -109,7 +127,7 @@ export function paraMensagem(linha: any): Mensagem {
 }
 
 function paraConversa(linha: any): Conversa {
-  return { ...linha, contexto: lerJson(linha.contexto), ia_ativa: iaAtiva(linha), pediu_atendente_em: linha.pediu_atendente_em ?? null };
+  return { ...linha, contexto: lerJson(linha.contexto), ia_ativa: iaAtiva(linha), pediu_atendente_em: linha.pediu_atendente_em ?? null, arquivada_em: linha.arquivada_em ?? null, limpa_ate_id: linha.limpa_ate_id ?? null };
 }
 
 function bytes(valor: unknown): number {
@@ -222,6 +240,7 @@ export class SuporteConversasService implements OnModuleInit {
         id_condominio: idCondominio, aberta_por_tipo: quem.tipo, aberta_por_id: quem.id,
         status: 'resolvida',
         resolvida_em: { gte: new Date(agora.getTime() - DIA_MS) },
+        arquivada_em: null,
         mensagens: { some: { autor_tipo: 'operadora', lida_em: null } },
       },
       orderBy: { id: 'desc' },
@@ -283,9 +302,15 @@ export class SuporteConversasService implements OnModuleInit {
     throw new ServiceUnavailableException('Não foi possível abrir a conversa agora. Tente de novo.');
   }
 
-  async mensagens(idConversa: number, depoisDe?: number): Promise<Mensagem[]> {
+  /**
+   * `opcoes.limpaAteId`: só a leitura do console passa (o "Limpar tela" esconde o que veio até ali). O CRM e a IA
+   * chamam sem opções e veem a conversa inteira.
+   */
+  async mensagens(idConversa: number, depoisDe?: number, opcoes?: { limpaAteId?: number | null }): Promise<Mensagem[]> {
     const where: any = { id_conversa: idConversa };
-    if (depoisDe !== undefined && depoisDe !== null) where.id = { gt: depoisDe };
+    const limpa = opcoes?.limpaAteId ?? null;
+    const temCursor = depoisDe !== undefined && depoisDe !== null;
+    if (temCursor || limpa !== null) where.id = { gt: Math.max(temCursor ? depoisDe! : 0, limpa ?? 0) };
     let lista: Mensagem[];
     if (depoisDe !== undefined && depoisDe !== null) {
       lista = (await this.prisma.suporte_Mensagens.findMany({ where, orderBy: { id: 'asc' }, take: 200 })).map(paraMensagem);
@@ -330,6 +355,7 @@ export class SuporteConversasService implements OnModuleInit {
     const limpo = textoValido(texto);
     const conversa = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
     if (!conversa) throw new NotFoundException('conversa não encontrada');
+    if (conversa.status === 'resolvida' && conversa.arquivada_em) throw new ConflictException('conversa arquivada');
     if (conversa.status === 'resolvida') throw new BadRequestException('conversa resolvida');
 
     const agora = new Date();
@@ -451,6 +477,56 @@ export class SuporteConversasService implements OnModuleInit {
     return { conversa: paraConversa({ ...linha, ...data }), mensagem: paraMensagem(mensagem) };
   }
 
+  /**
+   * "Arquivar"/"Nova conversa" do console: encerra a conversa pela portaria. A IA para (ia_ativa=0 e status
+   * resolvida: `gravarDaIa` descarta a resposta que estiver em curso). Idempotente: a segunda chamada não grava
+   * nada. Conversa que a operadora já resolveu só ganha `arquivada_em` (o que ela escreveu em como_resolveu fica).
+   */
+  async arquivar(idConversa: number, agora = new Date()): Promise<{ conversa: Conversa; mensagem: Mensagem | null }> {
+    const linha = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+    if (!linha) throw new NotFoundException('conversa não encontrada');
+    if (linha.arquivada_em) return { conversa: paraConversa(linha), mensagem: null };
+    const data: any =
+      linha.status === 'resolvida'
+        ? { arquivada_em: agora, ia_ativa: 0, atualizada_em: agora }
+        : {
+            status: 'resolvida', resolvida_em: agora, arquivada_em: agora, ia_ativa: 0, atualizada_em: agora,
+            como_resolveu: COMO_RESOLVEU_ARQUIVADA,
+          };
+    const r = await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa, arquivada_em: null }, data });
+    if (r.count !== 1) {
+      // Perdeu a corrida para outro pedido de arquivar: o outro já gravou a mensagem.
+      const atual = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
+      return { conversa: paraConversa(atual ?? linha), mensagem: null };
+    }
+    const mensagem = await this.gravarSistema(idConversa, TEXTO_ARQUIVADA);
+    return { conversa: paraConversa({ ...linha, ...data }), mensagem };
+  }
+
+  /** "Limpar tela": o console passa a esconder tudo até a última mensagem de agora. O histórico fica no banco (CRM). */
+  async limpar(idConversa: number): Promise<{ limpa_ate_id: number | null }> {
+    const ultima = await this.prisma.suporte_Mensagens.findFirst({ where: { id_conversa: idConversa }, orderBy: { id: 'desc' }, select: { id: true } });
+    const id = ultima?.id ?? null;
+    if (id !== null) await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { limpa_ate_id: id } });
+    return { limpa_ate_id: id };
+  }
+
+  /** As 20 últimas conversas arquivadas de quem abriu (lista "Arquivadas" do console). */
+  async arquivadas(idCondominio: number, quem: Abridor): Promise<ConversaArquivada[]> {
+    const linhas: any[] = await this.prisma.suporte_Conversas.findMany({
+      where: { id_condominio: idCondominio, aberta_por_tipo: quem.tipo, aberta_por_id: quem.id, arquivada_em: { not: null } },
+      orderBy: { arquivada_em: 'desc' },
+      take: MAX_ARQUIVADAS,
+      include: { mensagens: { where: { autor_tipo: { in: ['porteiro', 'sindico'] } }, orderBy: { id: 'asc' }, take: 1 } },
+    });
+    return linhas.map((l) => ({
+      id: l.id,
+      criada_em: l.criada_em,
+      arquivada_em: l.arquivada_em,
+      resumo: String(l.mensagens?.[0]?.texto ?? '').trim().slice(0, MAX_RESUMO),
+    }));
+  }
+
   /** Marca como lidas as mensagens do OUTRO lado. */
   async marcarLidas(idConversa: number, lado: 'console' | 'operadora'): Promise<void> {
     const doOutroLado = lado === 'console' ? ['operadora', 'sistema', 'ia'] : ['porteiro', 'sindico'];
@@ -533,6 +609,7 @@ export class SuporteConversasService implements OnModuleInit {
         causa: l.causa ?? null,
         ia_ativa: iaAtiva(l),
         pediu_atendente_em: l.pediu_atendente_em ?? null,
+        arquivada_em: l.arquivada_em ?? null,
       };
     });
     const peso = (s: string) => (s === 'resolvida' ? 1 : 0);
