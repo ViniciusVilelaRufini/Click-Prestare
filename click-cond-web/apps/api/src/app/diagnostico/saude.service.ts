@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuporteService } from '../suporte/suporte.service';
 import { lerBiometriaAutorizada, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
 import { calcularIdade } from '../common/idade.util';
@@ -22,7 +23,13 @@ export interface ItemSaude {
   acao: 'aplicar' | 'conversar';
 }
 export interface GrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; itens: ItemSaude[]; naoVerificado?: boolean }
-export interface PainelSaude { geradoEm: string; ultimaVarreduraEm: string | null; grupos: GrupoSaude[] }
+export interface PainelSaude {
+  geradoEm: string;
+  ultimaVarreduraEm: string | null;
+  /** R16: o síndico desligou a conferência noturna → sem o grupo `foto_ruim`. */
+  varreduraLigada: boolean;
+  grupos: GrupoSaude[];
+}
 export interface ResumoGrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; naoVerificado?: boolean }
 
 /**
@@ -129,7 +136,45 @@ export class SaudeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly suporte: SuporteService,
+    private readonly auditoria: AuditoriaService,
   ) {}
+
+  /** Interruptor da varredura (R16) e a última passada terminada. */
+  async lerVarredura(idCondominio: number): Promise<{ ligada: boolean; ultimaVarreduraEm: string | null }> {
+    const [ligada, ultima] = await Promise.all([this.varreduraLigada(idCondominio), this.ultimaVarredura(idCondominio)]);
+    return { ligada, ultimaVarreduraEm: ultima };
+  }
+
+  /**
+   * Síndico liga ou desliga a conferência noturna das fotos (R16). Desligar apaga, na mesma transação, os vereditos
+   * guardados do condomínio. Mesmo valor não faz nada (nem audita).
+   */
+  async definirVarredura(idCondominio: number, ligada: boolean, sindico: { id: number; nome: string }): Promise<{ ligada: boolean }> {
+    const atual = await this.varreduraLigada(idCondominio);
+    if (atual === ligada) return { ligada };
+    const valor = ligada ? 1 : 0;
+    await this.prisma.$transaction([
+      this.prisma.condominios.update({ where: { id: idCondominio }, data: { saude_varredura: valor }, select: { id: true } }),
+      ...(ligada ? [] : [this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } })]),
+    ]);
+    this.limparCache(idCondominio);
+    await this.auditoria.registrar({
+      id_condominio: idCondominio,
+      usuario_nome: sindico.nome,
+      autor_id: sindico.id,
+      autor_tipo: 'user',
+      acao: 'CONFIG',
+      modulo: 'saude',
+      descricao: `Síndico ${ligada ? 'ligou' : 'desligou'} a conferência noturna das fotos`,
+      detalhes: { saude_varredura: valor },
+    });
+    return { ligada };
+  }
+
+  private async varreduraLigada(idCondominio: number): Promise<boolean> {
+    const c = await this.prisma.condominios.findFirst({ where: { id: idCondominio }, select: { saude_varredura: true } });
+    return Number(c?.saude_varredura ?? 1) === 1;
+  }
 
   /** Esquece o painel guardado do condomínio (ex.: o síndico mudou o interruptor). */
   limparCache(idCondominio: number): void {
@@ -166,8 +211,12 @@ export class SaudeService {
 
     const agoraD = new Date(agora);
     const pUltima = comPrazo(() => this.ultimaVarredura(idCondominio), PRAZO_GRUPO_MS);
+    // R16: sem a leitura do interruptor, conta como ligado (desligar já apagou os vereditos guardados).
+    const rLigada = await comPrazo(() => this.varreduraLigada(idCondominio), PRAZO_GRUPO_MS);
+    const ligada = rLigada.ok ? rLigada.valor : true;
+    const fotosQuer: TipoItemSaude[] = ligada ? ['foto_ruim', 'foto_a_refazer'] : ['foto_a_refazer'];
     await Promise.all([
-      juntar(['foto_ruim', 'foto_a_refazer'], () => this.fotos(idCondominio, agoraD, quer('foto_ruim'), quer('foto_a_refazer'))),
+      juntar(fotosQuer, () => this.fotos(idCondominio, agoraD, ligada && quer('foto_ruim'), quer('foto_a_refazer'))),
       juntar(['rosto_erro', 'rosto_pendente'], () => this.rostos(idCondominio, agoraD)),
       juntar(['aguardando_aceite', 'sem_app'], () => this.contas(idCondominio)),
       juntar(['agente_offline', 'aparelho_offline', 'relogio'], () => this.aparelhos(idCondominio)),
@@ -179,6 +228,7 @@ export class SaudeService {
     const painel: PainelSaude = {
       geradoEm: agoraD.toISOString(),
       ultimaVarreduraEm: ult.ok ? ult.valor : null,
+      varreduraLigada: ligada,
       grupos,
     };
     if (!filtro) this.cache.set(idCondominio, { em: agora, painel });
@@ -208,10 +258,12 @@ export class SaudeService {
    */
   private async fotos(idCondominio: number, agora: Date, querRuim: boolean, querRefazer: boolean): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
     const [ruins, pedidos] = await Promise.all([
-      this.prisma.saude_Fotos.findMany({
-        where: { id_condominio: idCondominio, estado: 'ruim' },
-        select: { pessoa_tipo: true, pessoa_id: true, ref: true, motivo: true, avaliada_em: true },
-      }),
+      querRuim
+        ? this.prisma.saude_Fotos.findMany({
+          where: { id_condominio: idCondominio, estado: 'ruim' },
+          select: { pessoa_tipo: true, pessoa_id: true, ref: true, motivo: true, avaliada_em: true },
+        })
+        : Promise.resolve([] as Array<{ pessoa_tipo: string; pessoa_id: number; ref: string; motivo: string | null; avaliada_em: Date }>),
       this.prisma.diagnostico_Envios.findMany({
         where: {
           id_condominio: idCondominio, tipo: 'foto_nova', resultado: 'enviado', alvo_tipo: 'morador',

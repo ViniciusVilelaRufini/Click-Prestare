@@ -14,6 +14,7 @@ import { CaminhoLeitoresComponent } from './caminho-leitores/caminho-leitores.co
 import { EquipePortariaComponent } from './equipe-portaria/equipe-portaria.component';
 import { InterfoneConfigComponent } from './interfone/interfone-config.component';
 import { InterfoneApi } from '../interfone/interfone.api';
+import { SaudeService } from '../saude/saude.service';
 
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 
@@ -24,6 +25,10 @@ export const AVISO_QR_APP =
 /** Aviso mostrado antes de ligar o passe na carteira (texto do plano, sem variação). */
 export const AVISO_WALLET =
   'O passe na carteira abre sem o app e, no iPhone, até com a tela bloqueada. O código muda uma vez por dia, então é menos seguro que o QR do app: um print vale até o dia seguinte, e uma cópia do passe continua recebendo o código novo até alguém cancelar. Se um morador perder o celular, cancele o passe dele em Moradores.';
+
+/** Texto do cartão "Conferência noturna das fotos" (decisão do dono 2, R16; sem variação). */
+export const TEXTO_VARREDURA =
+  'À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial (só de quem autorizou a biometria) e mostra as ruins em Saúde do condomínio. Desligar apaga essas conferências. A conferência na hora do cadastro continua.';
 
 type OpcaoCredenciais = { qr_app_habilitado: boolean; wallet_habilitado?: boolean };
 
@@ -48,6 +53,60 @@ export class ConfiguracoesPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly confirm = inject(ConfirmService);
   private readonly interfoneApi = inject(InterfoneApi);
+  private readonly saudeApi = inject(SaudeService);
+  readonly textoVarredura = TEXTO_VARREDURA;
+
+  // ===================== Conferência noturna das fotos (R16) =====================
+
+  /** Estado na API; null enquanto carrega ou quando a leitura falhou. Só o síndico vê e mexe. */
+  readonly varredura = signal<boolean | null>(null);
+  readonly varreduraUltima = signal<string | null>(null);
+  readonly varreduraSalvando = signal(false);
+  readonly varreduraErro = signal<string | null>(null);
+
+  /** "Última conferência em DD/MM" no horário de Brasília. */
+  readonly varreduraUltimaTexto = computed(() => {
+    const iso = this.varreduraUltima();
+    const d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d.getTime())) return 'Ainda não houve conferência.';
+    const dia = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(d);
+    return `Última conferência em ${dia}`;
+  });
+
+  carregarVarredura() {
+    this.varreduraErro.set(null);
+    this.saudeApi.lerVarredura().subscribe({
+      next: (r) => {
+        this.varredura.set(r?.ligada === true);
+        this.varreduraUltima.set(r?.ultimaVarreduraEm ?? null);
+      },
+      error: () => {
+        this.varredura.set(null);
+        this.varreduraErro.set('Não foi possível carregar esta opção.');
+      },
+    });
+  }
+
+  /** A chave muda na hora e volta se a API recusar. */
+  alternarVarredura() {
+    const atual = this.varredura();
+    if (atual === null || this.varreduraSalvando()) return;
+    const novo = !atual;
+    this.varreduraErro.set(null);
+    this.varreduraSalvando.set(true);
+    this.varredura.set(novo);
+    this.saudeApi.definirVarredura(novo).subscribe({
+      next: (r) => {
+        this.varreduraSalvando.set(false);
+        this.varredura.set(r?.ligada === true);
+      },
+      error: (err: any) => {
+        this.varreduraSalvando.set(false);
+        this.varredura.set(atual);
+        this.varreduraErro.set(err?.error?.message || 'Não foi possível alterar a conferência noturna das fotos. Tente de novo.');
+      },
+    });
+  }
 
   /**
    * Aba "Interfone": só para o síndico e só com o módulo contratado (interruptor da Prestare no CRM). A API devolve
@@ -130,6 +189,7 @@ export class ConfiguracoesPageComponent implements OnInit {
     if (this.ehSindico()) {
       this.carregarAcessoDireto();
       this.carregarQrApp();
+      this.carregarVarredura();
       this.interfoneApi.config().subscribe({
         next: (c) => this.interfoneContratado.set(!!c?.contratado),
         error: () => this.interfoneContratado.set(false),

@@ -62,6 +62,7 @@ export type AuditoriaAcao =
   | 'VINCULO_VENCIDO_REVOGACAO' // F5: vínculo da conta com a unidade venceu (Apartamentos_Users.vencimento); acessos dela na unidade revogados pelo tick
   | 'SUPORTE_REMOTO'    // operadora do CRM pediu uma ação de suporte remoto (criação e conclusão; detalhes: ação, aparelho, resultado)
   | 'SUPORTE_IA'        // correção aplicada pela IA de suporte (fichas de diagnóstico); detalhes: execução, código, alvo, quem
+  | 'CONFIG'            // síndico mudou uma configuração do condomínio (ex.: módulo 'saude': conferência noturna das fotos)
   | 'PLANTAO_ALARME_CIENTE'; // responsável de plantão deu "Ciente" no alarme que acorda (ou atendeu a emergência)
 
 /**

@@ -77,6 +77,22 @@ export function tabela(linhas: any[]) {
       return r[0] ? projetar(r[0], a.select) : null;
     }),
     count: jest.fn(async (a: any = {}) => linhas.filter((l) => casa(l, a.where)).length),
+    update: jest.fn(async ({ where, data }: any) => {
+      const l = linhas.find((x) => casa(x, where));
+      if (!l) throw new Error('não achou');
+      Object.assign(l, data);
+      return { ...l };
+    }),
+    deleteMany: jest.fn(async ({ where }: any) => {
+      let count = 0;
+      for (let i = linhas.length - 1; i >= 0; i--) {
+        if (casa(linhas[i], where)) {
+          linhas.splice(i, 1);
+          count++;
+        }
+      }
+      return { count };
+    }),
   };
 }
 
@@ -95,6 +111,8 @@ export function bancoSaude(d: Partial<Record<string, any[]>> = {}) {
     encomendas: t('encomendas'),
     consentimentos: t('consentimentos'),
     condominios: t('condominios'),
+    // Transação em lista: roda em ordem (o banco falso não desfaz).
+    $transaction: jest.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
   } as any;
 }
 
@@ -116,9 +134,10 @@ const aceite = (idUser: number, aceito = 1, quando = AGORA) =>
   ({ id: idUser, id_user: idUser, tipo: 'biometria', aceito, registrado_em: quando });
 
 function montar(dados: Partial<Record<string, any[]>> = {}, estado: any = estadoSuporte()) {
-  const prisma = bancoSaude(dados);
+  const prisma = bancoSaude({ condominios: [{ id: 1, saude_varredura: 1 }, { id: 2, saude_varredura: 1 }], ...dados });
   const suporte: any = { estado: jest.fn(async () => estado) };
-  return { prisma, suporte, svc: new SaudeService(prisma, suporte) };
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  return { prisma, suporte, auditoria, svc: new SaudeService(prisma, suporte, auditoria) };
 }
 
 const grupo = (p: PainelSaude, tipo: string): GrupoSaude | undefined => p.grupos.find((g) => g.tipo === tipo);
@@ -407,5 +426,81 @@ describe('SaudeService.levantar', () => {
     expect(MAPA_ITEM.agente_offline.voltou).toBe(false);
     expect(MAPA_ITEM.foto_ruim.voltou).toBeUndefined();
     expect(resolverCodigo(MAPA_ITEM.aparelho_offline.codigo, { tipo: 'aparelho', id: 12 })).toBe('online:12');
+  });
+
+});
+
+describe('SaudeService: interruptor da varredura (R16)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+  afterEach(() => jest.useRealTimers());
+
+  const sindico = { id: 9, nome: 'Marta' };
+  const fotoRuim = (cond: number, id: number) =>
+    ({ id_condominio: cond, pessoa_tipo: 'morador', pessoa_id: id, ref: refFoto(FOTO), estado: 'ruim', avaliada_em: AGORA });
+
+  it('síndico desliga → coluna 0, saude_fotos do condomínio apagada, auditoria CONFIG', async () => {
+    const { svc, prisma, auditoria } = montar({ saude_Fotos: [fotoRuim(1, 1), fotoRuim(2, 2)] });
+    await expect(svc.definirVarredura(1, false, sindico)).resolves.toEqual({ ligada: false });
+    expect(prisma.condominios.linhas.find((c: any) => c.id === 1).saude_varredura).toBe(0);
+    expect(prisma.saude_Fotos.linhas.map((l: any) => l.id_condominio)).toEqual([2]);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+      id_condominio: 1, acao: 'CONFIG', modulo: 'saude', usuario_nome: 'Marta',
+      descricao: 'Síndico desligou a conferência noturna das fotos',
+    }));
+  });
+
+  it('síndico liga → coluna 1, sem apagar nada, auditoria "ligou"', async () => {
+    const { svc, prisma, auditoria } = montar({ condominios: [{ id: 1, saude_varredura: 0 }], saude_Fotos: [fotoRuim(2, 2)] });
+    await expect(svc.definirVarredura(1, true, sindico)).resolves.toEqual({ ligada: true });
+    expect(prisma.condominios.linhas[0].saude_varredura).toBe(1);
+    expect(prisma.saude_Fotos.deleteMany).not.toHaveBeenCalled();
+    expect(auditoria.registrar.mock.calls[0][0].descricao).toBe('Síndico ligou a conferência noturna das fotos');
+  });
+
+  it('mesmo valor → sem update e sem auditoria', async () => {
+    const { svc, prisma, auditoria } = montar();
+    await expect(svc.definirVarredura(1, true, sindico)).resolves.toEqual({ ligada: true });
+    expect(prisma.condominios.update).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+  });
+
+  it('desligar limpa o cache de 60 s do painel do condomínio', async () => {
+    const { svc, prisma } = montar({ saude_Fotos: [fotoRuim(1, 1)], moradores: [morador(1)], consentimentos: [aceite(1001)] });
+    expect(ids(await svc.levantar(1), 'foto_ruim')).toEqual([1]);
+    await svc.definirVarredura(1, false, sindico);
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'foto_ruim')).toBeUndefined();
+    expect(p.varreduraLigada).toBe(false);
+    expect(prisma.condominios.findFirst).toHaveBeenCalled();
+  });
+
+  it('painel com varredura desligada: sem foto_ruim e varreduraLigada=false', async () => {
+    const { svc, prisma } = montar({
+      condominios: [{ id: 1, saude_varredura: 0 }],
+      saude_Fotos: [fotoRuim(1, 1)],
+      moradores: [morador(1), morador(2, { face_sync_status: 'error' })],
+      consentimentos: [aceite(1001)],
+    });
+    const p = await svc.levantar(1);
+    expect(p.varreduraLigada).toBe(false);
+    expect(grupo(p, 'foto_ruim')).toBeUndefined();
+    expect(ids(p, 'rosto_erro')).toEqual([2]);
+    expect(prisma.saude_Fotos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('painel com varredura ligada: varreduraLigada=true', async () => {
+    const { svc } = montar();
+    expect((await svc.levantar(1)).varreduraLigada).toBe(true);
+  });
+
+  it('lerVarredura: ligada e última conferência', async () => {
+    const { svc } = montar({
+      condominios: [{ id: 1, saude_varredura: 0 }],
+      saude_Varreduras: [{ id_condominio: 1, iniciada_em: AGORA, terminada_em: new Date('2026-12-15T04:05:00Z') }],
+    });
+    await expect(svc.lerVarredura(1)).resolves.toEqual({ ligada: false, ultimaVarreduraEm: '2026-12-15T04:05:00.000Z' });
   });
 });
