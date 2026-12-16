@@ -166,6 +166,18 @@ describe('Ocorrências — mensagem do sistema (CRM)', () => {
       [`${nome}: mistura`, `\u200F\u00AD \uFF3B${a}\u200B\u00AD ${b.replace('e', '\u0435')}\uFF3D  mistura`, 'mistura'],
     ] as Array<[string, string, string]>;
   });
+  // Re-revisão: letra de fora do mapa (d cirílico U+0501, g latino U+0261) e preenchimentos que parecem espaço
+  // (Hangul U+3164/U+115F/U+FFA0, braille em branco U+2800) também não passam.
+  IMITACOES.push(
+    ['Diagnóstico: d cirílico fora do mapa', '[ԁiagnóstico Prestare] d', 'd'],
+    ['Diagnóstico: D cirílico maiúsculo', '[Ԁiagnóstico Prestare] D', 'D'],
+    ['Diagnóstico: g latino de IPA', '[Diaɡnóstico Prestare] g', 'g'],
+    ['Suporte: preenchimento Hangul', '[SuporteㅤPrestare] hangul', 'hangul'],
+    ['Suporte: preenchimento Hangul choseong', '[SuporteᅟPrestare] choseong', 'choseong'],
+    ['Suporte: braille em branco', '[Suporte⠀Prestare] braille', 'braille'],
+    ['Suporte: Hangul meia largura', '[SuporteﾠPrestare] meia', 'meia'],
+    ['Suporte: armênio', '[սporte Prestare] armenio', 'armenio'],
+  );
   it.each(IMITACOES)('a createMessage pública retira o prefixo imitado (%s)', async (_nome, enviado, gravado) => {
     const { ocorrencias, prisma } = montar();
     const autor = { sub: 100, typeAccess: 'Morador' } as any;
@@ -182,6 +194,9 @@ describe('Ocorrências — mensagem do sistema (CRM)', () => {
     ['[Suporte Prestare ok] texto', '[Suporte Prestare ok] texto'],
     ['\u200E[Dúvida] com LRM', '\u200E[Dúvida] com LRM'],
     ['Sem colchete nenhum', 'Sem colchete nenhum'],
+    ['[Síndico] avisou', '[Síndico] avisou'],
+    ['[Привет] oi', '[Привет] oi'],
+    ['[Suporte] dúvida', '[Suporte] dúvida'],
   ])('a createMessage pública não mexe em mensagem legítima: %p', async (enviado, gravado) => {
     const { ocorrencias, prisma } = montar();
     const autor = { sub: 100, typeAccess: 'Morador' } as any;
