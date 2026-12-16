@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { Server, Socket } from 'socket.io';
+import type { RegistrarAuditoriaDto } from '../auditoria/auditoria.service';
 // Só tipos: o serviço importa o SuporteConversasService, que importa o gateway (ciclo de import).
 import type { SessaoTela, SuporteTelaService, TransicaoTela } from '../suporte-tela/suporte-tela.service';
 import { BOTOES_PC, MODS_PC, MOTIVO_PC_CAIU, TECLAS_PC, TIPOS_COMANDO_PC, TipoComandoPc } from '../suporte-tela/tela-pc';
@@ -417,11 +418,11 @@ export class TelaPcNoSocket implements PcNaTela {
       acao = 'rolou a tela';
     }
     const auditoria = this.auditoria;
-    const registro = {
+    const registro: RegistrarAuditoriaDto = {
       id_condominio: s.id_condominio,
       usuario_nome: op.nome,
       autor_id: op.id,
-      autor_tipo: 'crm_admin' as const,
+      autor_tipo: 'crm_admin',
       acao: 'SUPORTE_REMOTO',
       modulo: 'suporte-tela',
       entidade_id: s.id,
