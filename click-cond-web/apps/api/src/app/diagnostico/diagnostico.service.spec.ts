@@ -197,6 +197,15 @@ describe('DiagnosticoService', () => {
     expect(tabela.updateMany).toHaveBeenCalledWith({ where: { id: 'abc', id_condominio: 1 }, data: { resolveu: 0 } });
   });
 
+  it('limparAntigas apaga envios antigos', async () => {
+    const execucoes = { deleteMany: jest.fn(async () => ({ count: 2 })) };
+    const envios = { deleteMany: jest.fn(async () => ({ count: 3 })) };
+    const servico = new DiagnosticoService({ diagnostico_Execucoes: execucoes, diagnostico_Envios: envios } as any, {} as any);
+    await expect(servico.limparAntigas(AGORA)).resolves.toBe(5);
+    const corte: Date = (envios.deleteMany.mock.calls[0] as any)[0].where.criado_em.lt;
+    expect(corte.toISOString()).toBe(new Date(AGORA.getTime() - 180 * 86_400_000).toISOString());
+  });
+
   it('consultar devolve cópia da correção pública só do mesmo condomínio e dentro da validade', async () => {
     const { servico } = montar();
     const ex = await servico.executar('pessoa', ctx(), alvo);

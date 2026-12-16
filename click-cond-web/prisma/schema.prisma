@@ -379,6 +379,7 @@ model Condominios {
   /// Chave do síndico: 1 = a Prestare pode abrir a tela do console sem o porteiro pedir (padrão).
   /// prisma/sql/2026-12-16-suporte-tela.sql
   tela_acesso_direto         Int @default(1) @db.TinyInt
+  diagnosticoEnvios          Diagnostico_Envios[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -2963,6 +2964,36 @@ model Suporte_Telas {
   @@index([id_condominio, status], map: "idx_suptela_cond_status")
   @@index([status], map: "idx_suptela_status")
   @@map("suporte_telas")
+}
+
+/// Diagnóstico (16/12, entrega 3): uma linha por envio a pessoa pedido pela IA e confirmado por humano (push de teste,
+/// link de senha, foto nova, lembrete de biometria, aviso ao síndico). Teto, registro e "foto a refazer".
+/// Sem nome, e-mail, telefone ou foto. prisma/sql/2026-12-16-diagnostico-envios.sql
+model Diagnostico_Envios {
+  id              Int         @id @default(autoincrement())
+  id_condominio   Int
+  /// 'push_teste' | 'link_senha' | 'foto_nova' | 'lembrete_biometria' | 'aviso_sindico'
+  tipo            String      @db.VarChar(20)
+  /// 'morador' | 'funcionario' | 'usuario' | 'unidade' | 'condominio'
+  alvo_tipo       String      @db.VarChar(16)
+  alvo_id         Int
+  /// conta (Users.id) que recebeu, quando houver
+  id_user         Int?
+  /// foto_nova: sha256 do valor de foto_pessoa no pedido; aviso_sindico: chave do motivo + unidade
+  ref             String?     @db.Char(64)
+  /// MotivoRosto, 'sem_foto', 'so_registro'; aviso: 'unidade_sem_app' | 'portaria_sem_ninguem'
+  motivo          String?     @db.VarChar(20)
+  /// 'enviado' | 'sem_aparelho' | 'falhou' | 'recusado'
+  resultado       String      @db.VarChar(12)
+  /// 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia'
+  pedido_por_tipo String      @db.VarChar(16)
+  pedido_por_id   Int?
+  criado_em       DateTime    @default(now()) @db.DateTime(3)
+  condominio      Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_diagenv_cond")
+
+  @@index([alvo_tipo, alvo_id, tipo, criado_em], map: "idx_diagenv_alvo")
+  @@index([id_condominio, tipo, criado_em], map: "idx_diagenv_cond")
+  @@map("diagnostico_envios")
 }
 
 /// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,

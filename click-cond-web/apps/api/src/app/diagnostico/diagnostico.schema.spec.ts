@@ -124,3 +124,76 @@ describe('Tabelas do diagnóstico (schema.prisma e SQL)', () => {
     });
   });
 });
+
+describe('Tabela diagnostico_envios (entrega 3)', () => {
+  const ARQ = path.join(RAIZ, 'prisma/sql/2026-12-16-diagnostico-envios.sql');
+  const lerSql = (): string => fs.readFileSync(ARQ, 'utf8');
+
+  function create_envios(): string {
+    const m = lerSql().match(
+      /CREATE TABLE IF NOT EXISTS `diagnostico_envios` \(([\s\S]*?)\)\s*ENGINE/,
+    );
+    if (!m) throw new Error('CREATE TABLE IF NOT EXISTS diagnostico_envios não encontrado');
+    return m[1];
+  }
+
+  const colunas: Array<[string, string, string]> = [
+    ['id', 'INT NOT NULL AUTO_INCREMENT', 'Int @id @default(autoincrement())'],
+    ['id_condominio', 'INT NOT NULL', 'Int'],
+    ['tipo', 'VARCHAR(20) NOT NULL', 'String @db.VarChar(20)'],
+    ['alvo_tipo', 'VARCHAR(16) NOT NULL', 'String @db.VarChar(16)'],
+    ['alvo_id', 'INT NOT NULL', 'Int'],
+    ['id_user', 'INT NULL', 'Int?'],
+    ['ref', 'CHAR(64) NULL', 'String? @db.Char(64)'],
+    ['motivo', 'VARCHAR(20) NULL', 'String? @db.VarChar(20)'],
+    ['resultado', 'VARCHAR(12) NOT NULL', 'String @db.VarChar(12)'],
+    ['pedido_por_tipo', 'VARCHAR(16) NOT NULL', 'String @db.VarChar(16)'],
+    ['pedido_por_id', 'INT NULL', 'Int?'],
+    [
+      'criado_em',
+      'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)',
+      'DateTime @default(now()) @db.DateTime(3)',
+    ],
+  ];
+
+  it('o model tem @@map("diagnostico_envios"), as colunas, os índices e a FK em cascata', () => {
+    const bloco = bloco_model('Diagnostico_Envios');
+    expect(bloco).toContain('@@map("diagnostico_envios")');
+    for (const [nome, , tipoPrisma] of colunas) {
+      expect(campo_model(bloco, nome)).toContain(tipoPrisma);
+    }
+    expect(bloco).toMatch(
+      /@@index\(\[alvo_tipo, alvo_id, tipo, criado_em\], map: "idx_diagenv_alvo"\)/,
+    );
+    expect(bloco).toMatch(
+      /@@index\(\[id_condominio, tipo, criado_em\], map: "idx_diagenv_cond"\)/,
+    );
+    expect(bloco).toMatch(/onDelete: Cascade, map: "fk_diagenv_cond"/);
+    // Sem dado pessoal na tabela.
+    for (const proibido of ['nome', 'email', 'telefone', 'foto', 'cpf']) {
+      expect(bloco).not.toMatch(new RegExp(`^\s+${proibido}\s`, 'm'));
+    }
+    expect(SCHEMA).toMatch(/diagnosticoEnvios\s+Diagnostico_Envios\[\]/);
+  });
+
+  it('o SQL cria a tabela com IF NOT EXISTS, as colunas, os dois índices e a FK', () => {
+    const sql = lerSql();
+    expect(sql).toMatch(/SET SESSION lock_wait_timeout = \d+;/);
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS `diagnostico_envios`');
+    expect(sql).toMatch(/COLLATE=utf8mb4_unicode_ci/);
+    const bloco = create_envios();
+    for (const [nome, tipoSql] of colunas) {
+      expect(coluna_sql(bloco, nome)).toContain(tipoSql);
+    }
+    expect(bloco).toMatch(/PRIMARY KEY \(`id`\)/);
+    expect(bloco).toMatch(
+      /KEY `idx_diagenv_alvo` \(`alvo_tipo`, `alvo_id`, `tipo`, `criado_em`\)/,
+    );
+    expect(bloco).toMatch(
+      /KEY `idx_diagenv_cond` \(`id_condominio`, `tipo`, `criado_em`\)/,
+    );
+    expect(bloco).toMatch(
+      /CONSTRAINT `fk_diagenv_cond` FOREIGN KEY \(`id_condominio`\) REFERENCES `Condominios` \(`id`\) ON DELETE CASCADE/,
+    );
+  });
+});

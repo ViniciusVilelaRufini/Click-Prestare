@@ -79,12 +79,20 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     this.timers = [];
   }
 
-  /** Apaga execuções criadas antes do prazo de retenção (RETENCAO_SUPORTE_DIAS). */
+  /**
+   * Apaga execuções e envios a pessoas (diagnostico_envios) criados antes do prazo de retenção
+   * (RETENCAO_SUPORTE_DIAS). Uma falha nos envios não impede a limpeza das execuções.
+   */
   async limparAntigas(agora = new Date()): Promise<number> {
-    const r = await this.prisma.diagnostico_Execucoes.deleteMany({
-      where: { criada_em: { lt: new Date(agora.getTime() - RETENCAO_SUPORTE_DIAS * DIA_MS) } },
-    });
-    return r.count;
+    const corte = new Date(agora.getTime() - RETENCAO_SUPORTE_DIAS * DIA_MS);
+    const r = await this.prisma.diagnostico_Execucoes.deleteMany({ where: { criada_em: { lt: corte } } });
+    let envios = 0;
+    try {
+      envios = (await this.prisma.diagnostico_Envios.deleteMany({ where: { criado_em: { lt: corte } } })).count;
+    } catch (e: any) {
+      this.logger.warn(`Limpeza de diagnostico_envios falhou: ${e?.message ?? e}`);
+    }
+    return r.count + envios;
   }
 
   registrar(f: Ficha): void {
