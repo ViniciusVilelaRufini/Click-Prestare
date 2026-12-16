@@ -13,11 +13,22 @@ export const VERIFICANDO_APOS_MS = 4_000;
 /** Largura da coluna e variável no <html> (`--ajuda-coluna`), somada à `--chamada-coluna` por quem fica ao lado das colunas. */
 export const LARGURA_COLUNA_AJUDA_PX = 360;
 export const VAR_COLUNA_AJUDA = '--ajuda-coluna';
-const CONSULTA_COLUNA_AJUDA = '(min-width: 1024px)';
+/** Larguras do layout: o painel só vira coluna se o conteúdo principal ainda fica com pelo menos MIN_CONTEUDO_PX. */
+export const LARGURA_SIDEBAR_PX = 248;
+export const MIN_CONTEUDO_PX = 720;
+/** Cabe a coluna da Ajuda? (largura da janela − sidebar − Ajuda − coluna do interfone aberta) ≥ conteúdo mínimo. */
+export function cabeColunaAjuda(larguraJanela: number, colunaChamadaPx: number): boolean {
+  return larguraJanela - LARGURA_SIDEBAR_PX - LARGURA_COLUNA_AJUDA_PX - colunaChamadaPx >= MIN_CONTEUDO_PX;
+}
+
+function lerColunaChamada(): number {
+  return parseInt(document.documentElement.style.getPropertyValue('--chamada-coluna'), 10) || 0;
+}
 
 /**
- * Painel de chat do suporte: a partir de 1024 px é uma coluna de 360 px, filha do flex do shell (empurra o conteúdo, à esquerda
- * da coluna do interfone); abaixo, fica sobreposto (360 px à direita, tela cheia abaixo de 900 px). Texto sempre por interpolação.
+ * Painel de chat do suporte: é uma coluna de 360 px, filha do flex do shell (empurra o conteúdo, à esquerda da coluna do
+ * interfone), só quando sobram 720 px ao conteúdo (cabeColunaAjuda); senão fica sobreposto à esquerda da coluna do interfone
+ * (360 px, tela cheia abaixo de 900 px) e não publica --ajuda-coluna. Texto sempre por interpolação.
  */
 @Component({
   selector: 'app-ajuda-painel',
@@ -34,7 +45,8 @@ const CONSULTA_COLUNA_AJUDA = '(min-width: 1024px)';
       data-teste="ajuda-painel"
       role="dialog"
       aria-label="Ajuda — Suporte Prestare"
-      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px] ps-ajuda-painel"
+      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px]"
+      [class.ps-ajuda-painel]="emColuna()"
     >
       <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)] relative">
         @if (ajuda.arquivadasAberta()) {
@@ -235,19 +247,31 @@ export class AjudaPainelComponent {
   private prazoDigitando: { id: number; ate: number } | null = null;
 
   /** A partir de 1024 px o painel é coluna que empurra o conteúdo; abaixo, fica sobreposto. */
-  private readonly consultaColuna = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(CONSULTA_COLUNA_AJUDA) : null;
-  protected readonly emColuna = signal(this.consultaColuna ? this.consultaColuna.matches : true);
+  /** Largura da coluna do interfone aberta (lida de --chamada-coluna no <html>) e da janela; reavaliadas ao abrir/fechar a chamada e no resize. */
+  private readonly larguraJanela = signal(typeof window !== 'undefined' ? window.innerWidth : 1920);
+  private readonly colunaChamada = signal(lerColunaChamada());
+  /** Coluna só quando cabe; senão sobreposta, à esquerda da coluna do interfone (right = --chamada-coluna). */
+  protected readonly emColuna = computed(() => cabeColunaAjuda(this.larguraJanela(), this.colunaChamada()));
 
   constructor() {
-    const virar = (e: { matches: boolean }) => this.emColuna.set(e.matches);
-    this.consultaColuna?.addEventListener?.('change', virar);
-    // Publica a largura da coluna no <html> (o guia e as gavetas descontam); fechar o painel devolve o espaço.
+    const reler = () => {
+      this.larguraJanela.set(window.innerWidth);
+      this.colunaChamada.set(lerColunaChamada());
+    };
+    window.addEventListener('resize', reler);
+    const obs = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(reler) : null;
+    obs?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    reler();
+    // Publica a largura da coluna no <html> (o guia e as gavetas descontam); sobreposta ou fechada: sem --ajuda-coluna.
     effect(() => {
-      document.documentElement.style.setProperty(VAR_COLUNA_AJUDA, this.emColuna() ? `${LARGURA_COLUNA_AJUDA_PX}px` : '0px');
+      const raiz = document.documentElement.style;
+      if (this.emColuna()) raiz.setProperty(VAR_COLUNA_AJUDA, `${LARGURA_COLUNA_AJUDA_PX}px`);
+      else raiz.removeProperty(VAR_COLUNA_AJUDA);
     });
     inject(DestroyRef).onDestroy(() => {
-      this.consultaColuna?.removeEventListener?.('change', virar);
+      window.removeEventListener('resize', reler);
+      obs?.disconnect();
       document.documentElement.style.removeProperty(VAR_COLUNA_AJUDA);
     });
     // Rola para a última mensagem sempre que a lista muda.

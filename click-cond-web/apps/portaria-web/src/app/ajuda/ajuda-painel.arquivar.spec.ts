@@ -8,6 +8,7 @@ import { RealtimeService } from '../shared/realtime.service';
 import { RealtimeStub } from '../interfone/interfone.testing';
 import { ColetorErros } from './coletor-erros';
 import { AjudaBotaoComponent } from './ajuda-botao.component';
+import { cabeColunaAjuda } from './ajuda-painel.component';
 import { ConfirmService } from '../shared/confirm.service';
 import { GuiaService } from './guia/guia.service';
 
@@ -87,20 +88,42 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     TestBed.resetTestingModule();
   });
 
-  it('coluna: abrir o painel publica --ajuda-coluna (360px) e fechar remove; o painel usa a classe de coluna', async () => {
+  const abrirComLargura = async (largura: number, chamadaPx = 0) => {
+    Object.defineProperty(window, 'innerWidth', { value: largura, configurable: true });
     const raiz = document.documentElement.style;
     raiz.removeProperty('--ajuda-coluna');
+    if (chamadaPx) raiz.setProperty('--chamada-coluna', `${chamadaPx}px`); else raiz.removeProperty('--chamada-coluna');
     await montar(null);
-    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
     req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
     await assentar();
+  };
+
+  it('coluna: cabe (1440 sem chamada) publica --ajuda-coluna (360px) e fechar remove', async () => {
+    const raiz = document.documentElement.style;
+    await abrirComLargura(1440);
     expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('360px');
     expect(q('ajuda-painel')!.className).toContain('ps-ajuda-painel');
     await clicar('ajuda-fechar');
     expect(q('ajuda-painel')).toBeNull();
     expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
+  });
+
+  it('sobreposta: não cabe (1366 com a coluna do interfone de 380px) não publica --ajuda-coluna nem usa a classe de coluna', async () => {
+    const raiz = document.documentElement.style;
+    await abrirComLargura(1366, 380);
+    expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
+    expect(q('ajuda-painel')!.className).not.toContain('ps-ajuda-painel');
+    expect(q('ajuda-painel')!.className).toContain('right-[var(--chamada-coluna,0px)]');
+    raiz.removeProperty('--chamada-coluna');
+  });
+
+  it('regra: cabeColunaAjuda = janela − 248 − 360 − chamada ≥ 720', () => {
+    expect(cabeColunaAjuda(1328, 0)).toBe(true);
+    expect(cabeColunaAjuda(1327, 0)).toBe(false);
+    expect(cabeColunaAjuda(1708, 380)).toBe(true);
+    expect(cabeColunaAjuda(1366, 380)).toBe(false);
   });
 
   it('o menu "⋯" renderiza as 4 ações', async () => {

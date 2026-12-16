@@ -1687,15 +1687,13 @@ td.ps-enc-celula {
   background: linear-gradient(135deg, color-mix(in srgb, var(--tom) 24%, transparent), transparent 65%);
 }
 
-/* Painel da Ajuda (suporte): a partir de 1024 px vira coluna do flex do shell (empurra o conteúdo), à esquerda da coluna do interfone. */
-@media (min-width: 1024px) {
-  .ps-ajuda-painel {
-    position: relative;
-    top: auto;
-    right: auto;
-    bottom: auto;
-    left: auto;
-    flex-shrink: 0;
-    height: calc(100vh - var(--chamada-faixa, 0px));
-  }
+/* Painel da Ajuda (suporte) em coluna (a classe só entra quando cabe): coluna do flex do shell, à esquerda da coluna do interfone. */
+.ps-ajuda-painel {
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  flex-shrink: 0;
+  height: calc(100vh - var(--chamada-faixa, 0px));
 }
