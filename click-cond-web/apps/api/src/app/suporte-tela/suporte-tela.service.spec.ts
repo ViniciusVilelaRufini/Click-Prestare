@@ -8,6 +8,16 @@ import {
   TEXTO_ENCERRADA,
   TransicaoTela,
 } from './suporte-tela.service';
+import {
+  MOTIVO_PC_ATENDIDO,
+  MOTIVO_PC_BLOQUEADA,
+  MOTIVO_PC_ENCERROU,
+  MOTIVO_PC_NAO_RESPONDEU,
+  TEXTO_PC_COMECOU,
+  TEXTO_PC_NAO_LIBERADA,
+  chavePcPendente,
+  hashTokenPc,
+} from './tela-pc';
 
 const AGORA = new Date('2026-12-16T12:00:00.000Z');
 const MIN = 60_000;
@@ -21,10 +31,10 @@ function casa(linha: any, where: any = {}): boolean {
 }
 
 /** Prisma falso em memória: só o que o serviço usa de suporte_Telas e Condominios. */
-function montar(opcoes: { acessoDireto?: number; consoles?: ConsoleAberto[]; semCondominio?: boolean } = {}) {
+function montar(opcoes: { acessoDireto?: number; pcLiberada?: number; consoles?: ConsoleAberto[]; semCondominio?: boolean } = {}) {
   const telas: any[] = [];
   let proximo = 1;
-  const condominio = { id: 3, tela_acesso_direto: opcoes.acessoDireto ?? 1 };
+  const condominio = { id: 3, tela_acesso_direto: opcoes.acessoDireto ?? 1, tela_pc_liberada: opcoes.pcLiberada ?? 1 };
   const suporte_Telas = {
     findFirst: jest.fn(async ({ where }: any) => telas.find((t) => casa(t, where)) ?? null),
     findMany: jest.fn(async ({ where }: any = {}) => telas.filter((t) => casa(t, where))),
@@ -97,7 +107,7 @@ describe('SuporteTelaService', () => {
       });
       expect(telas).toHaveLength(1);
       expect(transicoes).toEqual([
-        { sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'pedida', controle: false, operadora: null },
+        { sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'pedida', controle: false, operadora: null, forma: 'console' },
       ]);
       expect(auditoria.registrar.mock.calls[0][0]).toMatchObject({
         id_condominio: 3, acao: 'SUPORTE_REMOTO', modulo: 'suporte-tela', entidade_id: 1,
@@ -142,7 +152,7 @@ describe('SuporteTelaService', () => {
       expect(s).toMatchObject({ status: 'ativa', operador_id: 7, operador_nome: 'Ana', controle: false });
       expect(s.inicio).toEqual(AGORA);
       expect(s.teto_em).toEqual(new Date(AGORA.getTime() + 60 * MIN));
-      expect(transicoes[1]).toEqual({ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana' });
+      expect(transicoes[1]).toEqual({ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana', forma: 'console' });
       expect(conversas.gravarSistema).toHaveBeenCalledWith(40, TEXTO_COMECOU);
       expect(conversas.avisarConsole).toHaveBeenCalled();
       expect(auditoria.registrar.mock.calls[1][0]).toMatchObject({ autor_id: 7, autor_tipo: 'crm_admin', modulo: 'suporte-tela' });
@@ -177,7 +187,7 @@ describe('SuporteTelaService', () => {
       const { servico, transicoes, auditoria } = montar();
       const s = await servico.iniciarPelaPrestare(3, ana, 'sock-porteiro');
       expect(s).toMatchObject({ status: 'ativa', origem: 'prestare', operador_id: 7, operador_nome: 'Ana', alvo_id: 5, alvo_nome: 'Carlos' });
-      expect(transicoes).toEqual([{ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana' }]);
+      expect(transicoes).toEqual([{ sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'ativa', controle: false, operadora: 'Ana', forma: 'console' }]);
       expect(auditoria.registrar).toHaveBeenCalledTimes(1);
     });
 
@@ -250,7 +260,7 @@ describe('SuporteTelaService', () => {
       expect(s).toMatchObject({ status: 'encerrada', encerrada_por: 'porteiro', motivo_fim: 'encerrada pela portaria' });
       expect(s.fim).toEqual(AGORA);
       expect(transicoes[2]).toEqual({
-        sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'encerrada', controle: false, operadora: 'Ana', motivo: 'encerrada pela portaria',
+        sid: 1, idCondominio: 3, alvoSocketId: 'sock-porteiro', status: 'encerrada', controle: false, operadora: 'Ana', forma: 'console', motivo: 'encerrada pela portaria',
       });
       expect(conversas.gravarSistema).toHaveBeenLastCalledWith(40, TEXTO_ENCERRADA);
       const nAuditorias = auditoria.registrar.mock.calls.length;
@@ -344,7 +354,7 @@ describe('SuporteTelaService', () => {
     it('ligarControle liga e desliga, emite e audita; repetir não emite', async () => {
       const { servico, transicoes, auditoria } = await ativa();
       await expect(servico.ligarControle(1, ana, true)).resolves.toMatchObject({ controle: true });
-      expect(transicoes[2]).toMatchObject({ status: 'ativa', controle: true, operadora: 'Ana' });
+      expect(transicoes[2]).toMatchObject({ status: 'ativa', controle: true, operadora: 'Ana', forma: 'console' });
       expect(auditoria.registrar.mock.calls.at(-1)[0].descricao).toMatch(/ligou o controle/);
       await servico.ligarControle(1, ana, true);
       expect(transicoes).toHaveLength(3);
@@ -461,5 +471,299 @@ describe('SuporteTelaService', () => {
     await servico.encerrar(3, 'porteiro', 'x');
     const l = await servico.listarAbertas(3);
     expect(l.map((s) => [s.id, s.status])).toEqual([[1, 'pedida'], [2, 'ativa']]);
+  });
+
+  describe('tela inteira do computador (forma B)', () => {
+    const alvoPc = { sessao: 2, maquina: 'PORTARIA', usuario: 'porteiro' };
+    /** Memória do EstadoCompartilhado (sem banco nos testes). */
+    const memoria = (servico: SuporteTelaService): Map<string, { valor: string; expiraEm: number }> => (servico as any).estado.memoria;
+
+    describe('iniciarPc', () => {
+      it('chave ligada: cria a sessão ativa de PC, põe o início na fila do poll, emite com forma pc e audita', async () => {
+        const { servico, transicoes, auditoria, telas } = montar();
+        const s = await servico.iniciarPc(3, ana, alvoPc);
+        expect(s).toMatchObject({
+          id: 1, forma: 'pc', origem: 'prestare', status: 'ativa', alvo_tipo: 'pc', alvo_id: 2,
+          alvo_socket: 'pc:portaria:2', alvo_nome: 'PORTARIA (porteiro)', operador_id: 7, operador_nome: 'Ana', controle: false,
+        });
+        expect(s.inicio).toEqual(AGORA);
+        expect(s.teto_em).toEqual(new Date(AGORA.getTime() + 60 * MIN));
+        expect(telas).toHaveLength(1);
+        expect(transicoes).toEqual([
+          { sid: 1, idCondominio: 3, alvoSocketId: 'pc:portaria:2', status: 'ativa', controle: false, operadora: 'Ana', forma: 'pc' },
+        ]);
+        expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+        expect(auditoria.registrar.mock.calls[0][0]).toMatchObject({
+          acao: 'SUPORTE_REMOTO', modulo: 'suporte-tela', autor_tipo: 'crm_admin', autor_id: 7, entidade_id: 1,
+          descricao: 'Suporte da Prestare (Ana) entrou na tela inteira do computador PORTARIA (porteiro)',
+        });
+        expect(JSON.parse(memoria(servico).get(chavePcPendente(3))!.valor)).toEqual([1]);
+      });
+
+      it('chave do síndico desligada e sem pedido do porteiro → 403; nada criado', async () => {
+        const { servico, telas } = montar({ acessoDireto: 0 });
+        const erro: any = await servico.iniciarPc(3, ana, alvoPc).catch((e) => e);
+        expect(erro).toBeInstanceOf(ForbiddenException);
+        expect(erro.message).toBe(MOTIVO_CHAVE_DESLIGADA);
+        expect(telas).toHaveLength(0);
+      });
+
+      it('com o pedido do porteiro: aceita com a chave desligada, herda origem e conversa e encerra o pedido sem aviso duplicado', async () => {
+        const { servico, telas, conversas, transicoes } = montar({ acessoDireto: 0 });
+        await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+        const s = await servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 });
+        expect(s).toMatchObject({ id: 2, forma: 'pc', origem: 'porteiro', id_conversa: 40, status: 'ativa' });
+        expect(telas[0]).toMatchObject({ status: 'encerrada', motivo_fim: MOTIVO_PC_ATENDIDO });
+        const textos = conversas.gravarSistema.mock.calls.map((c: any) => c[1]);
+        expect(textos).toEqual([TEXTO_PC_COMECOU]);
+        expect(transicoes.find((t) => t.sid === 1 && t.status === 'encerrada')).toMatchObject({ forma: 'console', motivo: MOTIVO_PC_ATENDIDO });
+      });
+
+      it('pedido já ativo da mesma operadora: aceita e o console segue ativo', async () => {
+        const { servico, telas } = montar({ acessoDireto: 0 });
+        await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+        await servico.abrirVisor(1, ana);
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 })).resolves.toMatchObject({ origem: 'porteiro', id_conversa: 40 });
+        expect(telas[0].status).toBe('ativa');
+      });
+
+      it('pedido de outro condomínio, encerrado, de PC ou da Prestare → 404', async () => {
+        const { servico, telas } = montar({ acessoDireto: 1 });
+        await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+        telas[0].id_condominio = 8;
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 })).rejects.toBeInstanceOf(NotFoundException);
+        telas[0].id_condominio = 3;
+        telas[0].status = 'encerrada';
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 })).rejects.toBeInstanceOf(NotFoundException);
+        Object.assign(telas[0], { status: 'pedida', origem: 'prestare' });
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 })).rejects.toBeInstanceOf(NotFoundException);
+        Object.assign(telas[0], { origem: 'porteiro', forma: 'pc' });
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 })).rejects.toBeInstanceOf(NotFoundException);
+        await expect(servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 99 })).rejects.toBeInstanceOf(NotFoundException);
+        expect(telas).toHaveLength(1);
+      });
+
+      it('mesma tela já aberta: a mesma operadora recebe a sessão; outra → 409', async () => {
+        const { servico, telas, transicoes } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await expect(servico.iniciarPc(3, ana, { ...alvoPc, maquina: 'portaria' })).resolves.toMatchObject({ id: 1 });
+        await expect(servico.iniciarPc(3, bia, alvoPc)).rejects.toBeInstanceOf(ConflictException);
+        expect(telas).toHaveLength(1);
+        expect(transicoes).toHaveLength(1);
+        // Outra sessão do Windows no mesmo PC é outro alvo.
+        await expect(servico.iniciarPc(3, bia, { ...alvoPc, sessao: 3 })).resolves.toMatchObject({ id: 2, alvo_socket: 'pc:portaria:3' });
+      });
+
+      it('condomínio não liberado: 403 com e sem pedido do porteiro', async () => {
+        const { servico, telas } = montar({ pcLiberada: 0 });
+        const erro: any = await servico.iniciarPc(3, ana, alvoPc).catch((e) => e);
+        expect(erro).toBeInstanceOf(ForbiddenException);
+        expect(erro.message).toBe(TEXTO_PC_NAO_LIBERADA);
+        await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+        const erro2: any = await servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 }).catch((e) => e);
+        expect(erro2).toBeInstanceOf(ForbiddenException);
+        expect(erro2.message).toBe(TEXTO_PC_NAO_LIBERADA);
+        expect(telas.filter((t) => t.forma === 'pc')).toHaveLength(0);
+        expect(telas[0].status).toBe('pedida');
+      });
+
+      it('liberação desligada entre a 1ª leitura e o create: relida dentro do lock → 403', async () => {
+        const { servico, telas, condominio, prisma } = montar();
+        const original = prisma.condominios.findFirst.getMockImplementation();
+        prisma.condominios.findFirst.mockImplementationOnce(async (args: any) => {
+          const r = await original(args);
+          condominio.tela_pc_liberada = 0;
+          return r;
+        });
+        const erro: any = await servico.iniciarPc(3, ana, alvoPc).catch((e) => e);
+        expect(erro).toBeInstanceOf(ForbiddenException);
+        expect(erro.message).toBe(TEXTO_PC_NAO_LIBERADA);
+        expect(telas).toHaveLength(0);
+      });
+
+      it('condomínio inexistente ou sessão do Windows inválida → 404', async () => {
+        await expect(montar({ semCondominio: true }).servico.iniciarPc(3, ana, alvoPc)).rejects.toBeInstanceOf(NotFoundException);
+        const { servico } = montar();
+        for (const sessao of [0, -1, 1.5, NaN]) {
+          await expect(servico.iniciarPc(3, ana, { ...alvoPc, sessao })).rejects.toBeInstanceOf(NotFoundException);
+        }
+      });
+    });
+
+    describe('token do ajudante (pegarIniciosPc / conectarAjudante)', () => {
+      it('entregue uma vez, com o token na hora; o servidor guarda só o hash', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        const inicios = await servico.pegarIniciosPc(3);
+        expect(inicios).toEqual([{ sid: 1, sessao: 2, operadora: 'Ana', controle: false, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) }]);
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+        const token = inicios[0].token;
+        const mem = memoria(servico);
+        for (const [chave, l] of mem) {
+          expect(chave).not.toContain(token);
+          expect(l.valor).not.toContain(token);
+        }
+        expect(mem.has(`suporte-tela:pc-token:${hashTokenPc(token)}`)).toBe(true);
+        // Validade: até o teto + 5 min.
+        expect(mem.get(`suporte-tela:pc-token:${hashTokenPc(token)}`)!.expiraEm).toBe(AGORA.getTime() + 65 * MIN);
+      });
+
+      it('conectar: token certo → sid e condomínio; errado, mal formado ou de sessão encerrada → null', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        const [{ token }] = await servico.pegarIniciosPc(3);
+        await expect(servico.conectarAjudante(token)).resolves.toEqual({ sid: 1, idCondominio: 3 });
+        await expect(servico.conectarAjudante('A'.repeat(43))).resolves.toBeNull();
+        await expect(servico.conectarAjudante('curto')).resolves.toBeNull();
+        await expect(servico.conectarAjudante(undefined as any)).resolves.toBeNull();
+        await servico.encerrarPelaOperadora(1, ana);
+        await expect(servico.conectarAjudante(token)).resolves.toBeNull();
+      });
+
+      it('encerrar apaga o token e o marcador', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        const [{ token }] = await servico.pegarIniciosPc(3);
+        await servico.marcarAjudante(1, true, { socket: 'sock-pc' });
+        await servico.encerrar(1, 'operadora', 'x', ana);
+        const chaves = [...memoria(servico).keys()];
+        expect(chaves.filter((k) => k.startsWith('suporte-tela:pc-'))).toEqual([]);
+        await expect(servico.conectarAjudante(token)).resolves.toBeNull();
+      });
+
+      it('sessão encerrada antes do poll não é entregue', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.encerrarPelaOperadora(1, ana);
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+      });
+
+      it('condomínio não liberado: pegarIniciosPc → [] (nem token)', async () => {
+        const { servico, condominio } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        condominio.tela_pc_liberada = 0;
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+        expect([...memoria(servico).keys()].some((k) => k.startsWith('suporte-tela:pc-token:'))).toBe(false);
+      });
+
+      it('erro ao ler a fila → []', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        jest.spyOn((servico as any).estado, 'obter').mockRejectedValueOnce(new Error('banco fora'));
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+      });
+
+      it('continuar renova a validade do token', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        const [{ token }] = await servico.pegarIniciosPc(3);
+        jest.setSystemTime(new Date(AGORA.getTime() + 50 * MIN));
+        await servico.continuar(1, ana);
+        expect(memoria(servico).get(`suporte-tela:pc-token:${hashTokenPc(token)}`)!.expiraEm).toBe(AGORA.getTime() + 115 * MIN);
+        await expect(servico.conectarAjudante(token)).resolves.toEqual({ sid: 1, idCondominio: 3 });
+      });
+    });
+
+    describe('marcador do ajudante e tick', () => {
+      it('PC que nunca conectou em 90 s é encerrado; o que conectou continua', async () => {
+        const { servico, telas } = montar({
+          consoles: [{ socketId: 'a', tipo: 'funcionario_portaria', id: 5, nome: 'Carlos' }],
+        });
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.iniciarPc(3, ana, { ...alvoPc, sessao: 3 });
+        await servico.marcarAjudante(2, true, { socket: 'sock-pc' });
+        jest.setSystemTime(new Date(AGORA.getTime() + 89_000));
+        await servico.tick();
+        expect(telas.map((t) => t.status)).toEqual(['ativa', 'ativa']);
+        jest.setSystemTime(new Date(AGORA.getTime() + 91_000));
+        await servico.tick();
+        expect(telas[0]).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor', motivo_fim: MOTIVO_PC_NAO_RESPONDEU });
+        expect(telas[1].status).toBe('ativa');
+      });
+
+      it('desconectou depois de conectar: o tick não encerra por "nunca conectou" (a graça do socket decide)', async () => {
+        const { servico, telas } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.marcarAjudante(1, true, { socket: 'sock-pc' });
+        await servico.marcarAjudante(1, false, { socket: 'sock-pc' });
+        jest.setSystemTime(new Date(AGORA.getTime() + 2 * MIN));
+        await servico.tick();
+        expect(telas[0].status).toBe('ativa');
+        await expect(servico.estadoAjudante(1)).resolves.toMatchObject({ conectado: false, socket: 'sock-pc' });
+      });
+
+      it('a desconexão de um socket velho não apaga a marca do socket novo', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.marcarAjudante(1, true, { socket: 'velho' });
+        await servico.marcarAjudante(1, true, { socket: 'novo' });
+        await servico.marcarAjudante(1, false, { socket: 'velho' });
+        await expect(servico.estadoAjudante(1)).resolves.toMatchObject({ conectado: true, socket: 'novo' });
+      });
+
+      it('bloqueada fica no marcador', async () => {
+        const { servico } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.marcarAjudante(1, true, { socket: 's', bloqueada: true });
+        await expect(servico.estadoAjudante(1)).resolves.toMatchObject({ conectado: true, bloqueada: true });
+        await expect(servico.estadoAjudante(9)).resolves.toBeNull();
+      });
+
+      it('PC acima do teto encerra mesmo conectado', async () => {
+        const { servico, telas } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.marcarAjudante(1, true, { socket: 's' });
+        jest.setSystemTime(new Date(AGORA.getTime() + 61 * MIN));
+        await servico.tick();
+        expect(telas[0]).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor' });
+      });
+    });
+
+    it('encerrarPeloPc: por porteiro, motivo do computador', async () => {
+      const { servico } = montar();
+      await servico.iniciarPc(3, ana, alvoPc);
+      await expect(servico.encerrarPeloPc(1)).resolves.toMatchObject({ status: 'encerrada', encerrada_por: 'porteiro', motivo_fim: MOTIVO_PC_ENCERROU });
+    });
+
+    it('a chave do síndico desligada encerra a sessão de PC da Prestare', async () => {
+      const { servico, telas } = montar();
+      await servico.iniciarPc(3, ana, alvoPc);
+      await servico.definirAcessoDireto(3, false, { tipo: 'sindico', id: 9, nome: 'Marta' });
+      expect(telas[0]).toMatchObject({ status: 'encerrada', motivo_fim: MOTIVO_CHAVE_DESLIGADA });
+    });
+
+    describe('definirPcLiberada (interruptor do CRM)', () => {
+      it('liga: grava e audita uma vez como crm_admin; repetir não audita', async () => {
+        const { servico, condominio, auditoria } = montar({ pcLiberada: 0 });
+        await expect(servico.pcLiberada(3)).resolves.toBe(false);
+        await expect(servico.definirPcLiberada(3, true, ana)).resolves.toEqual({ pc_liberada: true });
+        expect(condominio.tela_pc_liberada).toBe(1);
+        expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+        expect(auditoria.registrar.mock.calls[0][0]).toMatchObject({
+          id_condominio: 3, acao: 'SUPORTE_REMOTO', modulo: 'suporte-tela', autor_tipo: 'crm_admin', autor_id: 7, usuario_nome: 'Ana',
+          descricao: 'Suporte da Prestare (Ana) liberou a tela inteira do computador neste condomínio',
+        });
+        await servico.definirPcLiberada(3, true, ana);
+        expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+        await expect(servico.pcLiberada(3)).resolves.toBe(true);
+      });
+
+      it('desliga: audita e encerra as sessões de PC abertas (de qualquer origem), sem mexer nas de console', async () => {
+        const { servico, telas, auditoria } = montar({ acessoDireto: 0 });
+        await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro', 40);
+        await servico.abrirVisor(1, ana);
+        await servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 });
+        await expect(servico.definirPcLiberada(3, false, bia)).resolves.toEqual({ pc_liberada: false });
+        expect(telas[1]).toMatchObject({ forma: 'pc', origem: 'porteiro', status: 'encerrada', encerrada_por: 'servidor', motivo_fim: MOTIVO_PC_BLOQUEADA });
+        expect(telas[0]).toMatchObject({ forma: 'console', status: 'ativa' });
+        expect(auditoria.registrar.mock.calls.some((c: any) => c[0].descricao === 'Suporte da Prestare (Bia) bloqueou a tela inteira do computador neste condomínio')).toBe(true);
+      });
+
+      it('condomínio inexistente → 404', async () => {
+        const { servico } = montar({ semCondominio: true });
+        await expect(servico.definirPcLiberada(3, true, ana)).rejects.toBeInstanceOf(NotFoundException);
+        await expect(servico.pcLiberada(3)).resolves.toBeNull();
+      });
+    });
   });
 });

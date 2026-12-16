@@ -15,9 +15,33 @@ import { AuditoriaAutorTipo, AuditoriaService } from '../auditoria/auditoria.ser
 import { SuporteConversasService } from '../suporte-conversas/suporte-conversas.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { comLock, executarComLock } from '../common/lock-distribuido';
+import {
+  AlvoPc,
+  InicioPc,
+  MarcaAjudante,
+  MOTIVO_PC_ATENDIDO,
+  MOTIVO_PC_BLOQUEADA,
+  MOTIVO_PC_ENCERROU,
+  MOTIVO_PC_NAO_RESPONDEU,
+  PC_NUNCA_CONECTOU_MS,
+  PC_PENDENTE_TTL_MS,
+  PC_TOKEN_FOLGA_MS,
+  TEXTO_PC_COMECOU,
+  TEXTO_PC_NAO_LIBERADA,
+  alvoSocketPc,
+  chavePcConectou,
+  chavePcPendente,
+  chavePcSidToken,
+  chavePcToken,
+  gerarTokenPc,
+  hashTokenPc,
+  nomeAlvoPc,
+  tokenPcBemFormado,
+} from './tela-pc';
 
 /**
- * Sessões de tela do suporte remoto (forma A: console web).
+ * Sessões de tela do suporte remoto: forma A (console web) e forma B (tela inteira do computador da
+ * portaria, `forma='pc'`, ver tela-pc.ts).
  *
  * O porteiro pede pelo chat ("pedida") e a operadora abre o visor ("ativa"), ou a Prestare entra direto
  * ("ativa" de saída) quando a chave do síndico permite. Encerrar é idempotente e sempre vence.
@@ -66,6 +90,8 @@ export interface TransicaoTela {
   controle: boolean;
   /** Nome da operadora (null enquanto pedida). */
   operadora: string | null;
+  /** 'pc' = tela inteira do computador: o gateway manda também para o ajudante (sala `tela-pc:<sid>`). */
+  forma: 'console' | 'pc';
   motivo?: string;
 }
 
@@ -212,6 +238,21 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     return c ? Number(c.tela_acesso_direto) === 1 : null;
   }
 
+  /** Liberação da tela inteira do computador (interruptor do CRM). null = condomínio não existe. */
+  async pcLiberada(idCondominio: number): Promise<boolean | null> {
+    const c = await this.chavesTela(idCondominio);
+    return c ? c.pc : null;
+  }
+
+  /** As duas chaves numa leitura: acesso direto (síndico) e tela inteira liberada (CRM). */
+  private async chavesTela(idCondominio: number): Promise<{ acesso: boolean; pc: boolean } | null> {
+    const c = await this.prisma.condominios.findFirst({
+      where: { id: idCondominio },
+      select: { tela_acesso_direto: true, tela_pc_liberada: true },
+    });
+    return c ? { acesso: Number(c.tela_acesso_direto) === 1, pc: Number(c.tela_pc_liberada) === 1 } : null;
+  }
+
   /** Consoles abertos no condomínio (presença do gateway). */
   consoles(idCondominio: number): Promise<ConsoleAberto[]> {
     return this.presenca.listar(idCondominio);
@@ -319,6 +360,308 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     return sessao;
   }
 
+  // ---------------------------------------------------------------- tela inteira do computador (forma B)
+
+  /**
+   * A operadora entra na tela inteira do PC da portaria (sessão do Windows `alvo.sessao`), já 'ativa'.
+   * Só em condomínio liberado no CRM (`tela_pc_liberada`), mesmo com pedido do porteiro. Sem pedido, exige a
+   * chave do síndico; com `idSessaoPedida` (pedido de console do porteiro, pedido ou ativo), vale com a chave
+   * desligada e herda origem e conversa; o pedido ainda 'pedida' é encerrado como atendido.
+   * O início vai ao agente pelo poll (`pegarIniciosPc`), com o token do ajudante gerado na entrega.
+   */
+  async iniciarPc(
+    idCondominio: number,
+    operador: Operadora,
+    alvo: AlvoPc,
+    opts: { idSessaoPedida?: number | null; idConversa?: number | null } = {},
+  ): Promise<SessaoTela> {
+    const sessaoWin = Number(alvo?.sessao);
+    if (!Number.isInteger(sessaoWin) || sessaoWin <= 0) throw new NotFoundException('sessão do Windows não encontrada');
+    const chaves = await this.chavesTela(idCondominio);
+    if (!chaves) throw new NotFoundException('condomínio não encontrado');
+    const idPedido = opts.idSessaoPedida ?? null;
+    let pedido: SessaoTela | null = null;
+    let idConversa: number | null = null;
+    if (idPedido != null) {
+      pedido = await this.pedidoDoPorteiro(idCondominio, idPedido);
+      if (pedido.status === 'ativa' && pedido.operador_id !== operador.id) throw new ConflictException('outra operadora está neste pedido');
+      idConversa = pedido.id_conversa;
+    } else if (opts.idConversa != null) {
+      const c = await this.conversas?.porId(opts.idConversa);
+      if (!c || c.id_condominio !== idCondominio) throw new NotFoundException('conversa não encontrada');
+      idConversa = opts.idConversa;
+    }
+    if (!chaves.pc) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
+    if (!pedido && !chaves.acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+    const alvoSocket = alvoSocketPc(alvo.maquina, sessaoWin);
+    const alvoNome = nomeAlvoPc({ ...alvo, sessao: sessaoWin });
+    const r = await comLock(
+      this.prisma,
+      `suporte-tela:${idCondominio}:${alvoSocket}`,
+      async () => {
+        // Relidas dentro do lock, logo antes de criar: a operadora ou o síndico podem ter desligado no caminho.
+        const agoraChaves = await this.chavesTela(idCondominio);
+        if (!agoraChaves) throw new NotFoundException('condomínio não encontrado');
+        if (!agoraChaves.pc) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
+        const aberta = await this.prisma.suporte_Telas.findFirst({
+          where: { id_condominio: idCondominio, forma: 'pc', alvo_socket: alvoSocket, status: { in: ABERTAS } },
+        });
+        if (aberta) {
+          if (aberta.operador_id !== operador.id) throw new ConflictException('outra operadora já está vendo este computador');
+          return { sessao: paraSessao(aberta), nova: false };
+        }
+        if (pedido) await this.pedidoDoPorteiro(idCondominio, pedido.id);
+        else if (!agoraChaves.acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+        const agora = new Date();
+        const l = await this.prisma.suporte_Telas.create({
+          data: {
+            id_condominio: idCondominio,
+            forma: 'pc',
+            origem: pedido ? 'porteiro' : 'prestare',
+            id_conversa: idConversa,
+            alvo_tipo: 'pc',
+            alvo_id: sessaoWin,
+            alvo_nome: alvoNome,
+            alvo_socket: alvoSocket,
+            operador_id: operador.id,
+            operador_nome: String(operador.nome).slice(0, MAX_NOME),
+            status: 'ativa',
+            controle: 0,
+            criada_em: agora,
+            inicio: agora,
+            teto_em: new Date(agora.getTime() + TETO_MS),
+          },
+        });
+        return { sessao: paraSessao(l), nova: true };
+      },
+      { esperaSegundos: 5 },
+    );
+    if (!r.obtido) throw new ConflictException('outra ação de tela está em andamento neste computador; tente de novo');
+    const { sessao, nova } = r.valor;
+    await this.guardarSinal(sessao.id);
+    if (!nova) return sessao;
+    await this.porNaFilaDoPoll(idCondominio, sessao.id);
+    this.emitir(sessao);
+    await this.auditar(sessao, autorOperadora(operador), `Suporte da Prestare (${operador.nome}) entrou na tela inteira do computador ${sessao.alvo_nome}`, {
+      evento: 'ativa',
+      origem: sessao.origem,
+      maquina: String(alvo.maquina ?? '').slice(0, 64),
+      usuario_windows: String(alvo.usuario ?? '').slice(0, 64),
+      sessao_windows: sessaoWin,
+      ...(pedido ? { pedido: pedido.id } : {}),
+    });
+    await this.avisarChat(sessao, TEXTO_PC_COMECOU);
+    if (pedido?.status === 'pedida') {
+      // O pedido do console foi atendido pela tela inteira: fecha sem o "Sessão de tela encerrada" no chat.
+      await this.encerrar(pedido.id, 'operadora', MOTIVO_PC_ATENDIDO, operador, undefined, { semChat: true }).catch((e: any) =>
+        this.logger.warn(`Encerrar o pedido ${pedido!.id} atendido pelo PC: ${e?.message ?? e}`),
+      );
+    }
+    return sessao;
+  }
+
+  /** Pedido de console do porteiro, aberto, deste condomínio; senão 404. */
+  private async pedidoDoPorteiro(idCondominio: number, id: number): Promise<SessaoTela> {
+    const p = Number.isInteger(id) && id > 0 ? await this.porId(id) : null;
+    if (!p || p.id_condominio !== idCondominio || p.forma !== 'console' || p.origem !== 'porteiro' || !ABERTAS.includes(p.status)) {
+      throw new NotFoundException('pedido do porteiro não encontrado');
+    }
+    return p;
+  }
+
+  /** Põe o sid na lista que o poll do agente consome (TTL 2 min). Falha só loga: o tick encerra em 90 s. */
+  private async porNaFilaDoPoll(idCondominio: number, sid: number): Promise<void> {
+    const chave = chavePcPendente(idCondominio);
+    try {
+      const r = await comLock(
+        this.prisma,
+        chave,
+        async () => {
+          const atual = (await this.estado.obter<number[]>(chave))?.valor;
+          const lista = Array.isArray(atual) ? atual.filter((n) => Number.isInteger(n) && n !== sid) : [];
+          lista.push(sid);
+          await this.estado.definir(chave, lista.slice(-20), PC_PENDENTE_TTL_MS);
+        },
+        { esperaSegundos: 5 },
+      );
+      if (!r.obtido) this.logger.warn(`Início da tela do PC ${sid}: fila do poll ocupada`);
+    } catch (e: any) {
+      this.logger.warn(`Início da tela do PC ${sid} na fila do poll: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * Poll do agente: consome (uma vez, sob lock) os inícios pendentes do condomínio e devolve cada um com um
+   * token novo. Só o hash do token fica guardado, até o teto da sessão + 5 min. Nunca lança: erro → [].
+   */
+  async pegarIniciosPc(idCondominio: number): Promise<InicioPc[]> {
+    const chave = chavePcPendente(idCondominio);
+    try {
+      // Leitura barata antes do lock: o poll roda a cada ~2 s e quase sempre não há nada.
+      const previa = (await this.estado.obter<number[]>(chave))?.valor;
+      if (!Array.isArray(previa) || previa.length === 0) return [];
+      if ((await this.pcLiberada(idCondominio)) !== true) return [];
+      const r = await comLock(this.prisma, chave, async () => {
+        const e = (await this.estado.obter<number[]>(chave))?.valor;
+        await this.estado.remover(chave);
+        return Array.isArray(e) ? e : [];
+      });
+      if (!r.obtido) return [];
+      const sids = [...new Set(r.valor.filter((n) => Number.isInteger(n) && n > 0))];
+      const out: InicioPc[] = [];
+      for (const sid of sids) {
+        const s = await this.porId(sid);
+        if (!s || s.status !== 'ativa' || s.forma !== 'pc' || s.id_condominio !== idCondominio) continue;
+        const token = gerarTokenPc();
+        await this.gravarTokenPc(s, hashTokenPc(token));
+        out.push({ sid, sessao: Number(s.alvo_id) || 0, operadora: s.operador_nome ?? 'Prestare', controle: s.controle, token });
+      }
+      return out;
+    } catch (e: any) {
+      this.logger.warn(`Inícios da tela do PC (condomínio ${idCondominio}): ${e?.message ?? e}`);
+      return [];
+    }
+  }
+
+  /** Handshake do ajudante: token → sessão de PC ativa. Qualquer outra coisa → null. Nunca lança. */
+  async conectarAjudante(token: string): Promise<{ sid: number; idCondominio: number } | null> {
+    if (!tokenPcBemFormado(token)) return null;
+    try {
+      const e = (await this.estado.obter<{ sid: number; idCondominio: number }>(chavePcToken(hashTokenPc(token))))?.valor;
+      if (!e || !Number.isInteger(e.sid)) return null;
+      const s = await this.porId(e.sid);
+      if (!s || s.status !== 'ativa' || s.forma !== 'pc' || s.id_condominio !== e.idCondominio) return null;
+      return { sid: s.id, idCondominio: s.id_condominio };
+    } catch (err: any) {
+      this.logger.warn(`Conferir o token do ajudante: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /**
+   * Marcador do ajudante no socket (`pc-conectou`): existe = conectou alguma vez (o tick não encerra por "não
+   * respondeu"). A desconexão de um socket velho não apaga a marca de um socket novo. Nunca lança.
+   */
+  async marcarAjudante(sid: number, conectado: boolean, extra: { socket?: string | null; bloqueada?: boolean } = {}): Promise<void> {
+    try {
+      const s = await this.porId(sid);
+      if (!s || s.status !== 'ativa' || s.forma !== 'pc') return;
+      const chave = chavePcConectou(sid);
+      const atual = (await this.estado.obter<MarcaAjudante>(chave))?.valor ?? null;
+      const socket = extra.socket ?? null;
+      if (!conectado && atual?.conectado && socket && atual.socket && atual.socket !== socket) return;
+      const mesmoSocket = !!atual && atual.socket === (socket ?? atual.socket);
+      const marca: MarcaAjudante = {
+        conectado: conectado === true,
+        socket: socket ?? atual?.socket ?? null,
+        em: Date.now(),
+      };
+      const bloqueada = extra.bloqueada ?? (mesmoSocket ? atual?.bloqueada : undefined);
+      if (bloqueada !== undefined) marca.bloqueada = bloqueada === true;
+      await this.estado.definir(chave, marca, this.ttlTokenPc(s));
+    } catch (e: any) {
+      this.logger.warn(`Marcador do ajudante da sessão ${sid}: ${e?.message ?? e}`);
+    }
+  }
+
+  /** O que o marcador diz do ajudante (null = nunca conectou ou leitura falhou). */
+  async estadoAjudante(sid: number): Promise<MarcaAjudante | null> {
+    try {
+      return (await this.estado.obter<MarcaAjudante>(chavePcConectou(sid)))?.valor ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** O porteiro clicou Encerrar na faixa do PC (ou o processo da faixa morreu). */
+  async encerrarPeloPc(sid: number): Promise<SessaoTela> {
+    const s = await this.sessaoOu404(sid);
+    if (s.forma !== 'pc') throw new NotFoundException('sessão de tela não encontrada');
+    return this.encerrar(sid, 'porteiro', MOTIVO_PC_ENCERROU);
+  }
+
+  /**
+   * Interruptor "Tela inteira do computador" (só a operadora da Prestare, no CRM). Audita só quando muda.
+   * Desligado, encerra na hora as sessões de PC abertas do condomínio, de qualquer origem.
+   */
+  async definirPcLiberada(idCondominio: number, ligado: boolean, operador: Operadora): Promise<{ pc_liberada: boolean }> {
+    const antes = await this.pcLiberada(idCondominio);
+    if (antes === null) throw new NotFoundException('condomínio não encontrado');
+    const quer = ligado === true;
+    if (antes !== quer) {
+      const r = await this.prisma.condominios.updateMany({ where: { id: idCondominio }, data: { tela_pc_liberada: quer ? 1 : 0 } });
+      if (Number(r?.count ?? 0) !== 1) throw new NotFoundException('condomínio não encontrado');
+      await this.auditoria
+        .registrar({
+          id_condominio: idCondominio,
+          usuario_nome: operador.nome,
+          ...this.autorIds(autorOperadora(operador)),
+          acao: 'SUPORTE_REMOTO',
+          modulo: 'suporte-tela',
+          descricao: `Suporte da Prestare (${operador.nome}) ${quer ? 'liberou' : 'bloqueou'} a tela inteira do computador neste condomínio`,
+          detalhes: { evento: 'pc_liberada', pc_liberada: quer },
+        })
+        .catch((e: any) => this.logger.warn(`Auditoria da liberação da tela do PC: ${e?.message ?? e}`));
+    }
+    if (!quer) {
+      const abertas = await this.prisma.suporte_Telas.findMany({
+        where: { id_condominio: idCondominio, forma: 'pc', status: { in: ABERTAS } },
+      });
+      for (const s of abertas) {
+        await this.encerrar(s.id, 'servidor', MOTIVO_PC_BLOQUEADA).catch((e: any) =>
+          this.logger.warn(`Encerrar sessão de PC ${s.id} (tela inteira bloqueada): ${e?.message ?? e}`),
+        );
+      }
+    }
+    return { pc_liberada: quer };
+  }
+
+  /** Validade do token e do marcador: até o teto da sessão + 5 min. */
+  private ttlTokenPc(s: SessaoTela): number {
+    const teto = s.teto_em ? new Date(s.teto_em).getTime() : Date.now() + TETO_MS;
+    return Math.max(60_000, teto - Date.now() + PC_TOKEN_FOLGA_MS);
+  }
+
+  /** Grava o hash do token novo (e apaga o anterior da mesma sessão). */
+  private async gravarTokenPc(s: SessaoTela, hash: string): Promise<void> {
+    const ttl = this.ttlTokenPc(s);
+    const velho = (await this.estado.obter<string>(chavePcSidToken(s.id)))?.valor;
+    if (typeof velho === 'string' && velho !== hash) await this.estado.remover(chavePcToken(velho));
+    await this.estado.definir(chavePcToken(hash), { sid: s.id, idCondominio: s.id_condominio }, ttl);
+    await this.estado.definir(chavePcSidToken(s.id), hash, ttl);
+  }
+
+  /** "Continuar": o token e o marcador acompanham o teto novo. */
+  private async renovarTokenPc(s: SessaoTela): Promise<void> {
+    try {
+      const ttl = this.ttlTokenPc(s);
+      const hash = (await this.estado.obter<string>(chavePcSidToken(s.id)))?.valor;
+      if (typeof hash === 'string') {
+        const e = (await this.estado.obter<{ sid: number; idCondominio: number }>(chavePcToken(hash)))?.valor;
+        if (e) await this.estado.definir(chavePcToken(hash), e, ttl);
+        await this.estado.definir(chavePcSidToken(s.id), hash, ttl);
+      }
+      const marca = (await this.estado.obter<MarcaAjudante>(chavePcConectou(s.id)))?.valor;
+      if (marca) await this.estado.definir(chavePcConectou(s.id), marca, ttl);
+    } catch (e: any) {
+      this.logger.warn(`Renovar o token da sessão de PC ${s.id}: ${e?.message ?? e}`);
+    }
+  }
+
+  /** Encerrada: o token deixa de valer na hora. */
+  private async limparPc(sid: number): Promise<void> {
+    try {
+      const hash = (await this.estado.obter<string>(chavePcSidToken(sid)))?.valor;
+      if (typeof hash === 'string') await this.estado.remover(chavePcToken(hash));
+      await this.estado.remover(chavePcSidToken(sid));
+      await this.estado.remover(chavePcConectou(sid));
+    } catch (e: any) {
+      this.logger.warn(`Apagar o token da sessão de PC ${sid}: ${e?.message ?? e}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- visor
+
   /** A operadora abre o visor: 'pedida' → 'ativa'. A mesma operadora pode reabrir (F5); outra → 409. */
   async abrirVisor(id: number, operador: Operadora): Promise<SessaoTela> {
     const s = await this.sessaoOu404(id);
@@ -364,6 +707,8 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     quem?: QuemConsole | Operadora,
     /** Só encerra se a operadora da sessão ainda for esta (null = sem operadora). Ausente = qualquer. */
     seOperador?: number | null,
+    /** semChat: não grava "Sessão de tela encerrada" na conversa (o pedido atendido pela tela inteira). */
+    opcoes: { semChat?: boolean } = {},
   ): Promise<SessaoTela> {
     const antes = await this.sessaoOu404(id);
     if (antes.status === 'encerrada') return antes;
@@ -375,6 +720,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     const depois = await this.sessaoOu404(id);
     if (Number(r?.count ?? 0) !== 1) return depois;
     await this.removerSinal(id);
+    if (depois.forma === 'pc') await this.limparPc(id);
     this.emitir(depois, motivoFim);
     const autor = !quem ? AUTOR_SERVIDOR : 'tipo' in quem ? autorConsole(quem) : autorOperadora(quem);
     const quemTexto = por === 'porteiro' ? 'pela portaria' : por === 'operadora' ? 'pelo suporte da Prestare' : 'pelo sistema';
@@ -384,7 +730,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
       motivo: motivoFim,
       controle: antes.controle,
     });
-    await this.avisarChat(depois, TEXTO_ENCERRADA);
+    if (!opcoes.semChat) await this.avisarChat(depois, TEXTO_ENCERRADA);
     return depois;
   }
 
@@ -448,6 +794,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     if (Number(r?.count ?? 0) !== 1) throw new ConflictException('sessão não está mais ativa');
     const depois = await this.sessaoOu404(id);
     await this.guardarSinal(id);
+    if (depois.forma === 'pc') await this.renovarTokenPc(depois);
     await this.auditar(depois, autorOperadora(operador), `Suporte da Prestare (${operador.nome}) renovou a sessão de tela por mais 60 min`, { evento: 'continuar' });
     return depois;
   }
@@ -504,6 +851,13 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         if (agora - new Date(s.criada_em).getTime() > PEDIDO_EXPIRA_MS) motivo = MOTIVO_PEDIDO_EXPIROU;
       } else if (s.teto_em && agora > new Date(s.teto_em).getTime()) {
         motivo = MOTIVO_TETO;
+      } else if (
+        s.forma === 'pc' &&
+        agora - new Date(s.inicio ?? s.criada_em).getTime() > PC_NUNCA_CONECTOU_MS &&
+        !(await this.estado.obter<MarcaAjudante>(chavePcConectou(s.id)))
+      ) {
+        // O ajudante do PC nunca entrou no socket (agente fora, sem ajudante na sessão, token não entregue).
+        motivo = MOTIVO_PC_NAO_RESPONDEU;
       } else {
         const ultimo = (await this.estado.obter<number>(this.chaveSinal(s.id)))?.valor;
         const base = typeof ultimo === 'number' ? ultimo : new Date(s.inicio ?? s.criada_em).getTime();
@@ -566,6 +920,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         status: s.status,
         controle: s.controle,
         operadora: s.operador_nome,
+        forma: s.forma === 'pc' ? 'pc' : 'console',
       };
       if (motivo) t.motivo = motivo;
       this.transicoes.next(t);

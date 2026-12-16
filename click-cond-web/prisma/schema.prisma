@@ -379,6 +379,9 @@ model Condominios {
   /// Chave do síndico: 1 = a Prestare pode abrir a tela do console sem o porteiro pedir (padrão).
   /// prisma/sql/2026-12-16-suporte-tela.sql
   tela_acesso_direto         Int @default(1) @db.TinyInt
+  /// Liberação da tela inteira do computador (forma B): só a operadora da Prestare muda, no CRM. 0 = desligada (padrão).
+  /// prisma/sql/2026-12-16-tela-pc-liberada.sql
+  tela_pc_liberada           Int @default(0) @db.TinyInt
   diagnosticoEnvios          Diagnostico_Envios[]
   /// Saúde do condomínio (16/12, entrega 4): 1 = a conferência noturna das fotos roda (padrão); o síndico
   /// desliga em Configurações. prisma/sql/2026-12-16-diagnostico-saude-placar.sql
