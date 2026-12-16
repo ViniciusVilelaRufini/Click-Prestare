@@ -4,6 +4,7 @@ import 'package:click/controllers/controller_notificacoes.dart';
 import 'package:click/services/firebase_service.dart';
 import 'package:click/pages/settings/notification_settings.dart';
 import 'package:click/pages/shared/configuracoes/modal_new_password.dart';
+import 'package:click/pages/shared/configuracoes/reconhecimento_facial_page.dart';
 import 'package:click/pages/singleton.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
@@ -317,6 +318,15 @@ class _ConfiguracoesViewState extends State<ConfiguracoesView> {
                 showDialog(context: context, builder: (_) => const ModalNewPassword());
               },
             ),
+            // O titular autoriza ou revoga a biometria a qualquer momento (16/12).
+            _SettingsTile(
+              icon: PhosphorIcons.scan,
+              label: 'Reconhecimento facial',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ReconhecimentoFacialPage()),
+              ),
+            ),
             if (type == 'sindico' || type == 'funcionario')
               _SettingsTile(
                 icon: PhosphorIcons.qrCode,
@@ -356,7 +366,7 @@ class _ConfiguracoesViewState extends State<ConfiguracoesView> {
             _SettingsTile(
               icon: PhosphorIcons.shieldCheck,
               label: getText('config_politica_privacidade'),
-              onTap: () => launchInBrowser('https://www.prestarecondominios.com.br/politica-de-privacidade.html', context),
+              onTap: () => launchInBrowser(kUrlPoliticaPrivacidade, context),
             ),
             _SettingsTile(
               icon: PhosphorIcons.chatCircle,

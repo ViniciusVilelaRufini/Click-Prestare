@@ -3,6 +3,7 @@ import 'dart:io' as io;
 import 'package:click/controllers/controller_condominio.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/controllers/controller_moradores.dart';
+import 'package:click/pages/shared/configuracoes/reconhecimento_facial_page.dart';
 import 'package:click/pages/shared/morador/new_morador.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
@@ -151,6 +152,30 @@ class _EditMoradorPageState extends State<EditMorador> {
     setState(() {});
   }
 
+  /// Abre "Reconhecimento facial". Na volta, relê a foto do servidor: revogar
+  /// apaga a foto do reconhecimento, e o "Salvar" desta tela mandaria de volta
+  /// a URL antiga que ficou na memória. Foto escolhida agora e ainda não salva
+  /// fica como está.
+  Future<void> _abrirReconhecimentoFacial() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ReconhecimentoFacialPage()),
+    );
+    if (!mounted || changed) return;
+    try {
+      final obj = await apiGetDetails("moradores", 0);
+      if (!mounted || changed) return;
+      final photoVal = (obj['foto_pessoa'] ?? obj['photo'] ?? obj['profile_image'])?.toString().trim();
+      setState(() {
+        imageFile = photoVal != null && photoVal.isNotEmpty && photoVal != 'null' && photoVal != 'undefined'
+            ? photoVal
+            : null;
+      });
+    } catch (_) {
+      // Sem rede: a foto mostrada fica como estava.
+    }
+  }
+
   Future<void> _deleteAccount() async {
     final ok = await showAppConfirmDialog(
       context,
@@ -226,6 +251,27 @@ class _EditMoradorPageState extends State<EditMorador> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  // O titular autoriza ou revoga a biometria a qualquer momento (16/12).
+                  Material(
+                    color: AppColors.surface(context),
+                    child: InkWell(
+                      onTap: _abrirReconhecimentoFacial,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+                        child: Row(
+                          children: [
+                            Icon(PhosphorIcons.scan, color: AppColors.textPrimary(context), size: 20),
+                            const SizedBox(width: AppSpacing.md),
+                            Expanded(
+                              child: Text('Reconhecimento facial', style: AppTypography.body(context)),
+                            ),
+                            Icon(PhosphorIcons.caretRight, color: AppColors.textTertiary(context), size: 18),
+                          ],
+                        ),
                       ),
                     ),
                   ),
