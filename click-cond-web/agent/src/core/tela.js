@@ -13,18 +13,26 @@
  *      do agente é só SYSTEM/Administradores e o `.env` continua ilegível);
  *   3. cópias `click-agent-tela.exe` (o próprio exe) e `prestare-tela.exe` (asset do SEA), trocadas por
  *      rename (`<nome>.<n>.old.exe`) quando o sha256 muda — um exe em uso pode ser renomeado, não sobrescrito;
- *   4. `porta.txt` e `tarefa.xml` (UTF-16 com BOM, como o schtasks exige);
+ *   4. `porta.txt`, `api.txt` (a URL do `.env`: o ajudante só aceita `iniciar` com ela) e `tarefa.xml`
+ *      (UTF-16 com BOM, como o schtasks exige);
  *   5. `schtasks /Create /TN PrestareTela /XML ... /F`; na primeira criação, `schtasks /Run`;
  *   6. apaga os `.old.exe` que não estão mais em uso (erro ignorado).
  * REMOÇÃO — 3 polls 2xx seguidos com `habilitada === false` (o interruptor do CRM, D9): `{t:'sair',
  * remover:true}` aos ajudantes (saem com o código 3 e o lançador para), fecha o servidor e
- * `schtasks /Delete /F`. Poll sem a chave `tela` não conta nem zera. Os arquivos ficam.
+ * `schtasks /Delete /F`. Poll sem a chave `tela` não conta nem zera. Os arquivos ficam. Com o agente
+ * reiniciado (servidor desta partida nunca subiu) e a pasta `tela\` de uma instalação anterior, sobe o
+ * servidor só para isso: grava o `porta.txt`, espera os ajudantes religarem (8 s, eles tentam a cada 5 s) e
+ * manda o mesmo `sair` a quem for aceito; só então remove a tarefa e fecha. Sem a pasta, não faz nada.
  *
  * CANAL LOCAL (D2) — TCP em 127.0.0.1 (TELA_PORTA ou 8789; ocupada → 8790..8799, gravada no porta.txt),
  * JSON por linha (≤ 64 KB), no máximo 8 conexões. A primeira linha tem de ser `{t:'ola', pid, versao}` em
  * até 5 s (um navegador manda HTTP e cai na hora). O agente pergunta ao SISTEMA quem é o dono da conexão
  * (`identificarProcesso`, netstat + CIM) e só aceita o exe da `tela\` (ou o `.old.exe` da troca) com o
- * mesmo PID do `ola`. Sessão do Windows e usuário vêm do sistema, nunca do ajudante.
+ * mesmo PID do `ola`. Sessão do Windows e usuário vêm do sistema, nunca do ajudante. No máximo 2
+ * conferências ao mesmo tempo (as outras esperam a vez); 3 recusas da mesma origem (PID do `ola` e o que o
+ * sistema disse) pausam a origem por 30 s (fecha sem conferir); o aviso de recusa sai no máximo 1 por minuto.
+ * Ajudante aceito de versão diferente da do agente (com a cópia desta partida instalada) recebe `sair` na
+ * aceitação e de novo quando fica livre, e nunca recebe `iniciar`: o lançador sobe a cópia nova em 5 s.
  *   ajudante → agente: {t:'ola', pid, versao} | {t:'estado', livre, bloqueada, sid} | {t:'log', nivel, msg}
  *   agente → ajudante: {t:'aceito', sessao, usuario} | {t:'iniciar', sid, token, url, operadora, controle}
  *                      | {t:'sair', remover?}
@@ -60,6 +68,11 @@ const NOVA_TENTATIVA_MS = 10 * 60 * 1000;
 const MAX_LOG_AJUDANTE = 500;
 const MAX_TOKENS_LEMBRADOS = 32;
 const CODIGO_SAIR_REMOVIDO = 3;
+const MAX_CONFERENCIAS = 2;
+const RECUSAS_PARA_PAUSAR = 3;
+const PAUSA_ORIGEM_MS = 30 * 1000;
+const LOG_RECUSA_A_CADA_MS = 60 * 1000;
+const ESPERA_REMOVER_MS = 8000;
 
 const RE_TOKEN = /^[A-Za-z0-9_-]{20,128}$/;
 const RE_OLD = /^click-agent-tela(\.\d+)?\.old\.exe$/i;
@@ -166,6 +179,7 @@ function criarTela({
   portas = portasPadrao(),
   prazoOlaMs = PRAZO_OLA_MS,
   maquina = os.hostname(),
+  esperaRemoverMs = ESPERA_REMOVER_MS,
 } = {}) {
   const dirTela = path.join(dirAgente || '.', PASTA);
   const conexoes = new Set();
@@ -181,6 +195,15 @@ function criarTela({
   let removido = false;
   let fila = Promise.resolve();
   let parado = false;
+  let removendo = false;
+  let apiGravada = null;
+  // Conferências do sistema (netstat + PowerShell): no máximo MAX_CONFERENCIAS de uma vez.
+  let conferindo = 0;
+  const esperandoVez = [];
+  // origem (pid) → { recusas, ate }
+  const origens = new Map();
+  let logRecusaEm = Number.NEGATIVE_INFINITY;
+  let recusasSemLog = 0;
 
   const info = (m) => {
     try { log.log(`[tela] ${mascarar(m)}`); } catch { /* log nunca derruba */ }
@@ -282,6 +305,11 @@ function criarTela({
     const trocouAjudante = await trocarArquivo(path.join(dirTela, EXE_AJUDANTE), { origem: exeAgente });
     const trocouNativo = await trocarArquivo(path.join(dirTela, EXE_NATIVO), { buffer: lerAsset() });
     await fs.promises.writeFile(path.join(dirTela, 'porta.txt'), `${porta}\r\n`);
+    const url = urlDaApi();
+    if (url) {
+      await fs.promises.writeFile(path.join(dirTela, 'api.txt'), `${url}\r\n`);
+      apiGravada = url;
+    }
     const xml = path.join(dirTela, 'tarefa.xml');
     await fs.promises.writeFile(xml, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xmlDaTarefa(dirTela), 'utf16le')]));
     const existia = (await exec('schtasks', ['/Query', '/TN', NOME_TAREFA])).codigo === 0;
@@ -295,16 +323,30 @@ function criarTela({
     );
     // Cópia nova do ajudante: os ociosos saem e o lançador sobe a versão nova em 5 s.
     if (trocouAjudante) for (const c of conexoes) if (c.aceito && c.livre) enviar(c, { t: 'sair' });
+    for (const c of conexoes) if (c.aceito) trocarSeVelho(c);
     await limparOld();
   }
 
   async function remover() {
     if (removido) return;
     removido = true;
+    const estavaInstalado = instalado;
     instalado = false;
-    for (const c of conexoes) if (c.aceito) enviar(c, { t: 'sair', remover: true });
-    // Dá tempo de a mensagem sair antes de fechar.
-    await new Promise((r) => setTimeout(r, 200));
+    if (!servidor && !estavaInstalado) {
+      // Agente reiniciado: os ajudantes de uma instalação anterior ficam religando numa porta sem ninguém.
+      if (!fs.existsSync(path.join(dirTela, EXE_AJUDANTE))) return; // nunca instalado aqui
+      removendo = true;
+      const porta = await iniciarServidor();
+      await fs.promises.writeFile(path.join(dirTela, 'porta.txt'), `${porta}\r\n`).catch(() => {});
+      info(`tela inteira desligada pela Prestare: avisando os ajudantes na porta ${porta}`);
+      await new Promise((r) => setTimeout(r, esperaRemoverMs));
+    } else {
+      removendo = true;
+      for (const c of conexoes) if (c.aceito) enviar(c, { t: 'sair', remover: true });
+      // Dá tempo de a mensagem sair antes de fechar.
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    removendo = false;
     fecharServidor();
     const r = await exec('schtasks', ['/Delete', '/TN', NOME_TAREFA, '/F']);
     info(`tela inteira desligada pela Prestare: tarefa removida (schtasks ${r.codigo})`);
@@ -441,14 +483,20 @@ function criarTela({
       if (!m || typeof m !== 'object' || m.t !== 'ola' || !Number.isInteger(m.pid) || m.pid <= 0) return fechar(c);
       clearTimeout(c.prazo);
       c.ola = { pid: m.pid, versao: textoLimpo(m.versao, 32) || null };
+      if (pausada(m.pid)) {
+        avisarRecusa('conexão local recusada: origem pausada por recusas seguidas');
+        return fechar(c);
+      }
       void conferir(c);
       return;
     }
     if (!c.aceito || !m || typeof m !== 'object') return; // nada antes do aceito
     if (m.t === 'estado') {
       let alterou = false;
+      let ficouLivre = false;
       if (typeof m.livre === 'boolean' && m.livre !== c.livre) {
         c.livre = m.livre;
+        ficouLivre = m.livre;
         alterou = true;
       }
       if (typeof m.bloqueada === 'boolean' && m.bloqueada !== c.bloqueada) {
@@ -457,6 +505,7 @@ function criarTela({
       }
       c.sid = c.livre ? null : Number.isInteger(m.sid) ? m.sid : c.sid;
       if (c.livre) c.bloqueada = false;
+      if (ficouLivre) trocarSeVelho(c);
       if (alterou) mudou();
       return;
     }
@@ -470,16 +519,72 @@ function criarTela({
     }
   }
 
+  function pausada(pid) {
+    const o = origens.get(pid);
+    return Boolean(o && o.ate > agora());
+  }
+
+  function contarRecusa(pid) {
+    if (!Number.isInteger(pid)) return;
+    if (origens.size > 100) origens.clear();
+    const o = origens.get(pid) || { recusas: 0, ate: 0 };
+    o.recusas += 1;
+    if (o.recusas >= RECUSAS_PARA_PAUSAR) {
+      o.recusas = 0;
+      o.ate = agora() + PAUSA_ORIGEM_MS;
+    }
+    origens.set(pid, o);
+  }
+
+  function avisarRecusa(texto) {
+    const t = agora();
+    if (t - logRecusaEm < LOG_RECUSA_A_CADA_MS) {
+      recusasSemLog += 1;
+      return;
+    }
+    logRecusaEm = t;
+    const extra = recusasSemLog > 0 ? ` (+${recusasSemLog} desde o último aviso)` : '';
+    recusasSemLog = 0;
+    aviso(`${texto}${extra}`);
+  }
+
+  async function vez() {
+    if (conferindo < MAX_CONFERENCIAS) {
+      conferindo += 1;
+      return;
+    }
+    await new Promise((r) => esperandoVez.push(r)); // a vaga passa direto de quem terminou
+  }
+
+  function liberarVez() {
+    const prox = esperandoVez.shift();
+    if (prox) prox();
+    else conferindo -= 1;
+  }
+
+  /** A cópia da tela\ desta partida já é a versão do agente: ajudante de outra versão sai (livre) e volta novo. */
+  function trocarSeVelho(c) {
+    if (!instalado || !versao || c.ola.versao === versao) return;
+    c.saindo = true;
+    if (c.livre) enviar(c, { t: 'sair' });
+  }
+
   async function conferir(c) {
     let quem = null;
+    await vez();
     try {
+      if (c.sock.destroyed) return;
       quem = await identificarProcesso(c.sock.remotePort, portaEscolhida);
     } catch {
       quem = null;
+    } finally {
+      liberarVez();
     }
     if (c.sock.destroyed) return;
     if (!quem || quem.pid !== c.ola.pid || !caminhoPermitido(quem.caminho)) {
-      aviso('conexão local recusada: o processo não é o ajudante da pasta tela');
+      contarRecusa(c.ola.pid);
+      if (quem && quem.pid !== c.ola.pid) contarRecusa(quem.pid);
+      avisarRecusa('conexão local recusada: o processo não é o ajudante da pasta tela');
       return fechar(c);
     }
     c.aceito = true;
@@ -488,6 +593,8 @@ function criarTela({
     c.desde = new Date(agora()).toISOString();
     enviar(c, { t: 'aceito', sessao: c.sessao, usuario: c.usuario });
     info(`ajudante da sessão ${c.sessao} conectado`);
+    if (removendo) enviar(c, { t: 'sair', remover: true });
+    else trocarSeVelho(c);
     mudou();
   }
 
@@ -517,17 +624,18 @@ function criarTela({
         continue;
       }
       lembrarToken(it.token);
-      const candidatos = [...conexoes].filter((c) => c.aceito && c.livre && c.sessao === it.sessao);
+      const candidatos = [...conexoes].filter((c) => c.aceito && c.livre && !c.saindo && c.sessao === it.sessao);
       const alvo = candidatos[candidatos.length - 1]; // o mais novo (depois de uma troca de versão)
       if (!alvo) {
         aviso(`sessão ${it.sid}: nenhum ajudante livre na sessão do Windows ${it.sessao}`);
         continue;
       }
-      const url = typeof apiUrl === 'function' ? apiUrl() : '';
+      const url = urlDaApi();
       if (!url) {
         aviso(`sessão ${it.sid}: agente sem API_URL`);
         continue;
       }
+      gravarApiSeMudou(url);
       enviar(alvo, {
         t: 'iniciar',
         sid: it.sid,
@@ -540,6 +648,22 @@ function criarTela({
       alvo.sid = it.sid;
       info(`sessão ${it.sid}: início entregue ao ajudante da sessão do Windows ${it.sessao}`);
       mudou();
+    }
+  }
+
+  function urlDaApi() {
+    const u = typeof apiUrl === 'function' ? apiUrl() : '';
+    return typeof u === 'string' ? u.trim().replace(/\/+$/, '') : '';
+  }
+
+  /** API_URL mudou depois da instalação (configuração pelo console): o ajudante relê o api.txt no iniciar. */
+  function gravarApiSeMudou(url) {
+    if (url === apiGravada || !instalado) return;
+    try {
+      fs.writeFileSync(path.join(dirTela, 'api.txt'), `${url}\r\n`);
+      apiGravada = url;
+    } catch (e) {
+      aviso(`não gravei o api.txt: ${(e && e.message) || e}`);
     }
   }
 

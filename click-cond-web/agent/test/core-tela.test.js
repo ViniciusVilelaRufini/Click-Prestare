@@ -434,3 +434,146 @@ test('install-windows.bat: o "Remover" também ensina a tirar a tarefa PrestareT
   const bat = fs.readFileSync(path.join(__dirname, '..', 'install-windows.bat'), 'utf8');
   assert.match(bat, /schtasks \/Delete \/TN "PrestareTela" \/F/);
 });
+
+// ------------------------------------------------------------ onda de correção (revisão T4-6)
+
+test('instalação grava api.txt com a URL do .env do agente (o ajudante só aceita essa); URL nova regrava na entrega', async (t) => {
+  let url = 'https://api.exemplo.test';
+  const ctx = montar(t, { opcoes: { apiUrl: () => url } });
+  const porta = await instalado(ctx);
+  assert.equal(fs.readFileSync(path.join(ctx.dirTela, 'api.txt'), 'utf8').trim(), 'https://api.exemplo.test');
+  const a = await ajudante(ctx, porta, { sessao: 2 });
+  url = 'https://api2.exemplo.test';
+  ctx.tela.aplicarPoll({ habilitada: true, iniciar: [{ sid: 3, sessao: 2, operadora: 'Ana', controle: false, token: TOKEN }] });
+  const m = await a.proxima();
+  assert.equal(m.url, 'https://api2.exemplo.test');
+  assert.equal(fs.readFileSync(path.join(ctx.dirTela, 'api.txt'), 'utf8').trim(), 'https://api2.exemplo.test');
+});
+
+test('ajudante de versão antiga: na aceitação recebe sair (e nunca o iniciar); da versão certa fica', async (t) => {
+  const ctx = montar(t);
+  const porta = await instalado(ctx);
+  const velho = await cliente(porta);
+  ctx.donos.set(velho.sock.localPort, { pid: 7001, caminho: path.join(ctx.dirTela, 'click-agent-tela.exe'), sessao: 2, usuario: 'p' });
+  velho.enviar({ t: 'ola', pid: 7001, versao: '2026.01.01' });
+  assert.equal((await velho.proxima()).t, 'aceito');
+  assert.deepEqual(await velho.proxima(), { t: 'sair' });
+  ctx.tela.aplicarPoll({ habilitada: true, iniciar: [{ sid: 4, sessao: 2, operadora: 'Ana', controle: false, token: TOKEN }] });
+  assert.equal(await velho.proxima(200), undefined, 'ajudante velho recebeu iniciar');
+  const novo = await ajudante(ctx, porta, { sessao: 3 });
+  assert.equal(novo.aceito.t, 'aceito');
+  assert.equal(await novo.proxima(200), undefined, 'mandou sair ao da versão certa');
+});
+
+test('ajudante de versão antiga ocupado: recebe sair quando fica livre', async (t) => {
+  const ctx = montar(t);
+  const porta = await instalado(ctx);
+  const c = await cliente(porta);
+  ctx.donos.set(c.sock.localPort, { pid: 7002, caminho: path.join(ctx.dirTela, 'click-agent-tela.exe'), sessao: 2, usuario: 'p' });
+  // reconectou no meio de uma sessão (o agente foi atualizado): avisa ocupado antes de qualquer coisa
+  c.enviar({ t: 'ola', pid: 7002, versao: '2026.01.01' });
+  assert.equal((await c.proxima()).t, 'aceito');
+  // a 1ª mensagem do sair na aceitação é ignorada pelo ajudante ocupado; ele segue e avisa ocupado
+  await c.proxima(200);
+  c.enviar({ t: 'estado', livre: false, bloqueada: false, sid: 9 });
+  await new Promise((r) => setTimeout(r, 50));
+  c.enviar({ t: 'estado', livre: true, bloqueada: false });
+  assert.deepEqual(await c.proxima(), { t: 'sair' });
+});
+
+test('conferências do sistema: no máximo 2 ao mesmo tempo', async (t) => {
+  let simultaneas = 0;
+  let pico = 0;
+  const liberar = [];
+  const donos = new Map();
+  const ctx = montar(t, {
+    opcoes: {
+      prazoOlaMs: 5000,
+      identificarProcesso: async (portaRemota) => {
+        simultaneas += 1;
+        pico = Math.max(pico, simultaneas);
+        await new Promise((r) => liberar.push(r));
+        simultaneas -= 1;
+        return donos.get(portaRemota) || null;
+      },
+    },
+  });
+  const porta = await instalado(ctx);
+  const cs = [];
+  for (let i = 0; i < 5; i++) {
+    const c = await cliente(porta);
+    donos.set(c.sock.localPort, { pid: 8000 + i, caminho: path.join(ctx.dirTela, 'click-agent-tela.exe'), sessao: 10 + i, usuario: 'p' });
+    c.enviar({ t: 'ola', pid: 8000 + i, versao: '2026.12.16' });
+    cs.push(c);
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(pico, 2);
+  // libera uma a uma: as da fila entram conforme as primeiras terminam
+  for (let i = 0; i < 20 && liberar.length; i++) {
+    liberar.shift()();
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  for (const c of cs) assert.equal((await c.proxima()).t, 'aceito');
+  assert.equal(pico, 2);
+});
+
+test('3 recusas da mesma origem pausam a origem por 30 s (fecha sem conferir); log de recusa no máximo 1 por minuto', async (t) => {
+  let agora = 1_000_000;
+  let conferencias = 0;
+  const ctx = montar(t, {
+    opcoes: {
+      agora: () => agora,
+      identificarProcesso: async () => {
+        conferencias += 1;
+        return { pid: 1, caminho: 'C:\\outro\\x.exe', sessao: 2, usuario: 'p' };
+      },
+    },
+  });
+  const porta = await instalado(ctx);
+  const tentar = async () => {
+    const c = await cliente(porta);
+    c.enviar({ t: 'ola', pid: 666, versao: 'v' });
+    assert.ok(await c.fechado());
+  };
+  for (let i = 0; i < 3; i++) await tentar();
+  assert.equal(conferencias, 3);
+  await tentar();
+  assert.equal(conferencias, 3, 'conferiu a origem pausada');
+  assert.equal(ctx.log.linhas.filter((l) => /recusad/.test(l)).length, 1, 'mais de um log de recusa no minuto');
+  agora += 30_001;
+  await tentar();
+  assert.equal(conferencias, 4);
+  agora += 60_000;
+  await tentar();
+  assert.equal(ctx.log.linhas.filter((l) => /recusad/.test(l)).length, 2);
+});
+
+test('desligado com o agente reiniciado: sobe o servidor, manda sair+remover a quem conectar e só então remove a tarefa', async (t) => {
+  const ctx = montar(t, { opcoes: { esperaRemoverMs: 400 } });
+  // instalação de uma partida anterior: a pasta e o exe existem, o servidor desta partida não subiu
+  fs.mkdirSync(ctx.dirTela, { recursive: true });
+  fs.writeFileSync(path.join(ctx.dirTela, 'click-agent-tela.exe'), 'velho');
+  for (let i = 0; i < 3; i++) ctx.tela.aplicarPoll({ habilitada: false });
+  let porta = null;
+  for (let i = 0; i < 50 && !porta; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+    porta = ctx.tela.porta();
+  }
+  assert.ok(porta, 'não subiu o servidor para avisar os ajudantes');
+  assert.equal(fs.readFileSync(path.join(ctx.dirTela, 'porta.txt'), 'utf8').trim(), String(porta));
+  const a = await ajudante(ctx, porta, { sessao: 2 });
+  assert.equal(a.aceito.t, 'aceito');
+  assert.deepEqual(await a.proxima(), { t: 'sair', remover: true });
+  assert.ok(!ctx.chamadas.some((c) => c[1] === '/Delete'), 'removeu a tarefa antes da janela');
+  await ctx.tela.aguardarOperacoes();
+  assert.deepEqual(ctx.chamadas.filter((c) => c[1] === '/Delete'), [['schtasks', '/Delete', '/TN', 'PrestareTela', '/F']]);
+  assert.ok(await a.fechado(), 'o servidor ficou de pé depois da remoção');
+});
+
+test('desligado sem nada instalado (condomínio nunca liberado): não sobe servidor nem chama schtasks', async (t) => {
+  const ctx = montar(t, { opcoes: { esperaRemoverMs: 50 } });
+  for (let i = 0; i < 3; i++) ctx.tela.aplicarPoll({ habilitada: false });
+  await ctx.tela.aguardarOperacoes();
+  assert.equal(ctx.tela.porta(), null);
+  assert.equal(ctx.chamadas.length, 0);
+});
