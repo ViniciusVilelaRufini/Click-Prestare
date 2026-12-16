@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem } from './ajuda.service';
+import {
+  AjudaService, CorrecaoDiag, ExecucaoDiag, MensagemSuporte, VERIFICACOES_VISIVEIS, VerificacaoDiag, execucaoDaMensagem, roteiroDaMensagem,
+} from './ajuda.service';
 import { RoteiroGuia, roteiroGuiaPorId } from './guia/roteiros';
 
-/** Tempo máximo do aviso "Assistente está digitando…" depois da mensagem do porteiro. */
-export const DIGITANDO_MAX_MS = 25_000;
+/** Tempo máximo do aviso "Assistente está digitando…" depois da mensagem do porteiro (cobre o turno de diagnóstico de 45 s). */
+export const DIGITANDO_MAX_MS = 50_000;
 /** Depois deste tempo sem resposta o aviso vira "Verificando…" (a IA está consultando as fichas). */
 export const VERIFICANDO_APOS_MS = 4_000;
 
@@ -14,6 +16,10 @@ export const VERIFICANDO_APOS_MS = 4_000;
   standalone: true,
   imports: [DatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'fecharMenu()',
+    '(document:click)': 'cliqueFora($event)',
+  },
   template: `
     <aside
       data-teste="ajuda-painel"
@@ -29,18 +35,24 @@ export const VERIFICANDO_APOS_MS = 4_000;
         } @else {
           <h2 class="text-[15px] font-semibold text-[var(--ink)] m-0 flex-1">Ajuda — Suporte Prestare</h2>
         }
-        <button type="button" class="ps-ibtn" data-teste="ajuda-menu" aria-label="Mais opções" aria-haspopup="menu" [attr.aria-expanded]="menuAberto()" (click)="menuAberto.set(!menuAberto())">
+        <button #botaoMenu type="button" class="ps-ibtn" data-teste="ajuda-menu" aria-label="Mais opções" aria-haspopup="menu" [attr.aria-expanded]="menuAberto()" (click)="menuAberto.set(!menuAberto())">
           <span aria-hidden="true" class="text-[18px] leading-none">⋯</span>
         </button>
         <button type="button" class="ps-ibtn" data-teste="ajuda-fechar" aria-label="Fechar ajuda" (click)="ajuda.fechar()">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
         @if (menuAberto()) {
-          <div role="menu" data-teste="ajuda-menu-lista" class="absolute right-3 top-[calc(100%-4px)] z-10 min-w-[190px] rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] py-1 shadow-lg flex flex-col">
-            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-nova" (click)="nova()">Nova conversa</button>
-            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivar" (click)="arquivar()">Arquivar</button>
-            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-limpar" (click)="limpar()">Limpar tela</button>
-            <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivadas" (click)="arquivadas()">Arquivadas{{ ajuda.arquivadas() ? ' (' + ajuda.arquivadas()!.length + ')' : '' }}</button>
+          <div #menuLista role="menu" data-teste="ajuda-menu-lista" class="absolute right-3 top-[calc(100%-4px)] z-10 min-w-[190px] rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] py-1 shadow-lg flex flex-col">
+            @if (ajuda.arquivadasAberta()) {
+              <!-- Lista de arquivadas ou uma arquivada aberta: só voltar ou começar outra conversa. -->
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-voltar" (click)="voltar()">Voltar</button>
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-nova" (click)="nova()">Nova conversa</button>
+            } @else {
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-nova" (click)="nova()">Nova conversa</button>
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivar" (click)="arquivar()">Arquivar</button>
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-limpar" (click)="limpar()">Limpar tela</button>
+              <button type="button" role="menuitem" class="text-left px-3 py-2 text-[13px] text-[var(--ink)] hover:bg-[var(--bg-300)]" data-teste="ajuda-menu-arquivadas" (click)="arquivadas()">Arquivadas{{ ajuda.totalArquivadas() !== null ? ' (' + ajuda.totalArquivadas() + ')' : '' }}</button>
+            }
           </div>
         }
       </header>
@@ -81,11 +93,14 @@ export const VERIFICANDO_APOS_MS = 4_000;
               @if (execDe(m); as ex) {
                 <div class="mt-1.5 w-full rounded-lg border border-[var(--line-100)] bg-[var(--bg-200)] px-3 py-2 flex flex-col gap-1.5" data-teste="ajuda-diagnostico">
                   <p class="text-[13px] font-semibold text-[var(--ink)] m-0" data-teste="ajuda-diag-titulo">{{ ex.rotulo }}</p>
-                  @for (v of ex.verificacoes; track v.codigo) {
+                  @for (v of verificacoesVisiveis(m, ex); track v.codigo) {
                     <p class="text-[12px] text-[var(--ink)] m-0 flex gap-1.5" data-teste="ajuda-diag-linha">
                       <span class="shrink-0 font-semibold" [class.text-emerald-400]="v.estado === 'ok'" [class.text-red-400]="v.estado === 'problema'" [class.text-amber-400]="v.estado === 'alerta'" aria-hidden="true">{{ simbolo(v) }}</span>
                       <span>{{ textoLinha(v) }}</span>
                     </p>
+                  }
+                  @if (ex.verificacoes.length > visiveisPorMensagem && !expandidas()[m.id]) {
+                    <button type="button" class="self-start text-[12px] underline text-[var(--ink-muted)] bg-transparent border-0 p-0 cursor-pointer" data-teste="ajuda-diag-ver-todas" (click)="verTodas(m)">ver todas ({{ ex.verificacoes.length }})</button>
                   }
                   @for (c of ex.correcoes; track c.id) {
                     @if (ajuda.leitura() && c.estado === 'oferecida') {
@@ -102,6 +117,8 @@ export const VERIFICANDO_APOS_MS = 4_000;
                       } @else {
                         <button type="button" class="ps-btn ps-btn-sm self-start" data-teste="ajuda-correcao" (click)="ajuda.corrigir(c)">{{ c.titulo }}</button>
                       }
+                    } @else if (c.autonomia === 'guia' && c.roteiroId && c.soSindico && ajuda.porteiro()) {
+                      <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-correcao-sindico">{{ c.titulo }}: o síndico faz isso</p>
                     } @else if (c.autonomia === 'guia' && c.roteiroId) {
                       <button type="button" class="ps-btn ps-btn-sec ps-btn-sm self-start" data-teste="ajuda-correcao-guia" [attr.aria-label]="'Mostrar na tela: ' + c.titulo" (click)="ajuda.mostrarNaTela(c)">Mostrar na tela</button>
                     }
@@ -194,6 +211,11 @@ export class AjudaPainelComponent {
   protected readonly ajuda = inject(AjudaService);
   protected readonly texto = signal('');
   protected readonly menuAberto = signal(false);
+  /** Mensagens de diagnóstico com "ver todas" aberto (por id da mensagem). */
+  protected readonly expandidas = signal<Record<number, true>>({});
+  protected readonly visiveisPorMensagem = VERIFICACOES_VISIVEIS;
+  private readonly botaoMenu = viewChild<ElementRef<HTMLElement>>('botaoMenu');
+  private readonly menuLista = viewChild<ElementRef<HTMLElement>>('menuLista');
   /** Mensagens da tela: a conversa arquivada em leitura ou a conversa atual. */
   protected readonly visiveis = computed(() => this.ajuda.leitura()?.mensagens ?? this.ajuda.mensagens());
   /** "Assistente está digitando…": a última mensagem é do porteiro, a IA atende e ainda não passou DIGITANDO_MAX_MS. */
@@ -242,6 +264,31 @@ export class AjudaPainelComponent {
         });
       });
     });
+  }
+
+  protected fecharMenu(): void {
+    if (this.menuAberto()) this.menuAberto.set(false);
+  }
+
+  /** Clique fora do menu (e fora do botão "⋯", que alterna sozinho) fecha o menu. */
+  protected cliqueFora(ev: Event): void {
+    if (!this.menuAberto()) return;
+    const alvo = ev.target as Node | null;
+    if (alvo && (this.menuLista()?.nativeElement.contains(alvo) || this.botaoMenu()?.nativeElement.contains(alvo))) return;
+    this.menuAberto.set(false);
+  }
+
+  protected voltar(): void {
+    this.menuAberto.set(false);
+    this.ajuda.voltar();
+  }
+
+  protected verificacoesVisiveis(m: MensagemSuporte, ex: ExecucaoDiag): VerificacaoDiag[] {
+    return this.expandidas()[m.id] ? ex.verificacoes : ex.verificacoes.slice(0, VERIFICACOES_VISIVEIS);
+  }
+
+  protected verTodas(m: MensagemSuporte): void {
+    this.expandidas.update((e) => ({ ...e, [m.id]: true }));
   }
 
   protected async nova(): Promise<void> {

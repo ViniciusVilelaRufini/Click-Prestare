@@ -77,11 +77,11 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     sessionStorage.clear();
   });
 
-  it('renderiza o rótulo e uma linha por verificação com ✓ ✗ ! e "não consegui verificar"', async () => {
+  it('renderiza o rótulo e uma linha por verificação com ✓ ✗ ! e "não consegui verificar" (problemas primeiro)', async () => {
     await abrirPainel([msg(1, 'porteiro', 'não entra'), diag(2, [])]);
     expect(q('ajuda-diag-titulo')!.textContent).toContain('Maria — unidade 12');
     const linhas = Array.from(el.querySelectorAll('[data-teste="ajuda-diag-linha"]')).map((l) => l.textContent!.replace(/\s+/g, ' ').trim());
-    expect(linhas).toEqual(['✓Cadastro ativo', '✗Rosto não enviado ao terminal', '!Antena lenta', '—Foto: não consegui verificar']);
+    expect(linhas).toEqual(['✗Rosto não enviado ao terminal', '!Antena lenta', '✓Cadastro ativo', '—Foto: não consegui verificar']);
   });
 
   it('confirmar: um POST, botão some (resultado no lugar) e o segundo clique não repete', async () => {

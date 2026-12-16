@@ -67,6 +67,15 @@ export interface EstadoCorrecao {
   texto: string;
 }
 
+/** Quantas verificações a mensagem mostra antes do "ver todas (N)". */
+export const VERIFICACOES_VISIVEIS = 7;
+
+/** Problemas e alertas primeiro; dentro de cada grupo, a ordem que a ficha mandou (ordenação estável). */
+export function ordenarVerificacoes(lista: VerificacaoDiag[]): VerificacaoDiag[] {
+  const peso = (x: VerificacaoDiag) => (x.estado === 'problema' || x.estado === 'alerta' ? 0 : 1);
+  return lista.map((x, i) => ({ x, i })).sort((a, b) => peso(a.x) - peso(b.x) || a.i - b.i).map((e) => e.x);
+}
+
 /** Execução de uma mensagem `diagnostico` (null se não for, ou se `dados` vier ilegível). */
 export function execucaoDaMensagem(m: MensagemSuporte): ExecucaoDiag | null {
   if (m.tipo !== 'diagnostico') return null;
@@ -86,7 +95,8 @@ export function execucaoDaMensagem(m: MensagemSuporte): ExecucaoDiag | null {
     id: x.id,
     ficha: x.ficha ?? '',
     rotulo: x.rotulo ?? '',
-    verificacoes: x.verificacoes.filter((v) => v && typeof v.codigo === 'string' && v.codigo).slice(0, 7),
+    // Todas, com os problemas no topo: a tela mostra as VERIFICACOES_VISIVEIS primeiras e "ver todas (N)".
+    verificacoes: ordenarVerificacoes(x.verificacoes.filter((v) => v && typeof v.codigo === 'string' && v.codigo)),
     achados: x.achados ?? [],
     correcoes: (Array.isArray(x.correcoes) ? x.correcoes : []).filter((c) => c && typeof c.id === 'string' && c.id),
     resolveu: typeof x.resolveu === 'boolean' ? x.resolveu : null,
@@ -111,9 +121,12 @@ export interface LeituraArquivada {
 export const AVISO_ARQUIVAR_EM_ATENDIMENTO = 'Um atendente da Prestare está nesta conversa. Arquivar mesmo assim?';
 
 interface RespostaAtual {
-  conversa: ConversaSuporte;
+  /** null: sem conversa em andamento (a resposta ainda traz `arquivadas`). */
+  conversa: ConversaSuporte | null;
   mensagens: MensagemSuporte[];
   nao_lidas: number;
+  /** O N do "Arquivadas (N)" (no máximo 20, como a lista). */
+  arquivadas?: number;
 }
 
 export function mensagemDoErro(e: unknown): string {
@@ -182,6 +195,10 @@ export class AjudaService {
   /** Conversa arquivada aberta só para leitura (botão "Voltar" volta para a lista). */
   readonly leitura = signal<LeituraArquivada | null>(null);
   readonly arquivando = signal(false);
+  /** N do "Arquivadas (N)" vindo do GET /atual (antes de a lista ser carregada). */
+  private readonly qtdArquivadas = signal<number | null>(null);
+  /** N do menu: a lista carregada manda; antes dela, a contagem do GET /atual. */
+  readonly totalArquivadas = computed(() => this.arquivadas()?.length ?? this.qtdArquivadas());
 
   /** Resultado por id de correção: some o botão e impede o duplo clique. */
   readonly estadoCorrecoes = signal<Record<string, EstadoCorrecao>>({});
@@ -224,6 +241,7 @@ export class AjudaService {
     this.resolveuPorExecucao.set({});
     this.idEncerrada = null;
     this.arquivadas.set(null);
+    this.qtdArquivadas.set(null);
     this.arquivadasAberta.set(false);
     this.leitura.set(null);
     this.arquivando.set(false);
@@ -248,12 +266,13 @@ export class AjudaService {
     try {
       const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${base}/atual`));
       if (g !== this.geracao) return;
-      if (r && r.conversa.status !== 'resolvida') {
+      if (typeof r?.arquivadas === 'number') this.qtdArquivadas.set(r.arquivadas);
+      if (r?.conversa && r.conversa.status !== 'resolvida') {
         this.conversa.set(r.conversa);
         this.mensagens.set(r.mensagens);
         this.encerrada.set(false);
         this.idEncerrada = null;
-      } else if (r) {
+      } else if (r?.conversa) {
         // Resolvida com resposta ainda não lida (o console recarregou depois do "resolvido"): mostra como encerrada.
         this.conversa.set(null);
         this.mensagens.set(r.mensagens);
@@ -430,8 +449,10 @@ export class AjudaService {
     this.arquivando.set(true);
     this.erro.set(null);
     try {
-      if (c) await firstValueFrom(this.http.post(`${base}/${c.id}/arquivar`, {}));
+      const r = c ? await firstValueFrom(this.http.post<{ mensagem?: unknown } | null>(`${base}/${c.id}/arquivar`, {})) : null;
       if (g !== this.geracao) return false;
+      // Arquivou de fato (não foi a 2ª aba): mais uma na lista, até o teto de 20 que a API conta.
+      if (r?.mensagem) this.qtdArquivadas.update((n) => Math.min((n ?? 0) + 1, 20));
       this.zerarConversa();
       if (this.arquivadas() !== null) void this.carregarArquivadas();
       return true;
@@ -544,8 +565,11 @@ export class AjudaService {
     this.erro.set(null);
     try {
       const c = this.conversa();
+      const g = this.geracao;
       if (c) {
         const m = await firstValueFrom(this.http.post<MensagemSuporte>(`${base}/${c.id}/mensagens`, { texto: limpo }));
+        // "Nova conversa"/"Arquivar" (ou troca de sessão) enquanto o envio voava: a resposta é de outra conversa.
+        if (g !== this.geracao || this.conversa()?.id !== c.id || (m?.id_conversa !== undefined && m.id_conversa !== c.id)) return true;
         this.mensagens.update((l) => (l.some((x) => x.id === m.id) ? l : [...l, m]));
       } else {
         const r = await firstValueFrom(
@@ -562,7 +586,13 @@ export class AjudaService {
       return true;
     } catch (e) {
       const msg = mensagemDoErro(e);
-      if (e instanceof HttpErrorResponse && e.status === 400 && /resolvida/i.test(msg)) {
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        // Arquivada em outra aba: o painel esvazia e o próximo envio (o texto continua no campo) abre outra conversa.
+        this.zerarConversa();
+        this.qtdArquivadas.update((n) => (n === null ? null : Math.min(n + 1, 20)));
+        if (this.arquivadas() !== null) void this.carregarArquivadas();
+        this.erro.set('Esta conversa foi arquivada. Envie de novo para abrir uma conversa nova.');
+      } else if (e instanceof HttpErrorResponse && e.status === 400 && /resolvida/i.test(msg)) {
         // O suporte encerrou: a conversa some do envio e a próxima mensagem abre outra.
         this.idEncerrada = this.conversa()?.id ?? this.idEncerrada;
         this.conversa.set(null);
