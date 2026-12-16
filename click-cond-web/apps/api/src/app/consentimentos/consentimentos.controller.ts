@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { UsuarioAppGuard } from '../auth/usuario-app.guard';
 import { ConsentimentosService } from './consentimentos.service';
 import { ConsentimentosTerceirosService, TipoPessoaTerceiro } from './consentimentos-terceiros.service';
@@ -31,6 +31,20 @@ export class ConsentimentosController {
       privacidade: body?.privacidade === true,
       biometria: body?.biometria === true,
     });
+  }
+
+  /**
+   * Tela "Reconhecimento facial" do app: o titular autoriza (`aceito: true`) ou revoga (`false`) só a
+   * biometria, sem regravar a privacidade. Sem booleano explícito é 400: revogar apaga a foto, então
+   * nunca acontece por corpo vazio ou malformado.
+   */
+  @Post('biometria')
+  @HttpCode(200)
+  responderBiometria(@Body() body: { aceito?: unknown } | null, @ReqUser() user: JwtPayload) {
+    if (typeof body?.aceito !== 'boolean') {
+      throw new BadRequestException('Informe aceito: true ou false.');
+    }
+    return this.service.responderBiometria(user, body.aceito);
   }
 
   /**

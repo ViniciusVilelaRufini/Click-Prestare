@@ -206,6 +206,35 @@ export class ConsentimentosService {
     return { ok: true, versao: POLITICA_VERSAO };
   }
 
+  /**
+   * Tela "Reconhecimento facial" do app (Task 9, 16/12): o titular autoriza ou revoga só a biometria,
+   * a qualquer momento, sem regravar a privacidade (o `registrar` grava as duas juntas e só roda na tela
+   * de aceite, que só aparece quando o app vai perguntar).
+   *
+   * - `true`: grava o aceite (append-only), tira a marca de revogação do operador (a resposta nova do
+   *   titular passa a valer, como no `registrar`) e sobe os rostos em segundo plano.
+   * - `false`: a mesma revogação do titular de `POST /consentimentos/revogar-biometria` (recusa global,
+   *   rosto fora dos faciais, foto apagada do banco e do storage).
+   */
+  async responderBiometria(user: JwtPayload, aceito: boolean): Promise<{ ok: true; aceita: boolean }> {
+    const idUser = this.idDoUsuario(user);
+    if (!aceito) {
+      await this.revogarBiometria(user);
+      return { ok: true, aceita: false };
+    }
+
+    await this.prisma.consentimentos.create({
+      data: { id_user: idUser, tipo: 'biometria', versao: POLITICA_VERSAO, aceito: 1, registrado_em: new Date() },
+    });
+    await this.prisma.moradores.updateMany({
+      where: { id_user: idUser, face_sync_error: REVOGADO_PELO_OPERADOR },
+      data: { face_sync_error: null },
+    });
+    this.logger.log(`Biometria ${POLITICA_VERSAO} autorizada pelo usuário ${idUser} na tela Reconhecimento facial.`);
+    void this.enviarRostosAposAceite(idUser);
+    return { ok: true, aceita: true };
+  }
+
   /** Envia o rosto de cada cadastro de morador do usuário; qualquer falha vira só log. */
   private async enviarRostosAposAceite(idUser: number): Promise<void> {
     try {
