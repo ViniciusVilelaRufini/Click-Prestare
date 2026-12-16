@@ -9,6 +9,7 @@ import type {
 } from '../../crm.models';
 import { acompanharPedido, pedidoFinalizado } from './suporte-acompanhar';
 import { SuporteRegistrosComponent } from './suporte-registros.component';
+import { TelaConsolesComponent } from '../../tela/tela-consoles.component';
 
 const ROTULOS: Record<string, string> = {
   'agente.registros': 'Ver registros',
@@ -38,7 +39,7 @@ interface Confirmacao {
 @Component({
   selector: 'crm-suporte-aba',
   standalone: true,
-  imports: [DatePipe, NgTemplateOutlet, FormsModule, ModalShellComponent, SuporteRegistrosComponent],
+  imports: [DatePipe, NgTemplateOutlet, FormsModule, ModalShellComponent, SuporteRegistrosComponent, TelaConsolesComponent],
   templateUrl: './suporte-aba.component.html',
 })
 export class SuporteAbaComponent implements OnInit, OnDestroy {

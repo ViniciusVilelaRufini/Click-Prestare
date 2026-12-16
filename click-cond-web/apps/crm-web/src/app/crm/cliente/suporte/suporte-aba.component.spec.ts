@@ -3,6 +3,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { SuporteAbaComponent } from './suporte-aba.component';
 import { ToastService } from '../../../shared/toast.service';
+import { of } from 'rxjs';
+import { TelaApi } from '../../tela/tela-api.service';
+
+/** A lista de consoles da tela tem spec própria (tela-consoles.component.spec.ts). */
+const TELA_API = { consoles: () => of({ acesso_direto: true, consoles: [] }), sessoes: () => of([]) };
 
 const CATALOGO = [
   { id: 'agente.registros', titulo: 'Registros do agente', alvo: 'agente', natureza: 'le', confirmacao: 'nenhuma' },
@@ -56,7 +61,7 @@ describe('SuporteAbaComponent', () => {
   function montar(est: any = estado()) {
     TestBed.configureTestingModule({
       imports: [SuporteAbaComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: ToastService, useValue: toast }],
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: ToastService, useValue: toast }, { provide: TelaApi, useValue: TELA_API }],
     });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(SuporteAbaComponent);

@@ -206,5 +206,10 @@
   <!-- Drawer de detalhe do cliente (aberto por qualquer aba via CrmStore) -->
   <crm-cliente-drawer />
 
+  <!-- Visor da tela do console (suporte remoto): por cima de tudo, inclusive do drawer -->
+  @for (s of telaVisor.abertas(); track s.id) {
+    <crm-visor-tela [sessao]="s" (fechar)="telaVisor.fechar()" />
+  }
+
   <app-toast-container />
 </div>

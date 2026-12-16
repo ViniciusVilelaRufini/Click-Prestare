@@ -5,6 +5,10 @@ import { CrmStore } from '../crm.store';
 import type { AtendimentoDetalhe, AtendimentoMensagem, AtendimentoResumo, CorrecaoDiag, ExecucaoDiag, VerificacaoDiag } from '../crm.models';
 import { ToastService } from '../../shared/toast.service';
 import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
+import { AuthService } from '../../auth/auth.service';
+import { TelaApi } from '../tela/tela-api.service';
+import { TelaVisorStore } from '../tela/tela-visor.store';
+import { erroTela, type ConsoleAberto, type SessaoTela } from '../tela/tela.models';
 
 /** Rótulos das causas de encerramento (valores = CAUSAS_SUPORTE da API). */
 export const ROTULOS_CAUSA: Record<string, string> = {
@@ -32,6 +36,10 @@ export const TITULOS_ROTEIRO: Record<string, string> = {
 };
 
 const INTERVALO_MS = 3000;
+/** Consoles abertos e pedidos de tela: no máximo a cada 9 s (a lista do chat roda a cada 3 s). */
+const TELA_MS = 9000;
+/** Condomínios consultados por rodada para achar pedidos de tela. */
+const MAX_CONDOMINIOS_TELA = 10;
 const ABERTAS = ['aberta', 'em_atendimento'];
 
 /** Problemas e alertas primeiro; dentro de cada grupo, a ordem da ficha (mesma regra do console, sem corte). */
@@ -61,6 +69,9 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   private readonly api = inject(CrmApi);
   private readonly store = inject(CrmStore);
   private readonly toast = inject(ToastService);
+  private readonly telaApi = inject(TelaApi);
+  private readonly visor = inject(TelaVisorStore);
+  private readonly auth = inject(AuthService);
 
   readonly lista = signal<AtendimentoResumo[]>([]);
   readonly selecionada = signal<number | null>(null);
@@ -79,6 +90,51 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     const n = this.como().trim().length;
     return this.causa() !== '' && n >= 5 && n <= 500;
   });
+
+  /** Tela do console: consoles abertos no condomínio da conversa e sessões (pedidas/ativas) por condomínio. */
+  readonly telaConsoles = signal<{ idCondominio: number; consoles: ConsoleAberto[] } | null>(null);
+  readonly sessoesTela = signal<Record<number, SessaoTela[]>>({});
+  readonly erroTela = signal('');
+  readonly abrindoTela = signal(false);
+
+  /** Conversas com pedido de tela esperando a operadora. */
+  readonly conversasPedindoTela = computed(() => {
+    const ids = new Set<number>();
+    for (const l of Object.values(this.sessoesTela())) for (const s of l) if (s.status === 'pedida' && s.id_conversa) ids.add(s.id_conversa);
+    return ids;
+  });
+  readonly pedidoTela = computed(() => {
+    const d = this.detalhe();
+    if (!d) return null;
+    return (this.sessoesTela()[d.conversa.id_condominio] ?? []).find((s) => s.status === 'pedida' && s.id_conversa === d.conversa.id) ?? null;
+  });
+  /** Console aberto de quem abriu a conversa (mesmo tipo e id). */
+  readonly consoleDoAbridor = computed(() => {
+    const d = this.detalhe();
+    const t = this.telaConsoles();
+    if (!d || !t || t.idCondominio !== d.conversa.id_condominio) return null;
+    return t.consoles.find((c) => c.tipo === d.conversa.aberta_por_tipo && c.id === d.conversa.aberta_por_id) ?? null;
+  });
+  private readonly sessaoDoAbridor = computed(() => {
+    const c = this.consoleDoAbridor();
+    const d = this.detalhe();
+    if (!c || !d) return null;
+    return (this.sessoesTela()[d.conversa.id_condominio] ?? []).find((s) => s.alvo_socket === c.socketId && s.status !== 'encerrada') ?? null;
+  });
+  /** Sessão ativa daquele console com outra operadora: nome dela (o botão fica desligado). */
+  readonly telaEmUsoPor = computed(() => {
+    const s = this.sessaoDoAbridor();
+    if (!s || s.status !== 'ativa' || s.operador_id === this.auth.adminInfo()?.id) return null;
+    return s.operador_nome || 'outra operadora';
+  });
+  readonly rotuloVerTela = computed(() => {
+    const s = this.sessaoDoAbridor();
+    if (s?.status === 'ativa') return 'Voltar à tela';
+    return 'Ver tela';
+  });
+
+  private telaEm = 0;
+  private telaEmVoo = 0;
 
   /** Estado local por id de correção: impede clique duplo e mostra o resultado até a próxima consulta trazer a mensagem de sistema. */
   readonly estadoCorrecao = signal<Record<string, { fase: 'enviando' | 'feito' | 'falhou'; texto: string }>>({});
@@ -118,6 +174,69 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     }
     const id = this.selecionada();
     if (id !== null) this.carregarDetalhe(id);
+    this.atualizarTela();
+  }
+
+  /**
+   * Pedidos de tela (sessões pedidas) dos condomínios com conversa aberta e consoles do condomínio da conversa
+   * selecionada. `forcar` ignora o intervalo (conversa recém-aberta).
+   */
+  private atualizarTela(forcar = false): void {
+    if (this.telaEmVoo > 0 || (!forcar && Date.now() - this.telaEm < TELA_MS)) return;
+    const d = this.detalhe();
+    const condominios = new Set<number>();
+    if (d && ABERTAS.includes(d.conversa.status)) condominios.add(d.conversa.id_condominio);
+    for (const c of this.lista()) {
+      if (condominios.size >= MAX_CONDOMINIOS_TELA) break;
+      if (ABERTAS.includes(c.status)) condominios.add(c.id_condominio);
+    }
+    if (!condominios.size) return;
+    this.telaEm = Date.now();
+    const fim = () => (this.telaEmVoo = Math.max(0, this.telaEmVoo - 1));
+    for (const idCond of condominios) {
+      this.telaEmVoo++;
+      this.telaApi.sessoes(idCond).pipe(finalize(fim)).subscribe({
+        next: (l) => this.sessoesTela.update((m) => ({ ...m, [idCond]: Array.isArray(l) ? l : [] })),
+        error: () => undefined,
+      });
+    }
+    if (d && ABERTAS.includes(d.conversa.status)) {
+      const idCond = d.conversa.id_condominio;
+      this.telaEmVoo++;
+      this.telaApi.consoles(idCond).pipe(finalize(fim)).subscribe({
+        next: (r) => this.telaConsoles.set({ idCondominio: idCond, consoles: Array.isArray(r?.consoles) ? r.consoles : [] }),
+        error: () => undefined,
+      });
+    }
+  }
+
+  /** "Ver tela" na conversa: entra no console de quem abriu (ou volta à minha sessão daquele console). */
+  verTela(): void {
+    const d = this.detalhe();
+    const c = this.consoleDoAbridor();
+    if (!d || !c || this.abrindoTela() || this.telaEmUsoPor()) return;
+    const s = this.sessaoDoAbridor();
+    const pedido = s ? this.visor.abrirSessao(s.id) : this.visor.iniciar(d.conversa.id_condominio, c.socketId, d.conversa.id);
+    this.abrirTela(pedido);
+  }
+
+  /** Pedido do porteiro: abre o visor da sessão pedida. */
+  abrirPedidoTela(): void {
+    const p = this.pedidoTela();
+    if (!p || this.abrindoTela()) return;
+    this.abrirTela(this.visor.abrirSessao(p.id));
+  }
+
+  private abrirTela(pedido: ReturnType<TelaVisorStore['abrirSessao']>): void {
+    this.erroTela.set('');
+    this.abrindoTela.set(true);
+    pedido.pipe(finalize(() => this.abrindoTela.set(false))).subscribe({
+      next: () => (this.telaEm = 0),
+      error: (e) => {
+        this.erroTela.set(erroTela(e, 'Não foi possível abrir a tela.'));
+        this.telaEm = 0;
+      },
+    });
   }
 
   /** Ordem da lista: pediu atendente, demais abertas, resolvidas (estável dentro de cada grupo). */
@@ -204,7 +323,9 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     this.api.atendimentoDetalhe(id).pipe(finalize(() => { if (this.detalheEmVoo === id) this.detalheEmVoo = null; })).subscribe({
       next: (d) => {
         if (this.selecionada() !== id) return;
+        const condAntes = this.telaConsoles()?.idCondominio;
         this.detalhe.set(d);
+        if (condAntes !== d.conversa.id_condominio) this.atualizarTela(true);
         if (d.mensagens.some((m) => (m.autor_tipo === 'porteiro' || m.autor_tipo === 'sindico') && !m.lida_em)) {
           this.api.atendimentoLidas(id).subscribe({ next: () => this.avisarMenu(), error: () => undefined });
         }
@@ -222,6 +343,7 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     this.causa.set('');
     this.como.set('');
     this.estadoCorrecao.set({});
+    this.erroTela.set('');
     this.carregarDetalhe(id);
   }
 

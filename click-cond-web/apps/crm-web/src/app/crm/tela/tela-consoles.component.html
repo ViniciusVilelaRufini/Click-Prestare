@@ -1,0 +1,51 @@
+<div class="card-inset space-y-3 p-4" data-tela-consoles>
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h3 class="text-sm font-semibold text-ink">Tela do console</h3>
+    <button type="button" class="btn-ghost btn-sm press" (click)="carregar()">Atualizar</button>
+  </div>
+
+  @if (!acessoDireto()) {
+    <p class="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700" data-chave-desligada>
+      {{ textoChave }}. A Prestare só vê a tela quando o porteiro pedir.
+    </p>
+  }
+
+  @for (p of pedidos(); track p.id) {
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-500/10 p-3 text-sm" data-pedido-tela>
+      <span class="text-ink">{{ p.alvo_nome }} pediu para o suporte ver a tela · {{ ha(p.criada_em) }}</span>
+      <button type="button" class="btn-primary btn-sm press" data-abrir-pedido [disabled]="abrindo() !== null" (click)="abrirPedido(p)">Abrir tela</button>
+    </div>
+  }
+
+  @if (erroTela()) {
+    <p class="rounded-lg bg-red-500/10 p-3 text-sm text-red-600" role="alert" data-erro-tela>{{ erroTela() }}</p>
+  }
+
+  @if (erroLista()) {
+    <p class="text-sm text-red-600">{{ erroLista() }}</p>
+  } @else if (!carregou()) {
+    <p class="text-sm text-ink-muted">Carregando…</p>
+  } @else if (!consoles().length) {
+    <p class="text-sm text-ink-muted" data-sem-console>Nenhum console aberto neste condomínio agora.</p>
+  } @else {
+    <ul class="divide-y divide-line">
+      @for (c of consoles(); track c.socketId) {
+        <li class="flex flex-wrap items-center justify-between gap-2 py-2" [attr.data-console]="c.socketId">
+          <span class="min-w-0">
+            <span class="block truncate text-sm font-medium text-ink">{{ quem(c.tipo) }}: {{ c.nome }}</span>
+            <span class="block truncate text-xs text-ink-muted">
+              {{ c.rota || 'tela não informada' }}@if (ha(c.desde)) { · aberto {{ ha(c.desde) }} }
+            </span>
+          </span>
+          @if (emUsoPor(c); as quemUsa) {
+            <span class="text-xs text-ink-muted">Em uso por {{ quemUsa }}</span>
+          } @else {
+            <button type="button" class="btn-ghost btn-sm press" data-ver-tela [disabled]="abrindo() !== null" (click)="ver(c)">
+              {{ abrindo() === c.socketId ? 'Abrindo…' : rotuloBotao(c) }}
+            </button>
+          }
+        </li>
+      }
+    </ul>
+  }
+</div>

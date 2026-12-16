@@ -5,6 +5,9 @@ import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
 import { ToastService } from '../../shared/toast.service';
 import { CrmAtendimentoComponent } from './crm-atendimento.component';
+import { TelaApi } from '../tela/tela-api.service';
+import { TelaVisorStore } from '../tela/tela-visor.store';
+import { AuthService } from '../../auth/auth.service';
 
 const AGORA = new Date('2026-12-15T12:00:00.000Z');
 const min = (n: number) => new Date(AGORA.getTime() - n * 60_000).toISOString();
@@ -16,6 +19,14 @@ const RESUMOS = [
 
 const resumo = (id: number, extra: object) => ({ ...RESUMOS[0], id, ...extra });
 
+const SESSAO_TELA = {
+  id: 11, id_condominio: 3, forma: 'console', origem: 'porteiro', id_conversa: 2,
+  alvo_tipo: 'funcionario_portaria', alvo_id: 9, alvo_nome: 'Carlos', alvo_socket: 'sock-1',
+  operador_id: null, operador_nome: null, status: 'pedida', controle: false,
+  criada_em: min(2), inicio: null, teto_em: null, fim: null, encerrada_por: null, motivo_fim: null,
+};
+const CONSOLE_CARLOS = { socketId: 'sock-1', tipo: 'funcionario_portaria', id: 9, nome: 'Carlos', rota: '/portaria', desde: min(20) };
+
 const DETALHE = (id: number, textos: string[] = ['preciso de ajuda'], status = 'aberta') => ({
   conversa: { id, id_condominio: 3, aberta_por_tipo: 'funcionario_portaria', aberta_por_id: 9, aberta_por_nome: 'Carlos', status, atendente_id: null, atendente_nome: null, contexto: { rota: '/portaria/facial' }, causa: null, como_resolveu: null, criada_em: min(30), atualizada_em: min(5), resolvida_em: null },
   mensagens: textos.map((t, i) => ({ id: i + 1, id_conversa: id, autor_tipo: 'porteiro', autor_nome: 'Carlos', texto: t, criada_em: min(10), lida_em: null })),
@@ -23,6 +34,7 @@ const DETALHE = (id: number, textos: string[] = ['preciso de ajuda'], status = '
 
 describe('CrmAtendimentoComponent', () => {
   let api: Record<string, jest.Mock>;
+  let telaApi: Record<string, jest.Mock>;
   let store: { clientes: ReturnType<typeof signal>; abrirCliente: jest.Mock; abaPedidaDrawer: ReturnType<typeof signal<string | null>>; atendimentoMudou: ReturnType<typeof signal<number>> };
 
   function render() {
@@ -36,12 +48,20 @@ describe('CrmAtendimentoComponent', () => {
       atendimentoResolver: jest.fn(() => of({})),
     };
     store = { clientes: signal([{ id: 3, nome: 'Boa Vista' }]), abrirCliente: jest.fn(), abaPedidaDrawer: signal<string | null>(null), atendimentoMudou: signal(0) };
+    telaApi = {
+      consoles: jest.fn(() => of({ acesso_direto: true, consoles: [] })),
+      sessoes: jest.fn(() => of([])),
+      iniciar: jest.fn((_c: number, socketId: string, idConversa?: number) => of({ ...SESSAO_TELA, id: 20, alvo_socket: socketId, id_conversa: idConversa ?? null })),
+      visor: jest.fn((sid: number) => of({ ...SESSAO_TELA, id: sid })),
+    };
     TestBed.configureTestingModule({
       imports: [CrmAtendimentoComponent],
       providers: [
         { provide: CrmApi, useValue: api },
         { provide: CrmStore, useValue: store },
         { provide: ToastService, useValue: { trigger: jest.fn() } },
+        { provide: TelaApi, useValue: telaApi },
+        { provide: AuthService, useValue: { adminInfo: () => ({ id: 1, nome: 'Ana', role: 'admin' }) } },
       ],
     });
     const fixture = TestBed.createComponent(CrmAtendimentoComponent);
@@ -76,6 +96,52 @@ describe('CrmAtendimentoComponent', () => {
     expect(primeira).toContain('Carlos');
     expect(primeira).toContain('/portaria/facial');
     expect(primeira).toContain('12 min');
+  });
+
+  describe('tela do console', () => {
+    it('Ver tela: console de quem abriu aberto → inicia a sessão com a conversa e abre o visor', () => {
+      const { el, clicar } = render();
+      telaApi['consoles'].mockReturnValue(of({ acesso_direto: true, consoles: [{ ...CONSOLE_CARLOS, id: 99, socketId: 'outro' }, CONSOLE_CARLOS] }));
+      clicar('[data-conversa="2"]');
+      expect(telaApi['consoles']).toHaveBeenCalledWith(3);
+      const botao = el.querySelector<HTMLButtonElement>('[data-ver-tela]')!;
+      expect(botao.disabled).toBe(false);
+      clicar('[data-ver-tela]');
+      expect(telaApi['iniciar']).toHaveBeenCalledWith(3, 'sock-1', 2);
+      expect(TestBed.inject(TelaVisorStore).aberta()?.id).toBe(20);
+    });
+
+    it('console de quem abriu fechado → Ver tela desabilitado com o motivo', () => {
+      const { el, clicar } = render();
+      telaApi['consoles'].mockReturnValue(of({ acesso_direto: true, consoles: [{ ...CONSOLE_CARLOS, id: 99 }] }));
+      clicar('[data-conversa="2"]');
+      const botao = el.querySelector<HTMLButtonElement>('[data-ver-tela]')!;
+      expect(botao.disabled).toBe(true);
+      expect(botao.getAttribute('title')).toContain('não está aberto');
+    });
+
+    it('403 da chave do síndico aparece na conversa', () => {
+      const { el, clicar } = render();
+      telaApi['consoles'].mockReturnValue(of({ acesso_direto: false, consoles: [CONSOLE_CARLOS] }));
+      telaApi['iniciar'].mockReturnValue(throwError(() => ({ status: 403, error: { message: 'o síndico desligou o acesso direto' } })));
+      clicar('[data-conversa="2"]');
+      clicar('[data-ver-tela]');
+      expect(el.querySelector('[data-erro-tela]')!.textContent).toContain('Acesso direto desligado pelo síndico');
+      expect(TestBed.inject(TelaVisorStore).aberta()).toBeNull();
+    });
+
+    it('pedido do porteiro: aviso na lista e na conversa; Abrir tela abre o visor da sessão pedida', () => {
+      const { el, clicar } = render();
+      telaApi['sessoes'].mockReturnValue(of([SESSAO_TELA]));
+      telaApi['consoles'].mockReturnValue(of({ acesso_direto: true, consoles: [CONSOLE_CARLOS] }));
+      clicar('[data-conversa="2"]');
+      expect(el.querySelector('[data-conversa="2"] [data-pede-tela]')).not.toBeNull();
+      expect(el.querySelector('[data-pedido-tela]')!.textContent).toContain('pediu para o suporte ver a tela');
+      clicar('[data-abrir-pedido]');
+      expect(telaApi['visor']).toHaveBeenCalledWith(11);
+      expect(telaApi['iniciar']).not.toHaveBeenCalled();
+      expect(TestBed.inject(TelaVisorStore).aberta()?.id).toBe(11);
+    });
   });
 
   it('selos de estado e ordem: pediu atendente primeiro entre as abertas', () => {

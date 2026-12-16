@@ -48,6 +48,8 @@
     }
   </div>
 
+  <crm-tela-consoles [idCondominio]="idCondominio" />
+
   @if (estado(); as e) {
     @if (e.condominioAtivo) {
       <div class="card-inset p-4 space-y-3">

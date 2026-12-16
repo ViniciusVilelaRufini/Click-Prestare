@@ -10,6 +10,8 @@ import { SkeletonComponent } from '../shared/ui/skeleton.component';
 import { iniciais } from './crm-format';
 import { WhatsappApi } from './whatsapp.service';
 import { CrmApi } from './crm.service';
+import { VisorTelaComponent } from './tela/visor-tela.component';
+import { TelaVisorStore } from './tela/tela-visor.store';
 
 interface ItemNav {
   rota: string;
@@ -37,12 +39,14 @@ interface ItemNav {
     ClienteDrawerComponent,
     ToastContainerComponent,
     SkeletonComponent,
+    VisorTelaComponent,
   ],
   templateUrl: './crm-page.component.html',
 })
 export class CrmPageComponent implements OnInit, OnDestroy {
   readonly auth = inject(AuthService);
   readonly store = inject(CrmStore);
+  readonly telaVisor = inject(TelaVisorStore);
   private readonly router = inject(Router);
 
   readonly iniciais = iniciais;
