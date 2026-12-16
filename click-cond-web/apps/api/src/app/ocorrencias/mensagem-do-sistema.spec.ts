@@ -145,6 +145,60 @@ describe('Ocorrências — mensagem do sistema (CRM)', () => {
     expect(prisma.ocorrenciaMensagens.create.mock.calls[0][0].data.mensagem).toBe(gravado);
   });
 
+  // Revisão final (Entregas 4-5): imitações com Unicode (bidi, invisível dentro, hífen suave, homoglifo, largura total).
+  const ROTULOS_RESERVADOS: Array<[string, string, string]> = [
+    // [nome do caso, rótulo legítimo, rótulo com homoglifo cirílico/grego]
+    ['Diagnóstico', 'Diagnóstico Prestare', 'Diagn\u043Estico Prest\u0430re'],
+    ['Suporte', 'Suporte Prestare', 'Sup\u043Ert\u0435 Pr\u0435st\u03B1re'],
+  ];
+  const IMITACOES = ROTULOS_RESERVADOS.flatMap(([nome, rotulo, homoglifo]) => {
+    const [a, b] = rotulo.split(' ');
+    return [
+      [`${nome}: LRM antes`, `\u200E[${rotulo}] lrm`, 'lrm'],
+      [`${nome}: RLM antes`, `\u200F[${rotulo}] rlm`, 'rlm'],
+      [`${nome}: largura zero dentro`, `[${a}\u200B ${b}] zw`, 'zw'],
+      [`${nome}: LRM dentro`, `[${a.slice(0, 3)}\u200E${a.slice(3)} ${b}] lrm dentro`, 'lrm dentro'],
+      [`${nome}: hífen suave no início`, `\u00AD[${rotulo}] shy`, 'shy'],
+      [`${nome}: hífen suave no meio`, `[${a.slice(0, 4)}\u00AD${a.slice(4)} ${b}] shy meio`, 'shy meio'],
+      [`${nome}: homoglifo`, `[${homoglifo}] homo`, 'homo'],
+      [`${nome}: largura total`, `\uFF3B${rotulo}\uFF3D larga`, 'larga'],
+      [`${nome}: letras de largura total`, `[${String.fromCharCode(rotulo.charCodeAt(0) + 0xfee0)}${rotulo.slice(1)}] letra larga`, 'letra larga'],
+      [`${nome}: mistura`, `\u200F\u00AD \uFF3B${a}\u200B\u00AD ${b.replace('e', '\u0435')}\uFF3D  mistura`, 'mistura'],
+    ] as Array<[string, string, string]>;
+  });
+  it.each(IMITACOES)('a createMessage pública retira o prefixo imitado (%s)', async (_nome, enviado, gravado) => {
+    const { ocorrencias, prisma } = montar();
+    const autor = { sub: 100, typeAccess: 'Morador' } as any;
+
+    await ocorrencias.createMessage(5, 100, enviado, autor);
+
+    expect(prisma.ocorrenciaMensagens.create.mock.calls[0][0].data.mensagem).toBe(gravado);
+  });
+
+  it.each([
+    ['[Dúvida] portão', '[Dúvida] portão'],
+    ['[Diagnóstico] do portão', '[Diagnóstico] do portão'],
+    ['[Prestare] obrigado', '[Prestare] obrigado'],
+    ['[Suporte Prestare ok] texto', '[Suporte Prestare ok] texto'],
+    ['\u200E[Dúvida] com LRM', '\u200E[Dúvida] com LRM'],
+    ['Sem colchete nenhum', 'Sem colchete nenhum'],
+  ])('a createMessage pública não mexe em mensagem legítima: %p', async (enviado, gravado) => {
+    const { ocorrencias, prisma } = montar();
+    const autor = { sub: 100, typeAccess: 'Morador' } as any;
+
+    await ocorrencias.createMessage(5, 100, enviado, autor);
+
+    expect(prisma.ocorrenciaMensagens.create.mock.calls[0][0].data.mensagem).toBe(gravado);
+  });
+
+  it('a createMessage pública recusa mensagem que era só o prefixo imitado', async () => {
+    const { ocorrencias, prisma } = montar();
+    const autor = { sub: 100, typeAccess: 'Morador' } as any;
+
+    await expect(ocorrencias.createMessage(5, 100, '\u200F\uFF3BDiagn\u043Estico Prestare\uFF3D \u00AD', autor)).rejects.toThrow('Mensagem inválida.');
+    expect(prisma.ocorrenciaMensagens.create).not.toHaveBeenCalled();
+  });
+
   it('a createMessage pública mantém o texto quando o rótulo não está no início', async () => {
     const { ocorrencias, prisma } = montar();
     const autor = { sub: 100, typeAccess: 'Morador' } as any;

@@ -95,13 +95,49 @@ export interface AutoriaOcorrencia {
 }
 
 /**
- * Rótulos que só o createMessageDoSistema escreve no início da mensagem
- * (um ou mais, ignorando maiúsculas e espaços). A rota pública os retira.
+ * Rótulos que só o createMessageDoSistema escreve no início da mensagem (um ou mais). A rota pública os retira.
+ * Comparados já dobrados (ver `dobrarRotulo`): sem espaços, acentos, maiúsculas, invisíveis nem homoglifos.
  */
-const PREFIXO_RESERVADO = /^[\s\u200B-\u200D\u2060\uFEFF]*(?:\[\s*(?:suporte\s+prestare|kabania|diagn[oó]stico\s+prestare)\s*\]\s*)+/i;
+const ROTULOS_RESERVADOS = new Set(['suporteprestare', 'diagnosticoprestare', 'kabania']);
 
-/** Espaços e invisíveis (U+200B-U+200D, U+2060, U+FEFF) no início do texto. */
-const INVISIVEIS_INICIO = /^[\s\u200B-\u200D\u2060\uFEFF]+/;
+/** Espaços, formatação invisível (\p{Cf}: LRM/RLM, largura zero, BOM), marcas combinantes e hífen suave no início. */
+const INVISIVEIS_INICIO = /^[\s\p{Cf}\p{Mn}­]+/u;
+const INVISIVEIS = /[\p{Cf}\p{Mn}­]/gu;
+
+/** Cirílico e grego parecidos com letras latinas (em minúsculas: o rótulo é posto em minúsculas antes). */
+const HOMOGLIFOS: Record<string, string> = {
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', х: 'x', у: 'y', і: 'i', ѕ: 's', ј: 'j', к: 'k', м: 'm', н: 'h', т: 't', в: 'b',
+  α: 'a', ο: 'o', ρ: 'p', ε: 'e', ι: 'i', κ: 'k', ν: 'v', τ: 't', υ: 'u', χ: 'x',
+};
+
+/** Rótulo de dentro dos colchetes, dobrado para comparar: minúsculas, NFD sem acentos e invisíveis, homoglifos, sem espaços. */
+export function dobrarRotulo(rotulo: string): string {
+  return rotulo
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(INVISIVEIS, '')
+    .replace(/./gu, (c) => HOMOGLIFOS[c] ?? c)
+    .replace(/\s+/g, '');
+}
+
+/**
+ * Retira da mensagem da rota pública os rótulos reservados do início (um ou mais), mesmo imitados com Unicode:
+ * NFKC leva colchetes e letras de largura total ao ASCII; bidi, largura zero, hífen suave e homoglifos não
+ * escapam. Sem rótulo reservado, devolve o texto original intacto.
+ */
+export function retirarPrefixoReservado(mensagem: string): string {
+  let resto = mensagem.normalize('NFKC');
+  let retirou = false;
+  for (;;) {
+    const t = resto.replace(INVISIVEIS_INICIO, '');
+    if (!t.startsWith('[')) break;
+    const fim = t.indexOf(']');
+    if (fim < 0 || !ROTULOS_RESERVADOS.has(dobrarRotulo(t.slice(1, fim)))) break;
+    resto = t.slice(fim + 1);
+    retirou = true;
+  }
+  return retirou ? resto.replace(INVISIVEIS_INICIO, '') : mensagem;
+}
 
 /** Categoria criada pelo monitor de dispositivos (facial.service), não pela portaria. */
 const CATEGORIA_AUTOMATICA = 'Dispositivos';
@@ -962,13 +998,11 @@ export class OcorrenciasService {
     // createMessageDoSistema ("[Kabania]" segue reservado: há mensagens antigas
     // da integração removida); ninguém imita o suporte por aqui.
     if (typeof mensagem === 'string') {
-      // NFC (o "ó" decomposto não escapa) e sem invisíveis no início.
-      const normalizada = mensagem.normalize('NFC').replace(INVISIVEIS_INICIO, '');
-      if (PREFIXO_RESERVADO.test(normalizada)) mensagem = normalizada;
-    }
-    if (typeof mensagem === 'string' && PREFIXO_RESERVADO.test(mensagem)) {
-      mensagem = mensagem.replace(PREFIXO_RESERVADO, '');
-      if (!mensagem.trim()) throw new BadRequestException('Mensagem inválida.');
+      const semPrefixo = retirarPrefixoReservado(mensagem);
+      if (semPrefixo !== mensagem) {
+        mensagem = semPrefixo;
+        if (!mensagem.trim()) throw new BadRequestException('Mensagem inválida.');
+      }
     }
     const msg = await this.prisma.ocorrenciaMensagens.create({
       data: {
