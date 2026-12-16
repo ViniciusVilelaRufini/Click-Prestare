@@ -98,7 +98,10 @@ export interface AutoriaOcorrencia {
  * Rótulos que só o createMessageDoSistema escreve no início da mensagem
  * (um ou mais, ignorando maiúsculas e espaços). A rota pública os retira.
  */
-const PREFIXO_RESERVADO = /^\s*(?:\[\s*(?:suporte\s+prestare|kabania|diagn[oó]stico\s+prestare)\s*\]\s*)+/i;
+const PREFIXO_RESERVADO = /^[\s\u200B-\u200D\u2060\uFEFF]*(?:\[\s*(?:suporte\s+prestare|kabania|diagn[oó]stico\s+prestare)\s*\]\s*)+/i;
+
+/** Espaços e invisíveis (U+200B-U+200D, U+2060, U+FEFF) no início do texto. */
+const INVISIVEIS_INICIO = /^[\s\u200B-\u200D\u2060\uFEFF]+/;
 
 /** Categoria criada pelo monitor de dispositivos (facial.service), não pela portaria. */
 const CATEGORIA_AUTOMATICA = 'Dispositivos';
@@ -958,6 +961,11 @@ export class OcorrenciasService {
     // "[Suporte Prestare]" no início marca a mensagem que vem do
     // createMessageDoSistema ("[Kabania]" segue reservado: há mensagens antigas
     // da integração removida); ninguém imita o suporte por aqui.
+    if (typeof mensagem === 'string') {
+      // NFC (o "ó" decomposto não escapa) e sem invisíveis no início.
+      const normalizada = mensagem.normalize('NFC').replace(INVISIVEIS_INICIO, '');
+      if (PREFIXO_RESERVADO.test(normalizada)) mensagem = normalizada;
+    }
     if (typeof mensagem === 'string' && PREFIXO_RESERVADO.test(mensagem)) {
       mensagem = mensagem.replace(PREFIXO_RESERVADO, '');
       if (!mensagem.trim()) throw new BadRequestException('Mensagem inválida.');

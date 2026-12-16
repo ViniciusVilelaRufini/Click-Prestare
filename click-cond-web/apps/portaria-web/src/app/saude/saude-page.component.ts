@@ -209,6 +209,9 @@ export class SaudePageComponent implements OnInit, OnDestroy {
 function mensagemDoErro(e: unknown, padrao: string): string {
   if (e instanceof HttpErrorResponse) {
     if (e.status === 0) return 'Sem conexão com o servidor. Tente de novo.';
+    // Frases fixas: a `message` crua da API não vai para a tela nestes dois casos.
+    if (e.status === 404) return TEXTO_ITEM_RESOLVIDO;
+    if (e.status === 429) return 'Muitas tentativas. Espere um pouco e tente de novo.';
     const m = (e.error as any)?.message;
     if (e.status < 500 && typeof m === 'string' && m.trim()) return m;
   }

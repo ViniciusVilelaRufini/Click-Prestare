@@ -1,4 +1,4 @@
-import { Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { SaudeService, ItemSaude, GrupoSaude, MAPA_ITEM, TipoItemSaude } from './saude.service';
 import { DiagnosticoService } from './diagnostico.service';
 import { Alvo, CorrecaoOferecida, Ficha, QuemAge } from './diagnostico.tipos';
@@ -82,6 +82,33 @@ describe('SaudeService.resolver (R6)', () => {
       ServiceUnavailableException,
     );
     expect(m.executar).not.toHaveBeenCalled();
+  });
+
+  it('duas chamadas concorrentes no mesmo item: só uma aplica, a outra leva 409', async () => {
+    const alvo: Alvo = { tipo: 'morador', id: 7 };
+    const m = montar([{ tipo: 'rosto_erro', titulo: 'R', total: 1, itens: [item('rosto_erro', alvo)] }], () => [
+      { codigo: 'regravar_rosto', titulo: 'Regravar', autonomia: 'sozinha', executar: async () => ({ ok: true, texto: 'ok' }) },
+    ]);
+    const real = m.levantar.getMockImplementation()!;
+    m.levantar.mockImplementation(async (...a: any[]) => { await new Promise((r) => setTimeout(r, 20)); return (real as any)(...a); });
+    const [a, b] = await Promise.allSettled([
+      m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro),
+      m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro),
+    ]);
+    const ok = [a, b].filter((x) => x.status === 'fulfilled');
+    const erro = [a, b].filter((x) => x.status === 'rejected') as PromiseRejectedResult[];
+    expect(ok).toHaveLength(1);
+    expect(erro).toHaveLength(1);
+    expect(erro[0].reason).toBeInstanceOf(ConflictException);
+    expect(erro[0].reason.message).toBe('Já estão resolvendo esse item.');
+    expect(m.corrigir).toHaveBeenCalledTimes(1);
+    // Terminou: a trava é solta e uma nova chamada passa.
+    await expect(m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro)).resolves.toBeDefined();
+  });
+
+  it('sem o serviço de diagnóstico → 503 (não 404)', async () => {
+    const saude = new SaudeService({} as any, {} as any, {} as any, undefined);
+    await expect(saude.resolver(3, { tipo: 'rosto_erro', alvo: { tipo: 'morador', id: 7 } }, porteiro)).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('tipo desconhecido → 404 sem levantar', async () => {

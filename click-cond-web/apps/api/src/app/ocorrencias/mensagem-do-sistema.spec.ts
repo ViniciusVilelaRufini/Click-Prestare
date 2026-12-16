@@ -131,6 +131,11 @@ describe('Ocorrências — mensagem do sistema (CRM)', () => {
     ['[ Kabania ][Suporte Prestare] duplo', 'duplo'],
     ['[Diagnóstico Prestare] O aparelho voltou', 'O aparelho voltou'],
     ['[diagnostico prestare] falso', 'falso'],
+    ['[Diagnóstico Prestare] NFD', 'NFD'],
+    ['​[Diagnóstico Prestare] largura zero', 'largura zero'],
+    ['​[Suporte Prestare] largura zero', 'largura zero'],
+    ['﻿[Suporte Prestare] bom', 'bom'],
+    ['⁠‌ [Diagnóstico Prestare] misto', 'misto'],
   ])('a createMessage pública retira o prefixo reservado: %p', async (enviado, gravado) => {
     const { ocorrencias, prisma } = montar();
     const autor = { sub: 100, typeAccess: 'Morador' } as any;

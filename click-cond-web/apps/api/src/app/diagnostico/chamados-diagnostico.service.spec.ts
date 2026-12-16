@@ -139,6 +139,15 @@ describe('ChamadosDiagnosticoService (R7, R8, R12)', () => {
     expect(m.notas()[1]).not.toContain('Tentei:');
   });
 
+  it('corrigir que lança: a nota sai mesmo assim, com "não deu certo agora" e sem o erro bruto', async () => {
+    const m = montar();
+    jest.spyOn(m.diagnostico, 'corrigir').mockRejectedValue(new Error('ECONNRESET 10.0.0.9'));
+    await m.servico.aoAbrir(aberto());
+    expect(m.notas()).toHaveLength(1);
+    expect(m.notas()[0]).toContain('não deu certo agora');
+    expect(m.notas()[0]).not.toContain('ECONNRESET');
+  });
+
   it('reiniciar_aparelho (confirmar) e conferir_cadastros nunca são aplicados', async () => {
     const m = montar();
     await m.servico.aoAbrir(aberto());

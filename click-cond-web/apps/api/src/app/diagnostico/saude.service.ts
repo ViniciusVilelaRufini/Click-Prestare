@@ -1,8 +1,9 @@
-import { Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SuporteService } from '../suporte/suporte.service';
 import { lerBiometriaAutorizada, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { calcularIdade } from '../common/idade.util';
 import { Alvo, Ficha, QuemAge } from './diagnostico.tipos';
 import { DiagnosticoService } from './diagnostico.service';
@@ -139,12 +140,17 @@ export class SaudeService {
   private readonly logger = new Logger(SaudeService.name);
   private readonly cache = new Map<number, { em: number; painel: PainelSaude }>();
 
+  /** Trava do botão Resolver (um clique por item de cada vez, mesmo com várias réplicas). */
+  estado: Pick<EstadoCompartilhado, 'criarSeAusente' | 'remover'>;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly suporte: SuporteService,
     private readonly auditoria: AuditoriaService,
     @Optional() private readonly diagnostico?: DiagnosticoService,
-  ) {}
+  ) {
+    this.estado = new EstadoCompartilhado(prisma as any);
+  }
 
   /** Interruptor da varredura (R16) e a última passada terminada. */
   async lerVarredura(idCondominio: number): Promise<{ ligada: boolean; ultimaVarreduraEm: string | null }> {
@@ -196,15 +202,33 @@ export class SaudeService {
    */
   async resolver(idCondominio: number, chave: { tipo: TipoItemSaude; alvo: Alvo }, quem: QuemAge): Promise<RespostaResolver> {
     const m = Object.prototype.hasOwnProperty.call(MAPA_ITEM, chave?.tipo) ? MAPA_ITEM[chave.tipo] : null;
-    if (!m || !this.diagnostico) throw new NotFoundException(TEXTO_ITEM_RESOLVIDO);
+    if (!m) throw new NotFoundException(TEXTO_ITEM_RESOLVIDO);
+    if (!this.diagnostico) throw new ServiceUnavailableException('Não consegui conferir esse item agora. Tente de novo.');
+    const procurada = `${chave.tipo}:${chave.alvo?.tipo}:${chave.alvo?.id ?? 0}`;
+    const trava = `saude:resolver:${idCondominio}:${chave.tipo}:${procurada}`;
+    if (!(await this.estado.criarSeAusente(trava, 1, 30_000))) throw new ConflictException('Já estão resolvendo esse item.');
+    try {
+      return await this.resolverTravado(idCondominio, chave, quem, m, procurada);
+    } finally {
+      await this.estado.remover(trava).catch(() => undefined);
+    }
+  }
+
+  private async resolverTravado(
+    idCondominio: number,
+    chave: { tipo: TipoItemSaude; alvo: Alvo },
+    quem: QuemAge,
+    m: (typeof MAPA_ITEM)[TipoItemSaude],
+    procurada: string,
+  ): Promise<RespostaResolver> {
+    const diagnostico = this.diagnostico!;
     const painel = await this.levantar(idCondominio, { semCache: true, tipos: [chave.tipo], semCorte: true });
     const grupo = painel.grupos.find((g) => g.tipo === chave.tipo);
     if (grupo?.naoVerificado) throw new ServiceUnavailableException('Não consegui conferir esse item agora. Tente de novo.');
-    const procurada = `${chave.tipo}:${chave.alvo?.tipo}:${chave.alvo?.id ?? 0}`;
     const it = grupo?.itens.find((i) => i.chave === procurada);
     if (!it) throw new NotFoundException(TEXTO_ITEM_RESOLVIDO);
 
-    const execucao = await this.diagnostico.executar(m.ficha, { idCondominio, quem, origem: 'painel' }, it.alvo);
+    const execucao = await diagnostico.executar(m.ficha, { idCondominio, quem, origem: 'painel' }, it.alvo);
     const codigo = it.acao === 'aplicar' && m.sozinha ? resolverCodigo(m.sozinha, it.alvo) : null;
     const correcao = codigo
       ? execucao.correcoes.find(
@@ -212,7 +236,7 @@ export class SaudeService {
         )
       : undefined;
     if (correcao) {
-      const r = await this.diagnostico.corrigir(correcao.id, { idCondominio, quem, origem: 'painel' });
+      const r = await diagnostico.corrigir(correcao.id, { idCondominio, quem, origem: 'painel' });
       this.limparCache(idCondominio);
       return { acao: 'aplicada', ok: r.ok, texto: r.texto, idExecucao: execucao.id };
     }

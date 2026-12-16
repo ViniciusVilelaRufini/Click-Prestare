@@ -1,5 +1,7 @@
 import { Logger } from '@nestjs/common';
-import { LinhaPlacar, PlacarService, calcularPlacar, normalizarDias } from './placar.service';
+import * as fs from 'fs';
+import * as path from 'path';
+import { LinhaPlacar, PlacarService, TITULO_CORRECAO, calcularPlacar, normalizarDias } from './placar.service';
 
 const AGORA = new Date('2026-12-16T12:00:00.000Z');
 const MIN = 60_000;
@@ -105,11 +107,49 @@ describe('calcularPlacar (R11)', () => {
     ], nomes(), 30);
     const r = p.correcoes.find((x) => x.codigo === 'regravar_rosto')!;
     expect(r).toMatchObject({ ficha: 'pessoa', oferecida: 4, aplicada: 2, falhou: 1, sucesso: 1, falha: 1, voltou: 1, taxa: 0.5 });
-    // Título da correção: o mais recente visto (a linha mais nova é a de menor seq → criada por último).
-    expect(r.titulo).toBe('Regravar o rosto');
+    // Título da correção: sempre o do catálogo fixo.
+    expect(r.titulo).toBe(TITULO_CORRECAO.regravar_rosto);
     const l = p.correcoes.find((x) => x.codigo === 'lembrar_biometria')!;
     expect(l.titulo).not.toContain('João');
     expect(JSON.stringify(p)).not.toContain('João');
+  });
+
+  it('pedir_foto_app com nome no título gravado: o JSON do placar não leva o nome', () => {
+    const c = (codigo: string, titulo: string) => ({ id: `x.${codigo}`, codigo, titulo, autonomia: 'confirmar', soSindico: false, estado: 'aplicada' });
+    const p = calcularPlacar([
+      linha({ cs: [c('pedir_foto_app', 'Pedir foto nova a Maria Aparecida pelo app')] }),
+      linha({ cs: [c('codigo_novo_sem_catalogo', 'Fazer algo com Maria Aparecida')] }),
+    ], nomes(), 30);
+    expect(JSON.stringify(p)).not.toContain('Maria');
+    expect(p.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.titulo).toBe(TITULO_CORRECAO.pedir_foto_app);
+    expect(p.correcoes.find((x) => x.codigo === 'codigo_novo_sem_catalogo')!.titulo).toBe('codigo_novo_sem_catalogo');
+  });
+
+  it('todo código de correção das fichas está no catálogo de títulos', () => {
+    const dir = path.join(__dirname, 'fichas');
+    const codigos = new Set<string>();
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.ts') && !n.endsWith('.spec.ts'))) {
+      const linhas = fs.readFileSync(path.join(dir, f), 'utf8').split(/\r?\n/);
+      linhas.forEach((ln, i) => {
+        const m = /codigo:\s*['`]([a-z_]+)/.exec(ln);
+        if (!m) return;
+        const janela = linhas.slice(i, i + 4).join(' ');
+        if (/autonomia:\s*'/.test(janela) && !/estado:/.test(ln)) codigos.add(m[1]);
+      });
+    }
+    expect(codigos.size).toBeGreaterThan(20);
+    const faltam = [...codigos].filter((c) => !(c in TITULO_CORRECAO));
+    expect(faltam).toEqual([]);
+  });
+
+  it('chamadosAutomaticos conta chamados distintos (a reverificação grava uma 2ª execução)', () => {
+    const p = calcularPlacar([
+      linha({ ficha: 'aparelhos', alvo_tipo: 'aparelho', alvo_id: 12, origem: 'chamado', id_ocorrencia: 500 }),
+      linha({ ficha: 'aparelhos', alvo_tipo: 'aparelho', alvo_id: 12, origem: 'chamado', id_ocorrencia: 500 }),
+      linha({ ficha: 'aparelhos', alvo_tipo: 'aparelho', alvo_id: 12, origem: 'chamado', id_ocorrencia: 501 }),
+    ], nomes({ 1: 'Boa Vista' }, { 12: { nome: 'Entrada', idCondominio: 1 } }), 30);
+    expect(p.condominios[0].chamadosAutomaticos).toBe(2);
+    expect(p.aparelhos[0].chamadosAutomaticos).toBe(2);
   });
 
   it('aparelhos agregados pelo id do código, com nome e condomínio; chamados automáticos por aparelho', () => {
@@ -214,9 +254,30 @@ describe('PlacarService', () => {
     const p = await servico.calcular(90);
     const chamadas = prisma.diagnostico_Execucoes.findMany.mock.calls;
     expect(chamadas[0][0].take).toBe(2000);
-    expect(chamadas).toHaveLength(25);
+    expect(chamadas).toHaveLength(26);
+    expect(chamadas[25][0].take).toBe(1);
     expect(p.periodo.cortado).toBe(true);
     expect(p.fichas[0].execucoes).toBe(50_000);
+  });
+
+  it('exatamente 50.000 linhas não marca cortado', async () => {
+    const exatas = Array.from({ length: 50_000 }, (_, i) => ({ ...linha(), id: String(i) }));
+    const { servico } = montar(exatas as any);
+    const p = await servico.calcular(90);
+    expect(p.periodo.cortado).toBe(false);
+    expect(p.fichas[0].execucoes).toBe(50_000);
+  });
+
+  it('custo global sem filtro; com id_condominio omite rekognition e estimativaUsd e marca o escopo', async () => {
+    const g = await montar([]).servico.calcular(30);
+    expect(g.custo.escopo).toBe('global');
+    expect(g.custo.rekognition).toHaveLength(2);
+    expect(g.custo.estimativaUsd).toBe(0.15);
+    const c = await montar([]).servico.calcular(30, 1);
+    expect(c.custo.escopo).toBe('condominio');
+    expect('rekognition' in c.custo).toBe(false);
+    expect('estimativaUsd' in c.custo).toBe(false);
+    expect(c.custo.varreduras).toBe(4);
   });
 
   it('abaixo do teto não marca cortado', async () => {

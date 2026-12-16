@@ -25,8 +25,10 @@ export interface Placar {
   condominios: Array<{ id: number; nome: string; execucoes: number; comProblema: number; chamadosAutomaticos: number; achadoMaisComum: string | null }>;
   aparelhos: Array<{ id: number; nome: string; idCondominio: number; condominio: string; offline: number; chamadosAutomaticos: number }>;
   custo: {
-    rekognition: Array<{ dia: string; origem: string; imagens: number }>;
-    estimativaUsd: number;
+    /** Escopo do custo: os contadores do Rekognition são globais; com filtro por condomínio saem do JSON. */
+    escopo: 'global' | 'condominio';
+    rekognition?: Array<{ dia: string; origem: string; imagens: number }>;
+    estimativaUsd?: number;
     varreduras: number;
     /** Passadas da varredura noturna por motivo da parada (valores gravados em `saude_varreduras.parou`). */
     varredurasPorParada: Record<ParadaVarredura, number>;
@@ -64,14 +66,37 @@ export const DEFINICOES_PLACAR: string[] = [
   'Execuções de antes de 16/12/2026 não têm origem nem "voltou": entram só na contagem.',
 ];
 
-/** Correções cujo título gravado leva o nome da pessoa ou do aparelho: no placar vai o título genérico. */
-const TITULO_CORRECAO_GENERICO: Record<string, string> = {
-  enviar_link_senha: 'Enviar link de nova senha',
-  lembrar_biometria: 'Lembrar de responder sobre a biometria no app',
-  push_teste: 'Mandar aviso de teste ao celular',
+/**
+ * Lista de permitidos: o título publicado de cada correção vem deste catálogo (fixo por código-base, sem nome de
+ * pessoa nem de aparelho). Código fora do catálogo: o placar publica o próprio código, nunca o título gravado.
+ * Correção nova nas fichas precisa entrar aqui (há teste que percorre os códigos das fichas).
+ */
+export const TITULO_CORRECAO: Record<string, string> = {
+  escalar: 'Falar com atendente',
+  reiniciar_agente: 'Reiniciar o programa do computador da portaria',
+  atualizar_agente: 'Atualizar o programa da portaria',
   acertar_relogio: 'Acertar o relógio do aparelho',
-  conferir_cadastros: 'Conferir os cadastros do aparelho',
   reiniciar_aparelho: 'Reiniciar o aparelho',
+  conferir_cadastros: 'Conferir os cadastros do aparelho',
+  enviar_link_senha: 'Enviar link de nova senha',
+  enviar_acesso: 'Enviar o acesso ao app (passo a passo)',
+  editar_cadastro: 'Completar o cadastro (passo a passo)',
+  push_teste: 'Mandar aviso de teste ao celular',
+  push_teste_unidade: 'Mandar aviso de teste aos celulares da unidade',
+  avisar_sindico: 'Avisar o síndico que ninguém atende o interfone',
+  ver_chamadas: 'Ver as chamadas do interfone (passo a passo)',
+  renovar_visita: 'Fazer uma nova visita (passo a passo)',
+  regravar_pin: 'Regravar o PIN no facial',
+  lembrar_biometria: 'Lembrar de responder sobre a biometria no app',
+  pedir_foto_app: 'Pedir foto nova pelo app',
+  regravar_rosto: 'Regravar o rosto no facial',
+  foto_no_balcao: 'Tirar a foto agora (passo a passo)',
+  ajustar_dias: 'Mudar os dias de acesso (passo a passo)',
+  reenviar_aviso: 'Reenviar o aviso ao morador',
+  corrigir_unidade: 'Corrigir a unidade da encomenda',
+  liberar_entrega: 'Atender a entrega no detalhe do delivery',
+  reativar: 'Como reativar o porteiro',
+  destravar_login: 'Destravar o login do porteiro',
 };
 
 const PAGINA = 2_000;
@@ -143,14 +168,14 @@ export function calcularPlacar(
   const titulos = new Map<string, string>(); // `${ficha}|${base}` → título da verificação
   type AcCorr = { ficha: string; codigo: string; titulo: string; tituloEm: number; oferecida: number; aplicada: number; falhou: number; sucesso: number; falha: number; voltou: number };
   const correcoes = new Map<string, AcCorr>();
-  type AcCond = { execucoes: number; comProblema: number; chamados: number; achados: Map<string, number> };
+  type AcCond = { execucoes: number; comProblema: number; chamados: Set<string>; achados: Map<string, number> };
   const conds = new Map<number, AcCond>();
   const tituloBase = new Map<string, string>(); // base → título (para o achado do condomínio)
-  type AcAp = { idCondominio: number; offline: number; chamados: number };
+  type AcAp = { idCondominio: number; offline: number; chamados: Set<string> };
   const aparelhos = new Map<number, AcAp>();
   const ap = (id: number, idCondominio: number): AcAp => {
     let a = aparelhos.get(id);
-    if (!a) aparelhos.set(id, (a = { idCondominio: nomes.aparelhos.get(id)?.idCondominio ?? idCondominio, offline: 0, chamados: 0 }));
+    if (!a) aparelhos.set(id, (a = { idCondominio: nomes.aparelhos.get(id)?.idCondominio ?? idCondominio, offline: 0, chamados: new Set() }));
     return a;
   };
 
@@ -190,10 +215,12 @@ export function calcularPlacar(
     for (const b of bases) somar(f.achados, b);
 
     let cd = conds.get(l.id_condominio);
-    if (!cd) conds.set(l.id_condominio, (cd = { execucoes: 0, comProblema: 0, chamados: 0, achados: new Map() }));
+    if (!cd) conds.set(l.id_condominio, (cd = { execucoes: 0, comProblema: 0, chamados: new Set(), achados: new Map() }));
     cd.execucoes++;
     if (temProblema) cd.comProblema++;
-    if (origem === 'chamado') cd.chamados++;
+    // A reverificação grava uma 2ª execução do mesmo chamado: conta o chamado, não a execução.
+    const chaveChamado = l.id_ocorrencia ? `o${l.id_ocorrencia}` : `l${l.id}`;
+    if (origem === 'chamado') cd.chamados.add(chaveChamado);
     for (const b of bases) somar(cd.achados, b);
 
     for (const codigo of new Set(codigos)) {
@@ -201,7 +228,7 @@ export function calcularPlacar(
       if (m) ap(Number(m[1]), l.id_condominio).offline++;
     }
     if (origem === 'chamado' && l.alvo_tipo === 'aparelho' && Number.isInteger(l.alvo_id) && (l.alvo_id as number) > 0) {
-      ap(l.alvo_id as number, l.id_condominio).chamados++;
+      ap(l.alvo_id as number, l.id_condominio).chamados.add(chaveChamado);
     }
 
     const criada = new Date(l.criada_em).getTime() || 0;
@@ -215,7 +242,7 @@ export function calcularPlacar(
       if (!a) correcoes.set(k, (a = { ficha: l.ficha, codigo: base, titulo: '', tituloEm: -1, oferecida: 0, aplicada: 0, falhou: 0, sucesso: 0, falha: 0, voltou: 0 }));
       if (criada > a.tituloEm) {
         a.tituloEm = criada;
-        a.titulo = TITULO_CORRECAO_GENERICO[base] ?? String(corr.titulo ?? base).trim();
+        a.titulo = Object.prototype.hasOwnProperty.call(TITULO_CORRECAO, base) ? TITULO_CORRECAO[base] : base;
       }
       a.oferecida++;
       if (corr.estado === 'aplicada') {
@@ -271,21 +298,21 @@ export function calcularPlacar(
         nome: nomes.condominios.get(id) ?? `Condomínio ${id}`,
         execucoes: c.execucoes,
         comProblema: c.comProblema,
-        chamadosAutomaticos: c.chamados,
+        chamadosAutomaticos: c.chamados.size,
         achadoMaisComum: top ? tituloBase.get(top[0]) ?? top[0] : null,
       };
     })
     .sort((a, b) => b.execucoes - a.execucoes || a.id - b.id);
 
   const saidaAparelhos: Placar['aparelhos'] = [...aparelhos.entries()]
-    .filter(([, a]) => a.offline > 0 || a.chamados > 0)
+    .filter(([, a]) => a.offline > 0 || a.chamados.size > 0)
     .map(([id, a]) => ({
       id,
       nome: nomes.aparelhos.get(id)?.nome ?? `Aparelho ${id}`,
       idCondominio: a.idCondominio,
       condominio: nomes.condominios.get(a.idCondominio) ?? `Condomínio ${a.idCondominio}`,
       offline: a.offline,
-      chamadosAutomaticos: a.chamados,
+      chamadosAutomaticos: a.chamados.size,
     }))
     .sort((a, b) => b.offline - a.offline || b.chamadosAutomaticos - a.chamadosAutomaticos || a.id - b.id);
 
@@ -324,12 +351,14 @@ export class PlacarService {
     const d = normalizarDias(dias);
     const agora = new Date();
     const de = new Date(agora.getTime() - d * DIA_MS);
-    const filtroCond = Number.isInteger(idCondominio) && (idCondominio as number) > 0 ? { id_condominio: idCondominio as number } : {};
+    const porCondominio = Number.isInteger(idCondominio) && (idCondominio as number) > 0;
+    const filtroCond = porCondominio ? { id_condominio: idCondominio as number } : {};
 
     const linhas: LinhaPlacar[] = [];
     let cortado = false;
     for (let skip = 0; ; skip += PAGINA) {
-      const take = Math.min(PAGINA, TETO_LINHAS - linhas.length);
+      // Pede uma linha a mais que o teto: só passa de 50.000 se houver mesmo a 50.001ª.
+      const take = Math.min(PAGINA, TETO_LINHAS + 1 - linhas.length);
       const pagina: LinhaPlacar[] = await this.prisma.diagnostico_Execucoes.findMany({
         where: { criada_em: { gte: de }, ...filtroCond },
         select: SELECT_LINHA,
@@ -339,8 +368,9 @@ export class PlacarService {
       }) as any;
       linhas.push(...pagina);
       if (pagina.length < take) break;
-      if (linhas.length >= TETO_LINHAS) {
+      if (linhas.length > TETO_LINHAS) {
         cortado = true;
+        linhas.length = TETO_LINHAS;
         break;
       }
     }
@@ -384,8 +414,13 @@ export class PlacarService {
     return {
       ...base,
       custo: {
-        rekognition: rekognition as Placar['custo']['rekognition'],
-        estimativaUsd: Math.round(imagens * USD_POR_IMAGEM * 1000) / 1000,
+        escopo: porCondominio ? 'condominio' : 'global',
+        ...(porCondominio
+          ? {}
+          : {
+              rekognition: rekognition as Placar['custo']['rekognition'],
+              estimativaUsd: Math.round(imagens * USD_POR_IMAGEM * 1000) / 1000,
+            }),
         varreduras: (varreduras as unknown[]).length,
         varredurasPorParada: porParada,
       },

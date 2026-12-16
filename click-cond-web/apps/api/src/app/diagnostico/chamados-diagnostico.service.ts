@@ -173,7 +173,12 @@ export class ChamadosDiagnosticoService implements OnModuleInit, OnModuleDestroy
       if (!SOZINHA_NO_CHAMADO.includes(base) || c.autonomia !== 'sozinha' || c.estado !== 'oferecida') continue;
       const marca = base === 'atualizar_agente' ? `diag:chamado:atualizar:${ctx.idCondominio}` : `diag:chamado:${base}:${ctx.idCondominio}`;
       if (!(await this.estado.criarSeAusente(marca, { ocorrencia: e.idOcorrencia }, DIA_MS))) continue;
-      const r = await this.diagnostico.corrigir(c.id, ctx);
+      let r: { ok: boolean; texto: string } = { ok: false, texto: '' };
+      try {
+        r = await this.diagnostico.corrigir(c.id, ctx);
+      } catch (err: any) {
+        this.logger.warn(`Correção ${base} do chamado ${e.idOcorrencia} lançou: ${err?.message ?? err}`);
+      }
       // Falha: texto fixo (o texto da correção pode trazer o erro bruto do aparelho).
       aplicadas.push({ titulo: c.titulo, texto: r.ok ? r.texto : 'não deu certo agora' });
     }

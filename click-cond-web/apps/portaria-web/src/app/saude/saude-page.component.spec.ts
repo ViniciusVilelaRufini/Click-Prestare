@@ -129,11 +129,27 @@ describe('SaudePageComponent', () => {
     expect(m.ajuda.abrir).not.toHaveBeenCalled();
   });
 
+  it('404 ao abrir a conversa e 429 mostram frase fixa, nunca a message crua da API', async () => {
+    const m = montar();
+    await estabilizar(m.fixture);
+    m.saude.resolver.mockReturnValue(of({ acao: 'chat', idExecucao: 'b'.repeat(32), rotulo: 'x' }));
+    m.saude.abrirConversaDiagnostico.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404, error: { message: 'Execução 123 do condomínio 9 não existe' } })));
+    m.botoes()[0].click();
+    await estabilizar(m.fixture);
+    expect(m.toast.error).toHaveBeenCalledWith('Esse item já foi resolvido', expect.any(Number));
+    m.toast.error.mockClear();
+    m.saude.resolver.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 429, error: { message: 'ThrottlerException: 10 por 60000 ms' } })));
+    m.botoes()[0].click();
+    await estabilizar(m.fixture);
+    expect(m.toast.error).toHaveBeenCalledWith('Muitas tentativas. Espere um pouco e tente de novo.', expect.any(Number));
+    expect(JSON.stringify(m.toast.error.mock.calls)).not.toMatch(/Throttler|Execução 123/);
+  });
+
   it('falha ao abrir a conversa não abre o painel e avisa', async () => {
     const m = montar();
     await estabilizar(m.fixture);
     m.saude.resolver.mockReturnValue(of({ acao: 'chat', idExecucao: 'b'.repeat(32), rotulo: 'x' }));
-    m.saude.abrirConversaDiagnostico.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+    m.saude.abrirConversaDiagnostico.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
     m.botoes()[0].click();
     await estabilizar(m.fixture);
     expect(m.toast.error).toHaveBeenCalledWith('Não consegui abrir a conversa com o diagnóstico. Tente de novo.', expect.any(Number));
