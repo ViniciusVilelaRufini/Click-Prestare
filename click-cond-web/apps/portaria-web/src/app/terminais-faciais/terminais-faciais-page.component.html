@@ -1092,8 +1092,10 @@
             class="flex items-center gap-2 pt-3 border-t border-slate-200/60 dark:border-white/5 flex-wrap"
           >
             @if (t.tipo === 'botoeira' || t.tipo === 'catraca') {
+              <!-- data-tela-bloqueado: aciona o relé; a Prestare vendo a tela nunca aciona. -->
               <button
                 (click)="trigger(t)"
+                data-tela-bloqueado
                 [disabled]="triggeringId() === t.id"
                 class="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
               >
