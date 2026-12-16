@@ -32,6 +32,8 @@ export { SELETOR_BLOQUEADO };
  *  - `tela:eventos {sid, lote}`: `lote` é um array de eventos do rrweb (a cada 200 ms).
  *  - `tela:snapshot {sid, parte, total, dados}`: juntando `dados` das partes 0..total-1, sai o JSON de um array de
  *    eventos do rrweb (Meta + FullSnapshot). Partes de até 256 KB, enviadas em sequência.
+ *  - Snapshot novo também a cada troca de rota (SNAPSHOT_ROTA_MS depois) e a cada CHECKOUT_MS, além de quando a
+ *    operadora pede (`tela:snapshot-pedido`, que o CRM também manda quando o replay diverge).
  *
  * O rrweb é carregado sob demanda (import dinâmico), só quando uma sessão fica ativa.
  */
@@ -73,6 +75,12 @@ export const PEDACO_SNAPSHOT = 256 * 1024;
 export const MAX_PARTES_SNAPSHOT = 400;
 /** Lote grande demais para uma mensagem: vira vários; um evento sozinho acima disto vira um snapshot novo. */
 export const MAX_LOTE = 512 * 1024;
+/**
+ * Rede de segurança do replay da operadora: snapshot completo novo um pouco depois de cada troca de rota (a tela nova
+ * já desenhada) e, de qualquer jeito, a cada CHECKOUT_MS (checkout do rrweb).
+ */
+export const SNAPSHOT_ROTA_MS = 600;
+export const CHECKOUT_MS = 60_000;
 /** Quanto a gravação espera a faixa aparecer na tela antes de desistir. */
 export const ESPERA_FAIXA_MS = 3_000;
 const PASSO_FAIXA_MS = 50;
@@ -152,6 +160,7 @@ export class TelaSuporteService {
   private geracaoRetomar = 0;
   private chaveSessao: string | null | undefined;
   private esperandoFaixa: (() => void)[] = [];
+  private timerSnapshotRota?: ReturnType<typeof setTimeout>;
 
   constructor() {
     // Troca de pessoa/condomínio (logout, outro login): a sessão anterior para aqui na hora.
@@ -208,7 +217,10 @@ export class TelaSuporteService {
     ];
     this.rotas = this.router.events
       ?.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
-      .subscribe(() => void this.anunciar());
+      .subscribe(() => {
+        void this.anunciar();
+        this.agendarSnapshotDaRota();
+      });
     if (this.realtime.conectado()) void this.aoConectar();
   }
 
@@ -411,6 +423,7 @@ export class TelaSuporteService {
         collectFonts: false,
         inlineImages: false,
         sampling: { mousemove: 100, scroll: 150, media: 800, input: 'last' },
+        checkoutEveryNms: CHECKOUT_MS,
       });
     } catch {
       this.pararGravacao();
@@ -418,7 +431,22 @@ export class TelaSuporteService {
     }
   }
 
+  /** Troca de rota gravando: snapshot novo quando a tela nova assentar (várias trocas seguidas = um só). */
+  private agendarSnapshotDaRota(): void {
+    const g = this.gravacao;
+    if (!g) return;
+    clearTimeout(this.timerSnapshotRota);
+    this.timerSnapshotRota = setTimeout(() => {
+      this.timerSnapshotRota = undefined;
+      if (this.gravacao !== g || !this.podeEnviar(g)) return;
+      this.enviarLote();
+      this.novoSnapshot();
+    }, SNAPSHOT_ROTA_MS);
+  }
+
   private pararGravacao(): void {
+    clearTimeout(this.timerSnapshotRota);
+    this.timerSnapshotRota = undefined;
     const g = this.gravacao;
     this.gravacao = null;
     this.iniciando = null;
@@ -490,7 +518,11 @@ export class TelaSuporteService {
         return;
       }
       if (tamanho + t > MAX_LOTE && lote.length) {
-        this.realtime.emitir('tela:eventos', { sid: g.sid, lote });
+        if (!this.realtime.emitir('tela:eventos', { sid: g.sid, lote })) {
+          // Um pedaço não saiu: o resto não serve sem ele. O próximo envio começa por um snapshot novo.
+          g.precisaSnapshot = true;
+          return;
+        }
         lote = [];
         tamanho = 0;
       }

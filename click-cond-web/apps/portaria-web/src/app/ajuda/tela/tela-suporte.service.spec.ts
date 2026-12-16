@@ -8,7 +8,7 @@ import { AuthService } from '../../auth/auth.service';
 import { RealtimeService } from '../../shared/realtime.service';
 import { FaixaTelaComponent } from './faixa-tela.component';
 import {
-  CARREGAR_GRAVADOR, CHAVE_SID, ESPERA_FAIXA_MS, FuncaoGravar, LOTE_MS, PEDACO_SNAPSHOT, RETOMAR_INTERVALO_MS, SELETOR_BLOQUEADO,
+  CARREGAR_GRAVADOR, CHAVE_SID, CHECKOUT_MS, ESPERA_FAIXA_MS, FuncaoGravar, LOTE_MS, MAX_LOTE, PEDACO_SNAPSHOT, SNAPSHOT_ROTA_MS, RETOMAR_INTERVALO_MS, SELETOR_BLOQUEADO,
   TelaSuporteService,
 } from './tela-suporte.service';
 
@@ -239,6 +239,84 @@ describe('TelaSuporteService + faixa (suporte vê a tela do console)', () => {
     expect(rt.de('tela:eventos')).toHaveLength(0);
     jest.advanceTimersByTime(LOTE_MS);
     expect(rt.de('tela:eventos')).toEqual([{ sid: 9, lote: [expect.objectContaining({ timestamp: 5 }), expect.objectContaining({ timestamp: 6 })] }]);
+  });
+
+  describe('o replay da operadora nunca congela em silêncio', () => {
+    async function gravando() {
+      jest.useFakeTimers();
+      await montarFaixa();
+      rt.servidor('tela:estado', ESTADO());
+      await jest.advanceTimersByTimeAsync(0);
+      await assentar();
+      expect(rt.de('tela:snapshot')).toHaveLength(1);
+      rt.emitidos.length = 0;
+    }
+
+    it('lote grande (troca de rota com tabela) sai em vários envios, cada um até MAX_LOTE, na ordem', async () => {
+      await gravando();
+      const terco = 'x'.repeat(Math.floor(MAX_LOTE / 3));
+      for (let i = 0; i < 5; i++) grav.estado.opcoes.emit({ type: 3, timestamp: 10 + i, data: { terco } });
+      await jest.advanceTimersByTimeAsync(LOTE_MS);
+      const lotes = rt.de('tela:eventos');
+      expect(lotes.length).toBeGreaterThan(1);
+      expect(lotes.every((l: any) => JSON.stringify(l.lote).length <= MAX_LOTE + 1_000)).toBe(true);
+      expect(lotes.flatMap((l: any) => l.lote.map((e: any) => e.timestamp))).toEqual([10, 11, 12, 13, 14]);
+      expect((grav.record as any).takeFullSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('um evento sozinho acima do teto não é descartado em silêncio: vira snapshot completo novo', async () => {
+      await gravando();
+      grav.estado.opcoes.emit({ type: 3, timestamp: 10, data: { n: 'antes' } });
+      grav.estado.opcoes.emit({ type: 3, timestamp: 11, data: { gigante: 'x'.repeat(MAX_LOTE + 1) } });
+      await jest.advanceTimersByTimeAsync(LOTE_MS);
+      expect((grav.record as any).takeFullSnapshot).toHaveBeenCalledWith(true);
+      expect(rt.de('tela:snapshot')).toHaveLength(1);
+      expect(rt.de('tela:eventos')).toEqual([]);
+    });
+
+    it('pedaço do lote que não sai (sem conexão no meio): o próximo envio começa por um snapshot novo', async () => {
+      await gravando();
+      const metade = 'x'.repeat(Math.floor(MAX_LOTE / 2) + 10);
+      grav.estado.opcoes.emit({ type: 3, timestamp: 10, data: { metade } });
+      grav.estado.opcoes.emit({ type: 3, timestamp: 11, data: { metade } });
+      rt.emitir.mockImplementationOnce(() => false);
+      await jest.advanceTimersByTimeAsync(LOTE_MS);
+      expect(rt.de('tela:eventos')).toEqual([]);
+      grav.estado.opcoes.emit({ type: 3, timestamp: 12, data: {} });
+      await jest.advanceTimersByTimeAsync(LOTE_MS);
+      expect((grav.record as any).takeFullSnapshot).toHaveBeenCalledTimes(1);
+      expect(rt.de('tela:snapshot')).toHaveLength(1);
+    });
+
+    it('troca de rota gravando: snapshot completo novo quando a tela assenta (trocas seguidas = um só)', async () => {
+      await gravando();
+      rotas.next(new NavigationEnd(1, '/visitantes', '/visitantes'));
+      await jest.advanceTimersByTimeAsync(SNAPSHOT_ROTA_MS / 2);
+      rotas.next(new NavigationEnd(2, '/prestadores', '/prestadores'));
+      await jest.advanceTimersByTimeAsync(SNAPSHOT_ROTA_MS - 1);
+      expect((grav.record as any).takeFullSnapshot).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect((grav.record as any).takeFullSnapshot).toHaveBeenCalledTimes(1);
+      expect(rt.de('tela:snapshot')).toHaveLength(1);
+    });
+
+    it('troca de rota depois de encerrar: nada sai', async () => {
+      await gravando();
+      rotas.next(new NavigationEnd(1, '/visitantes', '/visitantes'));
+      rt.servidor('tela:estado', ESTADO({ status: 'encerrada' }));
+      await jest.advanceTimersByTimeAsync(SNAPSHOT_ROTA_MS * 2);
+      expect((grav.record as any).takeFullSnapshot).not.toHaveBeenCalled();
+      expect(rt.de('tela:snapshot')).toHaveLength(0);
+    });
+
+    it('checkout do rrweb a cada 60 s, com as mesmas máscaras', () => {
+      expect(CHECKOUT_MS).toBe(60_000);
+      return gravando().then(() => {
+        expect(grav.estado.opcoes).toEqual(
+          expect.objectContaining({ checkoutEveryNms: CHECKOUT_MS, maskAllInputs: true, blockSelector: SELETOR_BLOQUEADO }),
+        );
+      });
+    });
   });
 
   it('controle ligado: a faixa diz "controlando"', async () => {
