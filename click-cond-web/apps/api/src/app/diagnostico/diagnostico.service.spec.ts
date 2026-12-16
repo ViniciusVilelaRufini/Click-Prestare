@@ -157,6 +157,17 @@ describe('DiagnosticoService', () => {
     expect(executar).not.toHaveBeenCalled();
   });
 
+  it('ia nunca aplica pedir_foto_app (confirmar) -> 403', async () => {
+    const executar = jest.fn(async () => ({ ok: true, texto: 'Pedido enviado.' }));
+    const { servico } = montar(executar);
+    servico.registrar({ id: 'aparelhos', alvos: ['morador'], conferir: async () => ({ rotulo: 'r', verificacoes: [], achados: [],
+      correcoes: [{ codigo: 'pedir_foto_app', titulo: 'Pedir foto nova a Ana pelo app', autonomia: 'confirmar', executar }] }) });
+    const ex = await servico.executar('aparelhos', ctx(), alvo);
+    const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
+    await expect(servico.corrigir(ex.correcoes[0].id, ctx(ia))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(executar).not.toHaveBeenCalled();
+  });
+
   it('sistema + sozinha roda; operadora + soSindico roda', async () => {
     const executar = jest.fn(async () => ({ ok: true, texto: 'ok' }));
     const { servico } = montar(executar);

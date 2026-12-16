@@ -25,6 +25,8 @@ import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
 import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
 import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-qualidade.service';
 import { MotivoRosto } from '../../interfone/foto-rosto';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { EnviosService, quandoBrasilia, refFoto } from '../envios.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, EstadoVerificacao, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
@@ -41,6 +43,12 @@ const JANELA_NAO_IDENTIFICADO_MS = 2 * 3600_000;
 /** "Não identificado" só sugere regravar se o rosto foi gravado há mais que isto. */
 const GRAVADO_HA_MAIS_DE_MS = 10 * 60_000;
 const LIMITE_HISTORICO = 100;
+/** Reconhecimento facial no app (Task 9): onde o titular muda a resposta da biometria. */
+const ONDE_MUDA_BIOMETRIA = 'em Configurações > Reconhecimento facial (app atualizado)';
+const TEXTO_LEMBRETE_BIOMETRIA =
+  'Abra o app para responder se autoriza o reconhecimento facial na portaria. Você pode aceitar ou recusar; a entrada por PIN e pela portaria continua.';
+
+type SituacaoBiometria = Awaited<ReturnType<ConsentimentosService['situacaoBiometria']>>;
 
 const ROTEIRO = {
   fotoMorador: 'cadastrar-foto-facial-morador',
@@ -166,6 +174,8 @@ interface Perfil {
   historico: () => Promise<EventoAcesso[]>;
   /** Morador comum não é gravado nos faciais de área com reserva: ficam fora da conta. */
   excluiAreasComReserva: boolean;
+  /** Só morador: a conta do app alcança a pessoa (pedir foto nova, lembrete de biometria). */
+  appMorador?: { idUser: number; alcancavel: boolean; maior: boolean; situacao?: SituacaoBiometria };
 }
 
 /** Linha de Moradores com só o que a ficha lê (nada de CPF, e-mail ou telefone). */
@@ -195,6 +205,8 @@ export class FichaPessoa implements Ficha {
     private readonly suporte: SuporteService,
     private readonly fotos: FotoQualidadeService,
     private readonly terceiros: ConsentimentosTerceirosService,
+    private readonly envios: EnviosService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> {
@@ -212,7 +224,7 @@ export class FichaPessoa implements Ficha {
     const pDesconhecidos = comPrazo(() => this.naoIdentificados(idCondominio), PRAZO_CONSULTA_MS);
 
     let perfil: Perfil | ResultadoFicha;
-    if (alvo.tipo === 'morador') perfil = await this.perfilMorador(idCondominio, alvo.id);
+    if (alvo.tipo === 'morador') perfil = await this.perfilMorador(ctx, alvo.id);
     else if (alvo.tipo === 'visitante') perfil = await this.perfilVisitante(idCondominio, alvo.id);
     else if (alvo.tipo === 'pessoa') perfil = await this.perfilPessoa(idCondominio, alvo.id);
     else perfil = await this.perfilPrestador(idCondominio, alvo.id);
@@ -226,7 +238,7 @@ export class FichaPessoa implements Ficha {
       }
     }
     if (!('podeTerRosto' in perfil)) return perfil;
-    const r = await this.concluir(idCondominio, perfil, pEstado, pDesconhecidos);
+    const r = await this.concluir(ctx, perfil, pEstado, pDesconhecidos);
     return alvoEfetivo ? { ...r, alvo: alvoEfetivo } : r;
   }
 
@@ -309,7 +321,8 @@ export class FichaPessoa implements Ficha {
 
   // ---------------------------------------------------------------- morador
 
-  private async perfilMorador(idCondominio: number, idMorador: number): Promise<Perfil | ResultadoFicha> {
+  private async perfilMorador(ctx: ContextoFicha, idMorador: number): Promise<Perfil | ResultadoFicha> {
+    const idCondominio = ctx.idCondominio;
     const rCad = await comPrazo(
       () =>
         this.prisma.moradores.findFirst({
@@ -327,6 +340,17 @@ export class FichaPessoa implements Ficha {
     const unidade = unidadeDe(m.bloco, m.apartamento);
     const achados: Achado[] = [];
     const verificacoes: Verificacao[] = [];
+    const extras: CorrecaoOferecida[] = [];
+    // Alcance do app (celular registrado): sem ele, pedir foto ou lembrar a biometria não chega a ninguém.
+    const pApp = comPrazo(async () => {
+      const [n, u] = await Promise.all([
+        this.prisma.users_Devices.count({ where: { id_user: m.id_user } }),
+        this.prisma.users.findUnique({ where: { id: m.id_user }, select: { fcm_token: true } }),
+      ]);
+      return n > 0 || !!String(u?.fcm_token ?? '').trim();
+    }, PRAZO_CONSULTA_MS);
+    const maior = !!m.data_nascimento && calcularIdade(m.data_nascimento) >= 18;
+    let situacao: SituacaoBiometria | undefined;
 
     // 1. cadastro
     const rSemUnidade = await comPrazo(() => moradorSemUnidade(this.prisma as any, m), PRAZO_CONSULTA_MS);
@@ -364,7 +388,7 @@ export class FichaPessoa implements Ficha {
     if (m.face_sync_error === REVOGADO_PELO_OPERADOR) {
       verificacoes.push(verif('consentimento', 'Biometria', 'problema',
         'A biometria foi revogada pelo condomínio; só volta quando o morador aceitar de novo no app.'));
-      achados.push({ p: P.consentimento, t: `A biometria de ${nome} foi revogada pelo condomínio; só volta quando ${nome} aceitar de novo no app.` });
+      achados.push({ p: P.consentimento, t: `A biometria de ${nome} foi revogada pelo condomínio. Só ${nome} pode mudar isso, ${ONDE_MUDA_BIOMETRIA}.` });
     } else {
       const rAut = await comPrazo(() => this.consentimentos.autorizouBiometria(m.id_user), PRAZO_CONSULTA_MS);
       if (!rAut.ok) {
@@ -377,11 +401,41 @@ export class FichaPessoa implements Ficha {
         const rUlt = await comPrazo(() => lerBiometriaAutorizada(this.prisma, [m.id_user]), PRAZO_CONSULTA_MS);
         if (rUlt.ok && rUlt.valor.get(m.id_user) === false) {
           verificacoes.push(verif('consentimento', 'Biometria', 'problema',
-            'O morador recusou a biometria no app; só ele pode mudar isso no app.'));
-          achados.push({ p: P.consentimento, t: `${nome} recusou a biometria no app, por isso o rosto não vai ao facial. Só ${nome} pode mudar isso no app.` });
+            `O morador recusou a biometria no app; só ele pode mudar isso, ${ONDE_MUDA_BIOMETRIA}.`));
+          achados.push({ p: P.consentimento, t: `${nome} recusou a biometria no app. Só ${nome} pode mudar isso, ${ONDE_MUDA_BIOMETRIA}.` });
         } else {
-          verificacoes.push(verif('consentimento', 'Biometria', 'problema', 'Aguardando o morador aceitar a biometria no app.'));
-          achados.push({ p: P.consentimento, t: `${nome} ainda não aceitou a biometria no app, por isso o rosto não vai ao facial.` });
+          const vPendente = verif('consentimento', 'Biometria', 'problema', 'Aguardando o morador aceitar a biometria no app.');
+          verificacoes.push(vPendente);
+          const [rSit, rApp] = await Promise.all([
+            comPrazo(() => this.consentimentos.situacaoBiometria(m.id_user), PRAZO_CONSULTA_MS),
+            pApp,
+          ]);
+          situacao = rSit.ok ? rSit.valor : undefined;
+          if (rApp.ok && !rApp.valor) {
+            // Nunca entrou no app (sem celular): a ficha app cobre o acesso.
+            achados.push({ p: P.consentimento, t: `${nome} ainda não entrou no app; sem isso não responde sobre a biometria.` });
+          } else {
+            achados.push({ p: P.consentimento, t: `${nome} ainda não aceitou a biometria no app, por isso o rosto não vai ao facial.` });
+          }
+          // R6: só quando o app vai perguntar, a maior de idade com celular, nunca a quem recusou ou foi revogado.
+          const r6 = !!situacao && situacao.precisaAceitar && !situacao.revogadaPeloOperador && !situacao.respondida &&
+            maior && rApp.ok && rApp.valor && Number(m.id_user) > 0;
+          if (r6) {
+            const rTeto = await comPrazo(
+              () => this.envios.liberadoEm('lembrete_biometria', { tipo: 'morador', id: m.id }, idCondominio),
+              PRAZO_CONSULTA_MS,
+            );
+            if (rTeto.ok && !rTeto.valor) {
+              extras.push({
+                codigo: 'lembrar_biometria',
+                titulo: `Lembrar ${nome} de responder sobre a biometria no app`,
+                autonomia: 'confirmar',
+                executar: (quem: QuemAge) => this.lembrarBiometria(ctx, quem, m.id, Number(m.id_user), nome),
+              });
+            } else if (rTeto.ok && rTeto.valor) {
+              vPendente.texto += ` O lembrete já foi enviado; dá para mandar de novo ${quandoBrasilia(rTeto.valor)}.`;
+            }
+          }
         }
       }
     }
@@ -402,7 +456,7 @@ export class FichaPessoa implements Ficha {
         return `O rosto foi retirado dos faciais${motivo ? ` porque ${motivo}` : ''}.`;
       },
       roteiroFoto: ROTEIRO.fotoMorador,
-      extras: [],
+      extras,
       sincronizar: () => this.facial.syncMorador(m.id),
       historico: async () => {
         const lista: any[] = await this.facial.listAcessosPessoa('morador', m.id, LIMITE_HISTORICO);
@@ -410,6 +464,10 @@ export class FichaPessoa implements Ficha {
       },
       // Mesma regra do syncMoradorComLock: só o morador-funcionário é gravado nos faciais de área com reserva.
       excluiAreasComReserva: String(m.tipo ?? '').toLowerCase() !== 'funcionario',
+      appMorador: await (async () => {
+        const rApp = await pApp;
+        return { idUser: Number(m.id_user) || 0, alcancavel: rApp.ok && rApp.valor, maior, situacao };
+      })(),
     };
   }
 
@@ -702,11 +760,12 @@ export class FichaPessoa implements Ficha {
   // ---------------------------------------------------------------- núcleo comum
 
   private async concluir(
-    idCondominio: number,
+    ctx: ContextoFicha,
     pf: Perfil,
     pEstado: Promise<Resultado<Awaited<ReturnType<SuporteService['estado']>>>>,
     pDesconhecidos: Promise<Resultado<Array<{ timestamp: Date }>>>,
   ): Promise<ResultadoFicha> {
+    const idCondominio = ctx.idCondominio;
     const { nome, podeTerRosto, achados } = pf;
     const verificacoes = [...pf.verificacoes];
     const achar = (p: number, t: string) => achados.push({ p, t });
@@ -732,6 +791,35 @@ export class FichaPessoa implements Ficha {
         achar(P.foto, `${ACHADO_FOTO[foto.motivo]}, por isso o facial pode não reconhecer. Precisa de uma foto nova, de frente.`);
       } else {
         verificacoes.push(verif('foto', 'Foto', 'nao_verificado', `Não consegui conferir a foto: ${foto.motivo}.`));
+      }
+    }
+
+    // Foto nova pelo app (R7): foto ruim, sem foto ou só de registro, rosto permitido, maior e com celular.
+    const fotoRuim = !!foto && (foto.estado === 'ruim' || foto.estado === 'sem_foto');
+    let pedirFoto: CorrecaoOferecida | null = null;
+    const app = pf.appMorador;
+    if (fotoRuim && podeTerRosto && app?.maior && app.alcancavel && app.idUser > 0) {
+      const motivo = pf.fotoSoDeRegistro ? 'so_registro' : foto!.estado === 'ruim' ? (foto as any).motivo as string : 'sem_foto';
+      const textoMotivo = motivo === 'sem_foto' ? 'o cadastro está sem foto'
+        : motivo === 'so_registro' ? 'a foto do cadastro não serve para o facial'
+          : TEXTO_MOTIVO_FOTO[motivo as MotivoRosto] ?? 'a foto do cadastro não serve para o facial';
+      const [rPedida, rTeto] = await Promise.all([
+        comPrazo(() => this.envios.fotoPedida(pf.id, idCondominio, pf.foto), PRAZO_CONSULTA_MS),
+        comPrazo(() => this.envios.liberadoEm('foto_nova', { tipo: 'morador', id: pf.id }, idCondominio), PRAZO_CONSULTA_MS),
+      ]);
+      if (rPedida.ok && rPedida.valor) {
+        verificacoes.push(verif('foto_pedida', 'Foto nova pelo app', 'alerta',
+          `Foto nova pedida pelo app em ${diaHora(rPedida.valor.pedidaEm)}; ainda não chegou.`));
+        achar(P.foto, `Já pedimos uma foto nova a ${nome} pelo app; a foto ainda não foi trocada.`);
+      }
+      if (rPedida.ok && rTeto.ok && !rTeto.valor) {
+        const fotoDoPedido = pf.foto;
+        pedirFoto = {
+          codigo: 'pedir_foto_app',
+          titulo: rPedida.valor ? `Pedir de novo a foto nova a ${nome}` : `Pedir foto nova a ${nome} pelo app`,
+          autonomia: 'confirmar',
+          executar: (quem: QuemAge) => this.pedirFotoNova(ctx, quem, pf.id, nome, fotoDoPedido, motivo, textoMotivo),
+        };
       }
     }
 
@@ -861,6 +949,7 @@ export class FichaPessoa implements Ficha {
       });
     }
     correcoes.push(...pf.extras);
+    if (pedirFoto) correcoes.push(pedirFoto);
     if (foto && (foto.estado === 'ruim' || foto.estado === 'sem_foto')) {
       correcoes.push({ codigo: 'foto_no_balcao', titulo: 'Tirar a foto agora (passo a passo)', autonomia: 'guia', roteiroId: pf.roteiroFoto });
     }
@@ -872,6 +961,60 @@ export class FichaPessoa implements Ficha {
       achados: achados.sort((a, b) => a.p - b.p).map((a) => a.t),
       correcoes,
     };
+  }
+
+  /** Nome do condomínio para o título do push ("<Condomínio>: …"). */
+  private async nomeCondominio(idCondominio: number): Promise<string> {
+    const c = await this.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { nome: true } });
+    return String(c?.nome ?? '').trim() || 'Condomínio';
+  }
+
+  /** R7: pede ao morador, pelo app, uma foto nova. Conta relida no condomínio; foto trocada no meio → não pede. */
+  private pedirFotoNova(
+    ctx: ContextoFicha, quem: QuemAge, idMorador: number, nome: string, fotoDoPedido: string | null, motivo: string, textoMotivo: string,
+  ): Promise<{ ok: boolean; texto: string }> {
+    const ref = refFoto(fotoDoPedido);
+    return this.envios.enviar('foto_nova', { tipo: 'morador', id: idMorador }, { ...ctx, quem }, async () => {
+      const m: any = await this.prisma.moradores.findFirst({
+        where: { id: idMorador, id_condominio: ctx.idCondominio },
+        select: { id_user: true, foto_pessoa: true },
+      });
+      if (!m?.id_user) return { resultado: 'falhou', texto: 'Não achei esse morador neste condomínio.' };
+      if (refFoto(m.foto_pessoa) !== ref) return { resultado: 'falhou', texto: 'A foto do cadastro mudou depois da verificação; confira de novo.' };
+      const cond = await this.nomeCondominio(ctx.idCondominio);
+      const r = await this.notifications.enviarParaUsuario(
+        m.id_user,
+        `${cond}: foto nova para o reconhecimento facial`,
+        `A portaria pediu uma foto nova: ${textoMotivo}. Abra o app > Perfil > Editar e troque a foto, de frente e com boa luz.`,
+        { type: 'foto_refazer' },
+      );
+      const base = { idUser: m.id_user, ref, motivo };
+      if (!r.aparelhos) return { ...base, resultado: 'sem_aparelho', texto: `${nome} não tem celular registrado no app; tire a foto no balcão.` };
+      if (!r.entregues) return { ...base, resultado: 'falhou', texto: 'O pedido não chegou a nenhum celular; tente de novo em instantes ou tire a foto no balcão.' };
+      return { ...base, resultado: 'enviado', texto: `Pedido enviado ao celular de ${nome}. Quando ${nome} trocar a foto no app, o rosto vai ao facial sozinho.` };
+    }, ref);
+  }
+
+  /** R6: lembra o morador de responder sobre a biometria. Confere de novo a situação antes de enviar. */
+  private lembrarBiometria(
+    ctx: ContextoFicha, quem: QuemAge, idMorador: number, idUser: number, nome: string,
+  ): Promise<{ ok: boolean; texto: string }> {
+    return this.envios.enviar('lembrete_biometria', { tipo: 'morador', id: idMorador }, { ...ctx, quem }, async () => {
+      const m: any = await this.prisma.moradores.findFirst({
+        where: { id: idMorador, id_condominio: ctx.idCondominio },
+        select: { id_user: true },
+      });
+      if (!m?.id_user || Number(m.id_user) !== idUser) return { resultado: 'falhou', texto: 'Não achei esse morador neste condomínio.' };
+      const s = await this.consentimentos.situacaoBiometria(idUser);
+      if (!s.precisaAceitar || s.revogadaPeloOperador || s.respondida) {
+        return { resultado: 'falhou', texto: 'A situação da biometria mudou; confira de novo.', idUser };
+      }
+      const cond = await this.nomeCondominio(ctx.idCondominio);
+      const r = await this.notifications.enviarParaUsuario(idUser, `${cond}: reconhecimento facial`, TEXTO_LEMBRETE_BIOMETRIA, { type: 'biometria_lembrete' });
+      if (!r.aparelhos) return { resultado: 'sem_aparelho', texto: `${nome} não tem celular registrado no app.`, idUser };
+      if (!r.entregues) return { resultado: 'falhou', texto: 'O lembrete não chegou a nenhum celular; tente de novo em instantes.', idUser };
+      return { resultado: 'enviado', texto: `Lembrete enviado ao celular de ${nome}. A resposta aparece aqui quando ${nome} responder no app.`, idUser };
+    });
   }
 
   private async regravar(

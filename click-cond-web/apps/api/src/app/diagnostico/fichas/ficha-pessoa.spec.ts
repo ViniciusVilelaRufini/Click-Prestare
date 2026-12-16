@@ -4,6 +4,8 @@ import { ContextoFicha, QuemAge, ResultadoFicha } from '../diagnostico.tipos';
 import { VereditoFoto } from '../foto-qualidade.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../../common/idade.util';
 import { FacialService } from '../../facial/facial.service';
+import { refFoto } from '../envios.service';
+import { DiagnosticoService } from '../diagnostico.service';
 
 const AGORA = new Date('2026-12-16T15:00:00.000Z'); // 12:00 em Brasília
 const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
@@ -27,6 +29,13 @@ interface Opcoes {
   historico?: any[];
   terceiroAutorizou?: boolean;
   terceiroConsulta?: { declarado: boolean; biometria: boolean; maiorIdade: boolean };
+  /** Alcance do app: true = celular registrado; false = nenhum; ausente = consulta indisponível. */
+  app?: boolean;
+  situacao?: { precisaAceitar: boolean; respondida: boolean; aceita: boolean; revogadaPeloOperador: boolean };
+  /** liberadoEm por tipo de envio (ausente = livre). */
+  teto?: Record<string, Date>;
+  /** ref da foto do último pedido foto_nova enviado (fotoPedida compara com a foto atual). */
+  fotoPedidaRef?: string;
 }
 
 const moradorBase = () => ({
@@ -64,6 +73,13 @@ function montar(o: Opcoes = {}) {
   const morador = 'morador' in o ? o.morador : moradorBase();
   const desconhecidos = o.desconhecidos ?? [];
   const prisma: any = {
+    ...('app' in o
+      ? {
+        users_Devices: { count: jest.fn(async () => (o.app ? 1 : 0)) },
+        users: { findUnique: jest.fn(async () => ({ fcm_token: null })) },
+      }
+      : {}),
+    condominios: { findUnique: jest.fn(async () => ({ nome: 'Residencial Sol' })) },
     moradores: { findFirst: jest.fn(async () => morador) },
     visitantes: { findFirst: jest.fn(async () => o.visitante ?? null) },
     pessoas: { findFirst: jest.fn(async () => o.pessoa ?? null) },
@@ -95,15 +111,30 @@ function montar(o: Opcoes = {}) {
     autorizacaoVisitanteAgora: real.autorizacaoVisitanteAgora,
     prestadorNoDiaAutorizado: real.prestadorNoDiaAutorizado,
   };
-  const consentimentos: any = { autorizouBiometria: resolveOuLanca(o.autorizou ?? true) };
+  const consentimentos: any = {
+    autorizouBiometria: resolveOuLanca(o.autorizou ?? true),
+    situacaoBiometria: jest.fn(async () => o.situacao ?? { precisaAceitar: true, respondida: false, aceita: false, revogadaPeloOperador: false }),
+  };
+  const enviados: any[] = [];
+  const envios: any = {
+    liberadoEm: jest.fn(async (tipo: string) => o.teto?.[tipo] ?? null),
+    fotoPedida: jest.fn(async (_id: number, _c: number, foto: string | null) =>
+      o.fotoPedidaRef && o.fotoPedidaRef === refFoto(foto) ? { pedidaEm: new Date('2026-12-15T13:30:00Z'), motivo: 'de_lado' } : null),
+    enviar: jest.fn(async (_t: string, _a: any, _c: any, envio: () => Promise<any>) => {
+      const r = await envio();
+      enviados.push(r);
+      return { ok: r.resultado === 'enviado', texto: r.texto };
+    }),
+  };
+  const notifications: any = { enviarParaUsuario: jest.fn(async () => ({ aparelhos: 1, entregues: 1 })) };
   const terceiros: any = {
     autorizouBiometria: jest.fn(async () => o.terceiroAutorizou ?? true),
     consultar: jest.fn(async () => o.terceiroConsulta ?? { declarado: false, biometria: false, maiorIdade: false }),
   };
   const suporte: any = { estado: jest.fn(async () => o.estado ?? estadoBase()) };
   const fotos: any = { avaliar: resolveOuLanca(o.veredito ?? { estado: 'boa' }) };
-  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros);
-  return { ficha, prisma, facial, consentimentos, suporte, fotos, terceiros };
+  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications);
+  return { ficha, prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications, enviados };
 }
 
 const v = (r: ResultadoFicha, codigo: string) => r.verificacoes.find((x) => x.codigo === codigo)!;
@@ -506,6 +537,198 @@ const prestadorBase = (extra: any = {}) => ({
   foto_pessoa: 'prestadores/diego.jpg', face_sync_status: 'synced', face_sync_error: null, face_enrolled_at: emDias(-1),
   apartamento: { bloco: 'A', apto: '101' },
   ...extra,
+});
+
+describe('FichaPessoa — pedir foto nova e lembrete de biometria (entrega 3)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA }));
+  afterEach(() => jest.useRealTimers());
+  const porteiro: QuemAge = { tipo: 'porteiro', id: 7, nome: 'Zé' };
+  const pendente = { autorizou: false as const };
+
+  it('foto de lado com app → pedir_foto_app confirmar antes de foto_no_balcao', async () => {
+    const { ficha } = montar({ veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    const c = r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!;
+    expect(c).toMatchObject({ autonomia: 'confirmar', titulo: 'Pedir foto nova a Ana pelo app' });
+    expect(c.soSindico).toBeFalsy();
+    expect(codigos(r).indexOf('pedir_foto_app')).toBeLessThan(codigos(r).indexOf('foto_no_balcao'));
+  });
+
+  it('sem foto com app também pede; sem celular não', async () => {
+    const semFoto = { morador: { ...moradorBase(), foto_pessoa: null, face_sync_status: null }, veredito: { estado: 'sem_foto' } as VereditoFoto };
+    expect(codigos(await montar({ ...semFoto, app: true }).ficha.conferir(ctx, alvo))).toEqual(['pedir_foto_app', 'foto_no_balcao', 'escalar']);
+    expect(codigos(await montar({ ...semFoto, app: false }).ficha.conferir(ctx, alvo))).toEqual(['foto_no_balcao', 'escalar']);
+  });
+
+  it('executar pedir_foto_app manda push com o motivo e grava ref', async () => {
+    const { ficha, notifications, envios, enviados } = montar({ veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    const out = await r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.executar!(porteiro);
+    expect(notifications.enviarParaUsuario).toHaveBeenCalledWith(
+      50,
+      'Residencial Sol: foto nova para o reconhecimento facial',
+      'A portaria pediu uma foto nova: o rosto está de lado. Abra o app > Perfil > Editar e troque a foto, de frente e com boa luz.',
+      { type: 'foto_refazer' },
+    );
+    const [tipo, alvoEnvio, ctxEnvio, , ref] = envios.enviar.mock.calls[0];
+    expect(tipo).toBe('foto_nova');
+    expect(alvoEnvio).toEqual({ tipo: 'morador', id: 812 });
+    expect(ctxEnvio.quem).toEqual(porteiro);
+    expect(ref).toBe(refFoto('moradores/ana.jpg'));
+    expect(enviados[0]).toMatchObject({ resultado: 'enviado', ref: refFoto('moradores/ana.jpg'), motivo: 'de_lado', idUser: 50 });
+    expect(out).toEqual({ ok: true, texto: 'Pedido enviado ao celular de Ana. Quando Ana trocar a foto no app, o rosto vai ao facial sozinho.' });
+  });
+
+  it('pedir_foto_app sem aparelho na hora → sem_aparelho', async () => {
+    const { ficha, notifications, enviados } = montar({ veredito: { estado: 'ruim', motivo: 'escuro' }, app: true });
+    notifications.enviarParaUsuario.mockResolvedValue({ aparelhos: 0, entregues: 0 });
+    const r = await ficha.conferir(ctx, alvo);
+    const out = await r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.executar!(porteiro);
+    expect(out.ok).toBe(false);
+    expect(enviados[0].resultado).toBe('sem_aparelho');
+  });
+
+  it('foto pedida e mesma foto → foto_pedida alerta e sem pedir de novo em 24 h', async () => {
+    const { ficha } = montar({
+      veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true,
+      fotoPedidaRef: refFoto('moradores/ana.jpg'), teto: { foto_nova: new Date('2026-12-16T13:30:00Z') },
+    });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(v(r, 'foto_pedida')).toMatchObject({ estado: 'alerta', texto: 'Foto nova pedida pelo app em 15/12 às 10:30; ainda não chegou.' });
+    expect(r.achados).toContain('Já pedimos uma foto nova a Ana pelo app; a foto ainda não foi trocada.');
+    expect(codigos(r)).not.toContain('pedir_foto_app');
+    expect(codigos(r)).toContain('foto_no_balcao');
+  });
+
+  it('pedido de mais de 24 h com a mesma foto → oferece pedir de novo', async () => {
+    const { ficha } = montar({ veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true, fotoPedidaRef: refFoto('moradores/ana.jpg') });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.titulo).toBe('Pedir de novo a foto nova a Ana');
+  });
+
+  it('foto trocada depois do pedido → estado some', async () => {
+    const { ficha } = montar({ veredito: { estado: 'ruim', motivo: 'escuro' }, app: true, fotoPedidaRef: refFoto('moradores/velha.jpg') });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(r.verificacoes.find((x) => x.codigo === 'foto_pedida')).toBeUndefined();
+    expect(r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.titulo).toBe('Pedir foto nova a Ana pelo app');
+  });
+
+  it('foto trocada entre a verificação e o clique → não pede', async () => {
+    const { ficha, prisma, notifications } = montar({ veredito: { estado: 'ruim', motivo: 'escuro' }, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    prisma.moradores.findFirst.mockResolvedValue({ ...moradorBase(), foto_pessoa: 'moradores/nova.jpg' });
+    const out = await r.correcoes.find((x) => x.codigo === 'pedir_foto_app')!.executar!(porteiro);
+    expect(out.ok).toBe(false);
+    expect(notifications.enviarParaUsuario).not.toHaveBeenCalled();
+  });
+
+  it('sem consentimento → nem foto, nem pedir_foto_app', async () => {
+    const { ficha, fotos } = montar({ ...pendente, veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+    expect(codigos(r)).not.toContain('pedir_foto_app');
+  });
+
+  it('menor com termo → sem pedir_foto_app', async () => {
+    const { ficha } = montar({
+      morador: { ...moradorBase(), data_nascimento: new Date('2015-01-01'), extra2: MARCA_TERMO_RESPONSAVEL },
+      veredito: { estado: 'ruim', motivo: 'de_lado' }, app: true,
+    });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(v(r, 'idade').estado).toBe('ok');
+    expect(codigos(r)).toContain('foto_no_balcao');
+    expect(codigos(r)).not.toContain('pedir_foto_app');
+  });
+
+  it('pendente com app → lembrar_biometria', async () => {
+    const { ficha, notifications, envios } = montar({ ...pendente, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    const c = r.correcoes.find((x) => x.codigo === 'lembrar_biometria')!;
+    expect(c).toMatchObject({ autonomia: 'confirmar', titulo: 'Lembrar Ana de responder sobre a biometria no app' });
+    expect(c.soSindico).toBeFalsy();
+    const out = await c.executar!(porteiro);
+    expect(envios.enviar.mock.calls[0][0]).toBe('lembrete_biometria');
+    expect(envios.enviar.mock.calls[0][1]).toEqual({ tipo: 'morador', id: 812 });
+    expect(notifications.enviarParaUsuario).toHaveBeenCalledWith(
+      50, 'Residencial Sol: reconhecimento facial',
+      'Abra o app para responder se autoriza o reconhecimento facial na portaria. Você pode aceitar ou recusar; a entrada por PIN e pela portaria continua.',
+      { type: 'biometria_lembrete' },
+    );
+    expect(out.ok).toBe(true);
+  });
+
+  it('lembrete: situação mudou na hora do clique → não envia', async () => {
+    const { ficha, consentimentos, notifications } = montar({ ...pendente, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    consentimentos.situacaoBiometria.mockResolvedValue({ precisaAceitar: false, respondida: true, aceita: false, revogadaPeloOperador: false });
+    const out = await r.correcoes.find((x) => x.codigo === 'lembrar_biometria')!.executar!(porteiro);
+    expect(out.ok).toBe(false);
+    expect(notifications.enviarParaUsuario).not.toHaveBeenCalled();
+  });
+
+  it('app que não vai perguntar (privacidade em dia) ou resposta já dada → sem lembrete', async () => {
+    const naoPergunta = await montar({ ...pendente, app: true, situacao: { precisaAceitar: false, respondida: false, aceita: false, revogadaPeloOperador: false } }).ficha.conferir(ctx, alvo);
+    expect(codigos(naoPergunta)).not.toContain('lembrar_biometria');
+    const respondida = await montar({ ...pendente, app: true, situacao: { precisaAceitar: true, respondida: true, aceita: false, revogadaPeloOperador: false } }).ficha.conferir(ctx, alvo);
+    expect(codigos(respondida)).not.toContain('lembrar_biometria');
+  });
+
+  it('recusou → sem lembrete e achado aponta Configurações > Reconhecimento facial', async () => {
+    const { ficha } = montar({ autorizou: false, ultimosConsentimentos: [{ id_user: 50, aceito: 0 }], app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+    expect(r.achados[0]).toBe('Ana recusou a biometria no app. Só Ana pode mudar isso, em Configurações > Reconhecimento facial (app atualizado).');
+  });
+
+  it('lembrar_biometria não é soSindico (porteiro confirma pelo motor)', async () => {
+    const { ficha, notifications } = montar({ ...pendente, app: true });
+    const motor = new DiagnosticoService(
+      { diagnostico_Execucoes: { create: jest.fn(async ({ data }: any) => data), updateMany: jest.fn(async () => ({ count: 1 })) } } as any,
+      { registrar: jest.fn(async () => undefined) } as any,
+    );
+    motor.registrar(ficha);
+    const ctxPorteiro: ContextoFicha = { idCondominio: 1, quem: porteiro, idConversa: 9 };
+    const ex = await motor.executar('pessoa', ctxPorteiro, alvo);
+    const id = ex.correcoes.find((c) => c.codigo === 'lembrar_biometria')!.id;
+    const r = await motor.corrigir(id, ctxPorteiro);
+    expect(r.ok).toBe(true);
+    expect(notifications.enviarParaUsuario).toHaveBeenCalledTimes(1);
+  });
+
+  it('revogado pelo operador → sem lembrete', async () => {
+    const { ficha, consentimentos } = montar({
+      morador: { ...moradorBase(), face_sync_status: 'revoked', face_sync_error: 'revogado_pelo_operador' }, app: true,
+    });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+    expect(consentimentos.situacaoBiometria).not.toHaveBeenCalled();
+    expect(r.achados[0]).toContain('Configurações > Reconhecimento facial (app atualizado)');
+  });
+
+  it('pendente revogado pelo operador em outro cadastro → sem lembrete', async () => {
+    const r = await montar({ ...pendente, app: true, situacao: { precisaAceitar: true, respondida: false, aceita: false, revogadaPeloOperador: true } }).ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+  });
+
+  it('sem aparelho → sem lembrete e achado de entrar no app', async () => {
+    const { ficha } = montar({ ...pendente, app: false });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+    expect(r.achados[0]).toBe('Ana ainda não entrou no app; sem isso não responde sobre a biometria.');
+  });
+
+  it('lembrete no teto de 7 dias não é oferecido', async () => {
+    const { ficha } = montar({ ...pendente, app: true, teto: { lembrete_biometria: new Date('2026-12-20T15:00:00Z') } });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+    expect(v(r, 'consentimento').texto).toContain('dá para mandar de novo em 20/12 às 12:00');
+  });
+
+  it('menor sem termo pendente → sem lembrete', async () => {
+    const r = await montar({ ...pendente, app: true, morador: { ...moradorBase(), data_nascimento: new Date('2015-01-01') } }).ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+  });
 });
 
 describe('FichaPessoa (visitante, pessoa e prestador)', () => {
