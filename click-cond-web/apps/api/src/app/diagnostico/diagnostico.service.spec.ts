@@ -189,4 +189,17 @@ describe('DiagnosticoService', () => {
     await servico.marcarResolveu('abc', 1, false);
     expect(tabela.updateMany).toHaveBeenCalledWith({ where: { id: 'abc', id_condominio: 1 }, data: { resolveu: 0 } });
   });
+
+  it('consultar devolve cópia da correção pública só do mesmo condomínio e dentro da validade', async () => {
+    const { servico } = montar();
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    const c = servico.consultar(ex.correcoes[2].id, 1);
+    expect(c).toMatchObject({ id: `${ex.id}.guia`, autonomia: 'guia', roteiroId: 'r1', estado: 'oferecida' });
+    c!.estado = 'aplicada';
+    expect(servico.consultar(ex.correcoes[2].id, 1)!.estado).toBe('oferecida');
+    expect(servico.consultar(ex.correcoes[2].id, 2)).toBeNull();
+    expect(servico.consultar('xx.guia', 1)).toBeNull();
+    jest.setSystemTime(AGORA.getTime() + 15 * 60_000 + 1000);
+    expect(servico.consultar(ex.correcoes[2].id, 1)).toBeNull();
+  });
 });

@@ -2864,10 +2864,10 @@ model Suporte_Mensagens {
   autor_tipo  String            @db.VarChar(16)
   autor_id    Int?
   autor_nome  String            @db.VarChar(120)
-  /// 'texto' | 'sistema' | 'guia' (IA iniciou um passo a passo; dados = { roteiro_id })
+  /// 'texto' | 'sistema' | 'guia' (IA iniciou um passo a passo; dados = { roteiro_id }) | 'diagnostico' (dados = { execucao })
   tipo        String            @default("texto") @db.VarChar(16)
   texto       String            @db.Text
-  /// JSON: na mensagem 'guia', { "roteiro_id": "..." }
+  /// JSON: na mensagem 'guia', { "roteiro_id": "..." }; na 'diagnostico', { "execucao": {...} }
   dados       String?           @db.Text
   criada_em   DateTime          @default(now()) @db.DateTime(3)
   /// lida pelo outro lado

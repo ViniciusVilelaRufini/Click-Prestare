@@ -161,6 +161,16 @@ export class DiagnosticoService {
     }
   }
 
+  /**
+   * Correção emitida por uma execução deste condomínio e ainda válida (cópia; null se não existe, venceu ou é
+   * de outro condomínio). Só leitura: a IA usa para saber a autonomia e o roteiro antes de agir.
+   */
+  consultar(idCorrecao: string, idCondominio: number): CorrecaoPublica | null {
+    const e = this.correcoes.get(idCorrecao);
+    if (!e || e.venceEm < Date.now() || e.idCondominio !== idCondominio) return null;
+    return { ...e.publica };
+  }
+
   async marcarResolveu(idExecucao: string, idCondominio: number, resolveu: boolean): Promise<void> {
     await this.prisma.diagnostico_Execucoes.updateMany({
       where: { id: idExecucao, id_condominio: idCondominio },

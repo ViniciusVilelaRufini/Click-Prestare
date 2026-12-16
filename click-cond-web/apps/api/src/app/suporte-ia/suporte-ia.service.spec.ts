@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import {
-  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA, resumoTecnico, textoSimples,
+  AQUECER_RAG_MS, MAX_RESPOSTAS_IA, SuporteIaService, TETO_DIAGNOSTICO_MS, TETO_MS, TEXTO_FALHA_IA, TEXTO_FALHA_TEMPORARIA_IA, TEXTO_LIMITE_IA,
+  resumoTecnico, textoSimples,
 } from './suporte-ia.service';
 import { TEXTO_ATENDENTE_CHAMADO } from '../suporte-conversas/suporte-conversas.service';
 
@@ -40,9 +41,47 @@ function montar() {
   const ia: any = { isConfigured: true, gerarComFerramentas: jest.fn(async () => resposta('Claro! Vá em Visitantes.')) };
   const suporte: any = { estado: jest.fn(async () => ESTADO_COMPLETO) };
   const rag: any = { buscar: jest.fn(async () => ['Como usar > Cadastrar\nDashboard > Liberar visitante']), aquecer: jest.fn(async () => undefined) };
-  const servico = new SuporteIaService(conversas, ia, suporte, rag);
-  return { conversas, ia, suporte, rag, servico };
+  const diagnostico: any = {
+    executar: jest.fn(async () => execucao()),
+    corrigir: jest.fn(async () => ({ ok: true, texto: 'Regravei o rosto no facial da entrada.', estado: 'aplicada' })),
+    consultar: jest.fn((id: string) => execucao().correcoes.find((c: any) => c.id === id) ?? null),
+  };
+  const busca: any = { buscar: jest.fn(async () => [{ tipo: 'morador', id: 812, rotulo: 'Ana Souza — morador, A 204' }]) };
+  const servico = new SuporteIaService(conversas, ia, suporte, rag, diagnostico, busca);
+  return { conversas, ia, suporte, rag, diagnostico, busca, servico };
 }
+
+/** Execução do motor (já sem CPF/telefone/e-mail). */
+const execucao = (o: any = {}) => ({
+  id: 'e1',
+  ficha: 'pessoa',
+  rotulo: 'Ana Souza — A 204',
+  verificacoes: [
+    { codigo: 'foto', titulo: 'Foto do cadastro', estado: 'problema', texto: 'A foto está de lado.', detalhe: 'yaw 41' },
+    { codigo: 'rosto', titulo: 'Rosto no facial', estado: 'ok', texto: 'Gravado no facial da entrada.' },
+  ],
+  achados: ['A foto está de lado; o facial não reconhece.'],
+  correcoes: [
+    { id: 'e1.regravar_rosto', codigo: 'regravar_rosto', titulo: 'Regravar o rosto no facial', autonomia: 'sozinha', soSindico: false, estado: 'oferecida' },
+    { id: 'e1.pedir_foto', codigo: 'pedir_foto', titulo: 'Pedir foto nova pelo app', autonomia: 'confirmar', soSindico: false, estado: 'oferecida' },
+    { id: 'e1.foto_no_balcao', codigo: 'foto_no_balcao', titulo: 'Tirar a foto agora (passo a passo)', autonomia: 'guia', soSindico: false, roteiroId: 'cadastrar-foto-facial-morador', estado: 'oferecida' },
+    { id: 'e1.destravar', codigo: 'destravar', titulo: 'Destravar o login', autonomia: 'confirmar', soSindico: true, estado: 'oferecida' },
+    { id: 'e1.escalar', codigo: 'escalar', titulo: 'Chamar um atendente', autonomia: 'escalar', soSindico: false, estado: 'oferecida' },
+  ],
+  duracaoMs: 120,
+  ...o,
+});
+/**
+ * Resultado da i-ésima ferramenta que voltou ao modelo antes da chamada `n` (o array `contents` é o mesmo em
+ * todas as chamadas e cresce: a n-ésima resposta de ferramenta é o n-ésimo turno com functionResponse).
+ */
+const resultadoNaChamada = (ia: any, n: number, i = 0) => {
+  const calls = ia.gerarComFerramentas.mock.calls;
+  const contents = calls[calls.length - 1][0];
+  const respostas = contents.filter((c: any) => c.parts?.[0]?.functionResponse);
+  return respostas[n - 1].parts[i].functionResponse.response.result;
+};
+const CTX_IA = { idCondominio: 3, quem: { tipo: 'ia', id: null, nome: 'Assistente Prestare' }, idConversa: 42 };
 
 describe('SuporteIaService', () => {
   const envAntes = process.env['SUPORTE_IA'];
@@ -99,7 +138,9 @@ describe('SuporteIaService', () => {
     await servico.responder(42);
     const [contents, ferramentas, instrucao] = ia.gerarComFerramentas.mock.calls[0];
     expect(contents).toEqual([{ role: 'user', parts: [{ text: 'Como cadastro um visitante?' }] }]);
-    expect(ferramentas.map((f: any) => f.name).sort()).toEqual(['chamar_atendente', 'estado_portaria', 'iniciar_guia']);
+    expect(ferramentas.map((f: any) => f.name).sort()).toEqual([
+      'buscar', 'chamar_atendente', 'corrigir', 'diagnosticar', 'estado_portaria', 'iniciar_guia',
+    ]);
     expect(instrucao).toContain('Assistente Prestare');
     expect(instrucao).toContain('cadastrar-visitante');
     expect(instrucao).toContain('Dashboard > Liberar visitante');
@@ -381,6 +422,307 @@ describe('SuporteIaService', () => {
     await servico.responder(42);
     const contents = ia.gerarComFerramentas.mock.calls[0][0];
     expect(contents[1].parts[0].text).toContain('receber-encomenda');
+  });
+});
+
+describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+
+  it('buscar → diagnosticar: quem age é a IA, o modelo recebe o resumo e a mensagem diagnostico vem depois do texto', async () => {
+    const { servico, conversas, ia, busca, diagnostico } = montar();
+    conversas.mensagens.mockResolvedValue([msg(1, 'porteiro', 'A Ana do 204 não consegue entrar')]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Ana 204' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+      .mockResolvedValueOnce(resposta('A foto da Ana está de lado. Clique em Pedir foto nova pelo app.'));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+
+    expect(busca.buscar).toHaveBeenCalledWith(3, 'Ana 204', undefined);
+    expect(resultadoNaChamada(ia, 1)).toEqual({ candidatos: [{ tipo: 'morador', id: 812, rotulo: 'Ana Souza — morador, A 204' }] });
+    expect(diagnostico.executar).toHaveBeenCalledWith('pessoa', CTX_IA, { tipo: 'morador', id: 812 });
+    expect(resultadoNaChamada(ia, 2)).toEqual({
+      rotulo: 'Ana Souza — A 204',
+      verificacoes: [
+        { titulo: 'Foto do cadastro', estado: 'problema', texto: 'A foto está de lado.' },
+        { titulo: 'Rosto no facial', estado: 'ok', texto: 'Gravado no facial da entrada.' },
+      ],
+      achados: ['A foto está de lado; o facial não reconhece.'],
+      correcoes: [
+        { id: 'e1.regravar_rosto', titulo: 'Regravar o rosto no facial', autonomia: 'sozinha' },
+        { id: 'e1.pedir_foto', titulo: 'Pedir foto nova pelo app', autonomia: 'confirmar' },
+        { id: 'e1.foto_no_balcao', titulo: 'Tirar a foto agora (passo a passo)', autonomia: 'guia' },
+        { id: 'e1.destravar', titulo: 'Destravar o login', autonomia: 'confirmar', so_sindico: true },
+        { id: 'e1.escalar', titulo: 'Chamar um atendente', autonomia: 'escalar' },
+      ],
+    });
+
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(2);
+    expect(conversas.gravarDaIa.mock.calls[0][1]).toEqual({
+      texto: 'A foto da Ana está de lado. Clique em Pedir foto nova pelo app.', tipo: 'texto', dados: null,
+    });
+    const [id2, m2] = conversas.gravarDaIa.mock.calls[1];
+    expect(id2).toBe(42);
+    expect(m2).toEqual({ texto: expect.stringContaining('Ana Souza'), tipo: 'diagnostico', dados: { execucao: execucao() } });
+    expect(conversas.avisarConsole).toHaveBeenCalledTimes(1);
+  });
+
+  it('buscar com mais de um candidato avisa para perguntar qual; tipo repassado; nada encontrado também avisa', async () => {
+    const { servico, ia, busca } = montar();
+    busca.buscar
+      .mockResolvedValueOnce([
+        { tipo: 'morador', id: 1, rotulo: 'Ana Souza — morador, A 204' },
+        { tipo: 'visitante', id: 2, rotulo: 'Ana Lima — visitante, B 101' },
+      ])
+      .mockResolvedValueOnce([]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Ana' } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Zuleica', tipo: 'visitante' } }]))
+      .mockResolvedValueOnce(resposta('Achei duas Anas: a do A 204 ou a do B 101?'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1)).toMatchObject({ candidatos: [{ id: 1 }, { id: 2 }], aviso: expect.stringMatching(/pergunte/i) });
+    expect(busca.buscar).toHaveBeenLastCalledWith(3, 'Zuleica', 'visitante');
+    expect(resultadoNaChamada(ia, 2)).toMatchObject({ candidatos: [], aviso: expect.any(String) });
+  });
+
+  it('dois candidatos → não diagnostica sem alvo_id: diagnosticar exige alvo_id (só portaria vai sem)', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    const decl = (await (async () => {
+      await servico.responder(42);
+      return ia.gerarComFerramentas.mock.calls[0][1].find((f: any) => f.name === 'diagnosticar');
+    })());
+    expect(decl.parameters.properties.alvo_id).toBeDefined();
+    expect(decl.parameters.properties.ficha.enum).toEqual(['pessoa', 'aparelhos']);
+
+    ia.gerarComFerramentas.mockReset();
+    conversas.gravarDaIa.mockClear();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador' } },
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 'abc' } },
+        { name: 'diagnosticar', args: { ficha: 'aparelhos', alvo_tipo: 'portaria' } },
+      ]))
+      .mockResolvedValueOnce(resposta('Qual das duas Anas?'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1, 0).erro).toMatch(/alvo_id/);
+    expect(resultadoNaChamada(ia, 1, 1).erro).toMatch(/alvo_id/);
+    expect(diagnostico.executar).toHaveBeenCalledTimes(1);
+    expect(diagnostico.executar).toHaveBeenCalledWith('aparelhos', CTX_IA, { tipo: 'portaria', id: null });
+  });
+
+  it('corrigir de confirmar (ou só síndico) pela IA é recusado sem chamar o motor', async () => {
+    const { servico, ia, diagnostico } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'corrigir', args: { id_correcao: 'e1.pedir_foto' } },
+        { name: 'corrigir', args: { id_correcao: 'e1.destravar' } },
+      ]))
+      .mockResolvedValueOnce(resposta('Clique em Pedir foto nova pelo app.'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1, 0)).toEqual({ erro: 'precisa do botão de confirmação', aviso: 'diga ao porteiro para clicar no botão' });
+    expect(resultadoNaChamada(ia, 1, 1).erro).toBe('precisa do botão de confirmação');
+    expect(resultadoNaChamada(ia, 1, 1).aviso).toMatch(/síndico/);
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
+  });
+
+  it('corrigir de sozinha roda no motor com quem age = IA e devolve o resultado ao modelo', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]))
+      .mockResolvedValueOnce(resposta('Regravei a foto da Ana no facial da entrada; peça para ela tentar em 1 minuto.'));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+    expect(diagnostico.consultar).toHaveBeenCalledWith('e1.regravar_rosto', 3);
+    expect(diagnostico.corrigir).toHaveBeenCalledWith('e1.regravar_rosto', CTX_IA);
+    expect(resultadoNaChamada(ia, 1)).toEqual({ ok: true, texto: 'Regravei o rosto no facial da entrada.', estado: 'aplicada' });
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(1);
+  });
+
+  it('corrigir: id expirado/de outro condomínio, escalar e motor que recusa viram erro para o modelo', async () => {
+    const { servico, ia, diagnostico } = montar();
+    diagnostico.corrigir.mockRejectedValueOnce(Object.assign(new Error('Essa correção precisa de confirmação de uma pessoa.'), { status: 403 }));
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'corrigir', args: { id_correcao: 'zz.regravar_rosto' } },
+        { name: 'corrigir', args: { id_correcao: 'e1.escalar' } },
+        { name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } },
+      ]))
+      .mockResolvedValueOnce(resposta('Vou chamar um atendente.'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1, 0).erro).toMatch(/expirou|não existe/);
+    expect(resultadoNaChamada(ia, 1, 1).erro).toBeTruthy();
+    expect(resultadoNaChamada(ia, 1, 1).aviso).toMatch(/chamar_atendente/);
+    expect(resultadoNaChamada(ia, 1, 2).erro).toMatch(/confirmação de uma pessoa/);
+    expect(diagnostico.corrigir).toHaveBeenCalledTimes(1);
+  });
+
+  it('corrigir de guia inicia o roteiro como iniciar_guia (mensagem guia) e respeita o guia já na tela', async () => {
+    let m = montar();
+    m.ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.foto_no_balcao' } }]))
+      .mockResolvedValueOnce(resposta('Vou te mostrar como tirar a foto no balcão.'));
+    await m.servico.responder(42);
+    expect(m.diagnostico.corrigir).not.toHaveBeenCalled();
+    expect(resultadoNaChamada(m.ia, 1)).toMatchObject({ ok: true, roteiro_id: 'cadastrar-foto-facial-morador' });
+    expect(m.conversas.gravarDaIa).toHaveBeenCalledWith(42, {
+      texto: 'Vou te mostrar como tirar a foto no balcão.', tipo: 'guia', dados: { roteiro_id: 'cadastrar-foto-facial-morador' },
+    });
+
+    m = montar();
+    m.conversas.mensagens.mockResolvedValue([
+      msg(1, 'porteiro', 'como tiro a foto?'),
+      msg(2, 'ia', 'Está na tela.', { tipo: 'guia', dados: { roteiro_id: 'cadastrar-foto-facial-morador' } }),
+      msg(3, 'porteiro', 'e depois?'),
+    ]);
+    m.ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.foto_no_balcao' } }]))
+      .mockResolvedValueOnce(resposta('Depois clique em Salvar.'));
+    await m.servico.responder(42);
+    expect(resultadoNaChamada(m.ia, 1).erro).toMatch(/já está na tela/);
+    expect(m.conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: 'Depois clique em Salvar.', tipo: 'texto', dados: null });
+  });
+
+  it('corrigir de guia com roteiro só do síndico, numa conversa do porteiro, é recusado', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    diagnostico.consultar.mockReturnValue({ id: 'e1.x', codigo: 'x', titulo: 'X', autonomia: 'guia', soSindico: false, roteiroId: 'vincular-sindico-como-morador', estado: 'oferecida' });
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.x' } }]))
+      .mockResolvedValueOnce(resposta('Isso é com o síndico.'));
+    await servico.responder(42);
+    expect(resultadoNaChamada(ia, 1).erro).toMatch(/síndico/);
+    expect(conversas.gravarDaIa).toHaveBeenCalledWith(42, { texto: 'Isso é com o síndico.', tipo: 'texto', dados: null });
+  });
+
+  it('duas execuções no turno: uma mensagem diagnostico por execução, na ordem, depois do texto; correção aplicada aparece no estado', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    const ex1 = execucao();
+    const ex2 = execucao({ id: 'e2', ficha: 'aparelhos', rotulo: 'Aparelhos da portaria', correcoes: [] });
+    diagnostico.executar.mockResolvedValueOnce(ex1).mockResolvedValueOnce(ex2);
+    diagnostico.corrigir.mockImplementationOnce(async () => {
+      ex1.correcoes[0].estado = 'aplicada'; // o motor muta a correção pública da execução
+      return { ok: true, texto: 'Regravei.', estado: 'aplicada' };
+    });
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } },
+        { name: 'diagnosticar', args: { ficha: 'aparelhos', alvo_tipo: 'portaria' } },
+      ]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]))
+      .mockResolvedValueOnce(resposta('Regravei a foto da Ana.'));
+    await servico.responder(42);
+    const tipos = conversas.gravarDaIa.mock.calls.map((c: any) => c[1].tipo);
+    expect(tipos).toEqual(['texto', 'diagnostico', 'diagnostico']);
+    expect(conversas.gravarDaIa.mock.calls[1][1].dados.execucao.id).toBe('e1');
+    expect(conversas.gravarDaIa.mock.calls[1][1].dados.execucao.correcoes[0].estado).toBe('aplicada');
+    expect(conversas.gravarDaIa.mock.calls[2][1].dados.execucao.id).toBe('e2');
+  });
+
+  it('operadora assumiu: o texto não grava e nenhuma mensagem diagnostico é gravada depois', async () => {
+    const { servico, ia, conversas } = montar();
+    conversas.gravarDaIa.mockResolvedValue(null);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+      .mockResolvedValueOnce(resposta('A foto está de lado.'));
+    await expect(servico.responder(42)).resolves.toBe('descartada');
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(1);
+    expect(conversas.avisarConsole).not.toHaveBeenCalled();
+  });
+
+  it('chamar_atendente sem frase final depois de diagnosticar: o diagnóstico fica anexado à conversa', async () => {
+    const { servico, ia, conversas } = montar();
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+      .mockResolvedValueOnce(resposta('', [{ name: 'chamar_atendente', args: { motivo: 'nada explica' } }]))
+      .mockResolvedValueOnce(resposta(''));
+    await expect(servico.responder(42)).resolves.toBe('respondeu');
+    expect(conversas.gravarDaIa).toHaveBeenCalledTimes(1);
+    expect(conversas.gravarDaIa.mock.calls[0][1].tipo).toBe('diagnostico');
+    expect(conversas.pedirAtendente).toHaveBeenCalledWith(42);
+    expect(conversas.gravarDaIa.mock.invocationCallOrder[0]).toBeLessThan(conversas.pedirAtendente.mock.invocationCallOrder[0]);
+  });
+
+  it('mensagem diagnostico anterior entra no histórico com o resumo e os ids das correções', async () => {
+    const { servico, ia, conversas } = montar();
+    conversas.mensagens.mockResolvedValue([
+      msg(1, 'porteiro', 'a Ana do 204 não entra'),
+      msg(2, 'ia', 'A foto está de lado.'),
+      msg(3, 'ia', 'O que verifiquei: Ana Souza — A 204', { tipo: 'diagnostico', dados: { execucao: execucao() } }),
+      msg(4, 'porteiro', 'pode regravar'),
+    ]);
+    await servico.responder(42);
+    const contents = ia.gerarComFerramentas.mock.calls[0][0];
+    expect(contents.map((c: any) => c.role)).toEqual(['user', 'model', 'user']);
+    expect(contents[1].parts[0].text).toContain('e1.regravar_rosto');
+    expect(contents[1].parts[0].text).toContain('sozinha');
+    expect(contents[1].parts[0].text).not.toContain('yaw 41');
+  });
+
+  it('prompt: pode citar nome e unidade de quem é diagnosticado; continua proibindo CPF, telefone, e-mail e senha', async () => {
+    const { servico, ia } = montar();
+    await servico.responder(42);
+    const instrucao: string = ia.gerarComFerramentas.mock.calls[0][2];
+    expect(instrucao).toMatch(/nome e a unidade da pessoa que está sendo diagnosticada/);
+    expect(instrucao).toMatch(/CPF, telefone, e-mail/);
+    expect(instrucao).toMatch(/senha/);
+    expect(instrucao).not.toContain('nome, CPF, telefone, unidade de alguém');
+    expect(instrucao).toMatch(/mais de um candidato/);
+    expect(instrucao).toContain('diagnosticar');
+  });
+
+  it(`teto do turno sobe para ${TETO_DIAGNOSTICO_MS / 1000} s quando o modelo chama diagnosticar`, async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const { servico, ia, diagnostico } = montar();
+      diagnostico.executar.mockImplementation(() => new Promise((r) => setTimeout(() => r(execucao()), 30_000)));
+      ia.gerarComFerramentas
+        .mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]))
+        .mockResolvedValueOnce(resposta('A foto está de lado.'));
+      const p = servico.responder(42);
+      await jest.advanceTimersByTimeAsync(30_000);
+      await expect(p).resolves.toBe('respondeu');
+      expect(diagnostico.executar).toHaveBeenCalledTimes(1);
+      expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it(`com diagnosticar o turno ainda estoura em ${TETO_DIAGNOSTICO_MS / 1000} s; sem ele, segue o teto de ${TETO_MS / 1000} s`, async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      let m = montar();
+      m.diagnostico.executar.mockImplementation(() => new Promise(() => undefined));
+      m.ia.gerarComFerramentas.mockResolvedValueOnce(
+        resposta('', [{ name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } }]),
+      );
+      let fim: string | null = null;
+      m.servico.responder(42).then((r) => (fim = r));
+      await jest.advanceTimersByTimeAsync(TETO_DIAGNOSTICO_MS - 1);
+      expect(fim).toBeNull();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(fim).toBe('falha');
+
+      m = montar();
+      m.ia.gerarComFerramentas.mockImplementation(() => new Promise((r) => setTimeout(() => r(resposta('tarde')), 25_000)));
+      fim = null;
+      m.servico.responder(42).then((r) => (fim = r));
+      await jest.advanceTimersByTimeAsync(TETO_MS);
+      expect(fim).toBe('falha');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('depois que o teto estoura, a próxima ferramenta do mesmo turno não roda (correção não sai atrasada)', async () => {
+    const { servico, ia, diagnostico } = montar();
+    servico.tetoMs = 20;
+    servico.tetoDiagnosticoMs = 40;
+    diagnostico.executar.mockImplementation(() => new Promise((r) => setTimeout(() => r(execucao()), 80)));
+    ia.gerarComFerramentas.mockResolvedValueOnce(resposta('', [
+      { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'morador', alvo_id: 812 } },
+      { name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } },
+    ]));
+    await expect(servico.responder(42)).resolves.toBe('falha');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
   });
 });
 

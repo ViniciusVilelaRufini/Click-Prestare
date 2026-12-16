@@ -51,7 +51,7 @@ export interface Mensagem {
   autor_nome: string;
   tipo: string;
   texto: string;
-  /** JSON da coluna `dados` já lido (objeto) — na mensagem 'guia', { roteiro_id }. */
+  /** JSON da coluna `dados` já lido (objeto) — na mensagem 'guia', { roteiro_id }; na 'diagnostico', { execucao }. */
   dados: Record<string, any> | null;
   criada_em: Date;
   lida_em: Date | null;
@@ -324,7 +324,7 @@ export class SuporteConversasService implements OnModuleInit {
    */
   async gravarDaIa(
     idConversa: number,
-    m: { texto: string; tipo?: 'texto' | 'guia'; dados?: Record<string, unknown> | null },
+    m: { texto: string; tipo?: 'texto' | 'guia' | 'diagnostico'; dados?: Record<string, unknown> | null },
   ): Promise<Mensagem | null> {
     const conversa = await this.prisma.suporte_Conversas.findFirst({ where: { id: idConversa } });
     if (!conversa || conversa.status !== 'aberta' || !iaAtiva(conversa)) return null;
