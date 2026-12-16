@@ -466,6 +466,26 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
     expect(conversas.avisarConsole).toHaveBeenCalledTimes(1);
   });
 
+  it('diagnosticar com tipo trocado (visitante) e id de candidato pessoa → usa o tipo do candidato; tipo certo segue igual', async () => {
+    const { servico, ia, busca, diagnostico } = montar();
+    busca.buscar.mockResolvedValue([{ tipo: 'pessoa', id: 2000043, rotulo: 'Vinícius Vilela Rufini — visitante' }]);
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'buscar', args: { texto: 'Vinícius' } }]))
+      .mockResolvedValueOnce(resposta('', [
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'visitante', alvo_id: 2000043 } },
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'pessoa', alvo_id: 2000043 } },
+        { name: 'diagnosticar', args: { ficha: 'pessoa', alvo_tipo: 'visitante', alvo_id: 555 } },
+      ]))
+      .mockResolvedValueOnce(resposta('Pronto.'));
+    await servico.responder(42);
+    expect(diagnostico.executar).toHaveBeenNthCalledWith(1, 'pessoa', CTX_IA, { tipo: 'pessoa', id: 2000043 });
+    expect(diagnostico.executar).toHaveBeenNthCalledWith(2, 'pessoa', CTX_IA, { tipo: 'pessoa', id: 2000043 });
+    // id que não veio do buscar: não mexe no tipo.
+    expect(diagnostico.executar).toHaveBeenNthCalledWith(3, 'pessoa', CTX_IA, { tipo: 'visitante', id: 555 });
+    expect(ia.gerarComFerramentas.mock.calls[0][1].find((f: any) => f.name === 'diagnosticar').description)
+      .toMatch(/exatamente o tipo e o id do candidato devolvido por buscar/);
+  });
+
   it('buscar com mais de um candidato avisa para perguntar qual; tipo repassado; nada encontrado também avisa', async () => {
     const { servico, ia, busca } = montar();
     busca.buscar

@@ -195,8 +195,18 @@ export class FichaPessoa implements Ficha {
     else if (alvo.tipo === 'visitante') perfil = await this.perfilVisitante(idCondominio, alvo.id);
     else if (alvo.tipo === 'pessoa') perfil = await this.perfilPessoa(idCondominio, alvo.id);
     else perfil = await this.perfilPrestador(idCondominio, alvo.id);
+    let alvoEfetivo: Alvo | undefined;
+    if (!('podeTerRosto' in perfil) && (alvo.tipo === 'visitante' || alvo.tipo === 'prestador') && perfil.verificacoes[0]?.estado === 'problema') {
+      // O id veio de um candidato `pessoa` com o tipo errado: tenta Pessoas (sempre no condomínio da conversa).
+      const alt = await this.perfilPessoa(idCondominio, alvo.id);
+      if ('podeTerRosto' in alt) {
+        perfil = alt;
+        alvoEfetivo = { tipo: 'pessoa', id: alvo.id };
+      }
+    }
     if (!('podeTerRosto' in perfil)) return perfil;
-    return this.concluir(idCondominio, perfil, pEstado, pDesconhecidos);
+    const r = await this.concluir(idCondominio, perfil, pEstado, pDesconhecidos);
+    return alvoEfetivo ? { ...r, alvo: alvoEfetivo } : r;
   }
 
   // ---------------------------------------------------------------- consultas comuns

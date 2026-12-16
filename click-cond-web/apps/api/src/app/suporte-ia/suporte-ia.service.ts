@@ -148,7 +148,7 @@ const FERRAMENTAS: DeclaracaoFerramenta[] = [
   {
     name: 'diagnosticar',
     description:
-      'Roda uma ficha de diagnóstico e devolve o que foi verificado, os achados (em ordem de provável causa) e as correções oferecidas (id, título, autonomia). Ficha pessoa: morador, visitante, pessoa ou prestador, com o tipo e o id de um candidato do buscar. Ficha aparelhos: um aparelho (alvo_tipo aparelho e o id) ou todos os aparelhos e o agente da portaria (alvo_tipo portaria, sem alvo_id). O console mostra o resultado ao porteiro, com os botões das correções.',
+      'Roda uma ficha de diagnóstico e devolve o que foi verificado, os achados (em ordem de provável causa) e as correções oferecidas (id, título, autonomia). Ficha pessoa: morador, visitante, pessoa ou prestador; use exatamente o tipo e o id do candidato devolvido por buscar (ex.: tipo "pessoa"). Ficha aparelhos: um aparelho (alvo_tipo aparelho e o id) ou todos os aparelhos e o agente da portaria (alvo_tipo portaria, sem alvo_id). O console mostra o resultado ao porteiro, com os botões das correções.',
     parameters: {
       type: 'object',
       properties: {
@@ -208,6 +208,8 @@ interface Saida {
   roteiroNaTela: string | null;
   /** A última fala do porteiro pede para recomeçar o passo a passo. */
   pedeRecomecar: boolean;
+  /** Candidatos devolvidos por `buscar` neste turno (id → tipos), para corrigir tipo trocado em `diagnosticar`. */
+  candidatos: Map<number, Set<string>>;
 }
 
 /** Palavras de quem quer o passo a passo de novo ("de novo", "recomeçar", "outra vez"...). */
@@ -481,6 +483,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       correcoesAplicadas: [],
       roteiroNaTela: roteiroRecemIniciado(historico),
       pedeRecomecar: PEDE_RECOMECAR.test(String(ultimaFala?.texto ?? '')),
+      candidatos: new Map(),
     };
   }
 
@@ -583,7 +586,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
           saida.chamarAtendente = true;
           return { ok: true, aviso: 'Um atendente humano foi chamado. Despeça-se em uma frase curta; você não responde mais nesta conversa.' };
         case 'buscar':
-          return await this.ferramentaBuscar(chamada, conversa);
+          return await this.ferramentaBuscar(chamada, conversa, saida);
         case 'diagnosticar':
           return await this.ferramentaDiagnosticar(chamada, conversa, saida);
         case 'corrigir':
@@ -623,12 +626,16 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     return { idCondominio: conversa.id_condominio, quem: { tipo: 'ia', id: null, nome: AUTOR_IA }, idConversa: conversa.id };
   }
 
-  private async ferramentaBuscar(chamada: ChamadaFerramenta, conversa: Conversa): Promise<unknown> {
+  private async ferramentaBuscar(chamada: ChamadaFerramenta, conversa: Conversa, saida: Saida): Promise<unknown> {
     const texto = String(chamada.args?.['texto'] ?? '').slice(0, 200).trim();
     if (!texto) return { erro: 'texto obrigatório (nome, unidade ou PIN)' };
     const tipoArg = chamada.args?.['tipo'];
     const tipo = TIPOS_BUSCA.includes(tipoArg) ? (tipoArg as TipoAlvo) : undefined;
     const candidatos = await this.busca.buscar(conversa.id_condominio, texto, tipo);
+    for (const c of candidatos as Array<{ tipo: string; id: number }>) {
+      if (!saida.candidatos.has(c.id)) saida.candidatos.set(c.id, new Set());
+      saida.candidatos.get(c.id)!.add(c.tipo);
+    }
     if (!candidatos.length) {
       return { candidatos: [], aviso: 'Ninguém encontrado. Peça o nome completo ou a unidade (bloco e apartamento).' };
     }
@@ -640,7 +647,7 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
 
   private async ferramentaDiagnosticar(chamada: ChamadaFerramenta, conversa: Conversa, saida: Saida): Promise<unknown> {
     const ficha = String(chamada.args?.['ficha'] ?? '');
-    const alvoTipo = String(chamada.args?.['alvo_tipo'] ?? '') as TipoAlvo;
+    let alvoTipo = String(chamada.args?.['alvo_tipo'] ?? '') as TipoAlvo;
     const aceitos = Object.prototype.hasOwnProperty.call(ALVOS_POR_FICHA, ficha) ? ALVOS_POR_FICHA[ficha] : undefined;
     if (!aceitos) return { erro: 'ficha inexistente', fichas_validas: Object.keys(ALVOS_POR_FICHA) };
     if (!aceitos.includes(alvoTipo)) return { erro: `a ficha ${ficha} atende só: ${aceitos.join(', ')}` };
@@ -652,6 +659,11 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
         return { erro: 'alvo_id obrigatório: use o id de um candidato do buscar (se houver mais de um, pergunte qual antes)' };
       }
       alvoId = n;
+      // Tipo trocado pelo modelo: o id bate com exatamente um candidato do buscar → vale o tipo dele.
+      const tipos = saida.candidatos.get(n);
+      if (tipos && !tipos.has(alvoTipo) && tipos.size === 1 && aceitos.includes([...tipos][0] as TipoAlvo)) {
+        alvoTipo = [...tipos][0] as TipoAlvo;
+      }
     }
     const execucao = await this.diagnostico.executar(ficha, this.contextoIa(conversa), { tipo: alvoTipo, id: alvoId });
     saida.execucoes.push(execucao);

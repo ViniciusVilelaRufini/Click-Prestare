@@ -84,6 +84,8 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
       resultado = await this.conferirComTeto(f, ctx, alvo);
     }
 
+    // A ficha pode ter diagnosticado outro cadastro que o pedido (visitante → pessoa): vale o que foi diagnosticado.
+    if (resultado.alvo) alvo = resultado.alvo;
     const id = randomBytes(16).toString('hex');
     const venceEm = inicio + VALIDADE_CORRECAO_MS;
     const publicas: CorrecaoPublica[] = [];

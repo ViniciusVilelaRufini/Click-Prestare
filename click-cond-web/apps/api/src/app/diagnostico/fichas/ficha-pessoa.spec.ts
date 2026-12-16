@@ -528,6 +528,37 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     expect(codigos(r)).toEqual(['escalar']);
   });
 
+  it('visitante não achado em Visitantes mas existe em Pessoas (mesmo id e condomínio): diagnostica como pessoa', async () => {
+    const { ficha, prisma } = montar({ pessoa: pessoaBase() });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 2000001 });
+    expect(r.alvo).toEqual({ tipo: 'pessoa', id: 2000001 });
+    expect(r.rotulo).toMatch(/Carla Dias/);
+    expect(v(r, 'cadastro').estado).toBe('ok');
+    expect(prisma.visitantes.findFirst.mock.calls[0][0].where).toEqual({ id: 2000001, id_condominio: 1 });
+    expect(prisma.pessoas.findFirst.mock.calls[0][0].where).toEqual({ id: 2000001, id_condominio: 1 });
+  });
+
+  it('prestador não achado em Prestadores_servico mas existe em Pessoas: diagnostica como pessoa', async () => {
+    const { ficha } = montar({ pessoa: pessoaBase() });
+    const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 2000001 });
+    expect(r.alvo).toEqual({ tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'cadastro').estado).toBe('ok');
+  });
+
+  it('visitante que existe em Visitantes segue como visitante (sem alvo trocado, sem consultar Pessoas)', async () => {
+    const { ficha, prisma } = montar({ visitante: visitanteBase(), pessoa: pessoaBase() });
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
+    expect(r.alvo).toBeUndefined();
+    expect(prisma.pessoas.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('visitante não achado em nenhuma das duas: continua "Não achei esse visitante"', async () => {
+    const { ficha } = montar({});
+    const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 999 });
+    expect(r.alvo).toBeUndefined();
+    expect(r.achados[0]).toMatch(/Não achei esse visitante/);
+  });
+
   it('visita vencida (visitante): achado + renovar_visita, sem regravar e sem avaliar a foto', async () => {
     const { ficha, fotos } = montar({
       visitante: { ...visitanteBase(), data_hora_inicio: emDias(-3), data_hora_termino: emDias(-2), face_sync_status: 'pending' },
