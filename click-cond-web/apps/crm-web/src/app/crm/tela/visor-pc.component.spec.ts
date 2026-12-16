@@ -357,6 +357,20 @@ describe('VisorPcComponent', () => {
     expect(q('[data-modo-ver]').classList).toContain('is-active');
   });
 
+  it('um quadro recebido troca "aguardando" por "conectado" (aviso preso entre réplicas)', async () => {
+    const { aoVivo, q, quadro, atualizar } = await render();
+    await aoVivo();
+    ouvintes['tela:estado']({ sid: 7, status: 'ativa', controle: true, operadora: 'Ana', pc: 'aguardando' });
+    await atualizar();
+    expect(q('[data-fase]').textContent).toContain(TEXTO_PC_AGUARDANDO);
+    await quadro(meta({ seq: 2, completo: false, x: 10, y: 20, w: 5, h: 5 }));
+    expect(q('[data-fase]')).toBeNull();
+    // Bloqueada não vira conectado por um quadro: só o pc-estado do ajudante solta.
+    ouvintes['tela:pc-estado']({ sid: 7, bloqueada: true });
+    await quadro(meta({ seq: 3, completo: false, x: 10, y: 20, w: 5, h: 5 }));
+    expect(q('[data-fase]').textContent).toContain(TEXTO_PC_BLOQUEADA);
+  });
+
   it('sinal a cada 30 s só com o visor visível', async () => {
     await render();
     jest.advanceTimersByTime(30_000);

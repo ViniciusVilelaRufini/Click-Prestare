@@ -252,6 +252,9 @@ export class VisorPcComponent implements AfterViewInit, OnDestroy {
 
   private aoQuadro(meta: unknown, buf: unknown): void {
     if (this.terminou() || !metaValida(meta, this.sessao.id) || !buf) return;
+    // Quadro chegando = o ajudante está ligado. Um "aguardando" de outra réplica (que viu o socket antigo cair)
+    // não fica preso sobre a imagem ao vivo. "bloqueada" só o pc-estado solta.
+    if (this.pc() === 'aguardando') this.estado.update((e) => (e ? { ...e, pc: 'conectado' } : e));
     const seq = Number.isInteger(meta.seq) ? meta.seq : null;
     if (meta.completo) {
       this.esperandoCompleto = false;
