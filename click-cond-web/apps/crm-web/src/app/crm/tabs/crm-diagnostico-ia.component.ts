@@ -386,8 +386,8 @@ export class CrmDiagnosticoIaComponent implements OnInit {
   }
 
   /** Imagens por dia (mais recente primeiro), uma coluna por origem. */
-  imagensPorDia(p: PlacarDiagnostico): Array<{ dia: string; porOrigem: Record<string, number> }> {
-    const mapa = new Map<string, Record<string, number>>();
+  imagensPorDia(p: PlacarDiagnostico): Array<{ dia: string; porOrigem: Partial<Record<string, number>> }> {
+    const mapa = new Map<string, Partial<Record<string, number>>>();
     for (const r of p.custo.rekognition ?? []) {
       const linha = mapa.get(r.dia) ?? {};
       linha[r.origem] = (linha[r.origem] ?? 0) + (Number(r.imagens) || 0);
