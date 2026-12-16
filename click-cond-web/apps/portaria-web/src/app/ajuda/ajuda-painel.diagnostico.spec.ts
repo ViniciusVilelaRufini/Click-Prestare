@@ -60,11 +60,11 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     el = fixture.nativeElement;
     fixture.detectChanges();
     const atual = { conversa: conversa(), mensagens, nao_lidas: 0 };
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     http.match((r) => /\/lidas$/.test(r.url)).forEach((l) => l.flush({ ok: true }));
     await assentar();

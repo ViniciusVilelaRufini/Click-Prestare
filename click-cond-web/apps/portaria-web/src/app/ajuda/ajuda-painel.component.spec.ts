@@ -49,7 +49,7 @@ describe('Ajuda (botão + painel)', () => {
     fixture = TestBed.createComponent(AjudaBotaoComponent);
     el = fixture.nativeElement;
     fixture.detectChanges();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
   }
 
@@ -59,13 +59,13 @@ describe('Ajuda (botão + painel)', () => {
     await assentar();
     if (atual) {
       // abrir() recarrega /atual e marca as lidas
-      req('GET', /\/atual$/).flush(atual);
+      req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
       await assentar();
       const lidas = http.match((r) => /\/lidas$/.test(r.url));
       lidas.forEach((l) => l.flush({ ok: true }));
       await assentar();
     } else {
-      req('GET', /\/atual$/).flush(null);
+      req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
       await assentar();
     }
   }
@@ -145,7 +145,7 @@ describe('Ajuda (botão + painel)', () => {
 
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+    req('GET', /\/atual\?com_arquivadas=1$/).flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
     await assentar();
     await jest.advanceTimersByTimeAsync(5000);
     req('GET', /conversas\/5\/mensagens\?depois=1$/).flush([msg(2, 'operadora', 'chegou')]);
@@ -163,7 +163,7 @@ describe('Ajuda (botão + painel)', () => {
       await assentar();
       req('GET', /conversas\/5\/mensagens\?depois=1$/).flush([]);
       await assentar();
-      req('GET', /\/atual$/).flush(atualDepois);
+      req('GET', /\/atual\?com_arquivadas=1$/).flush(atualDepois);
       await assentar();
       expect(q('ajuda-encerrada')!.textContent).toContain('Atendimento encerrado');
       TestBed.resetTestingModule();
@@ -178,7 +178,7 @@ describe('Ajuda (botão + painel)', () => {
     await jest.advanceTimersByTimeAsync(5000);
     req('GET', /conversas\/5\/mensagens\?depois=1$/).flush([]);
     await assentar();
-    req('GET', /\/atual$/).flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
+    req('GET', /\/atual\?com_arquivadas=1$/).flush({ conversa: conversa(), mensagens: [msg(1, 'porteiro', 'oi')], nao_lidas: 0 });
     await assentar();
     q<HTMLButtonElement>('ajuda-fechar')!.click();
     await assentar();
@@ -251,7 +251,7 @@ describe('Ajuda (botão + painel)', () => {
     fixture = TestBed.createComponent(AjudaBotaoComponent);
     el = fixture.nativeElement;
     fixture.detectChanges();
-    req('GET', /\/atual$/).flush({ message: 'x' }, { status: 403, statusText: 'Forbidden' });
+    req('GET', /\/atual\?com_arquivadas=1$/).flush({ message: 'x' }, { status: 403, statusText: 'Forbidden' });
     await assentar();
     expect(q('ajuda-botao')).toBeNull();
   });
@@ -261,7 +261,7 @@ describe('Ajuda (botão + painel)', () => {
     expect(q('ajuda-botao')!.className).not.toContain('z-[180]');
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(null);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
     await assentar();
     expect(q('ajuda-painel')!.className).toContain('z-[190]');
   });
@@ -297,7 +297,7 @@ describe('Ajuda (botão + painel)', () => {
     expect(q('ajuda-contador')!.textContent!.trim()).toBe('1');
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(resolvida);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(resolvida);
     await assentar();
     expect(q('ajuda-encerrada')).not.toBeNull();
     expect(el.textContent).toContain('resolvi');
@@ -315,12 +315,12 @@ describe('Ajuda (botão + painel)', () => {
     await assentar();
     req('GET', /conversas\/5\/mensagens\?depois=2$/).flush([]);
     await assentar();
-    req('GET', /\/atual$/).flush(null);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
     await assentar();
     expect(q('ajuda-contador')!.textContent!.trim()).toBe('1');
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(null);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
     await assentar();
     req('POST', /conversas\/5\/lidas$/).flush({ ok: true });
     await assentar();

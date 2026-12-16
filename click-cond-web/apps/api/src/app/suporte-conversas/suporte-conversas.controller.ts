@@ -81,18 +81,27 @@ export class SuporteConversasController {
     return { conversa, mensagens: await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id }) };
   }
 
-  /** Conversa atual (ou `conversa: null`) e `arquivadas`: o N do "Arquivadas (N)" do menu, sem outra chamada. */
+  /**
+   * Conversa atual. Formato antigo por padrão (null sem conversa; `{ conversa, mensagens, nao_lidas }` com):
+   * consoles antigos ficam abertos por dias e dependem dele. Com `?com_arquivadas=1` (console novo): sempre objeto
+   * (`conversa: null` sem conversa) e `arquivadas`, o N do "Arquivadas (N)" do menu, sem outra chamada.
+   */
   @Get('atual')
-  async atual(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+  async atual(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @ReqUser() user: JwtPayload,
+    @Query('com_arquivadas') comArquivadas?: string,
+  ) {
     const quem = this.abridor(idCondominio, user);
+    const novo = comArquivadas === '1';
     const [conversa, arquivadas] = await Promise.all([
       this.servico.atual(idCondominio, quem),
-      this.servico.contarArquivadas(idCondominio, quem),
+      novo ? this.servico.contarArquivadas(idCondominio, quem) : Promise.resolve(null),
     ]);
-    if (!conversa) return { conversa: null, mensagens: [], nao_lidas: 0, arquivadas };
+    if (!conversa) return novo ? { conversa: null, mensagens: [], nao_lidas: 0, arquivadas } : null;
     const mensagens = await this.servico.mensagens(conversa.id, undefined, { limpaAteId: conversa.limpa_ate_id });
     const nao_lidas = mensagens.filter((m) => (m.autor_tipo === 'operadora' || m.autor_tipo === 'ia') && !m.lida_em).length;
-    return { conversa, mensagens, nao_lidas, arquivadas };
+    return novo ? { conversa, mensagens, nao_lidas, arquivadas } : { conversa, mensagens, nao_lidas };
   }
 
   /** "Arquivadas (N)": as 20 últimas conversas arquivadas de quem está logado. */

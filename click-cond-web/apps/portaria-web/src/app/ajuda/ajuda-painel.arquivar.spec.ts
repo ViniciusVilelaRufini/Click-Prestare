@@ -51,7 +51,7 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     fixture = TestBed.createComponent(AjudaBotaoComponent);
     el = fixture.nativeElement;
     fixture.detectChanges();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
   }
 
@@ -61,13 +61,13 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     await assentar();
     if (atual) {
       // abrir() recarrega /atual e marca as lidas
-      req('GET', /\/atual$/).flush(atual);
+      req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
       await assentar();
       const lidas = http.match((r) => /\/lidas$/.test(r.url));
       lidas.forEach((l) => l.flush({ ok: true }));
       await assentar();
     } else {
-      req('GET', /\/atual$/).flush(null);
+      req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
       await assentar();
     }
   }

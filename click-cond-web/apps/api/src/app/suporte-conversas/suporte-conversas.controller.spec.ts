@@ -88,11 +88,12 @@ describe('SuporteConversasController', () => {
     expect(auditoria.registrar).toHaveBeenCalledTimes(1);
   });
 
-  it('GET /atual sem conversa devolve conversa null (com a contagem de arquivadas) e conta não lidas da operadora', async () => {
+  it('GET /atual (formato antigo, sem parâmetro): null sem conversa, sem arquivadas e sem contar; conta não lidas da operadora', async () => {
     const { ctrl, servico } = montar();
     servico.contarArquivadas.mockResolvedValue(4);
-    await expect(ctrl.atual(3, porteiro)).resolves.toEqual({ conversa: null, mensagens: [], nao_lidas: 0, arquivadas: 4 });
-    expect(servico.contarArquivadas).toHaveBeenCalledWith(3, expect.objectContaining({ tipo: 'funcionario_portaria', id: 5 }));
+    await expect(ctrl.atual(3, porteiro)).resolves.toBeNull();
+    await expect(ctrl.atual(3, porteiro, '0')).resolves.toBeNull();
+    expect(servico.contarArquivadas).not.toHaveBeenCalled();
     servico.atual.mockResolvedValue(conv());
     servico.mensagens.mockResolvedValue([
       { id: 1, autor_tipo: 'porteiro', lida_em: null },
@@ -101,7 +102,18 @@ describe('SuporteConversasController', () => {
     ]);
     const r: any = await ctrl.atual(3, porteiro);
     expect(r.nao_lidas).toBe(1);
-    expect(r.arquivadas).toBe(4);
+    expect(Object.keys(r).sort()).toEqual(['conversa', 'mensagens', 'nao_lidas']);
+  });
+
+  it('GET /atual?com_arquivadas=1 (console novo): sempre objeto, com a contagem de arquivadas', async () => {
+    const { ctrl, servico } = montar();
+    servico.contarArquivadas.mockResolvedValue(4);
+    await expect(ctrl.atual(3, porteiro, '1')).resolves.toEqual({ conversa: null, mensagens: [], nao_lidas: 0, arquivadas: 4 });
+    expect(servico.contarArquivadas).toHaveBeenCalledWith(3, expect.objectContaining({ tipo: 'funcionario_portaria', id: 5 }));
+    servico.atual.mockResolvedValue(conv());
+    servico.mensagens.mockResolvedValue([{ id: 2, autor_tipo: 'ia', lida_em: null }]);
+    const r: any = await ctrl.atual(3, porteiro, '1');
+    expect(r).toMatchObject({ conversa: conv(), nao_lidas: 1, arquivadas: 4 });
   });
 
   it('GET /atual conta também as respostas da IA não lidas', async () => {

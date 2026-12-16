@@ -264,7 +264,8 @@ export class AjudaService {
     }
     const g = this.geracao;
     try {
-      const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${base}/atual`));
+      // com_arquivadas=1: formato novo (sempre objeto, com o N do "Arquivadas (N)"); sem ele a API responde no antigo.
+      const r = await firstValueFrom(this.http.get<RespostaAtual | null>(`${base}/atual`, { params: { com_arquivadas: '1' } }));
       if (g !== this.geracao) return;
       if (typeof r?.arquivadas === 'number') this.qtdArquivadas.set(r.arquivadas);
       if (r?.conversa && r.conversa.status !== 'resolvida') {

@@ -53,11 +53,11 @@ describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
     fixture = TestBed.createComponent(AjudaBotaoComponent);
     el = fixture.nativeElement;
     fixture.detectChanges();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     http.match((r) => /\/lidas$/.test(r.url)).forEach((l) => l.flush({ ok: true }));
     await assentar();
@@ -90,13 +90,13 @@ describe('Ajuda — Assistente Prestare (IA) e passo a passo', () => {
       mensagens: [msg(1, 'porteiro', 'oi'), msg(2, 'ia', 'Olá!'), guiaMsg(3, 'cadastrar-visitante'), msg(4, 'ia', 'lida', { lida_em: '2026-12-15T12:01:00Z' })],
       nao_lidas: 2,
     };
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     expect(q('ajuda-contador')!.textContent!.trim()).toBe('2');
 
     q<HTMLButtonElement>('ajuda-botao')!.click();
     await assentar();
-    req('GET', /\/atual$/).flush(atual);
+    req('GET', /\/atual\?com_arquivadas=1$/).flush(atual);
     await assentar();
     req('POST', /conversas\/5\/lidas$/).flush({ ok: true });
     await assentar();
