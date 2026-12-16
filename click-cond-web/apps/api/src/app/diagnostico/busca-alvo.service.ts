@@ -43,9 +43,10 @@ const unidadeCasa = (q: Consulta, bloco?: string | null, apto?: string | null): 
 };
 const rotuloUnidade = (bloco?: string | null, apto?: string | null): string =>
   [bloco, apto].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
+/** Cada termo começa alguma palavra do nome ("ana" casa "Ana Souza" e "Anabela", não "Mariana"). */
 const nomeCasa = (q: Consulta, nome: string): boolean => {
-  const n = normalizar(nome);
-  return q.nome.every((t) => n.includes(t));
+  const palavras = normalizar(nome).split(' ').filter(Boolean);
+  return q.nome.every((t) => palavras.some((p) => p.startsWith(t)));
 };
 
 interface Achado extends Candidato { exato: boolean; pin: boolean; ordem: number }

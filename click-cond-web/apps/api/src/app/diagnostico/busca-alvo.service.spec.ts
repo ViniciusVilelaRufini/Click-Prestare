@@ -72,4 +72,13 @@ describe('BuscaAlvoService', () => {
     expect(r[0].id).toBe(1);
     expect(prisma.moradores.findMany.mock.calls[0][0].take).toBeGreaterThan(0);
   });
+
+  it('"Ana" casa por prefixo de palavra: "Ana Souza" e "Anabela", nunca "Mariana"', async () => {
+    const { svc } = montar({ moradores: [mor(1, 'Ana Souza', '1'), mor(2, 'Anabela Reis', '2'), mor(3, 'Mariana Dias', '3'), mor(4, 'Luiza Ana', '4')] });
+    const ids = (await svc.buscar(1, 'Ana')).map((c) => c.id).sort();
+    expect(ids).toEqual([1, 2, 4]);
+    // Mais de uma palavra: cada uma precisa começar alguma palavra do nome.
+    expect((await svc.buscar(1, 'ana sou')).map((c) => c.id)).toEqual([1]);
+    expect(await svc.buscar(1, 'riana')).toEqual([]);
+  });
 });
