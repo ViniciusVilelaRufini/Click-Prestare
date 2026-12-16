@@ -35,6 +35,11 @@ export class TelaVisorStore {
     return this.api.iniciar(idCondominio, socketId, idConversa).pipe(tap((s) => this.abrir(s)));
   }
 
+  /** Tela inteira do PC (forma B) e abrir o visor. 403 = liberação do CRM ou chave do síndico. */
+  iniciarPc(idCondominio: number, sessao: number, idSessaoPedida?: number | null, idConversa?: number | null) {
+    return this.api.iniciarPc(idCondominio, sessao, idSessaoPedida, idConversa).pipe(tap((s) => this.abrir(s)));
+  }
+
   /** Abrir o visor de uma sessão existente (pedido do porteiro ou a minha ativa, depois de fechar o visor ou F5). */
   abrirSessao(sid: number) {
     return this.api.visor(sid).pipe(tap((s) => this.abrir(s)));

@@ -7,7 +7,9 @@ import { of } from 'rxjs';
 import { TelaApi } from '../../tela/tela-api.service';
 
 /** A lista de consoles da tela tem spec própria (tela-consoles.component.spec.ts). */
-const TELA_API = { consoles: () => of({ acesso_direto: true, consoles: [] }), sessoes: () => of([]) };
+const TELA_API = { consoles: () => of({ acesso_direto: true, consoles: [] }), sessoes: () => of([]),
+  pcs: () => of({ acesso_direto: true, habilitada: false, agente_com_tela: false, pcs: [] }),
+};
 
 const CATALOGO = [
   { id: 'agente.registros', titulo: 'Registros do agente', alvo: 'agente', natureza: 'le', confirmacao: 'nenhuma' },

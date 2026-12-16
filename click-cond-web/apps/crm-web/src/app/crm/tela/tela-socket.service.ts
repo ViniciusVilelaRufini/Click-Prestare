@@ -2,7 +2,7 @@ import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import type { Socket } from 'socket.io-client';
 import { AuthService } from '../../auth/auth.service';
 import { REALTIME_ORIGIN } from '../../shared/api.config';
-import type { ComandoTela, RespostaTela } from './tela.models';
+import type { ComandoPc, ComandoTela, RespostaTela } from './tela.models';
 
 /** Opções do io() usadas aqui (o socket.io-client só é carregado quando a operadora abre uma tela). */
 export interface OpcoesSocketTela {
@@ -25,7 +25,8 @@ export const ACK_MS = 10_000;
 /** Evento local (não vem do servidor): o socket reconectou e a operadora voltou à sala — ou não conseguiu. */
 export const EVENTO_REENTRADA = 'tela:reentrada';
 
-type Ouvinte = (dados: any) => void;
+/** `tela:quadro` chega com dois argumentos (meta, JPEG); os outros com um. */
+type Ouvinte = (dados: any, ...resto: any[]) => void;
 
 /**
  * Socket do CRM, só para a tela do console. Conecta direto na API (REALTIME_ORIGIN, sem o rewrite do Vercel) com o
@@ -140,6 +141,11 @@ export class TelaSocketService {
 
   comando(c: ComandoTela): Promise<RespostaTela> {
     return this.pedir('tela:comando', c);
+  }
+
+  /** Mouse e teclado na tela inteira do PC (forma B). */
+  comandoPc(c: ComandoPc): Promise<RespostaTela> {
+    return this.pedir('tela:comando-pc', c);
   }
 
   private fechar(): void {

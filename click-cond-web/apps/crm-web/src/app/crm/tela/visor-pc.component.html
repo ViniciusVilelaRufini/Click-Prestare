@@ -1,0 +1,70 @@
+<div class="fixed inset-0 z-[70] flex flex-col bg-surface-page animate-fade-in" role="dialog" aria-modal="true" [attr.aria-label]="'Tela inteira do computador ' + alvoNome()">
+  <!-- Barra -->
+  <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface-raised px-4 py-2">
+    <div class="min-w-0 flex-1">
+      <p class="truncate text-sm font-semibold text-ink">Computador {{ alvoNome() }}</p>
+      <p class="flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
+        @if (fase() === 'ao_vivo' && pc() !== 'bloqueada' && pc() !== 'aguardando') {
+          <span class="inline-flex items-center gap-1 text-emerald-600" data-ao-vivo><span class="status-dot-live" aria-hidden="true"></span>ao vivo</span>
+        }
+        <span data-modo-texto>{{ controle() ? 'Controlando: clique na tela para usar o teclado e o mouse do computador' : 'Vendo (só destacar): clique na tela para destacar um ponto para o porteiro' }}</span>
+        @if (janela()) {
+          <span class="max-w-[28rem] truncate" data-janela [title]="janela()">· {{ janela() }}</span>
+        }
+        @if (textoTeto()) {
+          <span data-teto>· termina às {{ textoTeto() }}</span>
+        }
+      </p>
+    </div>
+
+    <div class="seg" role="group" aria-label="Modo do visor">
+      <button type="button" class="seg-item" data-modo-ver [class.is-active]="!controle()" [disabled]="mudandoControle()"
+        title="Só ver: o clique destaca um ponto para o porteiro, sem mexer no computador" (click)="definirControle(false)">Ver</button>
+      <button type="button" class="seg-item" data-modo-controlar [class.is-active]="controle()" [disabled]="mudandoControle()"
+        title="Seus cliques, a roda e o teclado vão para o computador (o porteiro vê a faixa e pode encerrar)" (click)="definirControle(true)">Controlar</button>
+    </div>
+    @if (controle()) {
+      <button type="button" class="btn-ghost btn-sm press" data-destacar [class.ring-2]="destacarProximo()" [attr.aria-pressed]="destacarProximo()"
+        title="O próximo clique destaca o ponto em vez de clicar" (click)="alternarDestacar()">
+        {{ destacarProximo() ? 'Destacar: próximo clique' : 'Destacar' }}
+      </button>
+    } @else {
+      <button type="button" class="btn-ghost btn-sm press" data-destacar disabled title="No modo Ver, todo clique destaca">Destacar</button>
+    }
+    <button type="button" class="btn-ghost btn-sm press" data-continuar (click)="continuar()">Continuar (60 min)</button>
+    <button type="button" class="btn-danger btn-sm press" data-encerrar (click)="encerrar()">Encerrar</button>
+    <button type="button" class="icon-btn" data-fechar aria-label="Fechar o visor (a sessão continua até faltar sinal)"
+      title="Fechar o visor (a sessão continua até faltar sinal)" (click)="fecharVisor()">✕</button>
+  </div>
+
+  @if (aviso()) {
+    <p class="flex shrink-0 items-center justify-between gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-700" role="alert" data-aviso>
+      <span>{{ aviso() }}</span>
+      <button type="button" class="btn-ghost btn-sm" (click)="aviso.set('')">Ok</button>
+    </p>
+  }
+
+  <!-- Tela do computador -->
+  <div #area class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+    <div class="relative shadow-card" [class.invisible]="!tamanho()"
+      [style.width.px]="caixa()?.w ?? null" [style.height.px]="caixa()?.h ?? null">
+      <canvas #tela data-tela-pc tabindex="0" class="block h-full w-full rounded-lg bg-black outline-none"
+        [class.cursor-crosshair]="!controle()" [class.cursor-default]="controle()"
+        aria-label="Tela do computador. Com Controlar ligado e o foco aqui, o teclado vai para o computador."
+        (mousemove)="aoMover($event)" (mousedown)="aoApertar($event)" (click)="aoClicar($event)" (contextmenu)="aoMenu($event)"
+        (auxclick)="aoAux($event)" (wheel)="aoRolar($event)" (keydown)="aoTeclaDescer($event)" (keyup)="aoTeclaSubir($event)"
+        (blur)="aoSairDoFoco()" (paste)="bloquear($event)" (drop)="bloquear($event)" (dragover)="bloquear($event)"></canvas>
+      @if (cursor(); as c) {
+        <span class="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-500/80 ring-2 ring-white"
+          aria-hidden="true" data-cursor-pc [style.left.%]="c.x * 100" [style.top.%]="c.y * 100"></span>
+      }
+      @if (marca(); as m) {
+        <span class="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-emerald-500"
+          aria-hidden="true" data-marca [style.left.%]="m.x * 100" [style.top.%]="m.y * 100"></span>
+      }
+    </div>
+    @if (textoSobre()) {
+      <p class="absolute inset-x-4 top-1/3 mx-auto max-w-xl rounded-lg bg-surface-raised/90 p-3 text-center text-sm text-ink" role="status" data-fase>{{ textoSobre() }}</p>
+    }
+  </div>
+</div>

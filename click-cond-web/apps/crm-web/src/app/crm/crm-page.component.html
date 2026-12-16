@@ -208,7 +208,11 @@
 
   <!-- Visor da tela do console (suporte remoto): por cima de tudo, inclusive do drawer -->
   @for (s of telaVisor.abertas(); track s.id) {
-    <crm-visor-tela [sessao]="s" (fechar)="telaVisor.fechar()" />
+    @if (s.forma === 'pc') {
+      <crm-visor-pc [sessao]="s" (fechar)="telaVisor.fechar()" />
+    } @else {
+      <crm-visor-tela [sessao]="s" (fechar)="telaVisor.fechar()" />
+    }
   }
 
   <app-toast-container />

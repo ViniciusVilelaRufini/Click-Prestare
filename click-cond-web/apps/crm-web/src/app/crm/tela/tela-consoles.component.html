@@ -13,7 +13,22 @@
   @for (p of pedidos(); track p.id) {
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-500/10 p-3 text-sm" data-pedido-tela>
       <span class="text-ink">{{ p.alvo_nome }} pediu para o suporte ver a tela · {{ ha(p.criada_em) }}</span>
-      <button type="button" class="btn-primary btn-sm press" data-abrir-pedido [disabled]="abrindo() !== null" (click)="abrirPedido(p)">Abrir tela</button>
+      <span class="flex flex-wrap items-center gap-2">
+        <button type="button" class="btn-primary btn-sm press" data-abrir-pedido [disabled]="abrindo() !== null" (click)="abrirPedido(p)">Abrir tela</button>
+        @if (pcHabilitada() && pcs().length) {
+          @if (pcs().length > 1) {
+            <select class="input max-w-[14rem] py-1 text-xs" data-pc-pedido aria-label="Computador do pedido"
+              (change)="escolherPcDoPedido($any($event.target).value)">
+              <option value="" [selected]="pcDoPedido() === null">Escolha o computador</option>
+              @for (pc of pcs(); track pc.sessao) {
+                <option [value]="pc.sessao" [selected]="pcDoPedido() === pc.sessao">{{ pc.maquina }}{{ pc.usuario ? ' · ' + pc.usuario : '' }}</option>
+              }
+            </select>
+          }
+          <button type="button" class="btn-ghost btn-sm press" data-ver-pc-pedido [disabled]="abrindo() !== null || !pcParaPedido()"
+            (click)="verPcDoPedido(p)">Ver tela inteira do PC</button>
+        }
+      </span>
     </div>
   }
 
@@ -48,4 +63,55 @@
       }
     </ul>
   }
+
+  <!-- Tela inteira do computador (forma B) -->
+  <div class="space-y-2 border-t border-line pt-3" data-secao-pcs>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h3 class="text-sm font-semibold text-ink">Computadores (tela inteira)</h3>
+      <label class="flex items-center gap-2 text-xs text-ink-soft">
+        <span>Tela inteira do computador</span>
+        <span class="switch">
+          <input #caixaPc type="checkbox" class="peer sr-only" data-pc-liberada role="switch"
+            aria-label="Tela inteira do computador" [checked]="pcHabilitada()" [disabled]="mudandoLiberacao()"
+            (change)="alternarLiberacao(caixaPc)" />
+          <span class="switch-track"></span>
+        </span>
+      </label>
+    </div>
+
+    @if (erroPc()) {
+      <p class="rounded-lg bg-red-500/10 p-3 text-sm text-red-600" role="alert" data-erro-pc>{{ erroPc() }}</p>
+    }
+
+    @if (!pcHabilitada()) {
+      <p class="text-sm text-ink-muted" data-pc-nao-liberada>{{ textoPcNaoLiberada }}</p>
+    } @else if (!carregouPcs()) {
+      <p class="text-sm text-ink-muted">Carregando…</p>
+    } @else if (!agenteComTela()) {
+      <p class="text-sm text-ink-muted" data-agente-sem-tela>O agente deste condomínio ainda não mandou os computadores. O ajudante de tela é instalado na próxima conexão do agente atualizado.</p>
+    } @else if (!pcs().length) {
+      <p class="text-sm text-ink-muted" data-sem-pc>Nenhum computador com o ajudante de tela agora.</p>
+    } @else {
+      <ul class="divide-y divide-line">
+        @for (pc of pcs(); track pc.sessao) {
+          <li class="flex flex-wrap items-center justify-between gap-2 py-2" [attr.data-pc]="pc.sessao">
+            <span class="min-w-0">
+              <span class="block truncate text-sm font-medium text-ink">{{ pc.maquina }}</span>
+              <span class="block truncate text-xs text-ink-muted">
+                {{ pc.usuario || 'usuário não informado' }} ·
+                <span [class.text-amber-700]="pc.bloqueada" data-pc-situacao>{{ situacaoPc(pc) }}</span>
+              </span>
+            </span>
+            @if (pcEmUsoPor(pc); as quemUsa) {
+              <span class="text-xs text-ink-muted">Em uso por {{ quemUsa }}</span>
+            } @else {
+              <button type="button" class="btn-ghost btn-sm press" data-ver-pc [disabled]="abrindo() !== null" (click)="verPc(pc)">
+                {{ abrindoPc(pc) ? 'Abrindo…' : rotuloPc(pc) }}
+              </button>
+            }
+          </li>
+        }
+      </ul>
+    }
+  </div>
 </div>

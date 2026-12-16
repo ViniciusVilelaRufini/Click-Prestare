@@ -11,6 +11,7 @@ import { iniciais } from './crm-format';
 import { WhatsappApi } from './whatsapp.service';
 import { CrmApi } from './crm.service';
 import { VisorTelaComponent } from './tela/visor-tela.component';
+import { VisorPcComponent } from './tela/visor-pc.component';
 import { TelaVisorStore } from './tela/tela-visor.store';
 
 interface ItemNav {
@@ -40,6 +41,7 @@ interface ItemNav {
     ToastContainerComponent,
     SkeletonComponent,
     VisorTelaComponent,
+    VisorPcComponent,
   ],
   templateUrl: './crm-page.component.html',
 })
