@@ -341,6 +341,18 @@ export class SuporteConversasService implements OnModuleInit {
     return paraMensagem(msg);
   }
 
+  /** Mensagem de sistema na conversa (resultado de correção aplicada). Não liga nem desliga a IA. */
+  async gravarSistema(idConversa: number, texto: string): Promise<Mensagem | null> {
+    const limpo = String(texto ?? '').trim().slice(0, MAX_TEXTO);
+    if (!limpo) return null;
+    const agora = new Date();
+    const msg = await this.prisma.suporte_Mensagens.create({
+      data: { id_conversa: idConversa, autor_tipo: 'sistema', autor_id: null, autor_nome: 'Prestare', tipo: 'sistema', texto: limpo, criada_em: agora },
+    });
+    await this.prisma.suporte_Conversas.updateMany({ where: { id: idConversa }, data: { atualizada_em: agora } });
+    return paraMensagem(msg);
+  }
+
   /**
    * IA de suporte desligada (`SUPORTE_IA=0`) ou sem configuração: a conversa deixa de ter IA, senão o console
    * mostra "Assistente está digitando…" e o CRM "IA atendendo" sem ninguém responder. Condicional (só a

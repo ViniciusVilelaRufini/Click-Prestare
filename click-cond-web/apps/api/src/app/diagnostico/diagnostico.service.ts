@@ -171,6 +171,15 @@ export class DiagnosticoService {
     return { ...e.publica };
   }
 
+  /** A execução existe, é deste condomínio e foi feita nesta conversa (o id da correção é `${idExecucao}.${codigo}`). */
+  async execucaoDaConversa(idExecucao: string, idCondominio: number, idConversa: number): Promise<boolean> {
+    const linha = await this.prisma.diagnostico_Execucoes.findFirst({
+      where: { id: idExecucao, id_condominio: idCondominio, id_conversa: idConversa },
+      select: { id: true },
+    });
+    return !!linha;
+  }
+
   async marcarResolveu(idExecucao: string, idCondominio: number, resolveu: boolean): Promise<void> {
     await this.prisma.diagnostico_Execucoes.updateMany({
       where: { id: idExecucao, id_condominio: idCondominio },

@@ -19,7 +19,7 @@ function montar() {
     resolver: jest.fn(async () => ({ ...CONVERSA, status: 'resolvida' })),
   };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
-  return { servico, auditoria, ctl: new CrmAtendimentoController(servico, auditoria) };
+  return { servico, auditoria, ctl: new CrmAtendimentoController(servico, auditoria, {} as any) };
 }
 
 describe('CrmAtendimentoController', () => {

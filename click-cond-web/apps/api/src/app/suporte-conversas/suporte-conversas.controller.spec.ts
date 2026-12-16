@@ -24,7 +24,7 @@ function montar() {
     avisarConsole: jest.fn(),
   };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
-  return { servico, auditoria, ctrl: new SuporteConversasController(servico, auditoria) };
+  return { servico, auditoria, ctrl: new SuporteConversasController(servico, auditoria, {} as any) };
 }
 
 describe('SuporteConversasController', () => {

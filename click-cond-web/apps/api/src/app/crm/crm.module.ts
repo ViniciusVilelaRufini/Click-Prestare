@@ -23,6 +23,7 @@ import { SuporteModule } from '../suporte/suporte.module';
 import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
 import { CrmAtendimentoController } from './crm-atendimento.controller';
 import { SuporteConversasModule } from '../suporte-conversas/suporte-conversas.module';
+import { DiagnosticoModule } from '../diagnostico/diagnostico.module';
 
 @Module({
   imports: [
@@ -50,6 +51,8 @@ import { SuporteConversasModule } from '../suporte-conversas/suporte-conversas.m
     SuportePedidosModule,
     // Aba Atendimento: chat de suporte (Pedir ajuda) visto pela operadora.
     SuporteConversasModule,
+    // Confirmar correção do diagnóstico pelo CRM.
+    DiagnosticoModule,
   ],
   controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController],
   providers: [

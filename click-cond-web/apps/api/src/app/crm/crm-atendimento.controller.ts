@@ -4,6 +4,7 @@ import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { CAUSAS_SUPORTE, CausaSuporte, SuporteConversasService } from '../suporte-conversas/suporte-conversas.service';
 
 /**
@@ -16,6 +17,7 @@ export class CrmAtendimentoController {
   constructor(
     private readonly servico: SuporteConversasService,
     private readonly auditoria: AuditoriaService,
+    private readonly diagnostico: DiagnosticoService,
   ) {}
 
   private operador(user: JwtPayload) {
@@ -67,6 +69,26 @@ export class CrmAtendimentoController {
     const msg = await this.servico.enviar(id, { tipo: 'operadora', id: op.id, nome: op.nome }, body?.texto as string);
     this.servico.avisarConsole(conversa);
     return msg;
+  }
+
+  /** A operadora confirma a correção no condomínio da conversa (inclui as que só o síndico confirma). */
+  @SkipAudit()
+  @Post('conversas/:id/correcoes/:idCorrecao')
+  async corrigir(@Param('id', ParseIntPipe) id: number, @Param('idCorrecao') idCorrecao: string, @ReqUser() user: JwtPayload) {
+    const conversa = await this.conversa(id);
+    const idExecucao = String(idCorrecao).split('.')[0];
+    if (!(await this.diagnostico.execucaoDaConversa(idExecucao, conversa.id_condominio, id))) {
+      throw new NotFoundException('Diagnóstico não encontrado.');
+    }
+    const op = this.operador(user);
+    const r = await this.diagnostico.corrigir(idCorrecao, {
+      idCondominio: conversa.id_condominio,
+      idConversa: id,
+      quem: { tipo: 'operadora', id: op.id, nome: op.nome },
+    });
+    await this.servico.gravarSistema(id, r.texto);
+    this.servico.avisarConsole(conversa);
+    return r;
   }
 
   @SkipAudit()

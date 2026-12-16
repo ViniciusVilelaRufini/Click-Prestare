@@ -5,6 +5,7 @@ import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
 import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { DiagnosticoService } from '../diagnostico/diagnostico.service';
 import { Abridor, AutorMensagem, SuporteConversasService } from './suporte-conversas.service';
 
 /**
@@ -18,6 +19,7 @@ export class SuporteConversasController {
   constructor(
     private readonly servico: SuporteConversasService,
     private readonly auditoria: AuditoriaService,
+    private readonly diagnostico: DiagnosticoService,
   ) {}
 
   private nomeDe(user: JwtPayload, padrao: string): string {
@@ -143,5 +145,51 @@ export class SuporteConversasController {
     await this.minha(idCondominio, id, quem);
     await this.servico.marcarLidas(id, 'console');
     return { ok: true };
+  }
+
+  /** Botão de correção do diagnóstico: quem clicou (porteiro ou síndico) confirma; a correção é só deste condomínio. */
+  @Post(':id/correcoes/:idCorrecao')
+  @HttpCode(200)
+  async corrigir(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idCorrecao') idCorrecao: string,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    const conversa = await this.minha(idCondominio, id, quem);
+    await this.execucaoOu404(idCorrecao, idCondominio, id);
+    const r = await this.diagnostico.corrigir(idCorrecao, {
+      idCondominio,
+      idConversa: id,
+      quem: { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome },
+    });
+    await this.servico.gravarSistema(id, r.texto);
+    this.servico.avisarConsole(conversa);
+    return r;
+  }
+
+  @Post(':id/diagnosticos/:idExecucao/resolveu')
+  @HttpCode(200)
+  async resolveu(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idExecucao') idExecucao: string,
+    @Body() body: { resolveu?: boolean },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const quem = this.abridor(idCondominio, user);
+    await this.minha(idCondominio, id, quem);
+    await this.execucaoOu404(idExecucao, idCondominio, id);
+    await this.diagnostico.marcarResolveu(idExecucao, idCondominio, body?.resolveu === true);
+    return { ok: true };
+  }
+
+  /** A execução (id da correção = `${execucao}.${codigo}`) precisa ser desta conversa e deste condomínio. */
+  private async execucaoOu404(idCorrecaoOuExecucao: string, idCondominio: number, idConversa: number): Promise<void> {
+    const idExecucao = String(idCorrecaoOuExecucao).split('.')[0];
+    if (!(await this.diagnostico.execucaoDaConversa(idExecucao, idCondominio, idConversa))) {
+      throw new NotFoundException('diagnóstico não encontrado');
+    }
   }
 }
