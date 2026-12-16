@@ -20,6 +20,13 @@ import { FichaApp } from './fichas/ficha-app';
 import { MoradoresModule } from '../moradores/moradores.module';
 import { MoradoresService } from '../moradores/moradores.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { FichaInterfone } from './fichas/ficha-interfone';
+import { InterfoneModule } from '../interfone/interfone.module';
+import { InterfoneService } from '../interfone/interfone.service';
+import { InterfonePushService } from '../interfone/interfone-push.service';
+import { PlantaoModule } from '../plantao/plantao.module';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { MailService } from '../common/mail/mail.service';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { EncomendasService } from '../encomendas/encomendas.service';
 import { AuthModule } from '../auth/auth.module';
@@ -35,8 +42,9 @@ import { AgentVersionService } from '../facial/agent-version.service';
     { provide: ConsentimentosService, useValue: { autorizouBiometria: async () => true } },
     { provide: ConsentimentosTerceirosService, useValue: { autorizouBiometria: async () => true } },
     { provide: NotificationsService, useValue: { testarAparelhosDoUsuario: jest.fn(), enviarParaUsuario: jest.fn() } },
+    { provide: MailService, useValue: { sendAvisoSuporte: jest.fn() } },
   ],
-  exports: [PrismaService, AuditoriaService, ConsentimentosService, ConsentimentosTerceirosService, NotificationsService],
+  exports: [PrismaService, AuditoriaService, ConsentimentosService, ConsentimentosTerceirosService, NotificationsService, MailService],
 })
 class G {}
 
@@ -59,6 +67,16 @@ class FakeEncomendas {}
 class FakeAuth {}
 @Module({ providers: [{ provide: MoradoresService, useValue: { enviarLinkAcesso: jest.fn() } }], exports: [MoradoresService] })
 class FakeMoradores {}
+@Module({
+  providers: [
+    { provide: InterfoneService, useValue: { moradoresDaUnidade: jest.fn(), porteirosOnline: jest.fn() } },
+    { provide: InterfonePushService, useValue: { podemTocar: jest.fn(), podemReceberPedido: jest.fn() } },
+  ],
+  exports: [InterfoneService, InterfonePushService],
+})
+class FakeInterfone {}
+@Module({ providers: [{ provide: ResponsaveisService, useValue: { daHora: jest.fn(), sindicosDoCondominio: jest.fn() } }], exports: [ResponsaveisService] })
+class FakePlantao {}
 
 it('o DiagnosticoModule resolve as dependências e registra as fichas', async () => {
   const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
@@ -72,6 +90,10 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
     .useModule(FakeAuth)
     .overrideModule(MoradoresModule)
     .useModule(FakeMoradores)
+    .overrideModule(InterfoneModule)
+    .useModule(FakeInterfone)
+    .overrideModule(PlantaoModule)
+    .useModule(FakePlantao)
     .compile();
   await m.init();
   const diag: any = m.get(DiagnosticoService);
@@ -83,6 +105,9 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
   expect(diag.fichas.get('login')).toBe(m.get(FichaLogin));
   expect(diag.fichas.get('app')).toBe(m.get(FichaApp));
   expect((m.get(FichaApp) as any).moradores).toBe(m.get(MoradoresService, { strict: false }));
+  expect(diag.fichas.get('interfone')).toBe(m.get(FichaInterfone));
+  expect((m.get(FichaInterfone) as any).push).toBe(m.get(InterfonePushService, { strict: false }));
+  expect((m.get(FichaInterfone) as any).responsaveis).toBe(m.get(ResponsaveisService, { strict: false }));
   expect((m.get(FichaConvite) as any).agente).toBe(m.get(AgentBridgeService, { strict: false }));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));

@@ -9,20 +9,23 @@ import { FichaConvite } from './fichas/ficha-convite';
 import { FichaEntrega } from './fichas/ficha-entrega';
 import { FichaLogin } from './fichas/ficha-login';
 import { FichaApp } from './fichas/ficha-app';
+import { FichaInterfone } from './fichas/ficha-interfone';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { AuthModule } from '../auth/auth.module';
 import { FacialModule } from '../facial/facial.module';
 import { SuporteModule } from '../suporte/suporte.module';
 import { MoradoresModule } from '../moradores/moradores.module';
+import { InterfoneModule } from '../interfone/interfone.module';
+import { PlantaoModule } from '../plantao/plantao.module';
 
 /**
  * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule, ConsentimentosModule,
- * NotificationsModule e MailModule são globais. FacialModule, SuporteModule e MoradoresModule (R11) não
- * importam este: sem ciclo.
+ * NotificationsModule e MailModule são globais. FacialModule, SuporteModule, MoradoresModule, InterfoneModule e
+ * PlantaoModule (R11) não importam este: sem ciclo.
  */
 @Module({
-  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule],
-  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp],
+  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule],
+  providers: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
   exports: [DiagnosticoService, FotoQualidadeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {
@@ -34,6 +37,7 @@ export class DiagnosticoModule implements OnModuleInit {
     private readonly fichaEntrega: FichaEntrega,
     private readonly fichaLogin: FichaLogin,
     private readonly fichaApp: FichaApp,
+    private readonly fichaInterfone: FichaInterfone,
   ) {}
 
   onModuleInit(): void {
@@ -43,5 +47,6 @@ export class DiagnosticoModule implements OnModuleInit {
     this.diagnostico.registrar(this.fichaEntrega);
     this.diagnostico.registrar(this.fichaLogin);
     this.diagnostico.registrar(this.fichaApp);
+    this.diagnostico.registrar(this.fichaInterfone);
   }
 }
