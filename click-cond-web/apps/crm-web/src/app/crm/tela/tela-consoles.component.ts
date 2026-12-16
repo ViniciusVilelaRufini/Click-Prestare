@@ -4,7 +4,7 @@ import { AuthService } from '../../auth/auth.service';
 import { TelaApi } from './tela-api.service';
 import { TelaVisorStore } from './tela-visor.store';
 import {
-  TEXTO_CHAVE_DESLIGADA, erroTela, erroTelaPc, haQuanto, quemConsole, type ConsoleAberto, type PcComAjudante, type SessaoTela,
+  TEXTO_CHAVE_DESLIGADA, erroTela, erroTelaPc, haQuanto, mensagemDaApi, quemConsole, type ConsoleAberto, type PcComAjudante, type SessaoTela,
 } from './tela.models';
 
 const INTERVALO_MS = 10_000;
@@ -15,6 +15,7 @@ export const CONFIRMA_LIGAR_PC =
 /** Confirmação ao desligar. */
 export const CONFIRMA_DESLIGAR_PC = 'Desligar a tela inteira do computador? As sessões de PC abertas neste condomínio são encerradas.';
 export const TEXTO_PC_NAO_LIBERADA_AQUI = 'Tela inteira não liberada neste condomínio';
+export const TEXTO_ERRO_PCS = 'Não foi possível carregar os computadores';
 
 /**
  * Aba Suporte do condomínio: consoles abertos agora (presença no socket), pedidos dos porteiros e o botão
@@ -50,6 +51,8 @@ export class TelaConsolesComponent implements OnInit, OnDestroy {
   readonly carregouPcs = signal(false);
   readonly mudandoLiberacao = signal(false);
   readonly erroPc = signal('');
+  /** A lista de PCs não veio (erro): não dá para dizer se está liberada. */
+  readonly erroPcs = signal('');
   /** PC escolhido para os pedidos dos porteiros (com mais de um PC na lista). */
   readonly pcDoPedido = signal<number | null>(null);
   /** O PC do pedido: o único da lista, ou o escolhido. */
@@ -65,7 +68,10 @@ export class TelaConsolesComponent implements OnInit, OnDestroy {
   readonly quem = quemConsole;
 
   private timer?: ReturnType<typeof setInterval>;
-  private emVoo = false;
+  /** Rodadas de carregar() em voo (a do PATCH roda mesmo com outra em voo). */
+  private emVoo = 0;
+  /** Sobe a cada PATCH do interruptor: resposta de `pcs` que saiu antes dele é ignorada. */
+  private geracaoPcs = 0;
 
   constructor() {
     // Visor abriu/fechou: a lista muda (sessão nova, encerrada).
@@ -86,13 +92,14 @@ export class TelaConsolesComponent implements OnInit, OnDestroy {
     clearInterval(this.timer);
   }
 
-  carregar(): void {
-    if (this.emVoo) return;
-    this.emVoo = true;
+  carregar(forcar = false): void {
+    if (this.emVoo > 0 && !forcar) return;
+    this.emVoo++;
     let faltam = 3;
     const fim = () => {
-      if (--faltam === 0) this.emVoo = false;
+      if (--faltam === 0) this.emVoo--;
     };
+    const geracao = this.geracaoPcs;
     this.api.consoles(this.idCondominio).pipe(finalize(fim)).subscribe({
       next: (r) => {
         this.consoles.set(Array.isArray(r?.consoles) ? r.consoles : []);
@@ -111,14 +118,21 @@ export class TelaConsolesComponent implements OnInit, OnDestroy {
     });
     this.api.pcs(this.idCondominio).pipe(finalize(fim)).subscribe({
       next: (r) => {
+        // Saiu antes de um PATCH do interruptor (ou durante): a resposta é velha.
+        if (geracao !== this.geracaoPcs || this.mudandoLiberacao()) return;
         const pcs = r?.habilitada === true && Array.isArray(r?.pcs) ? r.pcs : [];
-        if (!this.mudandoLiberacao()) this.pcHabilitada.set(r?.habilitada === true);
+        this.erroPcs.set('');
+        this.pcHabilitada.set(r?.habilitada === true);
         this.agenteComTela.set(r?.agente_com_tela !== false);
         this.pcs.set(pcs);
         if (!pcs.some((p) => p.sessao === this.pcDoPedido())) this.pcDoPedido.set(null);
         this.carregouPcs.set(true);
       },
-      error: () => this.carregouPcs.set(true),
+      error: () => {
+        if (geracao !== this.geracaoPcs) return;
+        this.erroPcs.set(TEXTO_ERRO_PCS);
+        this.carregouPcs.set(true);
+      },
     });
   }
 
@@ -134,20 +148,23 @@ export class TelaConsolesComponent implements OnInit, OnDestroy {
     }
     this.erroPc.set('');
     this.mudandoLiberacao.set(true);
+    this.geracaoPcs++;
     this.api.pcLiberada(this.idCondominio, ligado).subscribe({
       next: (r) => {
         const agora = typeof r?.pc_liberada === 'boolean' ? r.pc_liberada : ligado;
         this.mudandoLiberacao.set(false);
+        this.geracaoPcs++;
         this.pcHabilitada.set(agora);
         caixa.checked = agora;
         if (!agora) this.pcs.set([]);
-        this.carregar();
+        this.carregar(true);
       },
       error: (e) => {
         this.mudandoLiberacao.set(false);
         this.pcHabilitada.set(antes);
         caixa.checked = antes;
-        this.erroPc.set(erroTela(e, 'Não foi possível mudar a tela inteira do computador.'));
+        // O 403 aqui não é a chave do síndico: vale a mensagem da API.
+        this.erroPc.set(mensagemDaApi(e, 'Não foi possível mudar a tela inteira do computador.'));
       },
     });
   }

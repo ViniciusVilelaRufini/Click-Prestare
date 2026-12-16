@@ -83,7 +83,9 @@
       <p class="rounded-lg bg-red-500/10 p-3 text-sm text-red-600" role="alert" data-erro-pc>{{ erroPc() }}</p>
     }
 
-    @if (!pcHabilitada()) {
+    @if (erroPcs()) {
+      <p class="text-sm text-ink-muted" role="status" data-erro-pcs>{{ erroPcs() }}</p>
+    } @else if (!pcHabilitada()) {
       <p class="text-sm text-ink-muted" data-pc-nao-liberada>{{ textoPcNaoLiberada }}</p>
     } @else if (!carregouPcs()) {
       <p class="text-sm text-ink-muted">Carregando…</p>

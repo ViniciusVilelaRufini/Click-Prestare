@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../../auth/auth.service';
 import { TelaApi } from './tela-api.service';
 import { TelaVisorStore } from './tela-visor.store';
@@ -35,11 +35,11 @@ describe('TelaConsolesComponent', () => {
   let api: Record<string, jest.Mock>;
   let store: TelaVisorStore;
 
-  function render(consoles: any = CONSOLES, sessoes: SessaoTela[] = [], pcs: PcsTela = PCS_DESLIGADO) {
+  function render(consoles: any = CONSOLES, sessoes: SessaoTela[] = [], pcs: PcsTela | 'erro' = PCS_DESLIGADO) {
     api = {
       consoles: jest.fn(() => of(consoles)),
       sessoes: jest.fn(() => of(sessoes)),
-      pcs: jest.fn(() => of(pcs)),
+      pcs: jest.fn(() => (pcs === 'erro' ? throwError(() => ({ status: 500 })) : of(pcs))),
       iniciarPc: jest.fn((_c: number, s: number) => of(sessao({ id: 30, forma: 'pc', alvo_socket: `pc:portaria-01:${s}` }))),
       pcLiberada: jest.fn((_c: number, ligado: boolean) => of({ pc_liberada: ligado })),
       iniciar: jest.fn((_c: number, socketId: string) => of(sessao({ id: 20, alvo_socket: socketId }))),
@@ -266,6 +266,85 @@ describe('TelaConsolesComponent', () => {
       expect(caixa(q).checked).toBe(true);
       expect(q('[data-erro-pc]').textContent).toContain('falhou ao gravar');
       expect(q('[data-pc="1"]')).not.toBeNull();
+    });
+
+    // ------------------------------------------------------------ revisão T7-8
+
+    it('403 com codigo tela_pc_nao_liberada: "não liberada" (vale o código, não o texto)', () => {
+      const { q, clicar } = render(CONSOLES, [], PCS_UM);
+      api.iniciarPc.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'texto novo qualquer', codigo: 'tela_pc_nao_liberada' } })));
+      clicar('[data-pc="1"] [data-ver-pc]');
+      expect(q('[data-erro-pc]').textContent).toContain('Tela inteira do computador não liberada neste condomínio');
+    });
+
+    it('403 com codigo acesso_direto_desligado: chave do síndico, use o pedido do porteiro', () => {
+      const { q, clicar } = render(CONSOLES, [], PCS_UM);
+      api.iniciarPc.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'x', codigo: 'acesso_direto_desligado' } })));
+      clicar('[data-pc="1"] [data-ver-pc]');
+      expect(q('[data-erro-pc]').textContent).toContain('use o pedido do porteiro');
+    });
+
+    it('403 sem codigo: só o texto exato da API casa "não liberada"', () => {
+      const { q, clicar } = render(CONSOLES, [], PCS_UM);
+      api.iniciarPc.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'tela inteira do computador não liberada neste condomínio' } })));
+      clicar('[data-pc="1"] [data-ver-pc]');
+      expect(q('[data-erro-pc]').textContent).toContain('Tela inteira do computador não liberada neste condomínio');
+    });
+
+    it('403 genérico (outro motivo): mostra a mensagem da API, sem falar da chave do síndico', () => {
+      const { q, clicar } = render(CONSOLES, [], PCS_UM);
+      api.iniciarPc.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'Sem permissão para este condomínio.' } })));
+      clicar('[data-pc="1"] [data-ver-pc]');
+      expect(q('[data-erro-pc]').textContent).toContain('Sem permissão para este condomínio.');
+      expect(q('[data-erro-pc]').textContent).not.toContain('síndico');
+    });
+
+    it('403 no PATCH do interruptor: mostra a mensagem da API (não a da chave do síndico)', () => {
+      const { q, fixture } = render(CONSOLES, [], PCS_DESLIGADO);
+      api.pcLiberada.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'Só a Prestare liga a tela inteira.' } })));
+      mudar(fixture, caixa(q), true);
+      expect(q('[data-erro-pc]').textContent).toContain('Só a Prestare liga a tela inteira.');
+      expect(q('[data-erro-pc]').textContent).not.toContain('síndico');
+      expect(caixa(q).checked).toBe(false);
+    });
+
+    it('resposta de pcs que saiu antes do PATCH não reverte o interruptor; o carregar do PATCH roda mesmo com outro em voo', () => {
+      const { q, fixture } = render(CONSOLES, [], PCS_DESLIGADO);
+      const velha = new Subject<PcsTela>();
+      api.pcs.mockReturnValueOnce(velha.asObservable());
+      jest.advanceTimersByTime(10_000); // carregar do timer: pcs em voo
+      const chamadasAntes = api.pcs.mock.calls.length;
+      api.pcs.mockReturnValue(of(PCS_UM));
+      mudar(fixture, caixa(q), true);
+      expect(api.pcs.mock.calls.length).toBe(chamadasAntes + 1);
+      expect(caixa(q).checked).toBe(true);
+      expect(q('[data-pc="1"]')).not.toBeNull();
+      // a resposta velha (desligado) chega depois: ignorada
+      velha.next(PCS_DESLIGADO);
+      velha.complete();
+      fixture.detectChanges();
+      expect(caixa(q).checked).toBe(true);
+      expect(q('[data-pc="1"]')).not.toBeNull();
+    });
+
+    it('falha ao carregar os PCs: "Não foi possível carregar os computadores", não "não liberada"', () => {
+      const { q, fixture } = render(CONSOLES, [], PCS_UM);
+      api.pcs.mockReturnValue(throwError(() => ({ status: 500 })));
+      jest.advanceTimersByTime(10_000);
+      fixture.detectChanges();
+      expect(q('[data-erro-pcs]').textContent).toContain('Não foi possível carregar os computadores');
+      expect(q('[data-pc-nao-liberada]')).toBeNull();
+      // voltou: some o aviso
+      api.pcs.mockReturnValue(of(PCS_UM));
+      jest.advanceTimersByTime(10_000);
+      fixture.detectChanges();
+      expect(q('[data-erro-pcs]')).toBeNull();
+    });
+
+    it('falha ao carregar os PCs na primeira vez também não diz "não liberada"', () => {
+      const { q } = render(CONSOLES, [], 'erro');
+      expect(q('[data-erro-pcs]').textContent).toContain('Não foi possível carregar os computadores');
+      expect(q('[data-pc-nao-liberada]')).toBeNull();
     });
   });
 });

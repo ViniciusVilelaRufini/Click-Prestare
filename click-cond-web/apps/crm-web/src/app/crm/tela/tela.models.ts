@@ -138,12 +138,34 @@ export const TEXTO_CHAVE_DESLIGADA = 'Acesso direto desligado pelo síndico';
 /** O 403 do iniciar-pc que não é a chave do síndico (a API manda este texto). */
 export const TEXTO_PC_NAO_LIBERADA = 'Tela inteira do computador não liberada neste condomínio';
 
-/** Erro do `iniciar-pc`: 403 da liberação do CRM ou da chave do síndico (aí, só pelo pedido do porteiro). */
+/** Códigos estáveis dos 403 da tela (apps/api/src/app/suporte-tela/tela-pc.ts). */
+export const CODIGO_PC_NAO_LIBERADA = 'tela_pc_nao_liberada';
+export const CODIGO_ACESSO_DIRETO_DESLIGADO = 'acesso_direto_desligado';
+/** Os textos exatos da API, para quando o `codigo` não vier (API antiga). */
+const API_PC_NAO_LIBERADA = 'tela inteira do computador não liberada neste condomínio';
+const API_CHAVE_DESLIGADA = 'o síndico desligou o acesso direto';
+
+/** A mensagem da API (string ou lista), ou o padrão. */
+export function mensagemDaApi(e: any, padrao: string): string {
+  const m = e?.error?.message;
+  if (typeof m === 'string' && m.trim()) return m;
+  if (Array.isArray(m) && m.length) return m.join(' ');
+  return padrao;
+}
+
+/**
+ * Erro do `iniciar-pc`. No 403 vale o `codigo` da API (sem ele, só os textos exatos): liberação do CRM ou chave
+ * do síndico (aí, só pelo pedido do porteiro). Qualquer outro 403 mostra a mensagem da API.
+ */
 export function erroTelaPc(e: any, padrao: string): string {
   if (Number(e?.status) === 403) {
-    const m = String(e?.error?.message ?? '');
-    if (/não liberada/i.test(m)) return `${TEXTO_PC_NAO_LIBERADA}.`;
-    return `${TEXTO_CHAVE_DESLIGADA}: use o pedido do porteiro.`;
+    const codigo = typeof e?.error?.codigo === 'string' ? e.error.codigo : '';
+    const m = String(e?.error?.message ?? '').trim();
+    if (codigo === CODIGO_PC_NAO_LIBERADA || (!codigo && m === API_PC_NAO_LIBERADA)) return `${TEXTO_PC_NAO_LIBERADA}.`;
+    if (codigo === CODIGO_ACESSO_DIRETO_DESLIGADO || (!codigo && m === API_CHAVE_DESLIGADA)) {
+      return `${TEXTO_CHAVE_DESLIGADA}: use o pedido do porteiro.`;
+    }
+    return mensagemDaApi(e, padrao);
   }
   return erroTela(e, padrao);
 }
@@ -151,10 +173,7 @@ export function erroTelaPc(e: any, padrao: string): string {
 /** Erro HTTP → texto para a operadora. 403 é sempre a chave do síndico. */
 export function erroTela(e: any, padrao: string): string {
   if (Number(e?.status) === 403) return `${TEXTO_CHAVE_DESLIGADA}. A Prestare só vê a tela quando o porteiro pedir.`;
-  const m = e?.error?.message;
-  if (typeof m === 'string' && m.trim()) return m;
-  if (Array.isArray(m) && m.length) return m.join(' ');
-  return padrao;
+  return mensagemDaApi(e, padrao);
 }
 
 /** "agora" / "há 12 min" / "há 3 h" desde um ISO. */
