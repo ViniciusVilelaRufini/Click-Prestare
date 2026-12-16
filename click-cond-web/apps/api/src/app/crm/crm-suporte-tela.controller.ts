@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  ForbiddenException,
   Get,
   HttpCode,
   NotFoundException,
@@ -19,7 +18,7 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { Operadora, SuporteTelaService } from '../suporte-tela/suporte-tela.service';
 import { idConversaValido, socketValido } from '../suporte-tela/suporte-tela.entrada';
-import { TEXTO_PC_NAO_LIBERADA, alvoSocketPc } from '../suporte-tela/tela-pc';
+import { CODIGO_PC_NAO_LIBERADA, TEXTO_PC_NAO_LIBERADA, alvoSocketPc, proibidoTela } from '../suporte-tela/tela-pc';
 import { AgentBridgeService, AgentTelemetriaAjudanteTela } from '../facial/agent-bridge.service';
 
 /** Telemetria mais velha que isto não lista PC (o agente manda a cada 60 s e na hora, quando muda). */
@@ -91,7 +90,7 @@ export class CrmSuporteTelaController {
     const idConversa = idOpcional(body?.idConversa, 'idConversa');
     const liberada = await this.servico.pcLiberada(id);
     if (liberada === null) throw new NotFoundException('Condomínio não encontrado.');
-    if (!liberada) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
+    if (!liberada) throw proibidoTela(CODIGO_PC_NAO_LIBERADA, TEXTO_PC_NAO_LIBERADA);
     const a = (await this.ajudantes(id)).find((x) => x.sessao === sessao);
     if (!a) throw new NotFoundException('Computador não encontrado: o ajudante de tela não está conectado nesta sessão do Windows.');
     return this.servico.iniciarPc(id, this.operador(user), { sessao, maquina: a.maquina, usuario: a.usuario }, { idSessaoPedida, idConversa });

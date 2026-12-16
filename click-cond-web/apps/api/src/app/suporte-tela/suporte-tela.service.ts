@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -22,6 +21,9 @@ import {
   MOTIVO_PC_ATENDIDO,
   MOTIVO_PC_BLOQUEADA,
   MOTIVO_PC_CAIU,
+  CODIGO_ACESSO_DIRETO_DESLIGADO,
+  CODIGO_PC_NAO_LIBERADA,
+  proibidoTela,
   MOTIVO_PC_ENCERROU,
   MOTIVO_PC_NAO_RESPONDEU,
   PC_NUNCA_CONECTOU_MS,
@@ -326,9 +328,9 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         if (aberta.operador_id !== operador.id) throw new ConflictException('outra operadora já está vendo este console');
         return { sessao: aberta, nova: false };
       }
-      if (!acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+      if (!acesso) throw proibidoTela(CODIGO_ACESSO_DIRETO_DESLIGADO, MOTIVO_CHAVE_DESLIGADA);
       // Relida dentro do lock, logo antes de criar: o síndico pode ter desligado a chave no meio do caminho.
-      if (!(await this.acessoDireto(idCondominio))) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+      if (!(await this.acessoDireto(idCondominio))) throw proibidoTela(CODIGO_ACESSO_DIRETO_DESLIGADO, MOTIVO_CHAVE_DESLIGADA);
       const agora = new Date();
       const l = await this.prisma.suporte_Telas.create({
         data: {
@@ -393,8 +395,8 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
       if (!c || c.id_condominio !== idCondominio) throw new NotFoundException('conversa não encontrada');
       idConversa = opts.idConversa;
     }
-    if (!chaves.pc) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
-    if (!pedido && !chaves.acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+    if (!chaves.pc) throw proibidoTela(CODIGO_PC_NAO_LIBERADA, TEXTO_PC_NAO_LIBERADA);
+    if (!pedido && !chaves.acesso) throw proibidoTela(CODIGO_ACESSO_DIRETO_DESLIGADO, MOTIVO_CHAVE_DESLIGADA);
     const alvoSocket = alvoSocketPc(alvo.maquina, sessaoWin);
     const alvoNome = nomeAlvoPc({ ...alvo, sessao: sessaoWin });
     const r = await comLock(
@@ -404,7 +406,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         // Relidas dentro do lock, logo antes de criar: a operadora ou o síndico podem ter desligado no caminho.
         const agoraChaves = await this.chavesTela(idCondominio);
         if (!agoraChaves) throw new NotFoundException('condomínio não encontrado');
-        if (!agoraChaves.pc) throw new ForbiddenException(TEXTO_PC_NAO_LIBERADA);
+        if (!agoraChaves.pc) throw proibidoTela(CODIGO_PC_NAO_LIBERADA, TEXTO_PC_NAO_LIBERADA);
         const aberta = await this.prisma.suporte_Telas.findFirst({
           where: { id_condominio: idCondominio, forma: 'pc', alvo_socket: alvoSocket, status: { in: ABERTAS } },
         });
@@ -413,7 +415,7 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
           return { sessao: paraSessao(aberta), nova: false };
         }
         if (pedido) await this.pedidoDoPorteiro(idCondominio, pedido.id);
-        else if (!agoraChaves.acesso) throw new ForbiddenException(MOTIVO_CHAVE_DESLIGADA);
+        else if (!agoraChaves.acesso) throw proibidoTela(CODIGO_ACESSO_DIRETO_DESLIGADO, MOTIVO_CHAVE_DESLIGADA);
         const agora = new Date();
         const l = await this.prisma.suporte_Telas.create({
           data: {

@@ -17,6 +17,8 @@ import {
   TEXTO_PC_NAO_LIBERADA,
   MOTIVO_PC_CAIU,
   PC_DESCONECTADO_MS,
+  CODIGO_ACESSO_DIRETO_DESLIGADO,
+  CODIGO_PC_NAO_LIBERADA,
   chavePcPendente,
   hashTokenPc,
 } from './tela-pc';
@@ -507,6 +509,8 @@ describe('SuporteTelaService', () => {
         const erro: any = await servico.iniciarPc(3, ana, alvoPc).catch((e) => e);
         expect(erro).toBeInstanceOf(ForbiddenException);
         expect(erro.message).toBe(MOTIVO_CHAVE_DESLIGADA);
+        // código estável para o CRM (o texto pode mudar)
+        expect(erro.getResponse()).toMatchObject({ codigo: CODIGO_ACESSO_DIRETO_DESLIGADO, message: MOTIVO_CHAVE_DESLIGADA });
         expect(telas).toHaveLength(0);
       });
 
@@ -565,6 +569,8 @@ describe('SuporteTelaService', () => {
         const erro2: any = await servico.iniciarPc(3, ana, alvoPc, { idSessaoPedida: 1 }).catch((e) => e);
         expect(erro2).toBeInstanceOf(ForbiddenException);
         expect(erro2.message).toBe(TEXTO_PC_NAO_LIBERADA);
+        expect(erro.getResponse()).toMatchObject({ codigo: CODIGO_PC_NAO_LIBERADA });
+        expect(erro2.getResponse()).toMatchObject({ codigo: CODIGO_PC_NAO_LIBERADA, statusCode: 403 });
         expect(telas.filter((t) => t.forma === 'pc')).toHaveLength(0);
         expect(telas[0].status).toBe('pedida');
       });

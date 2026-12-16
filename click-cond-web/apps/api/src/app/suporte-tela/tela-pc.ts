@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 
 /**
@@ -39,6 +40,15 @@ export const MOTIVO_PC_BLOQUEADA = 'a Prestare bloqueou a tela inteira do comput
 export const MOTIVO_PC_ATENDIDO = 'atendido pela tela inteira do computador';
 export const TEXTO_PC_NAO_LIBERADA = 'tela inteira do computador não liberada neste condomínio';
 export const TEXTO_PC_COMECOU = 'A Prestare começou a ver a tela inteira do computador';
+
+/** Códigos estáveis dos 403 da tela (o CRM decide por eles; a mensagem pode mudar). */
+export const CODIGO_PC_NAO_LIBERADA = 'tela_pc_nao_liberada';
+export const CODIGO_ACESSO_DIRETO_DESLIGADO = 'acesso_direto_desligado';
+
+/** 403 com a mensagem de sempre e o `codigo` (o filtro global mantém as chaves extras no corpo). */
+export function proibidoTela(codigo: string, message: string): ForbiddenException {
+  return new ForbiddenException({ statusCode: 403, error: 'Forbidden', message, codigo });
+}
 
 /** Ajudante que nunca conectou nesse tempo desde o início: a sessão é encerrada pelo tick. */
 export const PC_NUNCA_CONECTOU_MS = 90_000;

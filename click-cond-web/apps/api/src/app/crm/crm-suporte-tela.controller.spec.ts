@@ -135,6 +135,7 @@ describe('CrmSuporteTelaController', () => {
       const erro: any = await montarPc({ liberada: false }).ctrl.iniciarPc(3, { sessao: 2 }, ana).catch((e) => e);
       expect(erro).toBeInstanceOf(ForbiddenException);
       expect(erro.message).toBe('tela inteira do computador não liberada neste condomínio');
+      expect(erro.getResponse()).toMatchObject({ codigo: 'tela_pc_nao_liberada' });
     });
 
     it('PATCH pc-liberada: liga e desliga com a operadora do token; ligado não booleano → 400', async () => {
