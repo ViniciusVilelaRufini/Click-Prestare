@@ -238,24 +238,69 @@ describe('FichaInterfone', () => {
     expect(t).toContain('0 celulares com a tela do pedido e 1 com app antigo');
   });
 
-  it('sem porteiro e sem plantão com transferência → alerta e avisar_sindico (portaria_sem_ninguem)', async () => {
-    const { ficha, envios } = montar({ porteiro: false, cond: { ia_portao_ativa: 1 }, plantao: [] });
+  it('porteirosOnline false (não distingue falha) → alerta sem afirmar e sem aviso ao síndico', async () => {
+    const { ficha } = montar({ porteiro: false, cond: { ia_portao_ativa: 1 }, plantao: [] });
     const r = await ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
     expect(v(r, 'portaria').estado).toBe('alerta');
+    expect(v(r, 'portaria').texto).toContain('Não consegui confirmar se há porteiro no console');
     expect(v(r, 'plantao').estado).toBe('alerta');
-    const c = r.correcoes.find((x) => x.codigo === 'avisar_sindico_portaria')!;
-    expect(c.autonomia).toBe('confirmar');
-    await c.executar!(porteiro);
-    const chamada = envios.enviar.mock.calls.find((x: any) => x[0] === 'aviso_sindico');
-    expect(chamada[4]).toBe('portaria_sem_ninguem');
+    expect(codigos(r).filter((c: string) => c.startsWith('avisar_sindico'))).toEqual([]);
   });
 
-  it('com plantão agora não oferece o aviso da portaria', async () => {
+  it('podemTocar com preferência falhando sozinho ([]) → nao_verificado e sem aviso ao síndico', async () => {
+    const { ficha, push } = montar({ users: [{ id: 40, fcm_token: 'a', interfone_receber: 1 }], ids: [40],
+      devices: [{ id_user: 40, fcm_token: 'a', plataforma: 'android', interfone_versao: 2, voip_token: null }] });
+    const real = push.podemTocar.getMockImplementation();
+    push.podemTocar.mockImplementation(async (lista: number[], op?: any) => (op?.ignorarPreferencia ? real(lista, op) : []));
+    const r = await ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
+    expect(v(r, 'quem_atende').estado).toBe('nao_verificado');
+    expect(codigos(r)).not.toContain('avisar_sindico');
+    expect(codigos(r)).toContain('escalar');
+  });
+
+  it('toque desligado de verdade (interfone_receber=0) continua verificado', async () => {
+    const { ficha } = montar({ users: [{ id: 40, fcm_token: 'a', interfone_receber: 0 }], ids: [40],
+      devices: [{ id_user: 40, fcm_token: 'a', plataforma: 'android', interfone_versao: 2, voip_token: null }] });
+    const r = await ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
+    expect(v(r, 'quem_atende').estado).toBe('problema');
+    expect(codigos(r)).toContain('avisar_sindico');
+  });
+
+  it('podemReceberPedido → [] com celular apto no banco → pedido nao_verificado', async () => {
+    const { ficha, push } = montar();
+    push.podemReceberPedido.mockResolvedValue([]);
+    const r = await ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
+    expect(v(r, 'pedido').estado).toBe('nao_verificado');
+    // Sem ninguém apto no banco, [] é a resposta certa.
+    const r2 = await montar({ devices: [{ id_user: 40, fcm_token: 'a', plataforma: 'android', interfone_versao: 1, voip_token: null }] }).ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
+    expect(v(r2, 'pedido').estado).toBe('ok');
+    expect(v(r2, 'pedido').texto).toBe('0 de 3 moradores veem a tela Autorizar/Negar.');
+  });
+
+  it('teto do aviso ao síndico não lido → envios nao_verificado explicando o botão', async () => {
+    const { ficha, envios } = montar({ users: [{ id: 40, fcm_token: null, interfone_receber: 1 }], ids: [40], devices: [] });
+    envios.liberadoEm.mockRejectedValue(new Error('x'));
+    const r = await ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
+    expect(codigos(r)).not.toContain('avisar_sindico');
+    expect(v(r, 'envios').estado).toBe('nao_verificado');
+    expect(v(r, 'envios').texto).toContain('"Avisar o síndico"');
+  });
+
+  it('push_teste do morador-alvo relê o cadastro: conta trocada → não envia', async () => {
+    const { ficha, prisma, notifications } = montar();
+    const r = await ficha.conferir(ctx, { tipo: 'morador', id: 10 });
+    const c = r.correcoes.find((x) => x.codigo === 'push_teste')!;
+    prisma.moradores.findFirst.mockResolvedValue({ id: 10, id_user: 77 });
+    const out = await c.executar!(porteiro);
+    expect(out.ok).toBe(false);
+    expect(notifications.testarAparelhosDoUsuario).not.toHaveBeenCalled();
+  });
+
+  it('com plantão agora: plantão ok, sem nome', async () => {
     const r = await montar({ porteiro: false, cond: { ia_portao_ativa: 1 }, plantao: [{ idUser: 77, nome: 'X', papel: 'zelador' }] })
       .ficha.conferir(ctx, { tipo: 'unidade', id: 50 });
     expect(v(r, 'plantao').estado).toBe('ok');
     expect(v(r, 'plantao').texto).not.toContain('X');
-    expect(codigos(r)).not.toContain('avisar_sindico_portaria');
   });
 
   it('plantão não se aplica sem IA nem central', async () => {

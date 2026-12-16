@@ -13,14 +13,14 @@ import { EnviosService, quandoBrasilia } from '../envios.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
-import { PRAZO_CONSULTA_MS, Resultado, comPrazo, diaHora, hora, primeiroNome, textoFalha, unidadeDe, verif } from './ficha-pessoa';
+import { PRAZO_CONSULTA_MS, Resultado, comPrazo, diaHora, hora, plural, primeiroNome, textoFalha, unidadeDe, verif } from './ficha-pessoa';
 
 const HORA_MS = 3600_000;
 const DIA_MS = 24 * HORA_MS;
 const FALHAS_ALERTA = 3;
 const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 const ROTEIRO = { enviarAcesso: 'enviar-acesso-app-morador', editarMorador: 'editar-morador' } as const;
-const CORPO_TESTE = 'Se você recebeu este aviso, seu celular está pronto para os avisos do condomínio. Não precisa responder.';
+export const CORPO_TESTE = 'Se você recebeu este aviso, seu celular está pronto para os avisos do condomínio. Não precisa responder.';
 
 /** Nomes da tela Notificações do app (lib/pages/settings/notification_settings.dart). */
 const AVISOS: Array<[CampoAviso, string]> = [
@@ -56,7 +56,6 @@ const SELECAO_CONTA = {
   notif_comunicados: true, notif_encomendas: true, notif_ocorrencias: true, notif_visitantes: true, interfone_receber: true,
 } as const;
 
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const diaMes = (d: Date | string) =>
   new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
 const nomePlataforma = (p: string | null | undefined) => {
@@ -397,7 +396,16 @@ export class FichaApp implements Ficha {
     // ---------------------------------------------------------------- correções
     const correcoes: CorrecaoOferecida[] = [];
     const maior = ehMorador ? !!c.dataNascimento : true;
-    if (ehMorador && maior && temConta && loginEhEmail && jaEntrou && rModo.ok && rModo.valor === 'link' && rTetoLink.ok) {
+    /** Botões que ficaram de fora porque o caminho do link ou os envios anteriores não puderam ser lidos. */
+    const semConferir: string[] = [];
+    const linkPossivel = ehMorador && maior && temConta && loginEhEmail && jaEntrou;
+    if (linkPossivel && (!rModo.ok || !rTetoLink.ok)) semConferir.push(`"Enviar link de nova senha a ${nome}"`);
+    if (nAparelhos > 0 && !rTetoPush.ok) semConferir.push(`"Mandar aviso de teste ao celular de ${nome}"`);
+    if (semConferir.length) {
+      verificacoes.push(verif('envios', 'Envios', 'nao_verificado',
+        `Não consegui conferir os envios anteriores; por isso ${semConferir.join(' e ')} não ${semConferir.length === 1 ? 'aparece' : 'aparecem'} agora. Tente de novo em instantes.`));
+    }
+    if (linkPossivel && rModo.ok && rModo.valor === 'link' && rTetoLink.ok) {
       if (!rTetoLink.valor) {
         correcoes.push({
           codigo: 'enviar_link_senha',

@@ -341,6 +341,17 @@ describe('FichaApp', () => {
     expect(codigos(r)).toEqual(['escalar']);
   });
 
+  it('teto não lido → envios nao_verificado explicando por que os botões não aparecem', async () => {
+    const { ficha, envios } = montar();
+    envios.liberadoEm.mockRejectedValue(new Error('x'));
+    const r = await ficha.conferir(ctx, { tipo: 'morador', id: 10 });
+    expect(codigos(r)).not.toContain('enviar_link_senha');
+    expect(codigos(r)).not.toContain('push_teste');
+    expect(v(r, 'envios').estado).toBe('nao_verificado');
+    expect(v(r, 'envios').texto).toContain('"Enviar link de nova senha a Ana" e "Mandar aviso de teste ao celular de Ana" não aparecem agora');
+    expect(codigos(r)).toContain('escalar');
+  });
+
   it('consulta de aparelhos falha → nao_verificado, sem push e com escalar', async () => {
     const { ficha, prisma } = montar();
     prisma.users_Devices.findMany.mockRejectedValue(new Error('x'));

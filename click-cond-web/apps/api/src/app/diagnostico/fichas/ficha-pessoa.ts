@@ -116,7 +116,7 @@ export const diaHora = (d: Date | string) =>
 export const primeiroNome = (nome: string) => String(nome ?? '').trim().split(/\s+/)[0] || 'a pessoa';
 export const unidadeDe = (bloco?: string | null, apto?: string | null) =>
   [bloco, apto].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ');
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const ms = (d: Date | string | null | undefined): number | null => (d ? new Date(d).getTime() : null);
 /** Motivo que o webhook grava entre parênteses no fim do nome do evento ("Ana (Bloqueado por ...)"). */
 const motivoDoNome = (nome: unknown): string | null => /\(([^()]+)\)\s*$/.exec(String(nome ?? ''))?.[1]?.trim() || null;
@@ -419,7 +419,9 @@ export class FichaPessoa implements Ficha {
           }
           // R6: só quando o app vai perguntar, a maior de idade com celular, nunca a quem recusou ou foi revogado.
           const r6 = !!situacao && situacao.precisaAceitar && !situacao.revogadaPeloOperador && !situacao.respondida &&
-            maior && rApp.ok && rApp.valor && Number(m.id_user) > 0;
+            maior && rApp.ok && rApp.valor && Number(m.id_user) > 0 &&
+            // Só com a consulta "recusou × aguardando" respondida: sem ela não dá para descartar uma recusa.
+            rUlt.ok;
           if (r6) {
             const rTeto = await comPrazo(
               () => this.envios.liberadoEm('lembrete_biometria', { tipo: 'morador', id: m.id }, idCondominio),
@@ -1005,7 +1007,12 @@ export class FichaPessoa implements Ficha {
         select: { id_user: true },
       });
       if (!m?.id_user || Number(m.id_user) !== idUser) return { resultado: 'falhou', texto: 'Não achei esse morador neste condomínio.' };
-      const s = await this.consentimentos.situacaoBiometria(idUser);
+      const [s, ultimos] = await Promise.all([
+        this.consentimentos.situacaoBiometria(idUser),
+        lerBiometriaAutorizada(this.prisma, [idUser]),
+      ]);
+      // Recusa (mesmo em versão antiga da política) nunca recebe lembrete (R6).
+      if (ultimos.get(idUser) === false) return { resultado: 'falhou', texto: `${nome} recusou a biometria no app; não mando lembrete.`, idUser };
       if (!s.precisaAceitar || s.revogadaPeloOperador || s.respondida) {
         return { resultado: 'falhou', texto: 'A situação da biometria mudou; confira de novo.', idUser };
       }

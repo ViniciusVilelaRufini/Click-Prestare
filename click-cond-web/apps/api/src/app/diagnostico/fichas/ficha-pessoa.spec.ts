@@ -718,6 +718,24 @@ describe('FichaPessoa — pedir foto nova e lembrete de biometria (entrega 3)', 
     expect(r.achados[0]).toBe('Ana ainda não entrou no app; sem isso não responde sobre a biometria.');
   });
 
+  it('consulta "recusou × aguardando" falha → sem lembrete', async () => {
+    const { ficha, prisma } = montar({ ...pendente, app: true });
+    prisma.consentimentos.findMany.mockRejectedValue(new Error('x'));
+    const r = await ficha.conferir(ctx, alvo);
+    expect(codigos(r)).not.toContain('lembrar_biometria');
+  });
+
+  it('recusa em versão antiga na hora do clique → executar recusa sem enviar', async () => {
+    const { ficha, prisma, notifications } = montar({ ...pendente, app: true });
+    const r = await ficha.conferir(ctx, alvo);
+    const c = r.correcoes.find((x) => x.codigo === 'lembrar_biometria')!;
+    prisma.consentimentos.findMany.mockResolvedValue([{ id_user: 50, aceito: 0 }]);
+    const out = await c.executar!(porteiro);
+    expect(out.ok).toBe(false);
+    expect(out.texto).toContain('recusou');
+    expect(notifications.enviarParaUsuario).not.toHaveBeenCalled();
+  });
+
   it('lembrete no teto de 7 dias não é oferecido', async () => {
     const { ficha } = montar({ ...pendente, app: true, teto: { lembrete_biometria: new Date('2026-12-20T15:00:00Z') } });
     const r = await ficha.conferir(ctx, alvo);

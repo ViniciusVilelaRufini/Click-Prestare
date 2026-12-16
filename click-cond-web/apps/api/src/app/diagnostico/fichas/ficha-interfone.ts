@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InterfoneService } from '../../interfone/interfone.service';
-import { INTERFONE_VERSAO_APP, InterfonePushService } from '../../interfone/interfone-push.service';
+import { INTERFONE_VERSAO_APP, INTERFONE_VERSAO_PEDIDO, InterfonePushService } from '../../interfone/interfone-push.service';
 import { ResponsaveisService } from '../../plantao/responsaveis.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { MailService } from '../../common/mail/mail.service';
@@ -11,16 +11,14 @@ import { EnviosService, quandoBrasilia } from '../envios.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, EstadoVerificacao, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
-import { PRAZO_CONSULTA_MS, comPrazo, diaHora, primeiroNome, textoFalha, unidadeDe, verif } from './ficha-pessoa';
-import { textoDoTeste } from './ficha-app';
+import { PRAZO_CONSULTA_MS, comPrazo, diaHora, plural, primeiroNome, textoFalha, unidadeDe, verif } from './ficha-pessoa';
+import { CORPO_TESTE, textoDoTeste } from './ficha-app';
 
 const DIA_MS = 86_400_000;
 const JANELA_DIAS = 7;
 const LIMITE_CHAMADAS = 20;
 const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 const ROTEIRO_CHAMADAS = 'ver-chamadas-interfone';
-const CORPO_TESTE = 'Se você recebeu este aviso, seu celular está pronto para os avisos do condomínio. Não precisa responder.';
-const REF_PORTARIA = 'portaria_sem_ninguem';
 const refUnidade = (idApto: number) => `unidade_sem_app:${idApto}`;
 
 /** Ordem fixa das verificações (sem o módulo ligado, todas depois dele viram `nao_se_aplica`). */
@@ -53,7 +51,6 @@ const ESTADO_PEDIDO: Record<string, [string, string]> = {
   expirado: ['expirado', 'expirados'],
 };
 
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const rotuloRes = (r: string | null, n = 1) => {
   const par = RESULTADO[r ?? ''];
   return par ? par[n === 1 ? 0 : 1] : 'em andamento';
@@ -74,9 +71,30 @@ const contar = <T>(xs: T[], chave: (x: T) => string) => {
 };
 
 interface Unidade { id: number; rotulo: string }
-interface Destaque { idUser: number | null; nome: string; nomeCompleto: string; unidade: string }
+interface Destaque { idMorador: number; idUser: number | null; nome: string; nomeCompleto: string; unidade: string }
 interface Celular { id_user: number; plataforma: string | null; interfone_versao: number | null; voip_token: string | null }
 interface Achado { p: number; t: string }
+interface Usuario { id: number; fcm_token: string | null; interfone_receber: number | null }
+
+/**
+ * O que o banco diz que `podemTocar`/`podemReceberPedido` deveriam devolver (mesma regra: conta com fcm_token,
+ * celular Android/iPhone com a versão mínima e, quando conta, o toque ligado). Os dois devolvem `[]` quando
+ * falham; esperado não vazio com resposta vazia = não verificado.
+ */
+function esperados(users: Usuario[], devs: Celular[]) {
+  const fcm = new Set(users.filter((u) => String(u.fcm_token ?? '').trim()).map((u) => u.id));
+  const recebe = new Set(users.filter((u) => Number(u.interfone_receber ?? 1) === 1).map((u) => u.id));
+  const apto = (min: number) => new Set(devs
+    .filter((d) => fcm.has(d.id_user) && (d.interfone_versao ?? 0) >= min && ['android', 'ios'].includes(String(d.plataforma ?? '').toLowerCase()))
+    .map((d) => d.id_user));
+  const todos = apto(INTERFONE_VERSAO_APP);
+  return {
+    fcm,
+    toqueIgnorando: todos,
+    toque: new Set([...todos].filter((id) => recebe.has(id))),
+    pedido: new Set([...apto(INTERFONE_VERSAO_PEDIDO)].filter((id) => recebe.has(id))),
+  };
+}
 
 /**
  * Ficha F6 — interfone pelo app e portaria remota de uma unidade. Ao modelo e ao banco vão só contagens
@@ -138,7 +156,7 @@ export class FichaInterfone implements Ficha {
         };
       }
       unidade = { id: ra.valor.id, rotulo: unidadeDe(ra.valor.bloco, ra.valor.apto) };
-      destaque = { idUser: Number(m.id_user) || null, nome, nomeCompleto: m.nome, unidade: unidade.rotulo };
+      destaque = { idMorador: m.id, idUser: Number(m.id_user) || null, nome, nomeCompleto: m.nome, unidade: unidade.rotulo };
     }
     const un = unidade.rotulo || 'sem número';
 
@@ -196,8 +214,10 @@ export class FichaInterfone implements Ficha {
       ids.length ? comPrazo(() => this.push.podemTocar(ids, { ignorarPreferencia: true }), PRAZO_CONSULTA_MS) : vazio<number[]>([]),
       ids.length ? comPrazo(() => this.push.podemReceberPedido(ids), PRAZO_CONSULTA_MS) : vazio<number[]>([]),
       ids.length
-        ? comPrazo(() => this.prisma.users.findMany({ where: { id: { in: ids } }, select: { id: true, fcm_token: true } }) as Promise<Array<{ id: number; fcm_token: string | null }>>, PRAZO_CONSULTA_MS)
-        : vazio<Array<{ id: number; fcm_token: string | null }>>([]),
+        ? comPrazo(() => this.prisma.users.findMany({
+          where: { id: { in: ids } }, select: { id: true, fcm_token: true, interfone_receber: true },
+        }) as Promise<Usuario[]>, PRAZO_CONSULTA_MS)
+        : vazio<Usuario[]>([]),
       ids.length
         ? comPrazo(() => this.prisma.users_Devices.findMany({
           where: { id_user: { in: ids } }, select: { id_user: true, plataforma: true, interfone_versao: true, voip_token: true },
@@ -233,9 +253,9 @@ export class FichaInterfone implements Ficha {
       verificacoes.push(verif('quem_atende', 'Quem atende', 'nao_verificado', 'Não consegui conferir quem atende pelo app agora.'));
     } else {
       // podemTocar devolve [] quando falha: se o banco mostra celular apto e ele disse ninguém, não confio.
-      const fcm = new Set(rUsers.valor.filter((u) => String(u.fcm_token ?? '').trim()).map((u) => u.id));
-      const aptos = rDevs.valor.filter((d) => fcm.has(d.id_user) && (d.interfone_versao ?? 0) >= INTERFONE_VERSAO_APP && ['android', 'ios'].includes(String(d.plataforma ?? '').toLowerCase()));
-      if (aptos.length && !rTocamTodos.valor.length) {
+      const esp = esperados(rUsers.valor, rDevs.valor);
+      const fcm = esp.fcm;
+      if ((esp.toqueIgnorando.size && !rTocamTodos.valor.length) || (esp.toque.size && !rTocam.valor.length)) {
         verificacoes.push(verif('quem_atende', 'Quem atende', 'nao_verificado', 'Não consegui conferir quem atende pelo app agora.'));
       } else {
         quemAtendeVerificado = true;
@@ -275,6 +295,9 @@ export class FichaInterfone implements Ficha {
       verificacoes.push(verif('pedido', 'Tela do pedido', 'nao_se_aplica', 'Ninguém com conta na unidade.'));
     } else if (!rPedido.ok) {
       verificacoes.push(verif('pedido', 'Tela do pedido', 'nao_verificado', textoFalha(rPedido, 'conferir a tela do pedido')));
+    } else if (!rPedido.valor.some((id) => ids.includes(id)) && (!rUsers.ok || !rDevs.ok || esperados(rUsers.valor, rDevs.valor).pedido.size > 0)) {
+      // Resposta vazia que o banco não confirma (podemReceberPedido devolve [] quando falha).
+      verificacoes.push(verif('pedido', 'Tela do pedido', 'nao_verificado', 'Não consegui conferir quem vê a tela Autorizar/Negar agora.'));
     } else {
       const n = rPedido.valor.filter((id) => ids.includes(id)).length;
       verificacoes.push(verif('pedido', 'Tela do pedido', comPortariaVirtual && n === 0 ? 'alerta' : 'ok',
@@ -352,8 +375,10 @@ export class FichaInterfone implements Ficha {
         achar(4, 'Chamada que foi para a portaria ficou sem resposta; se o console estiver sem som: clique em qualquer lugar da tela do console.');
       }
     } else if (transfere && !temCentral) {
-      verificacoes.push(verif('portaria', 'Portaria', 'alerta', 'Nenhum porteiro com o console aberto agora; a chamada que a unidade não atende fica sem destino.'));
-      achar(4, 'Nenhum porteiro está com o console aberto agora; a chamada que a unidade não atende fica sem destino.');
+      // porteirosOnline devolve false também quando falha: não dá para afirmar que não há ninguém.
+      verificacoes.push(verif('portaria', 'Portaria', 'alerta',
+        'Não consegui confirmar se há porteiro no console; se não houver, a chamada que a unidade não atende fica sem destino.'));
+      achar(4, 'Não consegui confirmar se há porteiro com o console aberto agora; confira o computador da portaria. Sem porteiro, a chamada que a unidade não atende fica sem destino.');
     } else {
       verificacoes.push(verif('portaria', 'Portaria', 'ok', temCentral ? 'Nenhum porteiro com o console aberto; a central recebe as chamadas.' : 'Nenhum porteiro com o console aberto; a transferência para a portaria está desligada.'));
     }
@@ -377,18 +402,20 @@ export class FichaInterfone implements Ficha {
 
     // ---------------------------------------------------------------- correções
     const correcoes: CorrecaoOferecida[] = [];
+    const semConferir: string[] = [];
     const ctxUnidade = { idCond, idApto: unidade.id, un, condNome };
 
     // Aviso de teste: do morador-alvo, ou dos celulares da unidade.
     if (destaque && alvoNaUnidade && comCelular.has(destaque.idUser!)) {
       const r = await comPrazo(() => this.envios.liberadoEm('push_teste', { tipo: 'usuario', id: destaque!.idUser! }, idCond), PRAZO_CONSULTA_MS);
+      if (!r.ok) semConferir.push(`"Mandar aviso de teste ao celular de ${destaque.nome}"`);
       if (r.ok && !r.valor) {
         const d = destaque;
         correcoes.push({
           codigo: 'push_teste',
           titulo: `Mandar aviso de teste ao celular de ${d.nome}`,
           autonomia: 'confirmar',
-          executar: (quem) => this.pushMorador(ctx, quem, ctxUnidade, d.idUser!, d.nome),
+          executar: (quem) => this.pushMorador(ctx, quem, ctxUnidade, d.idMorador, d.idUser!, d.nome),
         });
       }
     } else if (!destaque || !alvoNaUnidade) {
@@ -398,6 +425,7 @@ export class FichaInterfone implements Ficha {
           const ls = await Promise.all(candidatos.map((id) => this.envios.liberadoEm('push_teste', { tipo: 'usuario', id }, idCond)));
           return candidatos.filter((_, i) => !ls[i]);
         }, PRAZO_CONSULTA_MS);
+        if (!livres.ok) semConferir.push('"Mandar aviso de teste aos celulares da unidade"');
         if (livres.ok && livres.valor.length) {
           correcoes.push({
             codigo: 'push_teste_unidade',
@@ -413,9 +441,9 @@ export class FichaInterfone implements Ficha {
       correcoes.push({ codigo: 'ver_chamadas', titulo: 'Ver as chamadas do interfone (passo a passo)', autonomia: 'guia', roteiroId: ROTEIRO_CHAMADAS });
     }
 
-    // Avisar o síndico (R10): (a) unidade com moradores e ninguém atende; (b) portaria sem ninguém.
+    // Avisar o síndico (R10): (a) unidade com moradores e ninguém atende.
     const casoA = quemAtendeVerificado && ids.length > 0 && tocam.length === 0;
-    const casoB = porteiro === false && transfere && !temCentral && plantaoAgora === 0;
+    // Caso (b) do R10 (portaria sem ninguém) fica fora: porteirosOnline não distingue "ninguém" de falha.
     const avisos: Array<{ codigo: string; ref: string; titulo: string; descricao: string; corpo: string }> = [];
     if (casoA) {
       avisos.push({
@@ -426,30 +454,28 @@ export class FichaInterfone implements Ficha {
         corpo: `Unidade ${un}: ninguém atende o interfone pelo app. Detalhes no e-mail.`,
       });
     }
-    if (casoB) {
-      avisos.push({
-        codigo: 'avisar_sindico_portaria',
-        ref: REF_PORTARIA,
-        titulo: 'Portaria sem ninguém para atender',
-        descricao: 'O interfone transfere para a portaria a chamada que a unidade não atende, mas agora não há porteiro com o console aberto nem responsável de plantão.',
-        corpo: 'A portaria está sem ninguém para atender o interfone agora. Detalhes no e-mail.',
-      });
-    }
     for (const a of avisos) {
       const r = await comPrazo(() => this.envios.liberadoEm('aviso_sindico', { tipo: 'condominio', id: idCond }, idCond, a.ref), PRAZO_CONSULTA_MS);
-      if (!r.ok) continue;
+      if (!r.ok) {
+        semConferir.push('"Avisar o síndico"');
+        continue;
+      }
       if (r.valor) {
         achar(6, `O síndico já foi avisado sobre isso; dá para avisar de novo ${quandoBrasilia(r.valor)}.`);
         continue;
       }
       correcoes.push({
         codigo: a.codigo,
-        titulo: avisos.length > 1 && a.codigo === 'avisar_sindico_portaria' ? 'Avisar o síndico sobre a portaria' : 'Avisar o síndico',
+        titulo: 'Avisar o síndico',
         autonomia: 'confirmar',
         executar: (quem) => this.avisarSindico(ctx, quem, condNome, a),
       });
     }
 
+    if (semConferir.length) {
+      verificacoes.push(verif('envios', 'Envios', 'nao_verificado',
+        `Não consegui conferir os envios anteriores; por isso ${semConferir.join(' e ')} não ${semConferir.length === 1 ? 'aparece' : 'aparecem'} agora. Tente de novo em instantes.`));
+    }
     if (verificacoes.some((x) => x.estado === 'problema' || x.estado === 'nao_verificado')) correcoes.push(ESCALAR);
 
     return {
@@ -494,9 +520,12 @@ export class FichaInterfone implements Ficha {
   }
 
   private pushMorador(
-    ctx: ContextoFicha, quem: QuemAge, u: { idCond: number; idApto: number; condNome: string }, idUser: number, nome: string,
+    ctx: ContextoFicha, quem: QuemAge, u: { idCond: number; idApto: number; condNome: string }, idMorador: number, idUser: number, nome: string,
   ): Promise<{ ok: boolean; texto: string }> {
     return this.envios.enviar('push_teste', { tipo: 'usuario', id: idUser }, { ...ctx, quem }, async () => {
+      // O cadastro do morador-alvo, relido no condomínio, ainda aponta para a mesma conta (como na ficha app).
+      const m: any = await this.prisma.moradores.findFirst({ where: { id: idMorador, id_condominio: u.idCond }, select: { id_user: true } });
+      if (Number(m?.id_user) !== idUser) return { resultado: 'falhou', texto: 'O cadastro mudou ou não está mais neste condomínio; confira de novo.' };
       const ids = await this.idsDaUnidadeAgora(u.idCond, u.idApto);
       if (!ids?.includes(idUser)) return { resultado: 'falhou', texto: 'O cadastro mudou ou não está mais nesta unidade; confira de novo.' };
       const r = await this.notifications.testarAparelhosDoUsuario(idUser, `${u.condNome}: aviso de teste`, CORPO_TESTE);
@@ -559,7 +588,7 @@ export class FichaInterfone implements Ficha {
     a: { codigo: string; ref: string; titulo: string; descricao: string; corpo: string },
   ): Promise<{ ok: boolean; texto: string }> {
     const idCond = ctx.idCondominio;
-    const motivo = a.ref === REF_PORTARIA ? REF_PORTARIA : 'unidade_sem_app';
+    const motivo = a.ref.split(':')[0];
     return this.envios.enviar('aviso_sindico', { tipo: 'condominio', id: idCond }, { ...ctx, quem }, async () => {
       const sindicos = await this.responsaveis.sindicosDoCondominio(idCond);
       if (!sindicos.length) {
