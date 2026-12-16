@@ -78,10 +78,10 @@ const P = {
   baixaConfianca: 8, naoIdentificado: 9,
 } as const;
 
-type Resultado<T> = { ok: true; valor: T } | { ok: false; motivo: 'prazo' | 'erro' };
+export type Resultado<T> = { ok: true; valor: T } | { ok: false; motivo: 'prazo' | 'erro' };
 
 /** Nunca lança: erro ou estouro do prazo viram `{ ok: false }`. */
-async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<T>> {
+export async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<T>> {
   let relogio: ReturnType<typeof setTimeout> | undefined;
   const prazo = new Promise<'prazo'>((res) => {
     relogio = setTimeout(() => res('prazo'), ms);
@@ -97,24 +97,45 @@ async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<
   }
 }
 
-const textoFalha = (r: { motivo: 'prazo' | 'erro' }, oQue: string) =>
+export const textoFalha = (r: { motivo: 'prazo' | 'erro' }, oQue: string) =>
   r.motivo === 'prazo' ? `Não consegui ${oQue}: demorou demais.` : `Não consegui ${oQue} agora.`;
 
-const hora = (d: Date | string) =>
+export const hora = (d: Date | string) =>
   new Date(d).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-const diaHora = (d: Date | string) =>
+export const diaHora = (d: Date | string) =>
   `${new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })} às ${hora(d)}`;
 
-const primeiroNome = (nome: string) => String(nome ?? '').trim().split(/\s+/)[0] || 'a pessoa';
-const unidadeDe = (bloco?: string | null, apto?: string | null) =>
+export const primeiroNome = (nome: string) => String(nome ?? '').trim().split(/\s+/)[0] || 'a pessoa';
+export const unidadeDe = (bloco?: string | null, apto?: string | null) =>
   [bloco, apto].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ');
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const ms = (d: Date | string | null | undefined): number | null => (d ? new Date(d).getTime() : null);
 /** Motivo que o webhook grava entre parênteses no fim do nome do evento ("Ana (Bloqueado por ...)"). */
 const motivoDoNome = (nome: unknown): string | null => /\(([^()]+)\)\s*$/.exec(String(nome ?? ''))?.[1]?.trim() || null;
 
-const verif = (codigo: string, titulo: string, estado: EstadoVerificacao, texto: string): Verificacao =>
+export const verif = (codigo: string, titulo: string, estado: EstadoVerificacao, texto: string): Verificacao =>
   ({ codigo, titulo, estado, texto });
+
+/** Por que a visita mais recente não vale agora (mesma ordem do `liberaEntrada`). Usada também pela ficha de PIN. */
+export function porQueVisitaNaoVale(v: any, ctx: ReturnType<typeof contextoVisita>): { texto: string; vencida: boolean } {
+  if (visitaBloqueada(v)) return { texto: 'A visita está bloqueada; só o síndico desbloqueia.', vencida: false };
+  if (v.data_saida) return { texto: 'A última visita já teve a saída registrada.', vencida: true };
+  if (v.liberado !== 1) return { texto: 'A última visita não está liberada.', vencida: true };
+  if (remotaConsumida(v, ctx)) return { texto: 'A autorização do morador já foi usada na entrada.', vencida: true };
+  const inicio = ms(v.data_hora_inicio);
+  const termino = ms(v.data_hora_termino);
+  if (inicio !== null && ctx.agora < inicio - TOLERANCIA_JANELA_MS) {
+    return { texto: `A próxima visita só começa em ${diaHora(v.data_hora_inicio)}.`, vencida: false };
+  }
+  if (termino === null) return { texto: 'A última visita está sem término, por isso conta como vencida.', vencida: true };
+  if (ctx.agora > termino + TOLERANCIA_JANELA_MS) {
+    return { texto: `A última visita venceu em ${diaHora(v.data_hora_termino)}.`, vencida: true };
+  }
+  const prazo = prazoRemotoEfetivoMs(v, ctx);
+  if (prazo !== null && ctx.agora > prazo) return { texto: 'A autorização do morador expirou.', vencida: true };
+  if (!diaPermitido(v, ctx)) return { texto: 'Hoje não é um dia permitido para essa visita.', vencida: false };
+  return { texto: 'A visita não vale agora.', vencida: false };
+}
 
 const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Falar com atendente', autonomia: 'escalar' };
 
@@ -548,7 +569,7 @@ export class FichaPessoa implements Ficha {
       achados.push({ p: P.acesso, t: `${nome} não tem visita cadastrada. Para entrar, faça uma nova visita.` });
       extras.push(this.renovar(roteiroNovaVisita));
     } else {
-      const r = this.porQueVisitaNaoVale(referencia, vctx);
+      const r = porQueVisitaNaoVale(referencia, vctx);
       verificacoes.push(verif('visita', 'Visita', 'problema', r.texto));
       achados.push({ p: P.acesso, t: r.vencida ? `${r.texto} Para ${nome} entrar, faça uma nova visita.` : r.texto });
       if (r.vencida) extras.push(this.renovar(roteiroNovaVisita));
@@ -581,27 +602,6 @@ export class FichaPessoa implements Ficha {
       historico: () => this.historicoPorColuna(idCondominio, 'id_pessoa_ref', p.id),
       excluiAreasComReserva: false,
     };
-  }
-
-  /** Por que a visita mais recente não vale agora (mesma ordem do `liberaEntrada`). */
-  private porQueVisitaNaoVale(v: any, ctx: ReturnType<typeof contextoVisita>): { texto: string; vencida: boolean } {
-    if (visitaBloqueada(v)) return { texto: 'A visita está bloqueada; só o síndico desbloqueia.', vencida: false };
-    if (v.data_saida) return { texto: 'A última visita já teve a saída registrada.', vencida: true };
-    if (v.liberado !== 1) return { texto: 'A última visita não está liberada.', vencida: true };
-    if (remotaConsumida(v, ctx)) return { texto: 'A autorização do morador já foi usada na entrada.', vencida: true };
-    const inicio = ms(v.data_hora_inicio);
-    const termino = ms(v.data_hora_termino);
-    if (inicio !== null && ctx.agora < inicio - TOLERANCIA_JANELA_MS) {
-      return { texto: `A próxima visita só começa em ${diaHora(v.data_hora_inicio)}.`, vencida: false };
-    }
-    if (termino === null) return { texto: 'A última visita está sem término, por isso conta como vencida.', vencida: true };
-    if (ctx.agora > termino + TOLERANCIA_JANELA_MS) {
-      return { texto: `A última visita venceu em ${diaHora(v.data_hora_termino)}.`, vencida: true };
-    }
-    const prazo = prazoRemotoEfetivoMs(v, ctx);
-    if (prazo !== null && ctx.agora > prazo) return { texto: 'A autorização do morador expirou.', vencida: true };
-    if (!diaPermitido(v, ctx)) return { texto: 'Hoje não é um dia permitido para essa visita.', vencida: false };
-    return { texto: 'A visita não vale agora.', vencida: false };
   }
 
   // ---------------------------------------------------------------- prestador (Prestadores_servico)

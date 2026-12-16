@@ -149,10 +149,11 @@ export class CredenciaisFacialRepo {
    * Credenciais da pessoa que podem estar no aparelho ('gravada' ou 'erro'), em todos os terminais —
    * uma por (terminal, ID). `nossa`: alguma linha DESTA pessoa para o par passou por 'gravada' (só
    * então o ID sai do aparelho por ela; a de outra pessoa com o mesmo ID não autoriza).
+   * `idCondominio`: só as linhas desse condomínio (leitura da ficha de diagnóstico).
    */
-  async ativasDaPessoa(idPessoa: number): Promise<CredencialAtiva[]> {
+  async ativasDaPessoa(idPessoa: number, idCondominio?: number): Promise<CredencialAtiva[]> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
-      where: { id_pessoa: idPessoa, status: { in: STATUS_NO_APARELHO } },
+      where: { id_pessoa: idPessoa, status: { in: STATUS_NO_APARELHO }, ...(idCondominio ? { id_condominio: idCondominio } : {}) },
       select: { id_device: true, id_no_aparelho: true, id_visita: true, status: true, gravada_em: true, erro: true },
       orderBy: { id: 'asc' },
     });
@@ -179,9 +180,9 @@ export class CredenciaisFacialRepo {
   }
 
   /** (terminal|ID) em que a pessoa teve o ID recusado por conflito: nada mais vai com esse ID para lá. */
-  async conflitosDaPessoa(idPessoa: number): Promise<Set<string>> {
+  async conflitosDaPessoa(idPessoa: number, idCondominio?: number): Promise<Set<string>> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
-      where: { id_pessoa: idPessoa, status: 'conflito' },
+      where: { id_pessoa: idPessoa, status: 'conflito', ...(idCondominio ? { id_condominio: idCondominio } : {}) },
       select: { id_device: true, id_no_aparelho: true },
     });
     return new Set((linhas ?? []).map((l) => `${l.id_device}|${l.id_no_aparelho}`));

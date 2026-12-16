@@ -12,6 +12,8 @@ import { DiagnosticoModule } from './diagnostico.module';
 import { DiagnosticoService } from './diagnostico.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
 import { FichaAparelhos } from './fichas/ficha-aparelhos';
+import { FichaConvite } from './fichas/ficha-convite';
+import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { AgentVersionService } from '../facial/agent-version.service';
 
 @Global()
@@ -31,8 +33,9 @@ class G {}
   providers: [
     { provide: FacialService, useValue: { syncMorador: jest.fn() } },
     { provide: AgentVersionService, useValue: { getLatest: jest.fn() } },
+    { provide: AgentBridgeService, useValue: { agenteFalaCredencial: jest.fn() } },
   ],
-  exports: [FacialService, AgentVersionService],
+  exports: [FacialService, AgentVersionService, AgentBridgeService],
 })
 class FakeFacial {}
 @Module({ providers: [{ provide: SuporteService, useValue: { estado: jest.fn() } }], exports: [SuporteService] })
@@ -50,6 +53,8 @@ it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', asy
   const ficha = m.get(FichaPessoa);
   expect(diag.fichas.get('pessoa')).toBe(ficha);
   expect(diag.fichas.get('aparelhos')).toBe(m.get(FichaAparelhos));
+  expect(diag.fichas.get('convite')).toBe(m.get(FichaConvite));
+  expect((m.get(FichaConvite) as any).agente).toBe(m.get(AgentBridgeService, { strict: false }));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
   await m.close();

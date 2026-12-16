@@ -44,6 +44,16 @@ export function ehIdDeCredencial(id: string): boolean {
 }
 
 /**
+ * PIN da visita que vira credencial no facial: liberada, não bloqueada e no formato de ID de
+ * credencial (6 dígitos, sem zero à esquerda). Fora disso, nenhuma credencial.
+ */
+export function pinDaVisitaParaFacial(visita: any): string | null {
+  if (!visita || Number(visita.liberado) !== 1 || Number(visita.bloqueado) === 1) return null;
+  const pin = String(visita.codigo_acesso ?? '').trim();
+  return ehIdDeCredencial(pin) ? pin : null;
+}
+
+/**
  * C1: o Agente Local declara `credencial_facial` no poll (agent/src/core/capacidades.js) e a ponte
  * guarda por condomínio, no estado compartilhado, o que o último agente declarou.
  */

@@ -34,7 +34,13 @@ import {
   MotivoDiagnostico,
   soIdsDaPrestare,
 } from './facial-device-client.service';
-import { SEM_CREDENCIAL, capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
+import {
+  SEM_CREDENCIAL,
+  capacidadeCredencial,
+  ehIdDeCredencial,
+  numeroQrFacial,
+  pinDaVisitaParaFacial,
+} from './credencial-facial.util';
 import {
   CredenciaisFacialRepo,
   MARCA_QR_NAO_GRAVADO,
@@ -3235,7 +3241,7 @@ export class FacialService {
    * abre 24h ao reconhecer o rosto, então essas duas dimensões não dá para
    * impor por cadastro (precisariam ir para o agendamento do próprio aparelho).
    */
-  private async categoriasPermitidasNoDispositivo(device: {
+  async categoriasPermitidasNoDispositivo(device: {
     id: number;
     id_condominio: number;
   }): Promise<Set<CategoriaPessoa> | null> {
@@ -3263,7 +3269,7 @@ export class FacialService {
     return set;
   }
 
-  private categoriaAutorizada(
+  categoriaAutorizada(
     permitidas: Set<CategoriaPessoa> | null,
     categoria: CategoriaPessoa,
   ): boolean {
@@ -4864,14 +4870,9 @@ export class FacialService {
     };
   }
 
-  /**
-   * PIN da visita que vira credencial no facial: liberada, não bloqueada e no formato de ID de
-   * credencial (6 dígitos, sem zero à esquerda). Fora disso, nenhuma credencial.
-   */
+  /** PIN da visita que vira credencial no facial — ver `pinDaVisitaParaFacial` (a ficha de diagnóstico usa a mesma). */
   private pinParaFacial(visita: any): string | null {
-    if (!visita || Number(visita.liberado) !== 1 || Number(visita.bloqueado) === 1) return null;
-    const pin = String(visita.codigo_acesso ?? '').trim();
-    return ehIdDeCredencial(pin) ? pin : null;
+    return pinDaVisitaParaFacial(visita);
   }
 
   /** Releitura antes de enfileirar uma credencial: a visita ainda tem o mesmo PIN e ainda vale. */
