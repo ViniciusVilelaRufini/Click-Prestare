@@ -171,7 +171,7 @@ describe('Tabela diagnostico_envios (entrega 3)', () => {
     expect(bloco).toMatch(/onDelete: Cascade, map: "fk_diagenv_cond"/);
     // Sem dado pessoal na tabela.
     for (const proibido of ['nome', 'email', 'telefone', 'foto', 'cpf']) {
-      expect(bloco).not.toMatch(new RegExp(`^\s+${proibido}\s`, 'm'));
+      expect(bloco).not.toMatch(new RegExp(`^\\s+${proibido}\\s`, 'm'));
     }
     expect(SCHEMA).toMatch(/diagnosticoEnvios\s+Diagnostico_Envios\[\]/);
   });
