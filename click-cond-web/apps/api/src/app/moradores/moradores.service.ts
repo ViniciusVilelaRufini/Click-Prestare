@@ -1989,9 +1989,17 @@ export class MoradoresService {
    *   cadastro ou na importação): credencial inicial — senha gerada e e-mail de boas-vindas, sem prazo.
    * A resposta continua `{ ok: true }` (o app só confere o 2xx); `modo` e `message` são campos novos.
    * Nenhuma recusa deixa efeito: o cadastro só é ligado à conta depois de todas as conferências.
+   *
+   * `somenteLink` (correção da IA de diagnóstico, `enviarLinkAcesso`): só o caminho do link. Cadastro de
+   * outro condomínio é 404; sem conta (`id_user`), conta órfã ou caminho 'senha' é recusado antes de
+   * qualquer escrita — a senha inicial continua sendo do botão "Enviar acesso" da tela Moradores.
    */
-  async sendCredentials(id: number, operador?: JwtPayload) {
+  async sendCredentials(id: number, operador?: JwtPayload, opcoes: { somenteLink?: boolean; idCondominio?: number } = {}) {
+    const somenteLink = !!opcoes.somenteLink;
     const m = (await this.findOne(id)) as any;
+    if (somenteLink && (opcoes.idCondominio == null || Number(m.id_condominio) !== Number(opcoes.idCondominio))) {
+      throw new NotFoundException(`Morador ${id} não encontrado`);
+    }
     if (!m.email) {
       throw new NotFoundException('Morador não possui e-mail cadastrado');
     }
@@ -2016,6 +2024,12 @@ export class MoradoresService {
     // senha da conta a quem trocou o e-mail do cadastro).
     let emailDestino: string = m.email;
     let contaOrfa = false;
+    if (somenteLink && !m.id_user) {
+      throw new BadRequestException("Este morador ainda não tem conta no app: use 'Enviar acesso' na tela Moradores.");
+    }
+    if (somenteLink && !this.prisma.isConnected) {
+      throw new BadRequestException('Não foi possível enviar o link agora. Tente de novo em instantes.');
+    }
     if (this.prisma.isConnected) {
       let userId: number | null = m.id_user ?? null;
       let conta: ContaEnvioAcesso | null = null;
@@ -2062,7 +2076,13 @@ export class MoradoresService {
       // derrubadas e as credenciais revogadas, ao e-mail da conta.
       contaOrfa =
         ligarCadastro && !outroCondominio && (await contaOrfaAutocriada(this.prisma as any, conta as any, idUsuarioDoToken(operador)));
-      if (!contaOrfa && modoEnvioAcesso(conta, { outroCondominio, loginDePortaria }) === 'link') {
+      const modo = contaOrfa ? 'senha' : modoEnvioAcesso(conta, { outroCondominio, loginDePortaria });
+      if (somenteLink && modo !== 'link') {
+        throw new BadRequestException(
+          "Este morador ainda não entrou no app: use 'Enviar acesso' na tela Moradores (ele recebe a senha inicial).",
+        );
+      }
+      if (modo === 'link') {
         // A senha atual e as sessões continuam valendo até o morador trocar.
         // Conta de síndico/equipe sem login de e-mail cai na recusa de conferirLinkRedefinicao, sem gravar nada.
         const login = String(conta?.login ?? '').trim().toLowerCase();
@@ -2193,6 +2213,21 @@ export class MoradoresService {
       modo: 'senha' as const,
       message: `Enviamos para ${destinoSenha} o acesso ao app com uma senha inicial.`,
     };
+  }
+
+  /**
+   * Correção "enviar link de senha" da IA de diagnóstico: o `sendCredentials` só no modo link, preso ao
+   * condomínio da conversa. Nunca gera nem grava senha.
+   */
+  async enviarLinkAcesso(
+    idMorador: number,
+    idCondominio: number,
+    operador: JwtPayload,
+  ): Promise<{ ok: true; modo: 'link'; message: string }> {
+    const r = await this.sendCredentials(idMorador, operador, { somenteLink: true, idCondominio });
+    // Inalcançável: com somenteLink, todo caminho que não é o link lança antes.
+    if (r.modo !== 'link') throw new BadRequestException('Não foi possível enviar o link agora.');
+    return r as { ok: true; modo: 'link'; message: string };
   }
 
   /**
