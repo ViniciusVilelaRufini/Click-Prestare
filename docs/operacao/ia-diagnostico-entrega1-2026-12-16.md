@@ -86,3 +86,13 @@ Botões que chegam a alguém ou tiram aparelho do ar: reiniciar facial e reinici
 3. Ficha de conta do app (push de teste), ficha de interfone e pedir foto nova pelo app.
 4. Avisos sem ninguém pedir: foto conferida na hora, painel Saúde do condomínio, varredura e chamado automático diagnosticado.
 5. Placar no CRM e "voltou em 7 dias".
+
+## Teste em produção (16/12, Boa Vista, console do porteiro João Junior + CRM)
+
+- Menu ⋯ do chat: "Nova conversa" arquivou a conversa antiga ("Conversa arquivada pela portaria"); o CRM mostra o selo "Arquivada pela portaria".
+- "O facial e o computador da portaria estão funcionando?" → ficha Aparelhos real: 7 ✓ (agente online na versão 2026.12.15.3, fila vazia, facial principal online, relógio certo, sem erro). "Resolveu? Sim" gravado e mostrado no CRM.
+- "O visitante Vinícius Vilela não consegue entrar" → expôs 2 bugs, corrigidos e publicados na mesma noite:
+  1. `buscar` com tipo "visitante" ignorava a tabela nova `pessoas` (e3c7845e);
+  2. a IA trocava o tipo do candidato ("visitante" com id de pessoa) e a ficha não achava (688de426 — a ferramenta usa o tipo do candidato e a ficha procura em pessoas no mesmo condomínio).
+  Depois das correções: diagnóstico certo — a última visita teve a saída registrada, o rosto foi retirado dos faciais; ofereceu o passo a passo "Nova visita" ("Mostrar na tela"), problemas primeiro, "ver todas (8)".
+- Nenhum botão que chega a morador ou reinicia aparelho foi clicado.
