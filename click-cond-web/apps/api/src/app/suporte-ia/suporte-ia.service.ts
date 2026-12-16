@@ -185,6 +185,13 @@ const ALVOS_POR_FICHA: Record<string, readonly TipoAlvo[]> = {
 };
 const TIPOS_BUSCA: readonly TipoAlvo[] = ['morador', 'visitante', 'pessoa', 'prestador', 'aparelho'];
 
+/** A conversa deixou de estar `aberta` com IA (arquivada, operadora assumiu) no meio do turno: o turno para. */
+class ConversaEncerradaNoTurno extends Error {
+  constructor() {
+    super('conversa encerrada no meio do turno');
+  }
+}
+
 interface Saida {
   texto: string;
   roteiroId: string | null;
@@ -356,6 +363,11 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.comTeto(this.gerar(conversa, historico, controle, saida), controle);
     } catch (e: any) {
+      // Arquivada/assumida no meio do turno: nada mais roda e nada é gravado (o gravarDaIa recusaria).
+      if (e instanceof ConversaEncerradaNoTurno) {
+        this.falhasSeguidas.delete(idConversa);
+        return 'descartada';
+      }
       if (temTrabalhoFeito(saida)) {
         // Diagnóstico já rodou ou correção já foi aplicada: grava com o texto fixo em vez de descartar.
         this.logger.warn(`IA de suporte falhou depois de diagnosticar (conversa ${idConversa}); gravando o resultado: ${e?.message ?? e}`);
@@ -505,6 +517,12 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       for (const chamada of r.chamadas) {
         // Estourou o teto no meio das ferramentas: nada mais roda (uma correção não sai depois do prazo).
         if (controle.cancelado) throw new Error('cancelado pelo teto');
+        // Arquivada (ou assumida) enquanto o modelo pensava: nenhuma ferramenta roda depois disso. Uma leitura por chamada.
+        if (!(await this.conversaComIa(conversa.id))) {
+          controle.cancelado = true;
+          controle.abortar.abort();
+          throw new ConversaEncerradaNoTurno();
+        }
         partes.push({ functionResponse: { name: chamada.name, response: { result: await this.executar(chamada, conversa, saida) } } });
       }
       contents.push({ role: 'user', parts: partes });
@@ -594,6 +612,12 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     return { ok: true, titulo, aviso: 'O console vai mostrar o passo a passo na tela. Responda com uma frase curta.' };
   }
 
+  /** A conversa segue `aberta` com a IA ligada (relida do banco). */
+  private async conversaComIa(idConversa: number): Promise<boolean> {
+    const c = await this.conversas.porId(idConversa);
+    return !!c && c.status === 'aberta' && !!c.ia_ativa;
+  }
+
   /** Quem age nas fichas e correções pedidas pela IA: sempre o condomínio da conversa. */
   private contextoIa(conversa: Conversa): ContextoFicha {
     return { idCondominio: conversa.id_condominio, quem: { tipo: 'ia', id: null, nome: AUTOR_IA }, idConversa: conversa.id };
@@ -653,7 +677,8 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
     const id = String(chamada.args?.['id_correcao'] ?? '').trim().slice(0, 200);
     const c = id ? this.diagnostico.consultar(id, conversa.id_condominio) : null;
     if (!c) return { erro: 'Essa correção expirou ou não existe; rode diagnosticar de novo e use os ids que vierem.' };
-    if (c.soSindico) {
+    // Guia "só síndico" segue para o caso `guia` (o síndico recebe o passo a passo; o porteiro, a recusa).
+    if (c.soSindico && c.autonomia !== 'guia') {
       return saida.doSindico
         ? { erro: 'precisa do botão de confirmação', aviso: 'diga ao síndico para clicar no botão' }
         : { erro: 'precisa do botão de confirmação', aviso: 'Essa correção é só do síndico: diga que é com o síndico (o porteiro não tem esse botão).' };
@@ -664,13 +689,17 @@ export class SuporteIaService implements OnModuleInit, OnModuleDestroy {
       case 'guia': {
         const roteiro = c.roteiroId ? roteiroPorId(c.roteiroId) : null;
         if (!roteiro) return { erro: 'passo a passo indisponível para essa correção', aviso: 'Explique em passos curtos ou ofereça chamar um atendente.' };
-        if (roteiro.soSindico && !saida.doSindico) {
+        if ((roteiro.soSindico || c.soSindico) && !saida.doSindico) {
           return { erro: 'esse passo a passo é de uma tela do síndico', aviso: 'Diga ao porteiro que essa tarefa é do síndico (ou da administração).' };
         }
         const r = this.iniciarRoteiro(roteiro.id, roteiro.titulo, saida);
         return r['ok'] ? { ...r, roteiro_id: roteiro.id } : r;
       }
       case 'sozinha':
+        // Relê a conversa logo antes de aplicar: arquivada (ou assumida) no meio do turno não recebe correção.
+        if (!(await this.conversaComIa(conversa.id))) {
+          return { erro: 'a conversa foi encerrada', aviso: 'Nada foi aplicado. Não responda mais nesta conversa.' };
+        }
         try {
           const r = await this.diagnostico.corrigir(id, this.contextoIa(conversa));
           if (r.ok && r.estado === 'aplicada') saida.correcoesAplicadas.push(String(r.texto ?? '').slice(0, 300));
@@ -747,7 +776,11 @@ Regras:
 - Para problema de aparelho, facial, agente ou internet, use diagnosticar com a ficha aparelhos (alvo_tipo portaria, ou o aparelho achado com buscar) em vez de estado_portaria — não use os dois. estado_portaria fica para perguntas gerais sobre a portaria.
 - Use diagnosticar quando contarem um problema com uma pessoa (não entra, o facial não reconhece, o PIN não funciona) ou com um aparelho: primeiro buscar para achar quem ou qual é; com mais de um candidato, pergunte qual é antes de diagnosticar (nunca escolha por conta própria). Para aparelho ou para a portaria inteira, use a ficha aparelhos.
 - Depois do diagnóstico, explique o achado principal em 1 ou 2 frases e diga o que você fez ou qual botão clicar (o botão aparece na mensagem do diagnóstico com o título da correção).
-- Correções do diagnóstico: as de autonomia "sozinha" você pode aplicar com corrigir; as de "confirmar" você não aplica — diga ao porteiro para clicar no botão com o título; as de "guia" iniciam o passo a passo; as de "escalar" pedem chamar_atendente. Correção "só síndico": diga que é com o síndico.
+- Correções do diagnóstico: as de autonomia "sozinha" você pode aplicar com corrigir; as de "confirmar" você não aplica — diga ao porteiro para clicar no botão com o título; as de "guia" iniciam o passo a passo; as de "escalar" pedem chamar_atendente. ${
+      conversa.aberta_por_tipo === 'sindico'
+        ? 'Correção "só síndico": diga ao síndico para clicar no botão com o título.'
+        : 'Correção "só síndico": diga que é com o síndico (o porteiro não tem esse botão).'
+    }
 - Chame chamar_atendente quando o problema precisar de ação técnica ou no local, quando os passos não resolverem, quando o diagnóstico não explicar o problema, quando envolver segurança ou pessoa bloqueada, ou quando o porteiro pedir uma pessoa ou estiver insatisfeito.
 - Fora as correções do diagnóstico, você não executa ações no sistema (não cadastra, não libera, não abre portão, não apaga, não desbloqueia): você orienta.
 - Pode citar o nome e a unidade da pessoa que está sendo diagnosticada. Nunca peça nem repita CPF, telefone, e-mail ou senha de ninguém.

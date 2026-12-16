@@ -933,3 +933,72 @@ describe('textoSimples (o console mostra texto puro, sem markdown)', () => {
     expect(textoSimples('suporte_prestare')).toBe('suporte_prestare');
   });
 });
+
+describe('SuporteIaService — revisão final (arquivar no meio do turno, prompt e guia só síndico)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+
+  it('conversa arquivada no meio do turno: corrigir sozinha não aplica (relê a conversa antes)', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    // 1ª leitura (início do turno) e 2ª (antes da ferramenta): aberta; 3ª (no ramo sozinha): arquivada.
+    conversas.porId
+      .mockResolvedValueOnce(conversa())
+      .mockResolvedValueOnce(conversa())
+      .mockResolvedValue(conversa({ status: 'resolvida', ia_ativa: false, arquivada_em: new Date() }));
+    ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.regravar_rosto' } }]))
+      .mockResolvedValueOnce(resposta('Pronto.'));
+    await servico.responder(42);
+    expect(diagnostico.corrigir).not.toHaveBeenCalled();
+  });
+
+  it('conversa arquivada antes da chamada de ferramenta: nada roda, nada é gravado e ninguém é chamado', async () => {
+    const { servico, ia, diagnostico, conversas } = montar();
+    conversas.porId
+      .mockResolvedValueOnce(conversa())
+      .mockResolvedValue(conversa({ status: 'resolvida', ia_ativa: false, arquivada_em: new Date() }));
+    ia.gerarComFerramentas.mockResolvedValueOnce(resposta('', [{ name: 'diagnosticar', args: { ficha: 'aparelhos', alvo_tipo: 'portaria' } }]));
+    await expect(servico.responder(42)).resolves.toBe('descartada');
+    expect(diagnostico.executar).not.toHaveBeenCalled();
+    expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(1);
+    expect(conversas.gravarDaIa).not.toHaveBeenCalled();
+    expect(conversas.pedirAtendente).not.toHaveBeenCalled();
+  });
+
+  it('prompt: "é com o síndico" só na conversa do porteiro; ao síndico, "clique no botão"', async () => {
+    let m = montar();
+    await m.servico.responder(42);
+    const doPorteiro: string = m.ia.gerarComFerramentas.mock.calls[0][2];
+    expect(doPorteiro).toMatch(/Correção "só síndico": diga que é com o síndico/);
+    expect(doPorteiro).not.toMatch(/Correção "só síndico": diga ao síndico para clicar/);
+
+    m = montar();
+    m.conversas.porId.mockResolvedValue(conversa({ aberta_por_tipo: 'sindico' }));
+    m.conversas.mensagens.mockResolvedValue([msg(1, 'sindico', 'oi')]);
+    await m.servico.responder(42);
+    const doSindico: string = m.ia.gerarComFerramentas.mock.calls[0][2];
+    expect(doSindico).toMatch(/Correção "só síndico": diga ao síndico para clicar no botão/);
+    expect(doSindico).not.toMatch(/diga que é com o síndico/);
+  });
+
+  it('guia só síndico: o síndico recebe o passo a passo; o porteiro ouve que é com o síndico', async () => {
+    const guiaSind = { id: 'e1.foto_no_balcao', codigo: 'foto_no_balcao', titulo: 'Tirar a foto agora', autonomia: 'guia', soSindico: true, roteiroId: 'cadastrar-foto-facial-funcionario', estado: 'oferecida' };
+    let m = montar();
+    m.diagnostico.consultar.mockReturnValue(guiaSind);
+    m.ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.foto_no_balcao' } }]))
+      .mockResolvedValueOnce(resposta('Isso é com o síndico.'));
+    await m.servico.responder(42);
+    expect(resultadoNaChamada(m.ia, 1).erro).toMatch(/síndico/);
+    expect(resultadoNaChamada(m.ia, 1).ok).toBeUndefined();
+
+    m = montar();
+    m.conversas.porId.mockResolvedValue(conversa({ aberta_por_tipo: 'sindico' }));
+    m.conversas.mensagens.mockResolvedValue([msg(1, 'sindico', 'como tiro a foto do funcionário?')]);
+    m.diagnostico.consultar.mockReturnValue(guiaSind);
+    m.ia.gerarComFerramentas
+      .mockResolvedValueOnce(resposta('', [{ name: 'corrigir', args: { id_correcao: 'e1.foto_no_balcao' } }]))
+      .mockResolvedValueOnce(resposta('Vou te mostrar.'));
+    await m.servico.responder(42);
+    expect(resultadoNaChamada(m.ia, 1)).toMatchObject({ ok: true, roteiro_id: 'cadastrar-foto-facial-funcionario' });
+  });
+});
