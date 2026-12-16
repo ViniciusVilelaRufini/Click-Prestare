@@ -225,12 +225,13 @@ export class AgentController {
         commands,
       };
     });
-    // Depois dos comandos dos dispositivos e com teto de 800 ms: nada do canal de
-    // suporte pode atrasar a abertura do portão na mesma resposta.
-    const pedidosSuporte =
-      declaraSuporte && soDispositivo == null ? await this.pedidosDeSuporteComTeto(idCondominio) : null;
-    // Também depois dos comandos e com teto próprio de 800 ms. Sem resposta a tempo, a chave não vai.
-    const campoTela = declaraTela && soDispositivo == null ? await this.telaComTeto(idCondominio) : null;
+    // Depois dos comandos dos dispositivos e com teto de 800 ms cada: nada do canal de
+    // suporte pode atrasar a abertura do portão na mesma resposta. Suporte e tela são
+    // independentes e vão em paralelo (os tetos não se somam). Sem resposta a tempo, a chave não vai.
+    const [pedidosSuporte, campoTela] = await Promise.all([
+      declaraSuporte && soDispositivo == null ? this.pedidosDeSuporteComTeto(idCondominio) : null,
+      declaraTela && soDispositivo == null ? this.telaComTeto(idCondominio) : null,
+    ]);
     return {
       devices: out,
       poll_interval_ms: this.bridge.pollIntervalMs,

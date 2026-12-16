@@ -149,4 +149,25 @@ describe('AgentController — tela inteira do computador no poll', () => {
     expect('tela' in r).toBe(false);
     expect(tela.pcLiberada).not.toHaveBeenCalled();
   });
+
+  it('suporte e tela são lidos em paralelo: os dois tetos de 800 ms não se somam', async () => {
+    jest.useFakeTimers();
+    try {
+      const { ctrl, tela } = montar();
+      const pedidos: any = (ctrl as any).pedidos;
+      pedidos.pegarParaAgente.mockReturnValue(new Promise(() => undefined));
+      tela.pcLiberada.mockReturnValue(new Promise(() => undefined));
+      let pronto = false;
+      const p = ctrl.condoPoll('tok', 'suporte,tela').then((r: any) => {
+        pronto = true;
+        return r;
+      });
+      await jest.advanceTimersByTimeAsync(850);
+      expect(tela.pcLiberada).toHaveBeenCalled();
+      expect(pronto).toBe(true);
+      await p;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
