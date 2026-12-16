@@ -443,7 +443,12 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     if (!r.obtido) throw new ConflictException('outra ação de tela está em andamento neste computador; tente de novo');
     const { sessao, nova } = r.valor;
     await this.guardarSinal(sessao.id);
-    if (!nova) return sessao;
+    if (!nova) {
+      // A operadora reabriu e o ajudante nunca conectou (o início pode ter se perdido no caminho até o agente):
+      // entrega de novo no próximo poll, com token novo, em vez de esperar o tick de 90 s encerrar.
+      if (await this.ajudanteNuncaConectou(sessao.id)) await this.porNaFilaDoPoll(idCondominio, sessao.id);
+      return sessao;
+    }
     await this.porNaFilaDoPoll(idCondominio, sessao.id);
     this.emitir(sessao);
     await this.auditar(sessao, autorOperadora(operador), `Suporte da Prestare (${operador.nome}) entrou na tela inteira do computador ${sessao.alvo_nome}`, {
@@ -573,6 +578,15 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
       await this.estado.definir(chave, marca, this.ttlTokenPc(s));
     } catch (e: any) {
       this.logger.warn(`Marcador do ajudante da sessão ${sid}: ${e?.message ?? e}`);
+    }
+  }
+
+  /** Sem marcador nenhum (nunca conectou). Leitura que falhou não conta: na dúvida, não reentrega. */
+  private async ajudanteNuncaConectou(sid: number): Promise<boolean> {
+    try {
+      return !(await this.estado.obter<MarcaAjudante>(chavePcConectou(sid)))?.valor;
+    } catch {
+      return false;
     }
   }
 

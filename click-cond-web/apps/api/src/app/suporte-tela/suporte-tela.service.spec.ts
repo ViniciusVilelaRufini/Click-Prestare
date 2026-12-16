@@ -560,6 +560,25 @@ describe('SuporteTelaService', () => {
         await expect(servico.iniciarPc(3, bia, { ...alvoPc, sessao: 3 })).resolves.toMatchObject({ id: 2, alvo_socket: 'pc:portaria:3' });
       });
 
+      it('sessão já aberta e o ajudante nunca conectou: o início volta à fila do poll (sem esperar o tick de 90 s)', async () => {
+        const { servico, auditoria, transicoes } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await expect(servico.pegarIniciosPc(3)).resolves.toHaveLength(1);
+        await expect(servico.iniciarPc(3, ana, alvoPc)).resolves.toMatchObject({ id: 1 });
+        expect(JSON.parse(memoria(servico).get(chavePcPendente(3))!.valor)).toEqual([1]);
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([expect.objectContaining({ sid: 1, sessao: 2 })]);
+        // Reabrir não audita nem emite de novo.
+        expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+        expect(transicoes).toHaveLength(1);
+        // Ajudante já conectou (mesmo que tenha caído depois): não volta à fila.
+        await servico.marcarAjudante(1, true, { socket: 'sock-pc' });
+        await servico.iniciarPc(3, ana, alvoPc);
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+        await servico.marcarAjudante(1, false, { socket: 'sock-pc' });
+        await servico.iniciarPc(3, ana, alvoPc);
+        await expect(servico.pegarIniciosPc(3)).resolves.toEqual([]);
+      });
+
       it('condomínio não liberado: 403 com e sem pedido do porteiro', async () => {
         const { servico, telas } = montar({ pcLiberada: 0 });
         const erro: any = await servico.iniciarPc(3, ana, alvoPc).catch((e) => e);
