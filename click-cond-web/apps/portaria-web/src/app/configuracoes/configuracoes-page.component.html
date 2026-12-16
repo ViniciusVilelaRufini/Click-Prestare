@@ -204,6 +204,48 @@
     </div>
   } @else if (abaAtual() === 'regras') {
     @if (ehSindico()) {
+      <!-- Acesso direto da Prestare à tela do console. Só síndico. -->
+      <section class="ps-panel p-6 mb-4 animate-fadeIn" aria-labelledby="acesso-direto-titulo">
+        <div class="flex items-start justify-between gap-4">
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 id="acesso-direto-titulo" class="text-base font-semibold text-white">Permitir que a Prestare acesse a tela sem pedir</h2>
+              @if (acessoDireto() !== null) {
+                <span class="ps-tag">{{ acessoDireto() ? 'Ligado' : 'Desligado' }}</span>
+              }
+            </div>
+            <p class="text-sm text-slate-400 leading-relaxed max-w-2xl">
+              Quando ligado, o suporte da Prestare pode ver a tela do console para ajudar. Sempre aparece uma faixa avisando e o porteiro pode encerrar. Tudo fica na auditoria. Desligado, o suporte só vê quando o porteiro pedir.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-acesso-direto-switch
+            [attr.aria-checked]="acessoDireto() === true"
+            aria-labelledby="acesso-direto-titulo"
+            [disabled]="acessoDireto() === null || acessoDiretoSalvando()"
+            (click)="alternarAcessoDireto()"
+            class="w-10 h-6 rounded-full p-0.5 transition-colors duration-200 focus:outline-none relative shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+            [ngClass]="acessoDireto() ? 'bg-accent' : 'bg-slate-250 dark:bg-slate-700'"
+            title="Ligar/Desligar o acesso direto da Prestare"
+          >
+            <div
+              class="w-5 h-5 rounded-full bg-white shadow-md transform transition-transform duration-200"
+              [ngClass]="acessoDireto() ? 'translate-x-4' : 'translate-x-0'"
+            ></div>
+          </button>
+        </div>
+        @if (acessoDiretoErro()) {
+          <div data-acesso-direto-erro class="mt-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm font-medium flex items-center justify-between gap-3" role="alert">
+            <span>{{ acessoDiretoErro() }}</span>
+            @if (acessoDireto() === null) {
+              <button type="button" (click)="carregarAcessoDireto()" class="ps-btn ps-btn-sm shrink-0">Tentar de novo</button>
+            }
+          </div>
+        }
+      </section>
+
       <!-- QR no app: credencial por QR que muda a cada 30 s (morador no app, visitante pelo link do passe). Só síndico. -->
       <section class="ps-panel p-6 animate-fadeIn" aria-labelledby="qr-app-titulo">
         <div class="flex items-start justify-between gap-4">

@@ -86,8 +86,49 @@ export class ConfiguracoesPageComponent implements OnInit {
     () => this.qrApp() !== true || this.wallet() === null || this.walletSalvando() || this.qrAppSalvando(),
   );
 
+  /** Chave do síndico: a Prestare pode ver a tela do console sem o porteiro pedir. null = carregando/falhou. */
+  readonly acessoDireto = signal<boolean | null>(null);
+  readonly acessoDiretoSalvando = signal(false);
+  readonly acessoDiretoErro = signal<string | null>(null);
+
+  private urlAcessoDireto(): string | null {
+    const id = this.auth.porteiroInfo()?.id_condominio;
+    return id ? `${API_BASE}/condominios/${id}/suporte/tela` : null;
+  }
+
+  carregarAcessoDireto() {
+    const base = this.urlAcessoDireto();
+    if (!base) return;
+    this.acessoDiretoErro.set(null);
+    this.http.get<{ acesso_direto?: boolean }>(`${base}/atual`).subscribe({
+      next: (r) => this.acessoDireto.set(r?.acesso_direto === true),
+      error: () => {
+        this.acessoDireto.set(null);
+        this.acessoDiretoErro.set('Não foi possível carregar esta opção.');
+      },
+    });
+  }
+
+  alternarAcessoDireto() {
+    const atual = this.acessoDireto();
+    const base = this.urlAcessoDireto();
+    if (atual === null || !base || this.acessoDiretoSalvando()) return;
+    this.acessoDiretoErro.set(null);
+    this.acessoDiretoSalvando.set(true);
+    this.acessoDireto.set(!atual);
+    this.http.patch(`${base}/acesso-direto`, { ligado: !atual }).subscribe({
+      next: () => this.acessoDiretoSalvando.set(false),
+      error: (err) => {
+        this.acessoDiretoSalvando.set(false);
+        this.acessoDireto.set(atual);
+        this.acessoDiretoErro.set(err?.error?.message || 'Não foi possível alterar. Tente de novo.');
+      },
+    });
+  }
+
   ngOnInit() {
     if (this.ehSindico()) {
+      this.carregarAcessoDireto();
       this.carregarQrApp();
       this.interfoneApi.config().subscribe({
         next: (c) => this.interfoneContratado.set(!!c?.contratado),
