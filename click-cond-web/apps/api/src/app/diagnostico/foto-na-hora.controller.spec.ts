@@ -132,6 +132,35 @@ describe('FotoNaHoraController (POST condominios/:id/diagnostico/foto/conferir)'
     expect(fotos.avaliar).not.toHaveBeenCalled();
   });
 
+  it.each(['true', 1, '1'])('menor: %p também é recusado (revisão)', async (menor) => {
+    const { ctrl, fotos } = montar();
+    const erro = await ctrl.conferir(3, { foto: FOTO, para: 'morador', menor } as any, porteiro).catch((e) => e);
+    expect(erro).toBeInstanceOf(BadRequestException);
+    expect(fotos.avaliar).not.toHaveBeenCalled();
+  });
+
+  it.each([false, 'false', 0, undefined])('menor: %p segue para a conferência', async (menor) => {
+    const { ctrl, fotos } = montar();
+    await ctrl.conferir(3, { foto: FOTO, para: 'morador', menor } as any, porteiro);
+    expect(fotos.avaliar).toHaveBeenCalledTimes(1);
+  });
+
+  it('o registro por conferência é debug, não log (revisão)', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    try {
+      const { ctrl } = montar();
+      await ctrl.conferir(3, { foto: FOTO, para: 'morador' }, porteiro);
+      const grande = 'data:image/jpeg;base64,' + Buffer.alloc(1.6 * 1024 * 1024, 9).toString('base64');
+      await ctrl.conferir(3, { foto: grande, para: 'morador' }, porteiro);
+      expect(log).not.toHaveBeenCalled();
+      expect(debug).toHaveBeenCalledTimes(2);
+    } finally {
+      log.mockRestore();
+      debug.mockRestore();
+    }
+  });
+
   it('rota tem SkipAudit (Reflect.getMetadata) e Throttle de 30/min', () => {
     expect(Reflect.getMetadata(SKIP_AUDIT_KEY, FotoNaHoraController)).toBe(true);
     const chaves = Reflect.getMetadataKeys(FotoNaHoraController.prototype.conferir);

@@ -262,6 +262,51 @@ describe('DiagnosticoService: origem, chamado, problemas e "voltou"', () => {
     expect(servico.dadaComoResolvida({ resolveu: null, correcoes: 'lixo' })).toBe(false);
   });
 
+  describe('correção de envio não é resolução (revisão R10)', () => {
+    const aplicada = (codigo: string) =>
+      JSON.stringify([{ id: `x.${codigo}`, codigo, titulo: 'T', autonomia: 'confirmar', soSindico: false, estado: 'aplicada' }]);
+
+    it('E1 com pedir_foto_app aplicada + E2 com foto ruim → não marca voltou', async () => {
+      const { linhas, prisma } = banco([e1({ correcoes: aplicada('pedir_foto_app') })]);
+      const servico = servicoCom(prisma);
+      await servico.executar('pessoa', ctx(), morador3);
+      await esvaziar();
+      expect(linhas[0].voltou_em).toBeNull();
+    });
+
+    it.each(['pedir_foto_app', 'lembrar_biometria', 'enviar_link_senha', 'push_teste', 'push_teste_unidade', 'reenviar_aviso', 'avisar_sindico'])(
+      'só %s aplicada: não está dada como resolvida; com resolveu=1 está',
+      (codigo) => {
+        const servico = servicoCom(banco().prisma);
+        expect(servico.dadaComoResolvida({ resolveu: null, correcoes: aplicada(codigo) })).toBe(false);
+        expect(servico.dadaComoResolvida({ resolveu: 1, correcoes: aplicada(codigo) })).toBe(true);
+      },
+    );
+
+    it('envio + correção de verdade aplicada: conta como resolvida (código com id também)', () => {
+      const servico = servicoCom(banco().prisma);
+      const ambas = JSON.stringify([
+        { codigo: 'pedir_foto_app', estado: 'aplicada' },
+        { codigo: 'acertar_relogio:12', estado: 'aplicada' },
+      ]);
+      expect(servico.dadaComoResolvida({ resolveu: null, correcoes: ambas })).toBe(true);
+    });
+
+    it('marcarVoltaDoPainel também ignora E1 cuja única aplicada é envio', async () => {
+      const { linhas, prisma } = banco([e1({ correcoes: aplicada('lembrar_biometria'), problemas: 'consentimento' })]);
+      const servico = servicoCom(prisma);
+      await expect(servico.marcarVoltaDoPainel(1, 'pessoa', morador3, 'consentimento', AGORA)).resolves.toBe(0);
+      expect(linhas[0].voltou_em).toBeNull();
+    });
+
+    it('a busca das candidatas pega as 50 mais novas (orderBy criada_em desc)', async () => {
+      const { prisma, tabela } = banco([e1()]);
+      const servico = servicoCom(prisma);
+      await servico.marcarVoltaDoPainel(1, 'pessoa', morador3, 'foto', AGORA);
+      expect(tabela.findMany.mock.calls[0][0]).toMatchObject({ take: 50, orderBy: { criada_em: 'desc' } });
+    });
+  });
+
   describe('marcarVoltaDoPainel (varredura)', () => {
     it('marca E1 resolvida dos últimos 7 dias com o código, sem voltou_execucao', async () => {
       const { linhas, prisma } = banco([e1({ problemas: 'foto,gravacao' })]);

@@ -55,7 +55,8 @@ export class FotoNaHoraController {
     }
 
     // Decisão do dono (16/12): foto de menor de 18 não vai à conferência automática. Defesa a mais caso a tela erre.
-    if (body?.menor === true) throw new BadRequestException(TEXTO_MENOR);
+    const menor = body?.menor;
+    if (menor === true || menor === 1 || menor === 'true' || menor === '1') throw new BadRequestException(TEXTO_MENOR);
 
     const para = typeof body?.para === 'string' ? body.para : '';
     if (!PARA.has(para)) throw new BadRequestException('Tela de cadastro inválida.');
@@ -68,7 +69,7 @@ export class FotoNaHoraController {
     const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
     const bytes = Math.floor((base64.length * 3) / 4) - padding;
     if (bytes > MAX_BYTES_CONFERENCIA) {
-      this.logger.log(`foto na hora (${para}): grande demais`);
+      this.logger.debug(`foto na hora (${para}): grande demais`);
       return { estado: 'nao_verificado', texto: TEXTO_GRANDE };
     }
 
@@ -83,7 +84,7 @@ export class FotoNaHoraController {
       resposta = { estado: 'nao_verificado', texto: limite ? TEXTO_LIMITE : DICA_FOTO_NA_HORA.nao_verificado };
     }
     // Só a tela e o veredito: nunca a foto, o corpo ou quem está na foto.
-    this.logger.log(`foto na hora (${para}): ${resposta.estado}${resposta.motivo ? `/${resposta.motivo}` : ''}`);
+    this.logger.debug(`foto na hora (${para}): ${resposta.estado}${resposta.motivo ? `/${resposta.motivo}` : ''}`);
     return resposta;
   }
 }

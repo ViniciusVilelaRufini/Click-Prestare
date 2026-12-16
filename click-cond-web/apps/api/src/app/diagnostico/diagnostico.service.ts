@@ -8,8 +8,9 @@ import { RETENCAO_SUPORTE_DIAS } from '../common/retencao-suporte';
 import { roteiroPorId } from '../suporte-ia/roteiros';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, CorrecaoPublica, Execucao, Ficha, QuemAge, ResultadoFicha, Verificacao,
-  problemasDe,
+  codigoBase, problemasDe,
 } from './diagnostico.tipos';
+import { comPrazo } from './fichas/ficha-pessoa';
 
 const TETO_FICHA_MS = 30_000;
 const VALIDADE_CORRECAO_MS = 15 * 60_000;
@@ -180,16 +181,24 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
         () => this.marcarVoltas({ id, idCondominio: ctx.idCondominio, ficha, alvo, problemas, criadaEm }),
         PRAZO_CONSULTA_MS,
       ).then((r) => {
-        if (r === PRAZO) this.logger.warn(`Marcar "voltou" da execução ${id} demorou demais.`);
-      }, (err: any) => this.logger.warn(`Marcar "voltou" da execução ${id} falhou: ${err?.message ?? err}`));
+        if (!r.ok) {
+          this.logger.warn(`Marcar "voltou" da execução ${id} ${r.motivo === 'prazo' ? 'demorou demais' : 'falhou'}.`);
+        }
+      });
     }
     return execucao;
   }
 
-  /** E1 "dada como resolvida" (R10): o porteiro respondeu "Resolveu" ou alguma correção foi aplicada. */
+  /**
+   * E1 "dada como resolvida" (R10): o porteiro respondeu "Resolveu" ou alguma correção foi aplicada.
+   * Correção de envio (pedir foto, lembrete, link, push, aviso) aplicada só quer dizer que a mensagem saiu, não que o
+   * problema sumiu: sozinha não conta, só `resolveu=1`.
+   */
   dadaComoResolvida(linha: { resolveu: number | null; correcoes: string }): boolean {
     if (linha.resolveu === 1) return true;
-    return lerCorrecoes(linha.correcoes).some((c) => c?.estado === 'aplicada');
+    return lerCorrecoes(linha.correcoes).some(
+      (c) => c?.estado === 'aplicada' && !CORRECOES_DE_ENVIO.has(codigoBase(String(c?.codigo ?? ''))),
+    );
   }
 
   /**
@@ -253,6 +262,7 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
           ...(busca.excetoId ? { id: { not: busca.excetoId } } : {}),
         },
         select: { id: true, resolveu: true, correcoes: true, problemas: true },
+        orderBy: { criada_em: 'desc' },
         take: 50,
       });
     let marcadas = 0;
@@ -591,21 +601,10 @@ function correcaoPublica(idExecucao: string, c: CorrecaoOferecida): CorrecaoPubl
   };
 }
 
-const PRAZO = Symbol('prazo');
-
-/** Corre `fn` contra um prazo; devolve PRAZO se estourar (a promessa original segue, sem ninguém esperar). */
-async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<T | typeof PRAZO> {
-  let relogio: ReturnType<typeof setTimeout> | undefined;
-  const prazo = new Promise<typeof PRAZO>((res) => {
-    relogio = setTimeout(() => res(PRAZO), ms);
-    (relogio as any)?.unref?.();
-  });
-  try {
-    return await Promise.race([Promise.resolve().then(fn), prazo]);
-  } finally {
-    if (relogio) clearTimeout(relogio);
-  }
-}
+/** Correções que só mandam uma mensagem (R10, revisão): aplicada não quer dizer resolvida. */
+export const CORRECOES_DE_ENVIO: ReadonlySet<string> = new Set([
+  'pedir_foto_app', 'lembrar_biometria', 'enviar_link_senha', 'push_teste', 'push_teste_unidade', 'reenviar_aviso', 'avisar_sindico',
+]);
 
 /** Códigos de uma coluna `problemas` (CSV). */
 function separarProblemas(csv: string | null | undefined): Set<string> {
