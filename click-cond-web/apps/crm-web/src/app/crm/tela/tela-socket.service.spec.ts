@@ -100,4 +100,28 @@ describe('TelaSocketService', () => {
     expect(falso.s.emit).toHaveBeenCalledWith('tela:sair', { sid: 7 });
     expect(falso.s.disconnect).toHaveBeenCalled();
   });
+
+  it('o visor saiu enquanto o socket abria: ao terminar de abrir, sem sala, desconecta', async () => {
+    falso = socketFalso();
+    let soltar!: (s: any) => void;
+    criar = jest.fn(() => new Promise((r) => (soltar = r)));
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: AuthService, useValue: { token: 'tok-crm' } },
+        { provide: CRIAR_SOCKET_TELA, useValue: criar },
+      ],
+    });
+    const svc = TestBed.inject(TelaSocketService);
+    const entrada = svc.entrar(7);
+    svc.sair(7); // fechou o visor antes do socket existir
+    soltar(falso.s);
+    await entrada;
+    expect(falso.s.disconnect).toHaveBeenCalled();
+    // Abrir de novo cria outro socket (o antigo não ficou pendurado).
+    const outro = socketFalso();
+    criar.mockImplementation(async () => outro.s);
+    await svc.entrar(8);
+    expect(criar).toHaveBeenCalledTimes(2);
+    expect(outro.s.disconnect).not.toHaveBeenCalled();
+  });
 });

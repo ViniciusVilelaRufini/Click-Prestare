@@ -65,6 +65,8 @@ export class TelaSocketService {
       s.on('connect_error', () => this.conectado.set(false));
       for (const [evento, lista] of this.ouvintes) for (const cb of lista) s.on(evento, cb);
       if (s.connected) this.aoConectar();
+      // O visor saiu enquanto o socket abria: sem sala, não fica pendurado.
+      if (this.salas.size === 0) this.fechar();
       return s;
     });
     this.abrindo.catch(() => (this.abrindo = null));
