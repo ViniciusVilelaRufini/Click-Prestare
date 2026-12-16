@@ -2,6 +2,8 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { hojeBrasilia } from '../common/hora-brasilia.util';
 import { conferirFoto, DetectorRekognition, DetectorRostos, MotivoRosto, PRAZO_REKOGNITION_MS } from '../interfone/foto-rosto';
 
 export type VereditoFoto =
@@ -21,6 +23,52 @@ export const TEXTO_MOTIVO_FOTO: Record<MotivoRosto, string> = {
   borrado: 'a foto está borrada',
 };
 
+/** Texto para quem está tirando a foto na hora (console), com o que fazer. */
+export const DICA_FOTO_NA_HORA: Record<MotivoRosto | 'boa' | 'nao_verificado', string> = {
+  sem_rosto: 'Não aparece um rosto na foto: enquadre o rosto e tire de novo.',
+  mais_de_um: 'Aparece mais de uma pessoa: deixe só a pessoa na foto e tire de novo.',
+  rosto_pequeno: 'O rosto está pequeno: peça para chegar mais perto da câmera e tire de novo.',
+  fora_do_centro: 'O rosto está cortado ou fora do centro: centralize e tire de novo.',
+  de_lado: 'Rosto de lado: peça para olhar para a câmera e tire de novo.',
+  escuro: 'A foto está escura: melhore a luz e tire de novo.',
+  borrado: 'A foto está borrada: peça para ficar parado e tire de novo.',
+  boa: 'Foto boa para o reconhecimento facial.',
+  nao_verificado: 'Não deu para conferir a foto agora; pode salvar assim mesmo.',
+};
+
+/** Quem pediu a avaliação: a ficha (porteiro/IA), a conferência na hora do console ou a varredura noturna. */
+export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura';
+export interface OpcoesAvaliacao { origem?: OrigemAvaliacao; idCondominio?: number }
+/** `hash`: sha256 dos bytes (chave do cache); `doCache`: veio do cache, sem chamar o Rekognition. */
+export type VereditoAvaliado = VereditoFoto & { hash?: string; doCache?: boolean };
+
+function inteiroDoEnv(nome: string, padrao: number): number {
+  const n = Number((process.env[nome] ?? '').trim());
+  return Number.isInteger(n) && n >= 0 && (process.env[nome] ?? '').trim() !== '' ? n : padrao;
+}
+
+/**
+ * Tetos do Rekognition em imagens (R3; ~US$ 0,001 cada), lidos do env a cada uso:
+ * global por dia (todas as origens), conferência na hora por condomínio por dia e varredura global por noite.
+ */
+export const TETOS_REKOGNITION: { readonly dia: number; readonly naHoraPorCondominio: number; readonly varreduraDia: number } = {
+  get dia() { return inteiroDoEnv('REKOGNITION_TETO_DIA', 3000); },
+  get naHoraPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_NA_HORA', 300); },
+  get varreduraDia() { return inteiroDoEnv('REKOGNITION_TETO_VARREDURA', 1500); },
+};
+
+const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura']);
+const TEXTO_LIMITE = 'limite de conferências do dia atingido; tente amanhã';
+const DIA_MS = 86_400_000;
+/** As chaves de teto só valem no dia; 2 dias de folga para o fuso. */
+const TTL_TETO_MS = 2 * DIA_MS;
+/** Contadores de uso para o placar. */
+const TTL_USO_MS = 100 * DIA_MS;
+const PREFIXO_USO = 'rekognition:uso:';
+
+/** Dia de Brasília (AAAA-MM-DD) do instante. */
+const diaBrasilia = (d: Date = new Date()): string => hojeBrasilia(d).toISOString().slice(0, 10);
+
 const MAX_BYTES = 8 * 1024 * 1024;
 const MOTIVOS = new Set<string>(Object.keys(TEXTO_MOTIVO_FOTO));
 
@@ -30,11 +78,15 @@ export class FotoQualidadeService {
   private readonly logger = new Logger(FotoQualidadeService.name);
   /** Injetável (testes); padrão criado sob demanda. */
   detector: DetectorRostos | null = null;
+  /** Tetos e contadores do Rekognition entre instâncias (injetável nos testes). */
+  estado: Pick<EstadoCompartilhado, 'incrementarSeAbaixo' | 'decrementar' | 'somar' | 'listarPorPrefixo'>;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly storage?: StorageService,
-  ) {}
+  ) {
+    this.estado = new EstadoCompartilhado(prisma as any);
+  }
 
   private async bytesDe(valor: string): Promise<Buffer | null> {
     const m = /^data:[^;,]*(;base64)?,(.*)$/s.exec(valor);
@@ -53,9 +105,14 @@ export class FotoQualidadeService {
     return sharp(b).rotate().jpeg({ quality: 92 }).toBuffer();
   }
 
-  async avaliar(urlOuDataUrl: string | null | undefined): Promise<VereditoFoto> {
+  /**
+   * Cache por hash dos bytes → (só no cache miss) tetos do dia → Rekognition. O teto é contado antes de chamar;
+   * estourado vira `nao_verificado`, nunca "foto boa". Sem opções = origem 'ficha' (só obedece ao teto global).
+   */
+  async avaliar(urlOuDataUrl: string | null | undefined, opcoes: OpcoesAvaliacao = {}): Promise<VereditoAvaliado> {
     const valor = (urlOuDataUrl ?? '').trim();
     if (!valor) return { estado: 'sem_foto' };
+    const origem: OrigemAvaliacao = opcoes.origem && ORIGENS.has(opcoes.origem) ? opcoes.origem : 'ficha';
     try {
       const bruto = await this.bytesDe(valor);
       if (!bruto || !bruto.length) return { estado: 'nao_verificado', motivo: 'não consegui abrir a foto' };
@@ -63,12 +120,26 @@ export class FotoQualidadeService {
 
       const cache = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } }).catch(() => null);
       if (cache) {
-        if (cache.ok === 1) return { estado: 'boa' };
-        if (cache.motivo && MOTIVOS.has(cache.motivo)) return { estado: 'ruim', motivo: cache.motivo as MotivoRosto };
+        if (cache.ok === 1) return { estado: 'boa', hash, doCache: true };
+        if (cache.motivo && MOTIVOS.has(cache.motivo)) {
+          return { estado: 'ruim', motivo: cache.motivo as MotivoRosto, hash, doCache: true };
+        }
+      }
+
+      const dia = diaBrasilia();
+      if (!(await this.reservarTeto(dia, origem, opcoes.idCondominio))) {
+        return { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
       }
 
       const jpeg = await this.paraJpeg(bruto);
-      const detector = this.detector ?? (this.detector = new DetectorRekognition());
+      const real = this.detector ?? (this.detector = new DetectorRekognition());
+      let chamou = false;
+      const detector: DetectorRostos = {
+        detectar: (img) => {
+          chamou = true;
+          return real.detectar(img);
+        },
+      };
       let relogio: ReturnType<typeof setTimeout> | undefined;
       const prazo = new Promise<never>((_, rej) => {
         relogio = setTimeout(() => rej(new Error('prazo')), PRAZO_REKOGNITION_MS);
@@ -78,8 +149,14 @@ export class FotoQualidadeService {
         r = await Promise.race([conferirFoto(jpeg, detector), prazo]);
       } finally {
         clearTimeout(relogio);
+        // Chamada feita (com ou sem sucesso) = custo: conta para o placar. Falha ao contar não muda o veredito.
+        if (chamou) {
+          await this.estado
+            .somar(`${PREFIXO_USO}${dia}:${origem}`, 1, TTL_USO_MS)
+            .catch((e: unknown) => this.logger.warn(`uso do Rekognition não contado: ${(e as Error)?.message ?? e}`));
+        }
       }
-      if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou' };
+      if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
 
       const motivo = r.ok ? null : r.motivo;
       await this.prisma.fotos_Avaliacao
@@ -89,10 +166,60 @@ export class FotoQualidadeService {
           update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date() },
         })
         .catch((e: unknown) => this.logger.warn(`cache da foto não gravado: ${(e as Error)?.message ?? e}`));
-      return r.ok ? { estado: 'boa' } : { estado: 'ruim', motivo: r.motivo as MotivoRosto };
+      return r.ok
+        ? { estado: 'boa', hash, doCache: false }
+        : { estado: 'ruim', motivo: r.motivo as MotivoRosto, hash, doCache: false };
     } catch (e) {
       this.logger.warn(`avaliação da foto falhou: ${(e as Error)?.name ?? 'Error'}`);
       return { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
+    }
+  }
+
+  /**
+   * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora por condomínio; varredura global da
+   * noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
+   */
+  private async reservarTeto(dia: string, origem: OrigemAvaliacao, idCondominio?: number): Promise<boolean> {
+    let chaveOrigem: string | null = null;
+    let limiteOrigem = 0;
+    if (origem === 'na_hora') {
+      chaveOrigem = `rekognition:teto:${dia}:na_hora:${Number(idCondominio) || 0}`;
+      limiteOrigem = TETOS_REKOGNITION.naHoraPorCondominio;
+    } else if (origem === 'varredura') {
+      chaveOrigem = `rekognition:teto:${dia}:varredura`;
+      limiteOrigem = TETOS_REKOGNITION.varreduraDia;
+    }
+    if (chaveOrigem && !(await this.estado.incrementarSeAbaixo(chaveOrigem, limiteOrigem, TTL_TETO_MS))) return false;
+    if (await this.estado.incrementarSeAbaixo(`rekognition:teto:${dia}`, TETOS_REKOGNITION.dia, TTL_TETO_MS)) return true;
+    if (chaveOrigem) {
+      await this.estado
+        .decrementar(chaveOrigem)
+        .catch((e: unknown) => this.logger.warn(`teto da origem não devolvido: ${(e as Error)?.message ?? e}`));
+    }
+    return false;
+  }
+
+  /**
+   * Imagens mandadas ao Rekognition por dia e origem nos últimos `dias` (contando hoje, dia de Brasília), para o
+   * placar. Só leitura; erro vira lista vazia.
+   */
+  async usoPorDia(dias: number): Promise<Array<{ dia: string; origem: OrigemAvaliacao; imagens: number }>> {
+    const n = Math.max(1, Math.min(100, Math.floor(Number(dias) || 1)));
+    const hoje = hojeBrasilia();
+    const desde = new Date(hoje.getTime() - (n - 1) * DIA_MS).toISOString().slice(0, 10);
+    try {
+      const linhas = await this.estado.listarPorPrefixo<number>(PREFIXO_USO);
+      const saida: Array<{ dia: string; origem: OrigemAvaliacao; imagens: number }> = [];
+      for (const l of linhas) {
+        const m = /^rekognition:uso:(\d{4}-\d{2}-\d{2}):([a-z_]+)$/.exec(l.chave);
+        if (!m || !ORIGENS.has(m[2]) || m[1] < desde) continue;
+        const imagens = Number(l.valor) || 0;
+        if (imagens > 0) saida.push({ dia: m[1], origem: m[2] as OrigemAvaliacao, imagens });
+      }
+      return saida.sort((a, b) => a.dia.localeCompare(b.dia) || a.origem.localeCompare(b.origem));
+    } catch (e) {
+      this.logger.warn(`uso do Rekognition ilegível: ${(e as Error)?.message ?? e}`);
+      return [];
     }
   }
 }

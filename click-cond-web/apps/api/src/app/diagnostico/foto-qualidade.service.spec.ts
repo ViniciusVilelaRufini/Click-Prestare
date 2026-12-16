@@ -29,10 +29,10 @@ describe('FotoQualidadeService', () => {
 
   it('cache acertado não chama o detector', async () => {
     const { svc, detectar } = montar({ cache: { ok: 0, motivo: 'de_lado' } });
-    expect(await svc.avaliar('https://x/foto.jpg')).toEqual({ estado: 'ruim', motivo: 'de_lado' });
+    expect(await svc.avaliar('https://x/foto.jpg')).toMatchObject({ estado: 'ruim', motivo: 'de_lado' });
     expect(detectar).not.toHaveBeenCalled();
     const b = montar({ cache: { ok: 1, motivo: null } });
-    expect(await b.svc.avaliar('k')).toEqual({ estado: 'boa' });
+    expect(await b.svc.avaliar('k')).toMatchObject({ estado: 'boa' });
     expect(b.detectar).not.toHaveBeenCalled();
   });
 
@@ -45,7 +45,7 @@ describe('FotoQualidadeService', () => {
 
   it('veredito ruim grava cache com motivo (sem rosto)', async () => {
     const { svc, tabela, detectar } = montar({ bytes: await jpegReal() });
-    expect(await svc.avaliar('k')).toEqual({ estado: 'ruim', motivo: 'sem_rosto' });
+    expect(await svc.avaliar('k')).toMatchObject({ estado: 'ruim', motivo: 'sem_rosto' });
     expect(detectar).toHaveBeenCalledTimes(1);
     expect(tabela.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ ok: 0, motivo: 'sem_rosto' }) }));
   });
@@ -53,7 +53,7 @@ describe('FotoQualidadeService', () => {
   it('foto boa grava cache ok=1', async () => {
     const face = { Confidence: 99, BoundingBox: { Left: 0.3, Top: 0.2, Width: 0.4, Height: 0.5 }, Pose: { Yaw: 0, Pitch: 0 }, Quality: { Brightness: 60, Sharpness: 40 } };
     const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [face]) });
-    expect(await svc.avaliar('k')).toEqual({ estado: 'boa' });
+    expect(await svc.avaliar('k')).toMatchObject({ estado: 'boa' });
     expect(tabela.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ ok: 1, motivo: null }) }));
   });
 
