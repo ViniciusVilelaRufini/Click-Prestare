@@ -25,3 +25,7 @@ agent-stderr.log
 # Harness: cópia descartável do agente usada nos testes
 harness/.tmp-agent/
 harness/saida.txt
+
+# Tela inteira (forma B): nativo compilado no build e o sea-config com o asset
+dist/prestare-tela.exe
+sea-config.gerado.json
