@@ -39,6 +39,25 @@ describe('AuthService.logout — revoga a sessão no servidor', () => {
     TestBed.resetTestingModule();
   });
 
+  it('quem pediu aoSair é avisado antes de o token sair; erro dele não segura a saída; tirado, não é mais avisado', () => {
+    sessaoAberta();
+    const { auth, http } = build();
+    const viu: Array<string | null> = [];
+    const tirar = auth.aoSair(() => viu.push(auth.token));
+    auth.aoSair(() => {
+      throw new Error('falhou');
+    });
+    auth.logout();
+    expect(viu).toEqual(['tok-1']);
+    expect(auth.isLoggedIn()).toBe(false);
+    http.expectOne(URL).flush({});
+    tirar();
+    sessaoAberta();
+    auth.logout();
+    expect(viu).toEqual(['tok-1']);
+    http.match(URL).forEach((r) => r.flush({}));
+  });
+
   it('manda o POST com o token da sessão e sai na hora, sem esperar a resposta', () => {
     sessaoAberta();
     const { auth, http, navigate } = build();

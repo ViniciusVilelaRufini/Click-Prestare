@@ -220,12 +220,28 @@ export class AuthService {
       );
   }
 
+  private readonly antesDeSair = new Set<() => void>();
+
+  /** Avisa `cb` no começo do logout, com o token ainda valendo. Devolve quem tira o aviso. */
+  aoSair(cb: () => void): () => void {
+    this.antesDeSair.add(cb);
+    return () => this.antesDeSair.delete(cb);
+  }
+
   /**
    * Sai da sessão. `avisarServidor` (padrão) revoga o token na API (auth/logout-portaria): sem isso o mesmo token
    * seguia valendo por 24 h em outra aba ou PC. A tela nunca espera a rede: sem internet sai do mesmo jeito.
    * O 401 do interceptor passa `false`: o token já morreu e não há o que revogar.
    */
   logout(opcoes: { avisarServidor?: boolean } = {}) {
+    // Quem precisa avisar a API antes de o token sair (ex.: a sessão de tela do suporte). Nunca segura a saída.
+    for (const cb of [...this.antesDeSair]) {
+      try {
+        cb();
+      } catch {
+        /* best-effort */
+      }
+    }
     const token = this.token;
     // O storage sai ANTES do POST, e o token vai no cabeçalho à mão: com o storage limpo o interceptor não põe
     // token nem trata o 401 desta chamada como sessão encerrada — um 401 aqui não dispara outro logout.

@@ -8,7 +8,9 @@ import { RealtimeService } from '../../shared/realtime.service';
 import { ToastService } from '../../shared/toast.service';
 import { caminhoSemQuery } from '../coletor-erros';
 import { mensagemDoErro } from '../ajuda.service';
-import { TIPOS_COMANDO, TipoComando, executarComando } from './comandos-tela';
+import { SELETOR_BLOQUEADO, TIPOS_COMANDO, TipoComando, executarComando } from './comandos-tela';
+
+export { SELETOR_BLOQUEADO };
 
 /**
  * Suporte da Prestare vendo (e, se a operadora ligar, controlando) a tela do console — forma A, co-navegação.
@@ -64,8 +66,7 @@ export const CARREGAR_GRAVADOR = new InjectionToken<() => Promise<FuncaoGravar>>
   factory: () => () => import('rrweb').then((m) => m.record as unknown as FuncaoGravar),
 });
 
-/** Seletor dos elementos que nunca saem na gravação (viram um retângulo vazio no replay). */
-export const SELETOR_BLOQUEADO = 'video, canvas, [data-guia-livre], [data-tela-bloqueado]';
+// SELETOR_BLOQUEADO (elementos que nunca saem na gravação nem recebem comando) mora em comandos-tela.ts.
 export const LOTE_MS = 200;
 /** Pedaço do snapshot (a API aceita até 300.000 caracteres por parte). */
 export const PEDACO_SNAPSHOT = 256 * 1024;
@@ -200,6 +201,10 @@ export class TelaSuporteService {
       this.realtime.on('tela:estado', (d: unknown) => this.aoEstado(d)),
       this.realtime.on('tela:comando', (d: unknown) => this.aoComando(d)),
       this.realtime.on('tela:snapshot-pedido', (d: unknown) => this.aoPedirSnapshot(d)),
+      // Logout com sessão aberta: avisa a API (best-effort) enquanto o token ainda vale.
+      this.auth.aoSair?.(() => {
+        if (this.sessao()) void this.encerrar();
+      }) ?? (() => undefined),
     ];
     this.rotas = this.router.events
       ?.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
@@ -439,8 +444,11 @@ export class TelaSuporteService {
     if (e.type === EVENTO_SNAPSHOT) {
       const eventos = g.snapshot ? [...g.snapshot, e] : [e];
       g.snapshot = null;
-      // O que foi gravado antes vai antes (mesma conexão, mesma ordem).
-      this.enviarLote();
+      // O snapshot novo já é a tela inteira: o que estava pendente (e o pedido de snapshot por algo perdido) fica
+      // coberto por ele. Mandar o lote antes pediria outro snapshot, que sairia antes deste (mais velho) e o
+      // replay ficaria com a tela antiga.
+      g.precisaSnapshot = false;
+      g.pendentes = [];
       this.enviarSnapshot(g, eventos);
       return;
     }

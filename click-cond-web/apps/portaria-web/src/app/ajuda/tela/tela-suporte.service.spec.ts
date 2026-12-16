@@ -72,6 +72,8 @@ describe('TelaSuporteService + faixa (suporte vê a tela do console)', () => {
   let carregar: jest.Mock;
   let rotas: Subject<unknown>;
   let info: ReturnType<typeof signal<any>>;
+  /** Quem pediu para ser avisado antes do logout (AuthService.aoSair). */
+  let saidas: Array<() => void>;
 
   const faixa = () => document.querySelector('[data-teste="faixa-tela"]') as HTMLElement | null;
   const textoFaixa = () => document.querySelector('[data-teste="faixa-tela-texto"]')?.textContent?.trim() ?? null;
@@ -88,12 +90,17 @@ describe('TelaSuporteService + faixa (suporte vê a tela do console)', () => {
     carregar = jest.fn(async () => grav.record);
     rotas = new Subject();
     info = signal<any>({ id: 1, id_condominio: 7 });
+    saidas = [];
+    const aoSair = (cb: () => void) => {
+      saidas.push(cb);
+      return () => (saidas = saidas.filter((x) => x !== cb));
+    };
     TestBed.configureTestingModule({
       imports: [FaixaTelaComponent],
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: AuthService, useValue: { porteiroInfo: info, token: 'tok' } },
+        { provide: AuthService, useValue: { porteiroInfo: info, token: 'tok', aoSair } },
         { provide: RealtimeService, useValue: rt },
         { provide: Router, useValue: { url: '/moradores?cpf=1#x', events: rotas } },
         { provide: CARREGAR_GRAVADOR, useValue: carregar },
@@ -327,6 +334,50 @@ describe('TelaSuporteService + faixa (suporte vê a tela do console)', () => {
       expect(rt.de('tela:snapshot')).toHaveLength(2);
       rt.servidor('tela:snapshot-pedido', { sid: 10 }); // outra sessão
       expect(rt.de('tela:snapshot')).toHaveLength(2);
+    });
+
+    it('snapshot interno do rrweb com algo pendente: sai só ele (sem lote velho antes nem snapshot velho depois)', async () => {
+      jest.useFakeTimers();
+      await montarFaixa();
+      rt.servidor('tela:estado', ESTADO());
+      await jest.advanceTimersByTimeAsync(0);
+      await assentar();
+      expect(rt.de('tela:snapshot')).toHaveLength(1);
+      // Sem conexão: o lote não sai e o próximo envio precisa de snapshot novo.
+      rt.conectado.set(false);
+      grav.estado.opcoes.emit({ type: 3, timestamp: 2, data: { n: 'perdido' } });
+      await jest.advanceTimersByTimeAsync(LOTE_MS);
+      rt.conectado.set(true);
+      grav.estado.opcoes.emit({ type: 3, timestamp: 3, data: { n: 'antigo' } });
+      // O rrweb tira um snapshot por conta própria (checkout) antes do próximo lote.
+      grav.snapshot('interno');
+      await jest.advanceTimersByTimeAsync(LOTE_MS * 2);
+      const snaps = rt.de('tela:snapshot').slice(1).map((p: any) => JSON.parse(p.dados));
+      expect(snaps).toHaveLength(1);
+      expect(snaps[0][1].data.extra).toBe('interno');
+      expect((grav.record as any).takeFullSnapshot).not.toHaveBeenCalled();
+      expect(rt.de('tela:eventos')).toEqual([]);
+    });
+  });
+
+  describe('logout com sessão aberta', () => {
+    it('avisa a API (encerrar) antes de o token sair', async () => {
+      await montarFaixa();
+      rt.servidor('tela:estado', ESTADO());
+      await assentar();
+      expect(saidas).toHaveLength(1);
+      saidas.forEach((cb) => cb());
+      expect(grav.parar).toHaveBeenCalled();
+      expect(svc.sessao()).toBeNull();
+      await assentar();
+      expect(faixa()).toBeNull();
+      http.expectOne((r) => r.method === 'POST' && /\/condominios\/7\/suporte\/tela\/9\/encerrar$/.test(r.url)).flush({});
+    });
+
+    it('sem sessão aberta, o logout não chama a API da tela', async () => {
+      await montarFaixa();
+      saidas.forEach((cb) => cb());
+      http.expectNone((r) => /suporte\/tela/.test(r.url));
     });
   });
 
