@@ -80,6 +80,8 @@ export const VERIFICANDO_APOS_MS = 4_000;
                     @if (r !== 'enviando') {
                       <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-resolveu-ok">Obrigado pela resposta.</p>
                     }
+                  } @else if (ex.resolveu !== null && ex.resolveu !== undefined) {
+                    <p class="text-[12px] text-[var(--ink-muted)] m-0" data-teste="ajuda-resolveu-ok">Obrigado pela resposta.</p>
                   } @else if (ex.correcoes.length || ex.verificacoes.length) {
                     <div class="flex items-center gap-2 pt-1" data-teste="ajuda-resolveu">
                       <span class="text-[12px] text-[var(--ink-muted)]">Resolveu?</span>

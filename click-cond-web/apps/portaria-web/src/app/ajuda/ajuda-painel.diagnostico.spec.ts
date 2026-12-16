@@ -24,8 +24,8 @@ const execucao = (correcoes: object[]) => ({
   ],
   correcoes,
 });
-const diag = (id: number, correcoes: object[]) =>
-  msg(id, 'ia', 'Olhei aqui.', { tipo: 'diagnostico', dados: JSON.stringify({ execucao: execucao(correcoes) }) });
+const diag = (id: number, correcoes: object[], extra: object = {}) =>
+  msg(id, 'ia', 'Olhei aqui.', { tipo: 'diagnostico', dados: JSON.stringify({ execucao: { ...execucao(correcoes), ...extra } }) });
 const corr = (extra: object) => ({ id: 'ex1.reenviar', codigo: 'reenviar', titulo: 'Reenviar o rosto ao terminal', autonomia: 'confirmar', soSindico: false, estado: 'oferecida', ...extra });
 
 describe('Ajuda — mensagem de diagnóstico', () => {
@@ -143,5 +143,31 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     jest.advanceTimersByTime(4100);
     await assentar();
     expect(q('ajuda-digitando')!.textContent).toContain('Verificando…');
+  });
+
+  it('execucao.resolveu já respondido (após F5): não pergunta de novo', async () => {
+    await abrirPainel([msg(1, 'porteiro', 'x'), diag(2, [], { resolveu: false })]);
+    expect(q('ajuda-resolveu')).toBeNull();
+    expect(q('ajuda-resolveu-ok')).not.toBeNull();
+  });
+
+  it('erro 500 no POST de correção devolve o botão; 400 mantém o erro no lugar', async () => {
+    await abrirPainel([msg(1, 'porteiro', 'x'), diag(2, [corr({})])]);
+    q<HTMLButtonElement>('ajuda-correcao')!.click();
+    await assentar();
+    req('POST', /correcoes\/ex1\.reenviar$/).flush({ message: 'x' }, { status: 500, statusText: 'err' });
+    await assentar();
+    expect(q('ajuda-correcao')).not.toBeNull();
+    q<HTMLButtonElement>('ajuda-correcao')!.click();
+    await assentar();
+    req('POST', /correcoes\/ex1\.reenviar$/).flush({ message: 'Correção expirada.' }, { status: 400, statusText: 'bad' });
+    await assentar();
+    expect(q('ajuda-correcao')).toBeNull();
+    expect(q('ajuda-correcao-resultado')!.textContent).toContain('Correção expirada.');
+  });
+
+  it('correção e verificação sem id/codigo são ignoradas', async () => {
+    await abrirPainel([msg(1, 'porteiro', 'x'), diag(2, [corr({}), { titulo: 'sem id', autonomia: 'confirmar' }])]);
+    expect(el.querySelectorAll('[data-teste="ajuda-correcao"]')).toHaveLength(1);
   });
 });

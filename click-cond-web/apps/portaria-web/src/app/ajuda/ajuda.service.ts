@@ -56,6 +56,8 @@ export interface ExecucaoDiag {
   verificacoes: VerificacaoDiag[];
   achados: string[];
   correcoes: CorrecaoDiag[];
+  /** Resposta já dada ao "Resolveu?" (true/false); null/ausente = ainda não respondeu. */
+  resolveu?: boolean | null;
 }
 
 /** Resultado mostrado no lugar do botão de uma correção. */
@@ -83,9 +85,10 @@ export function execucaoDaMensagem(m: MensagemSuporte): ExecucaoDiag | null {
     id: x.id,
     ficha: x.ficha ?? '',
     rotulo: x.rotulo ?? '',
-    verificacoes: x.verificacoes.slice(0, 7),
+    verificacoes: x.verificacoes.filter((v) => v && typeof v.codigo === 'string' && v.codigo).slice(0, 7),
     achados: x.achados ?? [],
-    correcoes: Array.isArray(x.correcoes) ? x.correcoes : [],
+    correcoes: (Array.isArray(x.correcoes) ? x.correcoes : []).filter((c) => c && typeof c.id === 'string' && c.id),
+    resolveu: typeof x.resolveu === 'boolean' ? x.resolveu : null,
   };
 }
 
@@ -308,7 +311,17 @@ export class AjudaService {
       if (g !== this.geracao) return;
       por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });
     } catch (e) {
-      if (g === this.geracao) por({ fase: 'falhou', texto: mensagemDoErro(e) });
+      if (g === this.geracao) {
+        // 4xx: o resultado de erro fica. Rede/5xx: o botão volta para nova tentativa.
+        if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) por({ fase: 'falhou', texto: mensagemDoErro(e) });
+        else {
+          this.estadoCorrecoes.update((m) => {
+            const { [c.id]: _, ...resto } = m;
+            return resto;
+          });
+          this.erro.set(mensagemDoErro(e));
+        }
+      }
     }
     if (g === this.geracao) void this.buscarNovas();
   }
