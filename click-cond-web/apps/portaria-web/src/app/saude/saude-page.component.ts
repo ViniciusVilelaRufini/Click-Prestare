@@ -9,6 +9,7 @@ import { ItemSaude, PainelSaude, RespostaResolver, SaudeService } from './saude.
 export const TEXTO_VARREDURA_DESLIGADA = 'Conferência noturna das fotos desligada pelo síndico (Configurações)';
 export const TEXTO_NAO_VERIFICADO = 'Não consegui ler isto agora';
 export const TEXTO_ITEM_RESOLVIDO = 'Esse item já foi resolvido';
+export const TEXTO_CORRECAO_FALHOU = 'Não deu certo agora. Tente de novo ou peça ajuda no botão Ajuda.';
 const ATUALIZAR_MS = 60_000;
 
 const PARTES = new Intl.DateTimeFormat('pt-BR', {
@@ -188,7 +189,8 @@ export class SaudePageComponent implements OnInit, OnDestroy {
       }
       if (r.acao === 'aplicada') {
         if (r.ok) this.toast.success(r.texto, 5000);
-        else this.toast.error(r.texto, 6000);
+        // Com ok:false o texto pode trazer o erro bruto do aparelho: o porteiro vê uma frase fixa.
+        else this.toast.error(TEXTO_CORRECAO_FALHOU, 6000);
         await this.carregar();
         return;
       }

@@ -97,13 +97,15 @@ describe('SaudePageComponent', () => {
     expect(m.saude.abrirConversaDiagnostico).not.toHaveBeenCalled();
   });
 
-  it('Resolver aplicada com falha mostra o texto como erro', async () => {
+  // Revisão final: com ok:false o texto pode trazer o erro bruto do aparelho; o porteiro vê uma frase fixa.
+  it('Resolver aplicada com falha mostra a frase fixa, nunca o texto da API', async () => {
     const m = montar();
     await estabilizar(m.fixture);
-    m.saude.resolver.mockReturnValue(of({ acao: 'aplicada', ok: false, texto: 'O facial não respondeu.', idExecucao: 'a'.repeat(32) }));
+    m.saude.resolver.mockReturnValue(of({ acao: 'aplicada', ok: false, texto: 'ECONNRESET 192.168.0.20:37777 cgi-bin/faceInfo', idExecucao: 'a'.repeat(32) }));
     m.botoes()[0].click();
     await estabilizar(m.fixture);
-    expect(m.toast.error).toHaveBeenCalledWith('O facial não respondeu.', expect.any(Number));
+    expect(m.toast.error).toHaveBeenCalledWith('Não deu certo agora. Tente de novo ou peça ajuda no botão Ajuda.', expect.any(Number));
+    expect(JSON.stringify(m.toast.error.mock.calls)).not.toMatch(/ECONNRESET|192\.168/);
   });
 
   it('Resolver chat chama o POST da conversa e abre o painel de ajuda', async () => {
