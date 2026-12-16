@@ -844,85 +844,63 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
     return (await this.estado.obter<boolean>(`guarita:agente-sem-suporte:${idCondominio}`)) !== null;
   }
 
-  // ---- PIN/QR no facial: agente que sabe gravar a credencial (C1) ----
-  /** Uma escrita por condomínio e valor a cada minuto, por instância (o poll é a cada ~2 s). */
-  private readonly capacidadeCredencialGravadaEm = new Map<string, number>();
+  // ---- Capacidades declaradas no poll do condomínio (credencial_facial, suporte, tela) ----
+  /** `${chave}:${valor}` → última escrita desta instância: uma por condomínio e valor a cada minuto (o poll é a cada ~2 s). */
+  private readonly capacidadeGravadaEm = new Map<string, number>();
 
   /**
-   * O poll do condomínio declarou (ou não) `credencial_facial`. Guardado no estado compartilhado por
-   * 15 min, renovado pelos polls: o último agente que falou vale. Sem a declaração, a nuvem trata os
+   * Guarda no estado compartilhado por 15 min, renovado pelos polls: o último agente que falou vale. A troca de
+   * valor grava na hora (o memo do valor oposto é apagado).
+   */
+  private async marcarCapacidade(chave: string, declara: boolean): Promise<void> {
+    const memo = `${chave}:${declara ? 1 : 0}`;
+    const agora = Date.now();
+    if (agora - (this.capacidadeGravadaEm.get(memo) ?? 0) < 60_000) return;
+    this.capacidadeGravadaEm.set(memo, agora);
+    this.capacidadeGravadaEm.delete(`${chave}:${declara ? 0 : 1}`);
+    if (this.capacidadeGravadaEm.size > 15000) this.capacidadeGravadaEm.clear();
+    await this.estado.definir(chave, declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  }
+
+  /** `null` = não se sabe (nenhum poll nos últimos 15 min, ou leitura falhou). */
+  private async lerCapacidade(chave: string): Promise<boolean | null> {
+    try {
+      const e = await this.estado.obter<boolean>(chave);
+      return e === null ? null : e.valor === true;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * PIN/QR no facial (C1): o poll declarou (ou não) `credencial_facial`. Sem a declaração, a nuvem trata os
    * terminais como "só rosto" — o agente antigo ignoraria a credencial e gravaria o ID = PIN.
    */
-  async marcarCapacidadeCredencial(idCondominio: number, declara: boolean): Promise<void> {
-    const memo = `${idCondominio}:${declara ? 1 : 0}`;
-    const agora = Date.now();
-    if (agora - (this.capacidadeCredencialGravadaEm.get(memo) ?? 0) < 60_000) return;
-    this.capacidadeCredencialGravadaEm.set(memo, agora);
-    this.capacidadeCredencialGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
-    if (this.capacidadeCredencialGravadaEm.size > 5000) this.capacidadeCredencialGravadaEm.clear();
-    await this.estado.definir(chaveAgenteCredencial(idCondominio), declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  marcarCapacidadeCredencial(idCondominio: number, declara: boolean): Promise<void> {
+    return this.marcarCapacidade(chaveAgenteCredencial(idCondominio), declara);
   }
 
-  /**
-   * O último agente do condomínio declarou `credencial_facial`? `null` = não se sabe (nenhum poll
-   * nos últimos 15 min, ou leitura falhou): quem decide trata como agente fora (nada de credencial
-   * é gravado nem citado).
-   */
-  async agenteFalaCredencial(idCondominio: number): Promise<boolean | null> {
-    try {
-      const e = await this.estado.obter<boolean>(chaveAgenteCredencial(idCondominio));
-      return e === null ? null : e.valor === true;
-    } catch {
-      return null;
-    }
+  /** O último agente declarou `credencial_facial`? `null`: quem decide trata como agente fora (nada de credencial). */
+  agenteFalaCredencial(idCondominio: number): Promise<boolean | null> {
+    return this.lerCapacidade(chaveAgenteCredencial(idCondominio));
   }
 
-  // ---- Suporte remoto: agente que sabe executar pedidos de suporte ----
-  private readonly capacidadeSuporteGravadaEm = new Map<string, number>();
-
-  /** Mesmo padrão da credencial: uma escrita por condomínio e valor a cada minuto, por instância. */
-  async marcarCapacidadeSuporte(idCondominio: number, declara: boolean): Promise<void> {
-    const memo = `${idCondominio}:${declara ? 1 : 0}`;
-    const agora = Date.now();
-    if (agora - (this.capacidadeSuporteGravadaEm.get(memo) ?? 0) < 60_000) return;
-    this.capacidadeSuporteGravadaEm.set(memo, agora);
-    this.capacidadeSuporteGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
-    if (this.capacidadeSuporteGravadaEm.size > 5000) this.capacidadeSuporteGravadaEm.clear();
-    await this.estado.definir(`agente:cap-suporte:${idCondominio}`, declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  /** Suporte remoto: agente que sabe executar pedidos de suporte. */
+  marcarCapacidadeSuporte(idCondominio: number, declara: boolean): Promise<void> {
+    return this.marcarCapacidade(`agente:cap-suporte:${idCondominio}`, declara);
   }
 
-  /** O último agente do condomínio declarou `suporte`? `null` = não se sabe (sem poll recente ou leitura falhou). */
-  async agenteFalaSuporte(idCondominio: number): Promise<boolean | null> {
-    try {
-      const e = await this.estado.obter<boolean>(`agente:cap-suporte:${idCondominio}`);
-      return e === null ? null : e.valor === true;
-    } catch {
-      return null;
-    }
+  agenteFalaSuporte(idCondominio: number): Promise<boolean | null> {
+    return this.lerCapacidade(`agente:cap-suporte:${idCondominio}`);
   }
 
-  // ---- Tela inteira do computador (forma B): agente que sabe subir o ajudante de tela ----
-  private readonly capacidadeTelaGravadaEm = new Map<string, number>();
-
-  /** Mesmo padrão do suporte: uma escrita por condomínio e valor a cada minuto, por instância. */
-  async marcarCapacidadeTela(idCondominio: number, declara: boolean): Promise<void> {
-    const memo = `${idCondominio}:${declara ? 1 : 0}`;
-    const agora = Date.now();
-    if (agora - (this.capacidadeTelaGravadaEm.get(memo) ?? 0) < 60_000) return;
-    this.capacidadeTelaGravadaEm.set(memo, agora);
-    this.capacidadeTelaGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
-    if (this.capacidadeTelaGravadaEm.size > 5000) this.capacidadeTelaGravadaEm.clear();
-    await this.estado.definir(`agente:cap-tela:${idCondominio}`, declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  /** Tela inteira do computador (forma B): agente que sabe subir o ajudante de tela. */
+  marcarCapacidadeTela(idCondominio: number, declara: boolean): Promise<void> {
+    return this.marcarCapacidade(`agente:cap-tela:${idCondominio}`, declara);
   }
 
-  /** O último agente do condomínio declarou `tela`? `null` = não se sabe (sem poll recente ou leitura falhou). */
-  async agenteFalaTela(idCondominio: number): Promise<boolean | null> {
-    try {
-      const e = await this.estado.obter<boolean>(`agente:cap-tela:${idCondominio}`);
-      return e === null ? null : e.valor === true;
-    } catch {
-      return null;
-    }
+  agenteFalaTela(idCondominio: number): Promise<boolean | null> {
+    return this.lerCapacidade(`agente:cap-tela:${idCondominio}`);
   }
 }
 
