@@ -7,7 +7,10 @@ import { ToastService } from '../../shared/toast.service';
 import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { SkeletonComponent } from '../../shared/ui/skeleton.component';
 import { ModalShellComponent } from '../../shared/ui/modal-shell.component';
-import { ChatMensagem, Ocorrencia } from '../crm.models';
+import { ChatMensagem, CorrecaoDiag, ExecucaoDoChamado, Ocorrencia, VerificacaoDiag } from '../crm.models';
+import { DiagnosticoCrmApi } from '../diagnostico.service';
+import { Subscription } from 'rxjs';
+import { TITULOS_ROTEIRO, ordenarVerificacoes, simboloVerificacao, textoVerificacao } from './crm-atendimento.component';
 
 type SubFiltro = 'todos' | 'app' | 'facial' | 'acesso';
 
@@ -30,6 +33,7 @@ export class CrmChamadosComponent implements OnInit, OnDestroy {
   private api = inject(CrmApi);
   readonly store = inject(CrmStore);
   private toast = inject(ToastService);
+  private diagApi = inject(DiagnosticoCrmApi);
 
   private ocorrenciasInterval: ReturnType<typeof setInterval> | null = null;
   private chatInterval: ReturnType<typeof setInterval> | null = null;
@@ -49,6 +53,12 @@ export class CrmChamadosComponent implements OnInit, OnDestroy {
   readonly chatMensagens = signal<ChatMensagem[]>([]);
   readonly loadingChatMensagens = signal(false);
   chatNovaMensagem = '';
+
+  /** Diagnóstico automático do chamado de sistema (só leitura: o chamado não tem conversa, sem botões). */
+  readonly diagnostico = signal<ExecucaoDoChamado[] | null>(null);
+  readonly diagnosticoCarregando = signal(false);
+  readonly diagnosticoErro = signal(false);
+  private diagConsulta?: Subscription;
 
   readonly modalNovoChamadoAberto = signal(false);
   readonly novoChamadoCondominioId = signal<number | null>(null);
@@ -167,6 +177,7 @@ export class CrmChamadosComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     if (this.ocorrenciasInterval) clearInterval(this.ocorrenciasInterval);
+    this.diagConsulta?.unsubscribe();
     this.limparIntervaloChat();
   }
 
@@ -198,6 +209,7 @@ export class CrmChamadosComponent implements OnInit, OnDestroy {
     this.chatNovaMensagem = '';
     this.limparIntervaloChat();
     this.carregarMensagensChat(o.id);
+    this.carregarDiagnostico(o);
 
     // Polling a cada 2.5s para receber novas mensagens
     this.chatInterval = setInterval(() => this.atualizarChatSilenciosamente(o.id), 2500);
@@ -205,10 +217,60 @@ export class CrmChamadosComponent implements OnInit, OnDestroy {
 
   fecharRespostaOcorrencia(): void {
     this.limparIntervaloChat();
+    this.diagConsulta?.unsubscribe();
+    this.diagnostico.set(null);
     this.ocorrenciaSelecionada.set(null);
     this.respostaTexto.set('');
     this.reabrindoChamado.set(false);
     this.reaberturaTexto = '';
+  }
+
+  /** Só chamado automático (`origem = 'sistema'`) tem diagnóstico; a busca nova cancela a anterior. */
+  private carregarDiagnostico(o: Ocorrencia): void {
+    this.diagConsulta?.unsubscribe();
+    this.diagnostico.set(null);
+    this.diagnosticoErro.set(false);
+    this.diagnosticoCarregando.set(false);
+    if (o.origem !== 'sistema') return;
+    this.diagnosticoCarregando.set(true);
+    this.diagConsulta = this.diagApi.daOcorrencia(o.id).subscribe({
+      next: (lista) => {
+        const execs = (Array.isArray(lista) ? lista : []).map((e) => ({
+          ...e,
+          verificacoes: ordenarVerificacoes((e.verificacoes ?? []).filter((v) => !!v && !!v.codigo && v.estado !== 'nao_se_aplica')),
+          achados: Array.isArray(e.achados) ? e.achados : [],
+          correcoes: (e.correcoes ?? []).filter((c) => !!c && !!c.id),
+        }));
+        this.diagnostico.set(execs);
+        this.diagnosticoCarregando.set(false);
+      },
+      error: () => {
+        this.diagnosticoErro.set(true);
+        this.diagnosticoCarregando.set(false);
+      },
+    });
+  }
+
+  simbolo(v: VerificacaoDiag): string {
+    return simboloVerificacao(v);
+  }
+
+  textoLinha(v: VerificacaoDiag): string {
+    return textoVerificacao(v);
+  }
+
+  /** Estado da correção em texto (sem botão: a operadora age pelo Atendimento ou pela aba Suporte). */
+  textoCorrecao(c: CorrecaoDiag): string {
+    if (c.estado === 'aplicada') return `✓ feito: ${c.texto || c.titulo}`;
+    if (c.estado === 'falhou') return `✗ ${c.titulo}: ${c.texto || 'não consegui aplicar.'}`;
+    if (c.autonomia === 'guia') return `Passo a passo sugerido: ${(c.roteiroId && TITULOS_ROTEIRO[c.roteiroId]) || c.roteiroId || c.titulo}`;
+    return `Oferecida, não aplicada: ${c.titulo}`;
+  }
+
+  horaDe(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
   }
 
   private limparIntervaloChat(): void {

@@ -182,6 +182,47 @@
             </div>
           </div>
 
+          @if (o.origem === 'sistema') {
+            <div data-diag-chamado>
+              <p class="eyebrow mb-1.5">Diagnóstico automático</p>
+              <div class="card-inset space-y-2 p-4 text-xs">
+                @if (diagnosticoCarregando()) {
+                  <p class="text-ink-soft">Carregando…</p>
+                } @else if (diagnosticoErro()) {
+                  <p class="text-ink-soft" role="alert">Não foi possível carregar o diagnóstico deste chamado.</p>
+                } @else if ((diagnostico() ?? []).length === 0) {
+                  <p class="text-ink-soft">Nenhum diagnóstico registrado para este chamado.</p>
+                } @else {
+                  @for (ex of diagnostico(); track ex.id) {
+                    <div class="space-y-1" [attr.data-diag-execucao]="ex.id">
+                      <p class="text-sm font-semibold text-ink">
+                        {{ ex.origem === 'chamado' ? 'Diagnóstico automático' : 'Diagnóstico' }} às {{ horaDe(ex.criadaEm) }}
+                      </p>
+                      @for (v of ex.verificacoes; track v.codigo) {
+                        <p class="flex gap-1.5 text-ink" data-diag-linha>
+                          <span class="shrink-0 font-semibold" [class.text-emerald-600]="v.estado === 'ok'" [class.text-red-600]="v.estado === 'problema'" [class.text-amber-600]="v.estado === 'alerta'" aria-hidden="true">{{ simbolo(v) }}</span>
+                          <span>{{ textoLinha(v) }}</span>
+                        </p>
+                      }
+                      @for (a of ex.achados; track $index) {
+                        <p class="text-ink-soft" data-diag-achado>{{ a }}</p>
+                      }
+                      @for (c of ex.correcoes; track c.id) {
+                        <p class="text-ink" [class.text-red-600]="c.estado === 'falhou'" data-correcao-resultado>{{ textoCorrecao(c) }}</p>
+                      }
+                      @if (ex.resolveu === true || ex.resolveu === false) {
+                        <p class="text-ink-muted" data-resolveu>Resolveu? {{ ex.resolveu ? 'Sim' : 'Não' }}</p>
+                      }
+                      @if (ex.voltouEm) {
+                        <p class="text-ink-muted" data-voltou>O problema voltou depois.</p>
+                      }
+                    </div>
+                  }
+                }
+              </div>
+            </div>
+          }
+
           <div>
             <p class="eyebrow mb-1.5">Resposta / resolução <span class="normal-case tracking-normal text-ink-muted">(finaliza o chamado)</span></p>
 

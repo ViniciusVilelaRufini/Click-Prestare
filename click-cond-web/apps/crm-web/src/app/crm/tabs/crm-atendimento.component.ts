@@ -48,6 +48,15 @@ export function ordenarVerificacoes(lista: VerificacaoDiag[]): VerificacaoDiag[]
   return lista.map((x, i) => ({ x, i })).sort((a, b) => peso(a.x) - peso(b.x) || a.i - b.i).map((e) => e.x);
 }
 
+/** Leitura ✓/✗ da verificação (Atendimento e modal do chamado usam a mesma). */
+export function simboloVerificacao(v: VerificacaoDiag): string {
+  return v.estado === 'ok' ? '✓' : v.estado === 'problema' ? '✗' : v.estado === 'alerta' ? '!' : '—';
+}
+
+export function textoVerificacao(v: VerificacaoDiag): string {
+  return v.estado === 'nao_verificado' ? `${v.titulo}: não consegui verificar` : v.texto || v.titulo;
+}
+
 function erroDe(e: any, padrao: string): string {
   const m = e?.error?.message;
   if (typeof m === 'string' && m.trim()) return m;
@@ -283,11 +292,11 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   }
 
   simbolo(v: VerificacaoDiag): string {
-    return v.estado === 'ok' ? '✓' : v.estado === 'problema' ? '✗' : v.estado === 'alerta' ? '!' : '—';
+    return simboloVerificacao(v);
   }
 
   textoLinha(v: VerificacaoDiag): string {
-    return v.estado === 'nao_verificado' ? `${v.titulo}: não consegui verificar` : v.texto || v.titulo;
+    return textoVerificacao(v);
   }
 
   /** A operadora confirma qualquer correção `confirmar` (inclusive soSindico); a API valida a permissão. */
