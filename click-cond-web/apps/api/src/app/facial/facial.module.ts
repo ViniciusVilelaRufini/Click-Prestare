@@ -63,6 +63,6 @@ const simuladorHabilitado =
   // desprovisionar a biometria dos terminais antes de excluir um condomínio
   // (CrmCondominiosService). Sem o export, o Nest não resolve a injeção e
   // derruba a aplicação inteira no bootstrap, não só o módulo do CRM.
-  exports: [FacialService, AgentBridgeService, FacialDeviceClientService, DescobertaService],
+  exports: [FacialService, AgentBridgeService, FacialDeviceClientService, DescobertaService, AgentVersionService],
 })
 export class FacialModule {}

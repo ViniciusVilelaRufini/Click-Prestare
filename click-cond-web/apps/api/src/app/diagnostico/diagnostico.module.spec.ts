@@ -11,6 +11,8 @@ import { SuporteService } from '../suporte/suporte.service';
 import { DiagnosticoModule } from './diagnostico.module';
 import { DiagnosticoService } from './diagnostico.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
+import { FichaAparelhos } from './fichas/ficha-aparelhos';
+import { AgentVersionService } from '../facial/agent-version.service';
 
 @Global()
 @Module({
@@ -25,7 +27,13 @@ import { FichaPessoa } from './fichas/ficha-pessoa';
 class G {}
 
 // Os módulos de verdade trazem o facial inteiro: aqui só os serviços que a ficha usa.
-@Module({ providers: [{ provide: FacialService, useValue: { syncMorador: jest.fn() } }], exports: [FacialService] })
+@Module({
+  providers: [
+    { provide: FacialService, useValue: { syncMorador: jest.fn() } },
+    { provide: AgentVersionService, useValue: { getLatest: jest.fn() } },
+  ],
+  exports: [FacialService, AgentVersionService],
+})
 class FakeFacial {}
 @Module({ providers: [{ provide: SuporteService, useValue: { estado: jest.fn() } }], exports: [SuporteService] })
 class FakeSuporte {}
@@ -41,6 +49,7 @@ it('o DiagnosticoModule resolve as dependências e registra a ficha pessoa', asy
   const diag: any = m.get(DiagnosticoService);
   const ficha = m.get(FichaPessoa);
   expect(diag.fichas.get('pessoa')).toBe(ficha);
+  expect(diag.fichas.get('aparelhos')).toBe(m.get(FichaAparelhos));
   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
   await m.close();

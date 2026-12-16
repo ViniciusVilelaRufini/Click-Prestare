@@ -53,6 +53,18 @@ export interface EstadoSuporte {
   acoesAgente: DisponibilidadeAcao[];
 }
 
+export interface OrigemPedidoSuporte {
+  tipo: 'operadora' | 'ia' | 'porteiro' | 'sindico';
+  canal: 'crm' | 'ia_console';
+}
+
+const AUTOR_TIPO_AUDITORIA = {
+  operadora: 'crm_admin',
+  ia: 'sistema',
+  porteiro: 'funcionario_portaria',
+  sindico: 'user',
+} as const;
+
 export interface EntradaPedidoSuporte {
   acao: string;
   idDevice?: number;
@@ -167,6 +179,7 @@ export class SuporteService {
     idCondominio: number,
     entrada: EntradaPedidoSuporte,
     operador: { id: number; nome: string },
+    origem: OrigemPedidoSuporte = { tipo: 'operadora', canal: 'crm' },
   ): Promise<PedidoSuporte> {
     const acao = acaoDoCatalogo(entrada?.acao);
     if (!acao) throw new BadRequestException('ação desconhecida');
@@ -210,8 +223,8 @@ export class SuporteService {
       acao: acao.id,
       idDevice,
       args: normalizarArgs(acao, entrada.args),
-      solicitante: { tipo: 'operadora', id: operador.id, nome: operador.nome },
-      canal: 'crm',
+      solicitante: { tipo: origem.tipo, id: operador.id, nome: operador.nome },
+      canal: origem.canal,
     });
     if (reaproveitado) return pedido;
 
@@ -220,12 +233,12 @@ export class SuporteService {
         id_condominio: idCondominio,
         usuario_nome: operador.nome,
         autor_id: operador.id,
-        autor_tipo: 'crm_admin',
+        autor_tipo: AUTOR_TIPO_AUDITORIA[origem.tipo],
         acao: 'SUPORTE_REMOTO',
         modulo: 'suporte-remoto',
         entidade_id: idDevice,
         descricao: descricaoAuditoria(acao.id, 'pedido', nomeAparelho),
-        detalhes: { pedido: pedido.id, acao: acao.id, id_device: idDevice ?? null },
+        detalhes: { pedido: pedido.id, acao: acao.id, id_device: idDevice ?? null, origem: origem.tipo, canal: origem.canal },
       });
     }
     if (acao.executor !== 'agente') void this.executar(pedido, acao);

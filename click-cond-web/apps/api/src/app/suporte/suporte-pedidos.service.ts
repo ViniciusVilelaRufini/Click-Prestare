@@ -72,8 +72,8 @@ export class SuportePedidosService implements OnModuleInit {
     acao: string;
     idDevice?: number | null;
     args?: object | null;
-    solicitante: { tipo: 'operadora'; id: number; nome: string };
-    canal: 'crm';
+    solicitante: { tipo: 'operadora' | 'ia' | 'porteiro' | 'sindico'; id: number; nome: string };
+    canal: 'crm' | 'ia_console';
   }): Promise<{ pedido: PedidoSuporte; reaproveitado: boolean }> {
     const idDevice = entrada.idDevice ?? null;
     const procurarEmCurso = () =>
