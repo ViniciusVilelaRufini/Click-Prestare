@@ -42,6 +42,11 @@ export const TEXTO_PC_COMECOU = 'A Prestare começou a ver a tela inteira do com
 
 /** Ajudante que nunca conectou nesse tempo desde o início: a sessão é encerrada pelo tick. */
 export const PC_NUNCA_CONECTOU_MS = 90_000;
+/**
+ * Ajudante marcado como desconectado há mais que isso: o tick encerra ("o computador desconectou"). A graça do
+ * socket (30 s) decide antes; isto cobre a réplica que morreu no meio da graça.
+ */
+export const PC_DESCONECTADO_MS = 90_000;
 /** Validade da lista de inícios esperando o poll do agente. */
 export const PC_PENDENTE_TTL_MS = 2 * 60_000;
 /** O token vale até o teto da sessão mais esta folga. */

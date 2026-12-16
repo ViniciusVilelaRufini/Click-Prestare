@@ -15,6 +15,8 @@ import {
   MOTIVO_PC_NAO_RESPONDEU,
   TEXTO_PC_COMECOU,
   TEXTO_PC_NAO_LIBERADA,
+  MOTIVO_PC_CAIU,
+  PC_DESCONECTADO_MS,
   chavePcPendente,
   hashTokenPc,
 } from './tela-pc';
@@ -684,12 +686,32 @@ describe('SuporteTelaService', () => {
       it('desconectou depois de conectar: o tick não encerra por "nunca conectou" (a graça do socket decide)', async () => {
         const { servico, telas } = montar();
         await servico.iniciarPc(3, ana, alvoPc);
+        jest.setSystemTime(new Date(AGORA.getTime() + 60_000));
         await servico.marcarAjudante(1, true, { socket: 'sock-pc' });
         await servico.marcarAjudante(1, false, { socket: 'sock-pc' });
         jest.setSystemTime(new Date(AGORA.getTime() + 2 * MIN));
         await servico.tick();
         expect(telas[0].status).toBe('ativa');
         await expect(servico.estadoAjudante(1)).resolves.toMatchObject({ conectado: false, socket: 'sock-pc' });
+      });
+
+      it('ajudante desconectado há mais de 90 s (a réplica da graça morreu): o tick encerra "o computador desconectou"', async () => {
+        const { servico, telas } = montar();
+        await servico.iniciarPc(3, ana, alvoPc);
+        await servico.marcarAjudante(1, true, { socket: 'sock-pc' });
+        await servico.marcarAjudante(1, false, { socket: 'sock-pc' });
+        jest.setSystemTime(new Date(AGORA.getTime() + PC_DESCONECTADO_MS - 1_000));
+        await servico.tick();
+        expect(telas[0].status).toBe('ativa');
+        // reconectou dentro do prazo: nada
+        await servico.marcarAjudante(1, true, { socket: 'sock-pc-2' });
+        jest.setSystemTime(new Date(AGORA.getTime() + 3 * PC_DESCONECTADO_MS));
+        await servico.tick();
+        expect(telas[0].status).toBe('ativa');
+        await servico.marcarAjudante(1, false, { socket: 'sock-pc-2' });
+        jest.setSystemTime(new Date(AGORA.getTime() + 4 * PC_DESCONECTADO_MS + 1_000));
+        await servico.tick();
+        expect(telas[0]).toMatchObject({ status: 'encerrada', encerrada_por: 'servidor', motivo_fim: MOTIVO_PC_CAIU });
       });
 
       it('a desconexão de um socket velho não apaga a marca do socket novo', async () => {

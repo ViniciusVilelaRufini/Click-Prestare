@@ -21,9 +21,11 @@ import {
   MarcaAjudante,
   MOTIVO_PC_ATENDIDO,
   MOTIVO_PC_BLOQUEADA,
+  MOTIVO_PC_CAIU,
   MOTIVO_PC_ENCERROU,
   MOTIVO_PC_NAO_RESPONDEU,
   PC_NUNCA_CONECTOU_MS,
+  PC_DESCONECTADO_MS,
   PC_PENDENTE_TTL_MS,
   PC_TOKEN_FOLGA_MS,
   TEXTO_PC_COMECOU,
@@ -859,21 +861,28 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
         if (agora - new Date(s.criada_em).getTime() > PEDIDO_EXPIRA_MS) motivo = MOTIVO_PEDIDO_EXPIROU;
       } else if (s.teto_em && agora > new Date(s.teto_em).getTime()) {
         motivo = MOTIVO_TETO;
-      } else if (
-        s.forma === 'pc' &&
-        agora - new Date(s.inicio ?? s.criada_em).getTime() > PC_NUNCA_CONECTOU_MS &&
-        !(await this.estado.obter<MarcaAjudante>(chavePcConectou(s.id)))
-      ) {
-        // O ajudante do PC nunca entrou no socket (agente fora, sem ajudante na sessão, token não entregue).
-        motivo = MOTIVO_PC_NAO_RESPONDEU;
       } else {
-        const ultimo = (await this.estado.obter<number>(this.chaveSinal(s.id)))?.valor;
-        const base = typeof ultimo === 'number' ? ultimo : new Date(s.inicio ?? s.criada_em).getTime();
-        if (agora - base > SEM_SINAL_MS) motivo = MOTIVO_SEM_SINAL;
+        if (s.forma === 'pc') motivo = await this.motivoDoAjudante(s, agora);
+        if (!motivo) {
+          const ultimo = (await this.estado.obter<number>(this.chaveSinal(s.id)))?.valor;
+          const base = typeof ultimo === 'number' ? ultimo : new Date(s.inicio ?? s.criada_em).getTime();
+          if (agora - base > SEM_SINAL_MS) motivo = MOTIVO_SEM_SINAL;
+        }
       }
       if (!motivo) continue;
       await this.encerrar(s.id, 'servidor', motivo).catch((e: any) => this.logger.warn(`Expirar sessão de tela ${s.id}: ${e?.message ?? e}`));
     }
+  }
+
+  /**
+   * Sessão de PC no tick: o ajudante nunca entrou no socket em 90 s (agente fora, sem ajudante na sessão, token
+   * não entregue) ou está marcado como desconectado há mais de 90 s (a réplica que cuidava da graça morreu).
+   */
+  private async motivoDoAjudante(s: SessaoTela, agora: number): Promise<string | null> {
+    const marca = (await this.estado.obter<MarcaAjudante>(chavePcConectou(s.id)))?.valor ?? null;
+    if (!marca) return agora - new Date(s.inicio ?? s.criada_em).getTime() > PC_NUNCA_CONECTOU_MS ? MOTIVO_PC_NAO_RESPONDEU : null;
+    if (!marca.conectado && typeof marca.em === 'number' && agora - marca.em > PC_DESCONECTADO_MS) return MOTIVO_PC_CAIU;
+    return null;
   }
 
   // ---------------------------------------------------------------- apoio
