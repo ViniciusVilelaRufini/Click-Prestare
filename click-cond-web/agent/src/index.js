@@ -91,7 +91,9 @@ const {
   replayEmTodaReconexao,
   TIPO_GUARITA,
 } = require('./drivers/registro');
-const { urlComCapacidades } = require('./core/capacidades');
+const { urlComCapacidades, capacidadesDoAgente } = require('./core/capacidades');
+const { criarTela } = require('./core/tela');
+const { identificarProcesso, executarPadrao } = require('./core/tela-processo');
 const { novoTokenDoPoll, gravarTokenNoEnv } = require('./core/rotacao-token');
 const dahuaFacial = require('./drivers/dahua-facial');
 const hikvisionFacial = require('./drivers/hikvision-facial');
@@ -573,7 +575,14 @@ async function runCondoLoop(token) {
   // Supervisor) em vez de descartar o retorno — o loop do condomínio não para
   // sozinho hoje, mas o handle fica disponível para quem precisar (ex.: um
   // futuro shutdown gracioso), em vez de um `setInterval` solto e inacessível.
+  // Tela inteira do PC (forma B, core/tela.js): pasta tela\, tarefa de logon,
+  // canal local conferido e entrega do início. Tudo fora do laço; falha só loga.
+  // A capacidade `tela` só é declarada com Windows + exe SEA + o nativo embutido.
+  const tela = criarTelaSemFalha();
+  const capacidades = capacidadesDoAgente({ tela: tela.telaDisponivel() });
   const opcoesTelemetria = {
+    capacidades,
+    tela: () => (tela.telaDisponivel() ? { ajudantes: tela.ajudantes() } : undefined),
     supervisor,
     pendentes,
     iniciadoEm: INICIADO_EM,
@@ -587,6 +596,8 @@ async function runCondoLoop(token) {
   // segundo; o último estado sempre sai). Falha de envio só loga.
   const telemetriaImediata = criarEnvioSemRajada(() => enviarTelemetria(token, opcoesTelemetria));
   aoMudarEstadoDaAtualizacao = () => telemetriaImediata.pedir();
+  // Ajudante de tela entrou, saiu ou mudou (livre/bloqueada): o CRM vê na hora.
+  tela.aoMudar(() => telemetriaImediata.pedir());
 
   // Etapa 3: descoberta na rede. Só lê (sem senha). O MAC dos devices
   // cadastrados que estão online vai junto: é assim que a nuvem aprende o MAC
@@ -652,7 +663,7 @@ async function runCondoLoop(token) {
     try {
       // Declara o que este agente sabe operar (capacidades=guarita): a API só
       // entrega o Módulo Guarita a agente que fala o protocolo dele.
-      const res = await cloudRequest('GET', urlComCapacidades(`/api/facial/agent/condo/${token}/poll`));
+      const res = await cloudRequest('GET', urlComCapacidades(`/api/facial/agent/condo/${token}/poll`, capacidades));
       if (res.status === 401 || res.status === 404) {
         errBackoff = 0;
         console.error(
@@ -687,6 +698,9 @@ async function runCondoLoop(token) {
       if (body.verificar_atualizacao === true) verificacaoForcada.pedir(token);
       // Pedidos de suporte remoto: só enfileira (síncrono, nunca lança).
       suporte.receber(body.suporte);
+      // Tela inteira (forma B): instalar/remover e entregar inícios. Síncrono,
+      // nunca lança; o trabalho roda solto (core/tela.js).
+      tela.aplicarPoll(body.tela);
       // Rotação do AGENT_TOKEN (core/rotacao-token.js): grava o novo no .env
       // (atômico) e só então passa a usá-lo — o próximo poll já sai com ele e a
       // API, ao ver o novo em uso, aposenta o antigo. Falha aqui nunca derruba o laço.
@@ -944,6 +958,33 @@ async function doSnapshot(device) {
 // O protocolo por trás (iluminação, snapshot com Digest) é só Dahua/Intelbras
 // e mora no driver (`dahuaFacial.setDeviceLightingMode`/`snapshotComDigest`)
 // — aqui só orquestramos o servidor HTTP local e o loop de quadros.
+
+/**
+ * Tela inteira do PC (forma B): `core/tela.js` com as dependências reais. A URL
+ * que vai ao ajudante é o API_URL do .env (nunca a do poll). Se algo der errado
+ * ao montar, devolve um objeto inerte — a forma B nunca derruba o agente.
+ */
+function criarTelaSemFalha() {
+  try {
+    return criarTela({
+      dirAgente: configDir(),
+      apiUrl: () => API_URL,
+      versao: AGENT_VERSION,
+      executar: executarPadrao,
+      identificarProcesso,
+      log: console,
+    });
+  } catch (err) {
+    console.error(`[tela] desligada: ${(err && err.message) || err}`);
+    return {
+      telaDisponivel: () => false,
+      aplicarPoll: () => {},
+      ajudantes: () => [],
+      aoMudar: () => {},
+      parar: async () => {},
+    };
+  }
+}
 
 function startLiveViewServer() {
   // Só o portaria-web lê o preview: Host local + Origin da lista (ver core/liveview-acesso.js).

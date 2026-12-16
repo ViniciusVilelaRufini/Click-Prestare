@@ -195,6 +195,45 @@ também ATUALIZA uma instalação antiga (sempre baixa o exe atual).
    Cache de 10 min: um release novo pode levar até esse tempo para os
    agentes verem.
 
+## Tela inteira (forma B)
+
+A operadora da Prestare vê e, com "Controlar", comanda pelo CRM a tela inteira
+do PC onde o agente está instalado. Só existe em condomínio liberado pela
+Prestare no CRM (interruptor "Tela inteira do computador", coluna
+`Condominios.tela_pc_liberada`) e só no exe Windows: o build embute o ajudante
+nativo `prestare-tela.exe` (C# 5, `tela-nativa/`, compilado pelo `csc.exe` do
+.NET Framework 4.x que vem no Windows) como asset do SEA. Sem o asset, o agente
+não declara a capacidade `tela` e nada disto roda.
+
+- **Instalação** (`src/core/tela.js`): no primeiro poll com
+  `tela.habilitada: true` de cada partida, o agente cria `tela\` ao lado do exe
+  (SYSTEM e Administradores F, Usuários RX — o `.env` continua fora do alcance
+  do usuário), copia `click-agent-tela.exe` (o próprio exe) e
+  `prestare-tela.exe`, grava `porta.txt` e registra a tarefa `PrestareTela`
+  (logon de qualquer usuário, grupo Usuários, sem elevação, uma instância por
+  sessão), que roda `prestare-tela.exe --lancador`. Na primeira criação roda a
+  tarefa na hora. Trocas de versão são por rename (`*.old.exe`).
+- **Remoção:** 3 polls seguidos com `tela.habilitada: false` (interruptor
+  desligado) mandam os ajudantes saírem e apagam a tarefa. Os arquivos ficam.
+  À mão: `schtasks /Delete /TN "PrestareTela" /F`.
+- **Canal local:** `127.0.0.1:8789` (`TELA_PORTA` no `.env`; ocupada → 8790 a
+  8799). O agente só fala com o processo que o **sistema** confirma ser o
+  `tela\click-agent-tela.exe` com o mesmo PID do `ola` (netstat + CIM,
+  `src/core/tela-processo.js`); sessão do Windows e usuário vêm do sistema.
+- **Início:** o poll traz `tela.iniciar` com um token curto; o agente repassa
+  ao ajudante livre daquela sessão do Windows com a URL do **próprio `.env`**.
+  O token nunca vai para o log.
+- **No PC:** o ajudante (`click-agent-tela.exe --tela`) abre o
+  `prestare-tela.exe --captura`, que mostra a faixa "Suporte da Prestare (...)
+  está vendo esta tela" com o botão **Encerrar** antes de qualquer captura; só
+  depois o ajudante conecta na API (socket.io, `/api/socket.io`). Encerrar
+  vence mesmo sem internet.
+- **Logs:** o que o ajudante registra aparece no log do agente com o prefixo
+  `[tela]` (e em `agente.registros`).
+- **Build:** `npm run build:exe` compila o nativo antes do blob
+  (`sea-config.gerado.json`); `node build-exe.mjs --seco` só compila e gera o
+  config. Teste rápido do nativo: `dist\prestare-tela.exe --autoteste`.
+
 ## Fabricantes — status de validação
 
 Endpoints validados contra a documentação pública dos fabricantes (jun/2026).

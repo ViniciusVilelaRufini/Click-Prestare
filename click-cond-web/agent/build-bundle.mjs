@@ -1,5 +1,5 @@
 /**
- * Empacota o Agente Local (agent/src/index.js) num único arquivo CommonJS,
+ * Empacota o Agente Local (agent/src/entrada.js → index.js ou tela/ajudante.js) num único arquivo CommonJS,
  * sem dependências externas — é o que o Node SEA e o `npm start` rodam.
  *
  * Resolve o esbuild do node_modules do monorepo (click-cond-web), já que o
@@ -15,7 +15,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // __dirname aqui é agent/; o monorepo (com node_modules/esbuild) é um nível acima.
 const require = createRequire(join(dirname(__dirname), 'package.json'));
 
-const ENTRY = join(__dirname, 'src', 'index.js');
+// entrada.js desvia o modo --tela (ajudante da tela inteira) antes de carregar o index.js.
+const ENTRY = join(__dirname, 'src', 'entrada.js');
 const OUTFILE = join(__dirname, 'dist', 'click-agent.cjs');
 
 export function bundle() {
@@ -28,6 +29,8 @@ export function bundle() {
     format: 'cjs',
     target: 'node20',
     legalComments: 'none',
+    // Opcionais do ws (socket.io-client do ajudante de tela): o ws funciona sem eles.
+    external: ['bufferutil', 'utf-8-validate'],
   });
   return OUTFILE;
 }

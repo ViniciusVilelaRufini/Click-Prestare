@@ -14,14 +14,25 @@
  * e desfaz gravação parcial. Sem a declaração a nuvem trata o terminal como
  * "só rosto" (pessoa_N): um agente antigo ignoraria a credencial e gravaria o
  * usuário com ID = PIN, sem senha e sem a proteção do ID do instalador.
+ *
+ * `tela` (tela inteira do PC, forma B) é CONDICIONAL: só Windows, exe SEA de
+ * verdade e o asset `prestare-tela.exe` embutido (ver core/tela.js,
+ * `telaDisponivel`). Por isso não está na lista fixa: quem monta a lista é
+ * `capacidadesDoAgente({ tela })`.
  */
 
 const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token', 'credencial_facial', 'suporte']);
 const QUERY_CAPACIDADES = `capacidades=${CAPACIDADES.join(',')}`;
 
-/** Acrescenta `capacidades=...` à URL do poll (preserva query existente). */
-function urlComCapacidades(caminho) {
-  return `${caminho}${caminho.includes('?') ? '&' : '?'}${QUERY_CAPACIDADES}`;
+/** Lista declarada por este processo: as fixas mais `tela` quando o ajudante de tela está disponível. */
+function capacidadesDoAgente({ tela = false } = {}) {
+  return tela === true ? [...CAPACIDADES, 'tela'] : [...CAPACIDADES];
 }
 
-module.exports = { CAPACIDADES, QUERY_CAPACIDADES, urlComCapacidades };
+/** Acrescenta `capacidades=...` à URL do poll (preserva query existente). Sem `caps`, as fixas. */
+function urlComCapacidades(caminho, caps) {
+  const query = Array.isArray(caps) ? `capacidades=${caps.join(',')}` : QUERY_CAPACIDADES;
+  return `${caminho}${caminho.includes('?') ? '&' : '?'}${query}`;
+}
+
+module.exports = { CAPACIDADES, QUERY_CAPACIDADES, capacidadesDoAgente, urlComCapacidades };

@@ -936,7 +936,9 @@ test('item 7: o agente declara a capacidade guarita no poll (query capacidades=g
   assert.equal(urlComCapacidades('/api/facial/agent/condo/T/poll'), '/api/facial/agent/condo/T/poll?capacidades=guarita,rotacao_token,credencial_facial,suporte');
   assert.equal(urlComCapacidades('/x?a=1'), '/x?a=1&capacidades=guarita,rotacao_token,credencial_facial,suporte');
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
-  assert.match(fonte, /cloudRequest\('GET', urlComCapacidades\(`\/api\/facial\/agent\/condo\/\$\{token\}\/poll`\)\)/);
+  // A lista vem de capacidadesDoAgente (as fixas + 'tela' quando o ajudante de tela está disponível).
+  assert.match(fonte, /cloudRequest\('GET', urlComCapacidades\(`\/api\/facial\/agent\/condo\/\$\{token\}\/poll`, capacidades\)\)/);
+  assert.match(fonte, /const capacidades = capacidadesDoAgente\(/);
   assert.ok(!/cloudRequest\('GET', `\/api\/facial\/agent\/condo\/\$\{token\}\/poll`\)/.test(fonte), 'sobrou poll sem capacidades');
   const telemetria = require('../src/core/telemetria');
   const payload = telemetria.montarPayload({

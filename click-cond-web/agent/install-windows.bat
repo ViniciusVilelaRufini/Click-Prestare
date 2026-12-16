@@ -164,4 +164,5 @@ if errorlevel 1 (
 echo.
 echo Ver status:  status-agent.cmd
 echo Remover:     schtasks /Delete /TN "%TASK%" /F
+echo             schtasks /Delete /TN "PrestareTela" /F
 pause

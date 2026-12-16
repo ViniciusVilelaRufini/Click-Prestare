@@ -40,6 +40,11 @@ function montarPayload({
   // Getter do estado da atualização (`atualizador.estadoDaAtualizacao`):
   // { estado, versao_alvo, erro, em }. Opcional — sem ele o campo não vai.
   atualizacao,
+  // Lista declarada por este processo (core/capacidades.js, capacidadesDoAgente):
+  // com o ajudante de tela disponível, inclui 'tela'. Sem ela, as fixas.
+  capacidades,
+  // Getter da tela inteira (core/tela.js): { ajudantes: [...] }. Opcional.
+  tela,
 }) {
   const payload = {
     versao: AGENT_VERSION,
@@ -50,7 +55,7 @@ function montarPayload({
       .map((s) => ({ ...s, online: onlineDoDispositivo(s.id) === true })),
     eventos_pendentes: pendentes(),
     // O que este agente sabe operar (ver core/capacidades.js).
-    capacidades: [...CAPACIDADES],
+    capacidades: Array.isArray(capacidades) ? [...capacidades] : [...CAPACIDADES],
   };
   if (typeof atualizacao === 'function') {
     try {
@@ -58,6 +63,14 @@ function montarPayload({
       if (estado && typeof estado === 'object') payload.atualizacao = estado;
     } catch {
       /* estado da atualização é um extra: sem ele, o resto da telemetria segue */
+    }
+  }
+  if (typeof tela === 'function') {
+    try {
+      const t = tela();
+      if (t && typeof t === 'object') payload.tela = t;
+    } catch {
+      /* idem: a tela inteira é um extra */
     }
   }
   return payload;
