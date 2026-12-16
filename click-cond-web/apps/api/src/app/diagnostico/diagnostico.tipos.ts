@@ -6,12 +6,12 @@ export interface CorrecaoOferecida {
   roteiroId?: string;                       // autonomia 'guia'
   executar?: (quem: QuemAge) => Promise<{ ok: boolean; texto: string }>; // 'sozinha' | 'confirmar'
 }
-export type TipoAlvo = 'morador' | 'visitante' | 'pessoa' | 'prestador' | 'aparelho' | 'portaria';
+export type TipoAlvo = 'morador' | 'visitante' | 'pessoa' | 'prestador' | 'aparelho' | 'portaria' | 'encomenda' | 'delivery' | 'porteiro';
 export interface Alvo { tipo: TipoAlvo; id: number | null }
 export interface QuemAge { tipo: 'porteiro' | 'sindico' | 'operadora' | 'sistema' | 'ia'; id: number | null; nome: string }
 export interface ContextoFicha { idCondominio: number; quem: QuemAge; idConversa?: number | null }
 /** `alvo`: quando a ficha diagnosticou outro tipo de cadastro que o pedido (ex.: visitante → pessoa), o alvo efetivo. */
 export interface ResultadoFicha { alvo?: Alvo; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoOferecida[] }
-export interface Ficha { id: 'pessoa' | 'aparelhos'; alvos: TipoAlvo[]; conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> }
+export interface Ficha { id: 'pessoa' | 'aparelhos' | 'convite' | 'entrega' | 'login'; alvos: TipoAlvo[]; conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> }
 export interface CorrecaoPublica { id: string; codigo: string; titulo: string; autonomia: Autonomia; soSindico: boolean; roteiroId?: string; estado: 'oferecida' | 'aplicada' | 'falhou'; texto?: string }
 export interface Execucao { id: string; ficha: string; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoPublica[]; duracaoMs: number }

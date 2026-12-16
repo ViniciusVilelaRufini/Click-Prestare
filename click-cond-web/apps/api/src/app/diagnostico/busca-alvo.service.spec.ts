@@ -9,6 +9,7 @@ function montar(dados: Linhas) {
   const prisma: any = {
     moradores: fake('moradores'), visitantes: fake('visitantes'), visitas: fake('visitas'),
     pessoas: fake('pessoas'), prestadores_servico: fake('prestadores_servico'), facial_Devices: fake('facial_Devices'),
+    encomendas: fake('encomendas'), deliveryAtendimentos: fake('deliveryAtendimentos'), funcionarios_Portaria: fake('funcionarios_Portaria'),
   };
   return { svc: new BuscaAlvoService(prisma), prisma };
 }
@@ -99,6 +100,56 @@ describe('BuscaAlvoService', () => {
     it("tipo 'morador' não traz pessoas", async () => {
       const r = await montar(pes).svc.buscar(1, 'Vinícius', 'morador');
       expect(r.map((c) => c.tipo)).toEqual(['morador']);
+    });
+  });
+  describe('encomenda, delivery e porteiro', () => {
+    const dia = (d: number) => new Date(Date.now() - d * 86400000);
+    const extra: Linhas = {
+      encomendas: [
+        { id: 11, descricao: 'Caixa Amazon grande', destinatario_apto: '106', destinatario_bloco: 'A', codigo_rastreio: 'BR123', status: 'Aguardando', recebido_em: new Date('2026-12-15T12:00:00'), id_condominio: 1 },
+        { id: 12, descricao: 'Caixa velha', destinatario_apto: '106', destinatario_bloco: 'A', codigo_rastreio: null, status: 'Aguardando', recebido_em: dia(60), id_condominio: 1 },
+        { id: 13, descricao: 'Caixa de outro condomínio', destinatario_apto: '106', destinatario_bloco: 'A', codigo_rastreio: null, status: 'Aguardando', recebido_em: dia(1), id_condominio: 2 },
+      ],
+      deliveryAtendimentos: [
+        { id: 21, status: 'AGUARDANDO_AUTORIZACAO', estabelecimento: 'Pizzaria', created_at: dia(0), id_condominio: 1, apartamento: { bloco: 'A', apto: '106' }, entregador: { plataforma: 'iFood' } },
+        { id: 22, status: 'CONCLUIDA', estabelecimento: 'Rappi Loja', created_at: dia(5), id_condominio: 1, apartamento: { bloco: 'A', apto: '106' }, entregador: { plataforma: 'Rappi' } },
+      ],
+      funcionarios_Portaria: [
+        { id: 31, nome: 'Marcos Porteiro', login: 'marcos.p', ativo: 1, id_condominio: 1 },
+        { id: 32, nome: 'Marcos Outro', login: 'marcos.o', ativo: 1, id_condominio: 2 },
+      ],
+    };
+    it('encomenda pela unidade, só até 30 dias e só do condomínio', async () => {
+      const r = await montar(extra).svc.buscar(1, 'A 106', 'encomenda');
+      expect(r).toEqual([{ tipo: 'encomenda', id: 11, rotulo: 'Encomenda Caixa Amazon grande — A 106, aguardando desde 15/12' }]);
+    });
+    it('sem tipo, a palavra pacote/caixa/encomenda traz a encomenda; sem ela não', async () => {
+      const { svc } = montar(extra);
+      expect((await svc.buscar(1, 'pacote 106')).map((c) => c.tipo)).toContain('encomenda');
+      expect((await svc.buscar(1, '106')).map((c) => c.tipo)).not.toContain('encomenda');
+    });
+    it('encomenda pela palavra da descrição ou do rastreio', async () => {
+      const { svc } = montar(extra);
+      expect((await svc.buscar(1, 'amazon', 'encomenda')).map((c) => c.id)).toEqual([11]);
+      expect((await svc.buscar(1, 'br123', 'encomenda')).map((c) => c.id)).toEqual([11]);
+    });
+    it('delivery pela plataforma, até 2 dias', async () => {
+      const { svc } = montar(extra);
+      expect(await svc.buscar(1, 'ifood')).toEqual([{ tipo: 'delivery', id: 21, rotulo: 'Delivery iFood — A 106, aguardando autorização' }]);
+      expect(await svc.buscar(1, 'rappi', 'delivery')).toEqual([]);
+    });
+    it('delivery pela unidade com a palavra delivery', async () => {
+      expect((await montar(extra).svc.buscar(1, 'delivery A 106')).map((c) => c.id)).toEqual([21]);
+    });
+    it('porteiro pelo login, só do condomínio', async () => {
+      const { svc } = montar(extra);
+      expect(await svc.buscar(1, 'marcos.p', 'porteiro')).toEqual([{ tipo: 'porteiro', id: 31, rotulo: 'Marcos Porteiro — porteiro (login marcos.p)' }]);
+      expect((await svc.buscar(1, 'marcos', 'porteiro')).map((c) => c.id)).toEqual([31]);
+      expect((await svc.buscar(1, 'porteiro marcos')).map((c) => c.id)).toEqual([31]);
+    });
+    it('PIN de visita não liberada não casa', async () => {
+      const r = await montar({ visitantes: [{ id: 8, nome: 'Pendente', codigo_acesso: '654321', liberado: 0, bloqueado: 0, data_hora_termino: null, id_condominio: 1, apartamento: null }] }).svc.buscar(1, '654321');
+      expect(r).toEqual([]);
     });
   });
 });

@@ -8,6 +8,19 @@ const MAX_CANDIDATOS = 5;
 /** Teto de linhas lidas por consulta (nunca varre a tabela inteira). */
 const LIMITE_CONSULTA = 200;
 const JANELA_VISITANTE_DIAS = 30;
+const JANELA_ENCOMENDA_DIAS = 30;
+const JANELA_DELIVERY_DIAS = 2;
+const GATILHO_ENCOMENDA = new Set(['encomenda', 'encomendas', 'pacote', 'pacotes', 'caixa', 'caixas']);
+const GATILHO_DELIVERY = new Set(['delivery', 'entregador', 'ifood', 'rappi']);
+const GATILHO_PORTEIRO = new Set(['porteiro', 'login', 'senha', 'entrar', 'no', 'sistema']);
+const STATUS_DELIVERY: Record<string, string> = {
+  AGENDADA: 'agendada', CHEGOU: 'entregador chegou', AGUARDANDO_AUTORIZACAO: 'aguardando autorização',
+  AUTORIZADA: 'autorizada', RETIRADA_NA_PORTARIA: 'retirada na portaria', CONCLUIDA: 'concluída', CANCELADA: 'cancelada', RECUSADA: 'recusada',
+};
+const dataCurta = (d: unknown): string => {
+  const x = d ? new Date(d as any) : null;
+  return x && !isNaN(x.getTime()) ? `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}` : '';
+};
 const PALAVRAS_UNIDADE = new Set(['bloco', 'bl', 'apto', 'ap', 'apartamento', 'unidade', 'casa']);
 
 /** Sem acento, sem caixa, espaços únicos. */
@@ -94,7 +107,7 @@ export class BuscaAlvoService {
         take: LIMITE_CONSULTA,
       });
       for (const v of rows) {
-        const pinOk = !!q.pin && v.codigo_acesso === q.pin && v.bloqueado !== 1 && (!v.data_hora_termino || new Date(v.data_hora_termino) >= agora);
+        const pinOk = !!q.pin && v.codigo_acesso === q.pin && Number(v.liberado) === 1 && v.bloqueado !== 1 && (!v.data_hora_termino || new Date(v.data_hora_termino) >= agora);
         if (q.pin) { if (!pinOk) continue; }
         else if (!nomeCasa(q, v.nome) || !unidadeCasa(q, v.apartamento?.bloco, v.apartamento?.apto)) continue;
         add('visitante', v.id, v.nome, 'visitante', unidadeDe(v.apartamento), 1, pinOk);
@@ -108,7 +121,7 @@ export class BuscaAlvoService {
           id_condominio: idCondominio,
           ...(q.pin ? { codigo_acesso: q.pin } : { pessoa: filtroNome }),
         },
-        select: { id_pessoa: true, codigo_acesso: true, bloqueado: true, is_prestador: true, data_hora_termino: true, pessoa: { select: { id: true, nome: true } }, apartamento: { select: { bloco: true, apto: true } } },
+        select: { id_pessoa: true, codigo_acesso: true, liberado: true, bloqueado: true, is_prestador: true, data_hora_termino: true, pessoa: { select: { id: true, nome: true } }, apartamento: { select: { bloco: true, apto: true } } },
         orderBy: { id: 'desc' },
         take: LIMITE_CONSULTA,
       });
@@ -116,7 +129,7 @@ export class BuscaAlvoService {
       for (const v of rows) {
         const p = v.pessoa;
         if (!p || vistos.has(p.id)) continue;
-        const pinOk = !!q.pin && v.codigo_acesso === q.pin && v.bloqueado !== 1 && (!v.data_hora_termino || new Date(v.data_hora_termino) >= agora);
+        const pinOk = !!q.pin && v.codigo_acesso === q.pin && Number(v.liberado) === 1 && v.bloqueado !== 1 && (!v.data_hora_termino || new Date(v.data_hora_termino) >= agora);
         if (q.pin) { if (!pinOk) continue; }
         else if (!nomeCasa(q, p.nome) || !unidadeCasa(q, v.apartamento?.bloco, v.apartamento?.apto)) continue;
         vistos.add(p.id);
@@ -151,6 +164,67 @@ export class BuscaAlvoService {
         take: LIMITE_CONSULTA,
       });
       for (const d of rows) if (nomeCasa(q, d.nome)) add('aparelho', d.id, d.nome, 'aparelho', '', 4);
+    }
+
+    // Termos livres de uma consulta depois de tirar as palavras-gatilho (sobra o que filtra de fato).
+    const termos = (gatilho: Set<string>) => q.nome.filter((t) => !gatilho.has(t));
+    const temGatilho = (gatilho: Set<string>) => q.nome.some((t) => gatilho.has(t));
+    const casaPalavra = (ts: string[], ...campos: unknown[]) => {
+      const palavras = campos.flatMap((c) => normalizar(c).split(' ')).filter(Boolean);
+      return ts.every((t) => palavras.some((p) => p.startsWith(t)));
+    };
+
+    if (!q.pin && (tipo === 'encomenda' || (!tipo && temGatilho(GATILHO_ENCOMENDA))) && (q.apto || termos(GATILHO_ENCOMENDA).length)) {
+      const ts = termos(GATILHO_ENCOMENDA);
+      const desdeEnc = new Date(Date.now() - JANELA_ENCOMENDA_DIAS * 86400000);
+      const rows: any[] = await this.prisma.encomendas.findMany({
+        where: { id_condominio: idCondominio, recebido_em: { gte: desdeEnc } },
+        select: { id: true, descricao: true, destinatario_apto: true, destinatario_bloco: true, codigo_rastreio: true, status: true, recebido_em: true },
+        orderBy: { recebido_em: 'desc' },
+        take: LIMITE_CONSULTA,
+      });
+      for (const e of rows) {
+        if (e.recebido_em && new Date(e.recebido_em) < desdeEnc) continue;
+        if (!unidadeCasa(q, e.destinatario_bloco, e.destinatario_apto) || !casaPalavra(ts, e.descricao, e.codigo_rastreio)) continue;
+        const aberta = e.status === 'Aguardando' || e.status === 'Esperando';
+        const curta = String(e.descricao ?? '').trim().slice(0, 40);
+        const situacao = e.status === 'Esperando' ? 'avisada em' : e.status === 'Aguardando' ? 'aguardando desde' : `${normalizar(e.status) || 'registrada'} em`;
+        const un = rotuloUnidade(e.destinatario_bloco, e.destinatario_apto);
+        achados.push({ tipo: 'encomenda', id: e.id, rotulo: `Encomenda ${curta} — ${un}, ${situacao} ${dataCurta(e.recebido_em)}`.trim(), exato: false, pin: false, ordem: aberta ? 5 : 6 });
+      }
+    }
+
+    if (!q.pin && (tipo === 'delivery' || (!tipo && temGatilho(GATILHO_DELIVERY))) && (q.apto || q.nome.length)) {
+      // 'delivery'/'entregador' só ligam a busca; ifood/rappi também filtram pela plataforma.
+      const filtraPlataforma = q.nome.filter((t) => t === 'ifood' || t === 'rappi' || !GATILHO_DELIVERY.has(t));
+      const desdeDel = new Date(Date.now() - JANELA_DELIVERY_DIAS * 86400000);
+      const rows: any[] = await this.prisma.deliveryAtendimentos.findMany({
+        where: { id_condominio: idCondominio, created_at: { gte: desdeDel } },
+        select: { id: true, status: true, estabelecimento: true, created_at: true, apartamento: { select: { bloco: true, apto: true } }, entregador: { select: { plataforma: true } } },
+        orderBy: { created_at: 'desc' },
+        take: LIMITE_CONSULTA,
+      });
+      for (const d of rows) {
+        if (d.created_at && new Date(d.created_at) < desdeDel) continue;
+        if (!unidadeCasa(q, d.apartamento?.bloco, d.apartamento?.apto) || !casaPalavra(filtraPlataforma, d.entregador?.plataforma, d.estabelecimento)) continue;
+        const plat = String(d.entregador?.plataforma || d.estabelecimento || '').trim();
+        const un = unidadeDe(d.apartamento);
+        const st = STATUS_DELIVERY[d.status] ?? normalizar(d.status);
+        achados.push({ tipo: 'delivery', id: d.id, rotulo: `Delivery${plat ? ' ' + plat : ''} — ${un ? un + ', ' : ''}${st}`, exato: false, pin: false, ordem: 5 });
+      }
+    }
+
+    if (!q.pin && !q.apto && (tipo === 'porteiro' || (!tipo && (q.nome.some((t) => t === 'porteiro' || t === 'login' || t === 'senha') || (q.nome.includes('entrar') && q.nome.includes('sistema')))))) {
+      const ts = termos(GATILHO_PORTEIRO);
+      const rows: any[] = await this.prisma.funcionarios_Portaria.findMany({
+        where: { id_condominio: idCondominio },
+        select: { id: true, nome: true, login: true },
+        take: LIMITE_CONSULTA,
+      });
+      for (const f of rows) {
+        if (!casaPalavra(ts, f.nome, f.login) && !ts.every((t) => normalizar(f.login).startsWith(t))) continue;
+        achados.push({ tipo: 'porteiro', id: f.id, rotulo: `${f.nome} — porteiro (login ${f.login})`, exato: !!ts.length && normalizar(f.nome) === ts.join(' '), pin: false, ordem: 5 });
+      }
     }
 
     achados.sort((a, b) => Number(b.pin) - Number(a.pin) || Number(b.exato) - Number(a.exato) || a.ordem - b.ordem);
