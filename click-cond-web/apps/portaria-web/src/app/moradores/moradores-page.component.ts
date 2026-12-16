@@ -10,6 +10,7 @@ import { VeiculosApi, Veiculo, Tag, CreateVeiculo } from './veiculos.service';
 import { OriginalEdicaoMorador, ajusteMenorDeIdade, confirmacaoEnviarAcesso, payloadCadastroMorador, payloadEdicaoMorador } from './edicao-morador';
 import { dataNascimentoDaPlanilha, temDataNascimento, validarVinculosDaPlanilha, type ErroVinculoPlanilha } from './importacao-morador';
 import { ActivatedRoute } from '@angular/router';
+import { SaudeService } from '../saude/saude.service';
 
 type AbaDetalhe = 'geral' | 'visitas' | 'encomendas' | 'ocorrencias' | 'acessos';
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
@@ -60,6 +61,10 @@ export class MoradoresPageComponent implements OnInit {
   private network = inject(NetworkStatusService);
   private cdr = inject(ChangeDetectorRef);
   private route = inject(ActivatedRoute);
+  private saude = inject(SaudeService);
+
+  /** Moradores com foto nova pedida (grupo `foto_a_refazer` do painel Saúde); erro na leitura → sem selo. */
+  readonly fotoARefazer = signal<ReadonlySet<number>>(new Set());
 
   /** Só o síndico vincula síndico (a API recusa o porteiro, varredura 30/11); o botão some para os demais. */
   readonly souSindico = ehSindicoDoToken(this.auth.token);
@@ -356,10 +361,23 @@ export class MoradoresPageComponent implements OnInit {
   ngOnInit() {
     this.carregar();
     this.carregarApartamentos();
+    this.carregarFotoARefazer();
     this.route.queryParams.subscribe((params) => {
       if (params['search']) {
         this.search.set(params['search']);
       }
+    });
+  }
+
+  /** Uma chamada ao abrir a lista: os ids do grupo "Foto nova pedida ao morador" do painel Saúde. */
+  carregarFotoARefazer() {
+    this.saude.painel().subscribe({
+      next: (p) => {
+        const g = (p?.grupos ?? []).find((x) => x.tipo === 'foto_a_refazer' && !x.naoVerificado);
+        const ids = (g?.itens ?? []).filter((i) => i.alvo?.tipo === 'morador' && typeof i.alvo.id === 'number').map((i) => i.alvo.id as number);
+        this.fotoARefazer.set(new Set(ids));
+      },
+      error: () => this.fotoARefazer.set(new Set()),
     });
   }
 

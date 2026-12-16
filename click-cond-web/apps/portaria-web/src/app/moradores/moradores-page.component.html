@@ -742,6 +742,9 @@
                     <span class="ps-tag !h-[18px] !px-1.5 !text-[9px]" title="Envie o acesso ao app: o rosto só vai para os terminais depois que o morador aceitar a biometria"><span class="ps-dot ps-dot-warn"></span>Sem acesso ao app</span>
                   }
                   <span class="ps-tag {{ tipoColor(m.tipo) }}">{{ tipoLabel(m.tipo) }}</span>
+                  @if (fotoARefazer().has(m.id)) {
+                    <span class="ps-tag !h-[18px] !px-1.5 !text-[9px]" data-selo-foto-a-refazer title="Foto nova pedida ao morador pelo app"><span class="ps-dot ps-dot-warn"></span>Foto a refazer</span>
+                  }
                   @if (!m.data_nascimento) {
                     <span class="ps-tag !h-[18px] !px-1.5 !text-[9px]" data-selo-sem-nascimento title="Sem data de nascimento: o morador não recebe o acesso ao app até ela ser preenchida"><span class="ps-dot ps-dot-warn"></span>Sem nascimento</span>
                   }
@@ -818,6 +821,9 @@
                         <span class="ps-tag !h-[18px] !px-1.5 !text-[9px] shrink-0" title="O rosto só vai para os terminais depois que o morador aceitar a biometria no app"><span class="ps-dot ps-dot-warn"></span>Aguardando aceite (no app)</span>
                       } @else if (m.biometria_sem_conta_app) {
                         <span class="ps-tag !h-[18px] !px-1.5 !text-[9px] shrink-0" title="Envie o acesso ao app: o rosto só vai para os terminais depois que o morador aceitar a biometria"><span class="ps-dot ps-dot-warn"></span>Sem acesso ao app</span>
+                      }
+                      @if (fotoARefazer().has(m.id)) {
+                        <span class="ps-tag !h-[18px] !px-1.5 !text-[9px] shrink-0" data-selo-foto-a-refazer title="Foto nova pedida ao morador pelo app"><span class="ps-dot ps-dot-warn"></span>Foto a refazer</span>
                       }
                       @if (!m.data_nascimento) {
                         <span class="ps-tag !h-[18px] !px-1.5 !text-[9px] shrink-0" data-selo-sem-nascimento title="Sem data de nascimento: o morador não recebe o acesso ao app até ela ser preenchida"><span class="ps-dot ps-dot-warn"></span>Sem nascimento</span>

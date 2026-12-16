@@ -211,6 +211,15 @@ export const appRoutes: Route[] = [
           ),
       },
       {
+        // Porteiro e síndico: o que está errado agora, com o botão Resolver.
+        path: 'saude',
+        title: 'Saúde do condomínio',
+        loadComponent: () =>
+          import('./saude/saude-page.component').then(
+            (m) => m.SaudePageComponent,
+          ),
+      },
+      {
         path: 'visitantes',
         title: 'Visitantes',
         data: { modo: 'visitante' },
