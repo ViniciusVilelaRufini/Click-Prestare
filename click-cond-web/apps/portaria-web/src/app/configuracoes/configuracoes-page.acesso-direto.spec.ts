@@ -63,15 +63,19 @@ describe('ConfiguracoesPageComponent — acesso direto da Prestare à tela', () 
     expect(chave(el)?.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('o texto de apoio cita o console e o computador da portaria, a faixa com Encerrar e o "Pedir ajuda"', () => {
+  it('o texto de apoio: ver e usar (mouse e teclado) o console e o computador, faixa com Encerrar, auditoria e o caminho do porteiro', () => {
     const { fixture, el } = render(SINDICO);
     http.expectOne({ method: 'GET', url: URL_ATUAL }).flush({ sessao: null, acesso_direto: false });
     fixture.detectChanges();
-    const apoio = el.querySelector('[data-acesso-direto-apoio]')?.textContent ?? '';
-    expect(apoio).toContain('do console e do computador da portaria');
+    const apoio = (el.querySelector('[data-acesso-direto-apoio]')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(apoio).toContain('ver e usar (mouse e teclado) o console e o computador da portaria');
+    expect(apoio).toContain('faixa "Suporte da Prestare…"');
     expect(apoio).toContain('botão Encerrar');
     expect(apoio).toContain('auditoria');
-    expect(apoio).toContain('pelo chat "Pedir ajuda"');
+    // Os nomes de verdade da tela: botão "Ajuda" do console e, no chat, "Deixar o suporte ver a tela".
+    expect(apoio).toContain('botão Ajuda');
+    expect(apoio).toContain('"Deixar o suporte ver a tela"');
+    expect(apoio).not.toContain('Pedir ajuda');
   });
 
   it('a Prestare vendo a tela não aciona a chave: a seção é bloqueada e o comando clicar é recusado', () => {
