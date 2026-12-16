@@ -1,7 +1,11 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { executarComLock } from '../common/lock-distribuido';
+import { RETENCAO_SUPORTE_DIAS } from '../common/retencao-suporte';
+// Catálogo puro (sem Nest): o passo a passo "só síndico" vale também para a correção de guia.
+import { roteiroPorId } from '../suporte-ia/roteiros';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, CorrecaoPublica, Execucao, Ficha, ResultadoFicha,
 } from './diagnostico.tipos';
@@ -9,6 +13,7 @@ import {
 const TETO_FICHA_MS = 30_000;
 const VALIDADE_CORRECAO_MS = 15 * 60_000;
 const TEXTO_EXPIROU = 'Essa correção expirou; peça o diagnóstico de novo.';
+const DIA_MS = 86_400_000;
 
 interface EntradaCorrecao {
   idExecucao: string;
@@ -22,14 +27,45 @@ interface EntradaCorrecao {
 }
 
 @Injectable()
-export class DiagnosticoService {
+export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DiagnosticoService.name);
   private readonly fichas = new Map<string, Ficha>();
   /** Por processo (o EB roda uma instância): id desconhecido após reinício = expirou. */
   private readonly correcoes = new Map<string, EntradaCorrecao>();
   private readonly emAndamento = new Set<string>();
+  private timers: Array<ReturnType<typeof setTimeout>> = [];
 
   constructor(private readonly prisma: PrismaService, private readonly auditoria: AuditoriaService) {}
+
+  /**
+   * Retenção (mesmo prazo e mesmo agendamento das conversas de suporte): warm-up de 3 min + tick de 1 h; o
+   * intervaloMinimoMs persistido garante 1 execução a cada 6 h no cluster.
+   */
+  onModuleInit(): void {
+    const limpar = () =>
+      void executarComLock(this.prisma as any, 'diagnostico-execucoes:limpar', async () => { await this.limparAntigas(); }, { intervaloMinimoMs: 6 * 3600_000 });
+    const t1 = setTimeout(limpar, 3 * 60_000);
+    const t2 = setInterval(limpar, 3600_000);
+    (t1 as any)?.unref?.();
+    (t2 as any)?.unref?.();
+    this.timers = [t1, t2];
+  }
+
+  onModuleDestroy(): void {
+    for (const t of this.timers) {
+      clearTimeout(t);
+      clearInterval(t);
+    }
+    this.timers = [];
+  }
+
+  /** Apaga execuções criadas antes do prazo de retenção (RETENCAO_SUPORTE_DIAS). */
+  async limparAntigas(agora = new Date()): Promise<number> {
+    const r = await this.prisma.diagnostico_Execucoes.deleteMany({
+      where: { criada_em: { lt: new Date(agora.getTime() - RETENCAO_SUPORTE_DIAS * DIA_MS) } },
+    });
+    return r.count;
+  }
 
   registrar(f: Ficha): void {
     this.fichas.set(f.id, f);
@@ -58,7 +94,8 @@ export class DiagnosticoService {
         codigo: c.codigo,
         titulo: c.titulo,
         autonomia: c.autonomia,
-        soSindico: !!c.soSindico,
+        // Guia de tela do síndico: o porteiro não tem a tela, então a correção é "só síndico" também.
+        soSindico: !!c.soSindico || (c.autonomia === 'guia' && !!c.roteiroId && !!roteiroPorId(c.roteiroId)?.soSindico),
         ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
         estado: 'oferecida',
       };
@@ -87,7 +124,10 @@ export class DiagnosticoService {
         solicitante_tipo: ctx.quem.tipo,
         solicitante_id: ctx.quem.id,
         id_conversa: ctx.idConversa ?? null,
-        verificacoes: JSON.stringify(execucao.verificacoes),
+        // Só o resumo: o detalhe técnico (erro do aparelho etc.) fica na mensagem do chat, não no banco.
+        verificacoes: JSON.stringify(
+          execucao.verificacoes.map((v) => ({ codigo: v.codigo, titulo: v.titulo, estado: v.estado, texto: v.texto })),
+        ),
         achados: JSON.stringify(execucao.achados),
         correcoes: JSON.stringify(publicas),
         duracao_ms: duracaoMs,

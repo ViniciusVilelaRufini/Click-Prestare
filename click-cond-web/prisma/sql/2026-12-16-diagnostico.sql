@@ -1,5 +1,7 @@
 -- 16/12 (IA de diagnóstico, entrega 1): fichas de diagnóstico do "Pedir ajuda".
 -- diagnostico_execucoes: uma linha por execução de diagnóstico (quem pediu, o que foi verificado, achados e correções).
+--   Some com o condomínio (FK ON DELETE CASCADE) e é apagada pela API depois de 180 dias (mesma retenção das
+--   conversas de suporte). `verificacoes` guarda só {codigo, titulo, estado, texto}: o detalhe técnico não vai ao banco.
 -- fotos_avaliacao: cache da avaliação de foto por hash (sha256 dos bytes); sem dado pessoal além do hash.
 -- Tabelas novas, vazias. Nada é apagado. Idempotente (CREATE TABLE IF NOT EXISTS). MySQL 8.4.
 --
@@ -25,7 +27,8 @@ CREATE TABLE IF NOT EXISTS `diagnostico_execucoes` (
   `criada_em`        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
   KEY `idx_diagexec_cond_criada` (`id_condominio`, `criada_em`),
-  KEY `idx_diagexec_alvo` (`alvo_tipo`, `alvo_id`)
+  KEY `idx_diagexec_alvo` (`alvo_tipo`, `alvo_id`),
+  CONSTRAINT `fk_diagexec_cond` FOREIGN KEY (`id_condominio`) REFERENCES `Condominios` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `fotos_avaliacao` (

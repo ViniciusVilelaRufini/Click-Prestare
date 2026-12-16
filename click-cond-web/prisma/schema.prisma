@@ -373,6 +373,7 @@ model Condominios {
   suportePedidos             Suporte_Pedidos[]
   /// Suporte remoto (15/12): conversas "Pedir ajuda" do console com a Prestare.
   suporteConversas           Suporte_Conversas[]
+  diagnosticoExecucoes       Diagnostico_Execucoes[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -2911,6 +2912,7 @@ model Diagnostico_Execucoes {
   /// tempo total da execução em milissegundos
   duracao_ms       Int
   criada_em        DateTime @default(now()) @db.DateTime(3)
+  condominio       Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_diagexec_cond")
 
   @@index([id_condominio, criada_em], map: "idx_diagexec_cond_criada")
   @@index([alvo_tipo, alvo_id], map: "idx_diagexec_alvo")
