@@ -211,13 +211,9 @@ export const appRoutes: Route[] = [
           ),
       },
       {
-        // Porteiro e síndico: o que está errado agora, com o botão Resolver.
+        // A Saúde do condomínio mora em Configurações (aba "Saúde do condomínio"): link antigo e favoritos caem lá.
         path: 'saude',
-        title: 'Saúde do condomínio',
-        loadComponent: () =>
-          import('./saude/saude-page.component').then(
-            (m) => m.SaudePageComponent,
-          ),
+        redirectTo: '/configuracoes?aba=saude',
       },
       {
         path: 'visitantes',

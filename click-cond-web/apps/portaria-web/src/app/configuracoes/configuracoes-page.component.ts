@@ -17,6 +17,8 @@ import { InterfoneApi } from '../interfone/interfone.api';
 import { SaudeService } from '../saude/saude.service';
 
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { ActivatedRoute } from '@angular/router';
+import { SaudePageComponent } from '../saude/saude-page.component';
 
 /** Aviso mostrado antes de ligar o QR no app (texto do plano, sem variação). */
 export const AVISO_QR_APP =
@@ -28,7 +30,7 @@ export const AVISO_WALLET =
 
 /** Texto do cartão "Conferência noturna das fotos" (decisão do dono 2, R16; sem variação). */
 export const TEXTO_VARREDURA =
-  'À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial (só de quem autorizou a biometria) e mostra as ruins em Saúde do condomínio. Desligar apaga essas conferências. A conferência na hora do cadastro continua.';
+  'À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial (só de quem autorizou a biometria) e mostra as ruins nesta lista. Desligar apaga essas conferências. A conferência na hora do cadastro continua.';
 
 type OpcaoCredenciais = { qr_app_habilitado: boolean; wallet_habilitado?: boolean };
 
@@ -45,6 +47,7 @@ type OpcaoCredenciais = { qr_app_habilitado: boolean; wallet_habilitado?: boolea
     InterfoneConfigComponent,
     SomInterfoneConfigComponent,
     SlideIndicatorDirective,
+    SaudePageComponent,
   ],
   templateUrl: './configuracoes-page.component.html',
 })
@@ -54,6 +57,7 @@ export class ConfiguracoesPageComponent implements OnInit {
   private readonly confirm = inject(ConfirmService);
   private readonly interfoneApi = inject(InterfoneApi);
   private readonly saudeApi = inject(SaudeService);
+  private readonly rota = inject(ActivatedRoute, { optional: true });
   readonly textoVarredura = TEXTO_VARREDURA;
 
   // ===================== Conferência noturna das fotos (R16) =====================
@@ -186,6 +190,8 @@ export class ConfiguracoesPageComponent implements OnInit {
   }
 
   ngOnInit() {
+    // /configuracoes?aba=saude (link do Dashboard e da rota antiga /saude) abre direto na aba.
+    if (this.rota?.snapshot?.queryParamMap?.get('aba') === 'saude') this.currentTab.set('saude');
     if (this.ehSindico()) {
       this.carregarAcessoDireto();
       this.carregarQrApp();
@@ -296,17 +302,21 @@ export class ConfiguracoesPageComponent implements OnInit {
   }
 
   /** 'equipe' (Equipe da portaria) só aparece e só abre para o síndico (ehSindico, pelo typeAccess do token). */
-  readonly currentTab = signal<'conta' | 'terminais' | 'regras' | 'caminho' | 'equipe' | 'interfone' | 'som'>(
+  readonly currentTab = signal<'conta' | 'saude' | 'terminais' | 'regras' | 'caminho' | 'equipe' | 'interfone' | 'som'>(
     'conta',
   );
 
   /** O porteiro abre Configurações só para trocar a própria senha: as outras abas são do síndico. */
   readonly ehPorteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));
+  /** Aba "Saúde do condomínio": porteiro e síndico. */
+  readonly veSaude = computed(() => this.ehPorteiro() || this.ehSindico());
   /** Aba "Som do interfone": porteiro e síndico (quem atende o interfone neste computador). */
   readonly veSomInterfone = computed(() => this.ehPorteiro() || this.ehSindico());
   readonly abaAtual = computed(() => {
     const aba = this.currentTab();
     if (aba === 'som') return this.veSomInterfone() ? 'som' : 'conta';
+    // Saúde do condomínio: porteiro e síndico (a API recusa os outros papéis).
+    if (aba === 'saude') return this.veSaude() ? 'saude' : 'conta';
     return this.ehPorteiro() ? 'conta' : aba;
   });
 

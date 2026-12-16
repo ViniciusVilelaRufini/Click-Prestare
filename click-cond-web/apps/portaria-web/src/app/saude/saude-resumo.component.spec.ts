@@ -24,7 +24,7 @@ async function render(resumo: ResumoGrupoSaude[] | Error) {
 describe('SaudeResumoComponent (Dashboard)', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('resumo no Dashboard: total aberto, os 3 maiores grupos e o link para /saude', async () => {
+  it('resumo no Dashboard: total aberto, os 3 maiores grupos e o link para a aba Saúde em Configurações', async () => {
     const el = await render([
       { tipo: 'rosto_erro', titulo: 'Rosto com erro no facial', total: 2 },
       { tipo: 'sem_app', titulo: 'Moradores sem o app no celular', total: 30 },
@@ -35,7 +35,7 @@ describe('SaudeResumoComponent (Dashboard)', () => {
     expect(el.querySelector('[data-teste="saude-resumo-total"]')?.textContent?.trim()).toBe('45');
     const grupos = Array.from(el.querySelectorAll('[data-grupo]')).map((g) => g.getAttribute('data-grupo'));
     expect(grupos).toEqual(['sem_app', 'aguardando_aceite', 'rosto_erro']);
-    expect(el.querySelector('a')?.getAttribute('href')).toBe('/saude');
+    expect(el.querySelector('a')?.getAttribute('href')).toBe('/configuracoes?aba=saude');
     expect(el.textContent).not.toContain('Tudo em ordem');
   });
 

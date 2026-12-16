@@ -52,7 +52,7 @@ describe('ConfiguracoesPageComponent — conferência noturna das fotos', () => 
     http = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(ConfiguracoesPageComponent);
     fixture.detectChanges();
-    fixture.componentInstance.currentTab.set('regras');
+    fixture.componentInstance.currentTab.set('saude');
     fixture.detectChanges();
     return { fixture, el: fixture.nativeElement as HTMLElement, tela: fixture.componentInstance };
   }

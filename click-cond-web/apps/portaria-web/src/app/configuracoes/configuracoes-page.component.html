@@ -23,6 +23,15 @@
     >
       Segurança e Perfil
     </button>
+    @if (veSaude()) {
+      <button
+        data-aba-saude
+        data-guia="cfg-aba-saude" (click)="currentTab.set('saude')"
+        [class.on]="abaAtual() === 'saude'"
+      >
+        Saúde do condomínio
+      </button>
+    }
     @if (!ehPorteiro()) {
       <button
         data-guia="cfg-aba-terminais" (click)="currentTab.set('terminais')"
@@ -198,6 +207,54 @@
       </section>
 
     </div>
+  } @else if (abaAtual() === 'saude') {
+    @if (ehSindico()) {
+        <!-- Conferência noturna das fotos (R16): a varredura da madrugada que alimenta "Saúde do condomínio". Só síndico. -->
+        <section class="ps-panel p-6 mb-6 animate-fadeIn" aria-labelledby="varredura-titulo">
+          <div class="flex items-start justify-between gap-4">
+            <div class="space-y-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <h2 id="varredura-titulo" class="text-base font-semibold text-white">Conferência noturna das fotos</h2>
+                @if (varredura() !== null) {
+                  <span class="ps-tag" data-varredura-estado>{{ varredura() ? 'Ligada' : 'Desligada' }}</span>
+                }
+              </div>
+              <p class="text-sm text-slate-400 leading-relaxed max-w-2xl">{{ textoVarredura }}</p>
+              @if (varredura() !== null) {
+                <p class="text-xs text-slate-500" data-varredura-ultima>{{ varreduraUltimaTexto() }}</p>
+              }
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              data-guia="cfg-varredura" data-varredura-switch
+              [attr.aria-checked]="varredura() === true"
+              aria-labelledby="varredura-titulo"
+              [disabled]="varredura() === null || varreduraSalvando()"
+              (click)="alternarVarredura()"
+              class="w-10 h-6 rounded-full p-0.5 transition-colors duration-200 focus:outline-none relative shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+              [ngClass]="varredura() ? 'bg-accent' : 'bg-slate-250 dark:bg-slate-700'"
+              title="Ligar/Desligar a conferência noturna das fotos"
+            >
+              <div
+                class="w-5 h-5 rounded-full bg-white shadow-md transform transition-transform duration-200"
+                [ngClass]="varredura() ? 'translate-x-4' : 'translate-x-0'"
+              ></div>
+            </button>
+          </div>
+
+          @if (varreduraErro()) {
+            <div data-varredura-erro class="mt-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm font-medium flex items-center justify-between gap-3" role="alert">
+              <span>{{ varreduraErro() }}</span>
+              @if (varredura() === null) {
+                <button type="button" (click)="carregarVarredura()" class="ps-btn ps-btn-sm shrink-0">Tentar de novo</button>
+              }
+            </div>
+          }
+        </section>
+    }
+    <app-saude-page [embutido]="true" class="block" />
   } @else if (abaAtual() === 'terminais') {
     <div class="ps-panel p-6 animate-fadeIn">
       <app-terminais-faciais-page [embedded]="true" />
@@ -345,50 +402,6 @@
         </div>
       </section>
 
-      <!-- Conferência noturna das fotos (R16): a varredura da madrugada que alimenta "Saúde do condomínio". Só síndico. -->
-      <section class="ps-panel p-6 mt-4 animate-fadeIn" aria-labelledby="varredura-titulo">
-        <div class="flex items-start justify-between gap-4">
-          <div class="space-y-1 min-w-0">
-            <div class="flex items-center gap-2">
-              <h2 id="varredura-titulo" class="text-base font-semibold text-white">Conferência noturna das fotos</h2>
-              @if (varredura() !== null) {
-                <span class="ps-tag" data-varredura-estado>{{ varredura() ? 'Ligada' : 'Desligada' }}</span>
-              }
-            </div>
-            <p class="text-sm text-slate-400 leading-relaxed max-w-2xl">{{ textoVarredura }}</p>
-            @if (varredura() !== null) {
-              <p class="text-xs text-slate-500" data-varredura-ultima>{{ varreduraUltimaTexto() }}</p>
-            }
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            data-guia="cfg-varredura" data-varredura-switch
-            [attr.aria-checked]="varredura() === true"
-            aria-labelledby="varredura-titulo"
-            [disabled]="varredura() === null || varreduraSalvando()"
-            (click)="alternarVarredura()"
-            class="w-10 h-6 rounded-full p-0.5 transition-colors duration-200 focus:outline-none relative shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-            [ngClass]="varredura() ? 'bg-accent' : 'bg-slate-250 dark:bg-slate-700'"
-            title="Ligar/Desligar a conferência noturna das fotos"
-          >
-            <div
-              class="w-5 h-5 rounded-full bg-white shadow-md transform transition-transform duration-200"
-              [ngClass]="varredura() ? 'translate-x-4' : 'translate-x-0'"
-            ></div>
-          </button>
-        </div>
-
-        @if (varreduraErro()) {
-          <div data-varredura-erro class="mt-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm font-medium flex items-center justify-between gap-3" role="alert">
-            <span>{{ varreduraErro() }}</span>
-            @if (varredura() === null) {
-              <button type="button" (click)="carregarVarredura()" class="ps-btn ps-btn-sm shrink-0">Tentar de novo</button>
-            }
-          </div>
-        }
-      </section>
     }
     <div class="ps-panel p-6 animate-fadeIn">
       <app-regras-acesso />

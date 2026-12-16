@@ -28,7 +28,6 @@ interface NavGroup {
 export const ANCORAS_MENU: Readonly<Record<string, string>> = {
   '/dashboard': 'menu-dashboard',
   '/interfone': 'menu-interfone',
-  '/saude': 'menu-saude',
   '/visitantes': 'menu-visitantes',
   '/prestadores': 'menu-prestadores',
   '/encomendas': 'menu-encomendas',
@@ -159,8 +158,7 @@ export class SidebarComponent {
       category: 'Principal',
       items: [
         { label: 'Dashboard', path: '/dashboard', icon: '◉' },
-        { label: 'Interfone', path: '/interfone', icon: '☏' },
-        { label: 'Saúde do condomínio', path: '/saude', icon: '♥' }
+        { label: 'Interfone', path: '/interfone', icon: '☏' }
       ]
     },
     {

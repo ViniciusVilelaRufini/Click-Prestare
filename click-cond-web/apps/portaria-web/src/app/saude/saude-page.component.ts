@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -6,9 +6,12 @@ import { AjudaService } from '../ajuda/ajuda.service';
 import { ToastService } from '../shared/toast.service';
 import { ItemSaude, PainelSaude, RespostaResolver, SaudeService } from './saude.service';
 
-export const TEXTO_VARREDURA_DESLIGADA = 'Conferência noturna das fotos desligada pelo síndico (Configurações)';
+export const TEXTO_VARREDURA_DESLIGADA = 'Conferência noturna das fotos desligada pelo síndico (logo abaixo, nesta aba)';
 export const TEXTO_NAO_VERIFICADO = 'Não consegui ler isto agora';
 export const TEXTO_ITEM_RESOLVIDO = 'Esse item já foi resolvido';
+/** Para que serve a área (aparece no topo da aba em Configurações). */
+export const TEXTO_PARA_QUE_SERVE =
+  'O que está atrapalhando a portaria agora — rosto que não foi para o facial, foto ruim, aparelho fora do ar, PIN ou encomenda presa, morador sem o app ou sem o aceite da biometria — com o botão Resolver ao lado de cada item.';
 export const TEXTO_CORRECAO_FALHOU = 'Não deu certo agora. Tente de novo ou peça ajuda no botão Ajuda.';
 const ATUALIZAR_MS = 60_000;
 
@@ -34,10 +37,15 @@ export function quandoBrasilia(iso: string | null | undefined): string {
   standalone: true,
   imports: [RouterLink],
   template: `
-<div class="min-h-screen p-6 lg:p-8 space-y-6">
-  <div class="ps-phead">
+<div [class]="embutido ? 'space-y-6' : 'min-h-screen p-6 lg:p-8 space-y-6'">
+  <div [class]="embutido ? 'flex flex-wrap items-start justify-between gap-4' : 'ps-phead'">
     <div class="ps-phead-t">
-      <h1 class="ps-h1">Saúde do condomínio</h1>
+      @if (embutido) {
+        <h2 class="ps-h2">Saúde do condomínio</h2>
+        <p class="text-sm text-[var(--ink-muted)]" data-teste="saude-para-que">{{ textoParaQue }}</p>
+      } @else {
+        <h1 class="ps-h1">Saúde do condomínio</h1>
+      }
       @if (painel(); as p) {
         @if (p.varreduraLigada === false) {
           <p class="text-sm" data-teste="saude-varredura-desligada">{{ textoDesligada }}</p>
@@ -104,11 +112,14 @@ export function quandoBrasilia(iso: string | null | undefined): string {
     <div class="ps-panel p-8 text-center text-sm text-[var(--ink-muted)]">Carregando…</div>
   }
 
-  <p class="ps-cap">A lista se atualiza sozinha a cada minuto. <a routerLink="/dashboard" class="underline">Voltar ao Dashboard</a></p>
+  <p class="ps-cap">A lista se atualiza sozinha a cada minuto.@if (!embutido) { <a routerLink="/dashboard" class="underline">Voltar ao Dashboard</a>}</p>
 </div>
   `,
 })
 export class SaudePageComponent implements OnInit, OnDestroy {
+  /** Dentro da aba de Configurações: sem o cabeçalho de página e sem o link de volta. */
+  @Input() embutido = false;
+  readonly textoParaQue = TEXTO_PARA_QUE_SERVE;
   private readonly saude = inject(SaudeService);
   private readonly ajuda = inject(AjudaService);
   private readonly toast = inject(ToastService);

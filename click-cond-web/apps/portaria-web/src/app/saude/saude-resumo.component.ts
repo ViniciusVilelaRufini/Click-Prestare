@@ -13,7 +13,7 @@ import { ResumoGrupoSaude, SaudeService } from './saude.service';
   imports: [RouterLink],
   host: { class: 'ps-kpi col-span-full', '[class.ps-tone-warn]': 'total() > 0' },
   template: `
-<a routerLink="/saude" class="group flex flex-wrap items-center justify-between gap-4 cursor-pointer" data-teste="saude-resumo"
+<a routerLink="/configuracoes" [queryParams]="{ aba: 'saude' }" class="group flex flex-wrap items-center justify-between gap-4 cursor-pointer" data-teste="saude-resumo"
    [attr.aria-label]="'Saúde do condomínio: ' + rotulo()">
   <span class="flex items-center gap-3 min-w-0">
     <span class="ps-kic"><svg class="w-[17px] h-[17px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">

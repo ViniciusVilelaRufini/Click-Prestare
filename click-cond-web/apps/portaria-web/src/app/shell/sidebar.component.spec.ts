@@ -46,15 +46,14 @@ describe('SidebarComponent — itens do menu por papel', () => {
     expect(paths.slice(0, 2)).toEqual(['/dashboard', '/interfone']);
   });
 
-  it('menu mostra Saúde do condomínio (grupo Principal) para porteiro e síndico', () => {
+  it('Saúde do condomínio saiu do menu (mora em Configurações, aba "Saúde do condomínio")', () => {
     for (const turno of ['Noturno', 'Síndico']) {
       info = { id_condominio: 1, nome: 'X', turno };
-      expect(visiveis()).toContain('/saude');
+      expect(visiveis()).not.toContain('/saude');
     }
     const s = TestBed.runInInjectionContext(() => new SidebarComponent());
     const principal = s.menu.find((g) => g.category === 'Principal')!;
-    expect(principal.items.map((i) => i.path)).toEqual(['/dashboard', '/interfone', '/saude']);
-    expect(principal.items[2].label).toBe('Saúde do condomínio');
+    expect(principal.items.map((i) => i.path)).toEqual(['/dashboard', '/interfone']);
   });
 
   it('síndico vê todos os itens', () => {
