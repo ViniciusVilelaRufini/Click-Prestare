@@ -5,6 +5,22 @@ import type { AuditoriaService } from '../auditoria/auditoria.service';
 // Só tipos: o serviço importa o SuporteConversasService, que importa o gateway (ciclo de import).
 import type { ConsoleAberto, PresencaConsoles, SessaoTela, SuporteTelaService, TransicaoTela } from '../suporte-tela/suporte-tela.service';
 
+/** Estado do ajudante de tela do PC (forma B), como o CRM vê. */
+export type EstadoAjudantePc = 'aguardando' | 'conectado' | 'bloqueada';
+
+/**
+ * O que esta parte precisa da tela inteira do computador (TelaPcNoSocket, tela-pc.gateway-parte.ts). Interface
+ * aqui para o import entre as duas partes ser só de um lado (a do PC importa os helpers desta).
+ */
+export interface PcNaTela {
+  /** `tela:quadro-pedido` para a sala do ajudante. */
+  pedirQuadroCompleto(sid: number): void;
+  /** Estado do ajudante pelo marcador (vale entre réplicas). */
+  estadoAjudante(sid: number): Promise<EstadoAjudantePc>;
+  /** Transição de uma sessão de PC: `tela:estado` para a operadora e o ajudante; encerrada derruba o ajudante. */
+  aoTransicionar(t: TransicaoTela, estado: EstadoTela): void;
+}
+
 /**
  * A parte do RealtimeGateway que cuida da tela do console (suporte remoto, forma A):
  *
@@ -77,6 +93,8 @@ export interface EstadoTela {
   controle: boolean;
   operadora: string | null;
   motivo?: string;
+  /** Só sessão de PC: o ajudante do computador. */
+  pc?: EstadoAjudantePc;
 }
 
 type Resposta = { ok: boolean; erro?: string; estado?: EstadoTela };
@@ -88,7 +106,7 @@ interface ConsoleLocal extends ConsoleAberto {
 const NAO: Resposta = { ok: false };
 const recusa = (erro: string): Resposta => ({ ok: false, erro });
 
-function sidValido(v: unknown): number | null {
+export function sidValido(v: unknown): number | null {
   const n = typeof v === 'number' ? v : NaN;
   return Number.isInteger(n) && n > 0 ? n : null;
 }
@@ -105,13 +123,13 @@ function publico(c: ConsoleLocal | (ConsoleAberto & { idCondominio?: number; exp
   return { socketId: c.socketId, tipo: c.tipo, id: c.id, nome: c.nome, rota: c.rota ?? null, desde: c.desde ?? null };
 }
 
-function estadoDe(s: SessaoTela, motivo?: string): EstadoTela {
+export function estadoDe(s: SessaoTela, motivo?: string): EstadoTela {
   const e: EstadoTela = { sid: s.id, status: s.status, controle: s.controle, operadora: s.operador_nome };
   if (motivo) e.motivo = motivo;
   return e;
 }
 
-async function comTeto<T>(p: Promise<T>, ms: number): Promise<T | null> {
+export async function comTeto<T>(p: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const teto = new Promise<null>((r) => {
     timer = setTimeout(() => r(null), ms);
@@ -140,7 +158,7 @@ const DESCRICAO_COM_ROTULO: Record<TipoComando, string> = {
 };
 
 /** Rótulo do alvo: texto de até MAX_ROTULO, sem quebras nem caracteres de controle; senão null (o comando segue). */
-function rotuloValido(v: unknown): string | null {
+export function rotuloValido(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   // eslint-disable-next-line no-control-regex
   const limpo = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -161,7 +179,11 @@ export class TelaNoSocket implements PresencaConsoles {
   private assinatura?: Subscription;
   private redis: ClienteConsoles | null = null;
 
-  constructor(private readonly servidor: () => Server | undefined) {}
+  constructor(
+    private readonly servidor: () => Server | undefined,
+    /** Tela inteira do computador (forma B); sem ela, sessão de PC é só recusada aqui. */
+    private readonly pc: PcNaTela | null = null,
+  ) {}
 
   // ------------------------------------------------------------ ligação
 
@@ -399,6 +421,13 @@ export class TelaNoSocket implements PresencaConsoles {
     const s = await this.sessao(sid, true);
     if (!s || s.status !== 'ativa') return recusa('sessão não está ativa');
     if (s.operador_id !== op.id) return recusa('outra operadora está nesta sessão');
+    if (s.forma === 'pc') {
+      // Tela inteira: o quadro completo é pedido ao ajudante (sala tela-pc:<sid>), não a um console.
+      if (!this.pc) return recusa('tela inteira indisponível');
+      client.join(salaTela(sid));
+      this.pc.pedirQuadroCompleto(sid);
+      return { ok: true, estado: { ...estadoDe(s), pc: await this.pc.estadoAjudante(sid) } };
+    }
     client.join(salaTela(sid));
     this.servidor()?.to(s.alvo_socket).emit('tela:snapshot-pedido', { sid });
     return { ok: true, estado: estadoDe(s) };
@@ -435,6 +464,7 @@ export class TelaNoSocket implements PresencaConsoles {
     }
     const s = await this.sessao(sid, true);
     if (!s || s.status !== 'ativa' || s.operador_id !== op.id) return recusa('sessão não é sua ou não está ativa');
+    if (s.forma === 'pc') return recusa('sessão de computador: use tela:comando-pc');
     if (tipo !== 'destacar' && !s.controle) return recusa('controle desligado');
     const rotulo = rotuloValido(dados?.rotulo);
     const detalhes: Record<string, unknown> = { sessao: sid, evento: 'comando', tipo, alvo };
@@ -467,6 +497,11 @@ export class TelaNoSocket implements PresencaConsoles {
     try {
       const estado: EstadoTela = { sid: t.sid, status: t.status, controle: t.controle, operadora: t.operadora };
       if (t.motivo) estado.motivo = t.motivo;
+      if (t.forma === 'pc') {
+        // Sessão de PC: a operadora e o ajudante (sala tela-pc:<sid>); o alvo_socket não é um socket.
+        this.pc?.aoTransicionar(t, estado);
+        return;
+      }
       const srv = this.servidor();
       srv?.to([salaTela(t.sid), t.alvoSocketId]).emit('tela:estado', estado);
       if (t.status === 'encerrada') {

@@ -19,6 +19,7 @@ import { isSindicoEstrito } from '../auth/tenant.util';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { SUPORTE_TELA } from '../suporte-tela/suporte-tela.token';
 import { ClienteConsoles, ConsoleDoSocket, OperadoraDoSocket, ServicoTela, TelaNoSocket } from './tela.gateway-parte';
+import { ServicoTelaPc, TelaPcNoSocket } from './tela-pc.gateway-parte';
 import { ID_REPLICA, PresencaRedis, RENOVAR_PRESENCA_MS } from './presenca-redis';
 import { PrismaService } from '../prisma/prisma.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -127,8 +128,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Salas que esta réplica gravou no banco (sala esvaziada → linha apagada). */
   private readonly salasNoBanco = new Set<string>();
   private _estadoComp?: EstadoCompartilhado | null;
-  /** Tela do console: presença dos consoles, sala da sessão, repasse e comandos. */
-  readonly tela = new TelaNoSocket(() => this.server);
+  /** Tela inteira do computador (forma B): ajudante do PC no socket, quadros e comandos. */
+  readonly telaPc = new TelaPcNoSocket(() => this.server);
+  /** Tela do console: presença dos consoles, sala da sessão, repasse e comandos (e a ponte para a forma B). */
+  readonly tela = new TelaNoSocket(() => this.server, this.telaPc);
 
   @WebSocketServer()
   server!: Server;
@@ -197,7 +200,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         return null;
       }
     };
-    this.tela.ligar(pegar<ServicoTela>(SUPORTE_TELA), pegar<AuditoriaService>(AuditoriaService));
+    const servico = pegar<ServicoTela & ServicoTelaPc>(SUPORTE_TELA);
+    const auditoria = pegar<AuditoriaService>(AuditoriaService);
+    this.tela.ligar(servico, auditoria);
+    this.telaPc.ligar(servico, auditoria);
   }
 
   async afterInit(server?: Server) {
@@ -247,6 +253,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     await this.tela.parar().catch(() => undefined);
+    this.telaPc.parar();
     if (this.timerPresenca) clearInterval(this.timerPresenca);
     this.timerPresenca = undefined;
     if (this.timerBatimento) clearInterval(this.timerBatimento);
@@ -386,6 +393,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   async handleConnection(client: Socket) {
+    // Ajudante da tela inteira do PC (forma B): token curto da sessão, sem JWT, sem sala de condomínio e fora
+    // da reconferência (não tem data.token). Só a sala tela-pc:<sid>.
+    const tokenPc = client.handshake?.auth?.['tela_pc'];
+    if (tokenPc !== undefined) {
+      try {
+        if (await this.telaPc.conectar(client, tokenPc, () => this.esperarAdaptador())) return;
+        this.logger.warn('Conexão WS do ajudante de tela recusada: token inválido ou sessão não ativa');
+      } catch (err: any) {
+        this.logger.warn(`Conexão WS do ajudante de tela recusada: ${err?.message ?? err}`);
+      }
+      client.disconnect(true);
+      return;
+    }
     try {
       const token =
         (client.handshake.auth?.['token'] as string | undefined) ??
@@ -462,6 +482,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
    * presença (com a graça da sessão de tela, se ele era o alvo). Nunca lança.
    */
   async handleDisconnect(client?: Socket): Promise<void> {
+    // O ajudante do PC não é console nem está em sala vigiada: só a graça dele.
+    if (client?.data?.pc) return this.telaPc.aoDesconectar(client);
     if (client) await this.tela.aoDesconectar(client);
     const presenca = this.presenca;
     if (!presenca) return;
@@ -575,6 +597,39 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @SubscribeMessage('tela:comando')
   telaComando(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
     return this.tela.comando(client, dados);
+  }
+
+  // ------------------------------------------------------------ tela inteira do computador (tela-pc.gateway-parte.ts)
+  // O ajudante do PC é quem tem client.data.pc (handshake com auth.tela_pc); a operadora, client.data.crm.
+
+  /** Ajudante → operadora: `tela:quadro (meta, buf)` com ack (o Nest entrega [meta, buf]). */
+  @SubscribeMessage('tela:quadro')
+  telaQuadro(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.telaPc.quadro(client, dados);
+  }
+
+  /** Ajudante → operadora: posição do cursor e a janela sob ele. */
+  @SubscribeMessage('tela:cursor')
+  telaCursor(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.telaPc.cursor(client, dados);
+  }
+
+  /** Ajudante → operadora: tela bloqueada (bloqueio, UAC) ou de volta. */
+  @SubscribeMessage('tela:pc-estado')
+  telaPcEstado(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.telaPc.pcEstado(client, dados);
+  }
+
+  /** Ajudante: o porteiro clicou Encerrar na faixa. */
+  @SubscribeMessage('tela:encerrar-pc')
+  telaEncerrarPc(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.telaPc.encerrarPc(client, dados);
+  }
+
+  /** CRM → ajudante: mover, clicar, rolar, tecla, texto, destacar. */
+  @SubscribeMessage('tela:comando-pc')
+  telaComandoPc(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.telaPc.comando(client, dados);
   }
 
   /** Há ao menos um operador da central conectado (em qualquer réplica)? Nunca lança. */
