@@ -106,6 +106,37 @@ describe('SaudeService.resolver (R6)', () => {
     await expect(m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro)).resolves.toBeDefined();
   });
 
+  // Revisão final: a trava dura 90 s, guarda um token do pedido e só é solta por quem a criou.
+  it('trava de 90 s com token aleatório do pedido', async () => {
+    const alvo: Alvo = { tipo: 'morador', id: 7 };
+    const m = montar([{ tipo: 'rosto_erro', titulo: 'R', total: 1, itens: [item('rosto_erro', alvo)] }], () => []);
+    const criar = jest.spyOn(m.saude.estado, 'criarSeAusente');
+    await m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro);
+    await m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro);
+    expect(criar).toHaveBeenCalledTimes(2);
+    const [chave, token1, ttl] = criar.mock.calls[0] as [string, string, number];
+    expect(chave).toBe('saude:resolver:3:rosto_erro:rosto_erro:morador:7');
+    expect(ttl).toBe(90_000);
+    expect(token1).toMatch(/^[0-9a-f]{32}$/);
+    expect(criar.mock.calls[1][1]).not.toBe(token1);
+  });
+
+  it('a trava que venceu e foi pega por outro pedido não é solta por quem terminou depois', async () => {
+    const alvo: Alvo = { tipo: 'morador', id: 7 };
+    const chave = 'saude:resolver:3:rosto_erro:rosto_erro:morador:7';
+    const m = montar([{ tipo: 'rosto_erro', titulo: 'R', total: 1, itens: [item('rosto_erro', alvo)] }], () => []);
+    const real = m.levantar.getMockImplementation()!;
+    m.levantar.mockImplementationOnce(async (...a: any[]) => {
+      // Simula a trava deste pedido vencida e tomada por outro pedido no meio do caminho.
+      await m.saude.estado.remover(chave);
+      expect(await m.saude.estado.criarSeAusente(chave, 'token-do-outro', 90_000)).toBe(true);
+      return (real as any)(...a);
+    });
+    await m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro);
+    // A trava do outro pedido continua: um novo clique ainda leva 409.
+    await expect(m.saude.resolver(3, { tipo: 'rosto_erro', alvo }, porteiro)).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('sem o serviço de diagnóstico → 503 (não 404)', async () => {
     const saude = new SaudeService({} as any, {} as any, {} as any, undefined);
     await expect(saude.resolver(3, { tipo: 'rosto_erro', alvo: { tipo: 'morador', id: 7 } }, porteiro)).rejects.toBeInstanceOf(ServiceUnavailableException);

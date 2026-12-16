@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { ConflictException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -38,6 +39,8 @@ export type RespostaResolver =
   | { acao: 'aplicada'; ok: boolean; texto: string; idExecucao: string }
   | { acao: 'chat'; idExecucao: string; rotulo: string };
 export const TEXTO_ITEM_RESOLVIDO = 'Esse item já foi resolvido.';
+/** Prazo da trava do Resolver: cobre a ficha (prazo de 4 s por consulta) e a correção mais lenta. */
+const TRAVA_RESOLVER_MS = 90_000;
 
 /**
  * Cada tipo de item do painel (R4) e o "voltou" da varredura (R10):
@@ -141,7 +144,7 @@ export class SaudeService {
   private readonly cache = new Map<number, { em: number; painel: PainelSaude }>();
 
   /** Trava do botão Resolver (um clique por item de cada vez, mesmo com várias réplicas). */
-  estado: Pick<EstadoCompartilhado, 'criarSeAusente' | 'remover'>;
+  estado: Pick<EstadoCompartilhado, 'criarSeAusente' | 'remover' | 'substituirSe'>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -206,11 +209,14 @@ export class SaudeService {
     if (!this.diagnostico) throw new ServiceUnavailableException('Não consegui conferir esse item agora. Tente de novo.');
     const procurada = `${chave.tipo}:${chave.alvo?.tipo}:${chave.alvo?.id ?? 0}`;
     const trava = `saude:resolver:${idCondominio}:${chave.tipo}:${procurada}`;
-    if (!(await this.estado.criarSeAusente(trava, 1, 30_000))) throw new ConflictException('Já estão resolvendo esse item.');
+    // O token diz de quem é a trava: se ela vencer (90 s) e outro pedido a pegar, este não solta a do outro.
+    const token = randomBytes(16).toString('hex');
+    if (!(await this.estado.criarSeAusente(trava, token, TRAVA_RESOLVER_MS))) throw new ConflictException('Já estão resolvendo esse item.');
     try {
       return await this.resolverTravado(idCondominio, chave, quem, m, procurada);
     } finally {
-      await this.estado.remover(trava).catch(() => undefined);
+      // Solta só se ainda for deste pedido: troca condicional ao token que já vence a trava (prazo no passado).
+      await this.estado.substituirSe(trava, token, '', -1).catch(() => undefined);
     }
   }
 
