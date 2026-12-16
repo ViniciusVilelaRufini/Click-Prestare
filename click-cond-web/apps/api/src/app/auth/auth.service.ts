@@ -186,8 +186,9 @@ export class AuthService {
       await this.estadoMfa.remover(`login-trava:${chave}`);
       return havia;
     } catch (e: any) {
+      // Falha de banco não é "não havia trava": relança para quem chamou não dizer que já estava destravado.
       this.logger.warn(`Lockout: falha ao destravar: ${e?.message ?? e}`);
-      return false;
+      throw e;
     }
   }
 

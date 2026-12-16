@@ -27,11 +27,11 @@ describe('AuthService.destravarLogin', () => {
     expect(await svc.loginTravado('joao')).toBe(false);
   });
 
-  it('sem trava devolve false; banco falhando devolve false/null sem lançar', async () => {
+  it('sem trava devolve false; banco falhando relança no destravar e loginTravado devolve null', async () => {
     const { svc } = criar();
     expect(await svc.destravarLogin('ninguem')).toBe(false);
     (svc as any)._estado.obter = jest.fn(async () => { throw new Error('db'); });
-    expect(await svc.destravarLogin('x')).toBe(false);
+    await expect(svc.destravarLogin('x')).rejects.toThrow('db');
     expect(await svc.loginTravado('x')).toBeNull();
   });
 });

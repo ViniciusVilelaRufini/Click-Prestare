@@ -57,7 +57,7 @@ describe('FichaLogin', () => {
   it('esqueceu a senha: só achado, sem correção; falhas e último acesso consultados por condomínio e autor', async () => {
     const { ficha, prisma } = montar({ falhas: 2, ultimo: { created_at: new Date('2026-12-15T15:00:00Z') } });
     const r = await ficha.conferir(ctx, alvo);
-    expect(r.achados.join(' ')).toContain("'Esqueci minha senha'");
+    expect(r.achados.join(' ')).toContain("'Esqueci a senha'");
     expect(r.correcoes).toEqual([]);
     expect(cod(r, 'ultimo_acesso').texto).toContain('15/12');
     expect(prisma.auditLog.count.mock.calls[0][0].where).toMatchObject({ id_condominio: 1, autor_id: 7, autor_tipo: 'funcionario_portaria', acao: 'LOGIN_FALHA' });
@@ -76,5 +76,21 @@ describe('FichaLogin', () => {
     const { ficha } = montar({ trava: true, destravou: false });
     const r = await ficha.conferir(ctx, alvo);
     expect(await r.correcoes.find((x) => x.codigo === 'destravar_login')!.executar!(ia)).toMatchObject({ ok: false });
+  });
+
+  it('textos das falhas falam de tentativas que falharam, não de senha errada', async () => {
+    const { ficha } = montar({ falhas: 4 });
+    const r = await ficha.conferir(ctx, alvo);
+    const txt = JSON.stringify(r);
+    expect(cod(r, 'falhas').texto).toContain('tentativas de entrar que falharam');
+    expect(txt).not.toMatch(/senha errada|tentativas erradas|Tentativas erradas/);
+  });
+
+  it('destravar com falha de banco vira "Não consegui destravar", não "já não estava travado"', async () => {
+    const { ficha, auth } = montar({ trava: true });
+    auth.destravarLogin.mockRejectedValueOnce(new Error('db'));
+    const r = await ficha.conferir(ctx, alvo);
+    const res = await r.correcoes.find((x) => x.codigo === 'destravar_login')!.executar!(ia);
+    expect(res).toEqual({ ok: false, texto: 'Não consegui destravar o login agora.' });
   });
 });

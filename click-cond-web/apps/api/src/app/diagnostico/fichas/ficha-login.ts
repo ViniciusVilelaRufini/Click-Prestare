@@ -4,32 +4,13 @@ import { AuthService } from '../../auth/auth.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, Ficha, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
+import { comPrazo, PRAZO_CONSULTA_MS } from './ficha-pessoa';
 
-/** Prazo de cada consulta (trava, auditoria). Estourou → `nao_verificado`. */
-export const PRAZO_CONSULTA_MS = 4_000;
 /** Janela de falhas contadas. */
 const JANELA_FALHAS_MS = 24 * 3_600_000;
 /** A partir de tantas falhas na janela o achado vira alerta. */
 const FALHAS_ALERTA = 3;
 const DESCRICAO_BLOQUEIO = 'Login bloqueado por excesso de tentativas';
-
-type Resultado<T> = { ok: true; valor: T } | { ok: false };
-
-/** Nunca lança: erro ou estouro do prazo viram `{ ok: false }`. */
-async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<T>> {
-  let relogio: ReturnType<typeof setTimeout> | undefined;
-  const prazo = new Promise<'prazo'>((res) => {
-    relogio = setTimeout(() => res('prazo'), ms);
-  });
-  try {
-    const r = await Promise.race([Promise.resolve().then(fn), prazo]);
-    return r === 'prazo' ? { ok: false } : { ok: true, valor: r as T };
-  } catch {
-    return { ok: false };
-  } finally {
-    if (relogio) clearTimeout(relogio);
-  }
-}
 
 const ESCALAR: CorrecaoOferecida = { codigo: 'escalar', titulo: 'Chamar um atendente', autonomia: 'escalar' };
 
@@ -114,8 +95,8 @@ export class FichaLogin implements Ficha {
     } else if (trava.valor) {
       travado = true;
       problema = true;
-      verificacoes.push({ codigo: 'trava', titulo: 'Login travado', estado: 'problema', texto: 'O login está travado por excesso de tentativas erradas.' });
-      achados.push('O login está travado por excesso de tentativas de senha; ele destrava sozinho depois de um tempo, ou o síndico pode destravar agora.');
+      verificacoes.push({ codigo: 'trava', titulo: 'Login travado', estado: 'problema', texto: 'O login está travado por excesso de tentativas que falharam.' });
+      achados.push('O login está travado por excesso de tentativas de entrar que falharam; ele destrava sozinho depois de um tempo, ou o síndico pode destravar agora.');
       correcoes.push({
         codigo: 'destravar_login', titulo: 'Destravar o login do porteiro', autonomia: 'confirmar', soSindico: true,
         executar: async () => {
@@ -137,15 +118,15 @@ export class FichaLogin implements Ficha {
     let falhasRecentes = 0;
     if (!falhas.ok) {
       semVerificar = true;
-      verificacoes.push({ codigo: 'falhas', titulo: 'Tentativas erradas (24 h)', estado: 'nao_verificado', texto: 'Não consegui contar as tentativas erradas.' });
+      verificacoes.push({ codigo: 'falhas', titulo: 'Tentativas que falharam (24 h)', estado: 'nao_verificado', texto: 'Não consegui contar as tentativas que falharam.' });
     } else {
       falhasRecentes = falhas.valor;
       if (falhasRecentes >= FALHAS_ALERTA) {
-        verificacoes.push({ codigo: 'falhas', titulo: 'Tentativas erradas (24 h)', estado: 'alerta', texto: `Houve ${falhasRecentes} tentativas com senha errada nas últimas 24 horas.` });
+        verificacoes.push({ codigo: 'falhas', titulo: 'Tentativas que falharam (24 h)', estado: 'alerta', texto: `Houve ${falhasRecentes} tentativas de entrar que falharam nas últimas 24 horas.` });
       } else {
         verificacoes.push({
-          codigo: 'falhas', titulo: 'Tentativas erradas (24 h)', estado: 'ok',
-          texto: falhasRecentes ? `Houve ${falhasRecentes} tentativa(s) com senha errada nas últimas 24 horas.` : 'Nenhuma tentativa errada nas últimas 24 horas.',
+          codigo: 'falhas', titulo: 'Tentativas que falharam (24 h)', estado: 'ok',
+          texto: falhasRecentes ? `Houve ${falhasRecentes} tentativa(s) de entrar que falharam nas últimas 24 horas.` : 'Nenhuma tentativa de entrar que falhou nas últimas 24 horas.',
         });
       }
     }
@@ -169,7 +150,7 @@ export class FichaLogin implements Ficha {
 
     // Esqueci a senha: só orientação, não é correção
     if (func.ativo === 1 && !travado && falhasRecentes > 0) {
-      achados.push("Se ele esqueceu a senha, peça para usar 'Esqueci minha senha' na tela de login.");
+      achados.push("Se ele esqueceu a senha, peça para usar 'Esqueci a senha' na tela de login.");
     }
 
     if (problema || semVerificar) correcoes.push(ESCALAR);
