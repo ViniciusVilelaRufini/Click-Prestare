@@ -213,15 +213,39 @@ describe('SaudeVarreduraService', () => {
     it('desligado no meio da passada: lido de novo a cada 20 pessoas e para com parou=desligada', async () => {
       const moradores = Array.from({ length: 45 }, (_, i) => morador(i + 1));
       const { svc, prisma, fotos } = montar({ moradores, consentimentos: moradores.map((m) => aceite(m.id_user)) });
-      let leituras = 0;
-      prisma.condominios.findFirst.mockImplementation(async () => ({ saude_varredura: ++leituras >= 2 ? 0 : 1 }));
+      prisma.condominios.findFirst.mockImplementation(async () => ({ saude_varredura: fotos.avaliar.mock.calls.length >= 20 ? 0 : 1 }));
       const r = await svc.passada(1, AGORA);
       expect(r.parou).toBe('desligada');
-      expect(leituras).toBe(2);
-      expect(fotos.avaliar.mock.calls.length).toBeLessThanOrEqual(21);
+      expect(fotos.avaliar.mock.calls.length).toBeLessThanOrEqual(22);
       expect(fotos.avaliar.mock.calls.length).toBeGreaterThanOrEqual(19);
       expect(prisma.saude_Fotos.linhas).toHaveLength(0);
       expect(prisma.saude_Varreduras.linhas[0].parou).toBe('desligada');
+    });
+
+    it('desligado depois da primeira leitura, com menos de 20 candidatas: nada fica guardado', async () => {
+      const moradores = Array.from({ length: 5 }, (_, i) => morador(i + 1));
+      const { svc, prisma, fotos } = montar({ moradores, consentimentos: moradores.map((m) => aceite(m.id_user)) });
+      let leituras = 0;
+      prisma.condominios.findFirst.mockImplementation(async () => ({ saude_varredura: ++leituras >= 2 ? 0 : 1 }));
+      const r = await svc.passada(1, AGORA);
+      expect(fotos.avaliar).toHaveBeenCalled();
+      expect(r.parou).toBe('desligada');
+      expect(prisma.saude_Fotos.linhas.filter((l: any) => l.id_condominio === 1)).toHaveLength(0);
+      expect(prisma.saude_Varreduras.linhas[0].parou).toBe('desligada');
+    });
+
+    it('revoga/menor sem termo: apaga a linha antiga de morador sem base no início da passada', async () => {
+      process.env.SAUDE_VARREDURA_POR_COND = '0'; // a passada para na primeira com base; a limpeza vem antes
+      const { svc, prisma } = montar({
+        moradores: [morador(1), morador(9)],
+        consentimentos: [aceite(1001), aceite(1009, 0)],
+        saude_Fotos: [
+          { id: 7, id_condominio: 1, pessoa_tipo: 'morador', pessoa_id: 9, ref: 'x', estado: 'ruim' },
+          { id: 8, id_condominio: 1, pessoa_tipo: 'morador', pessoa_id: 1, ref: 'y', estado: 'ruim' },
+        ],
+      });
+      await svc.passada(1, AGORA);
+      expect(prisma.saude_Fotos.linhas.map((l: any) => l.id)).toEqual([8]);
     });
 
     it('morador sem aceite: não baixa nem avalia e apaga a linha antiga', async () => {
@@ -349,6 +373,9 @@ describe('SaudeVarreduraService', () => {
       expect(r.parou).toBe('teto_dia');
       expect(fotos.avaliar.mock.calls.length).toBeLessThanOrEqual(2);
       expect(prisma.saude_Varreduras.linhas[0].parou).toBe('teto_dia');
+      // A avaliação recusada pelo teto do dia não conta como avaliada.
+      expect(r.avaliadas).toBe(0);
+      expect(prisma.saude_Varreduras.linhas[0].avaliadas).toBe(0);
     });
 
     it('tempo: passou de 6 min → parou=tempo', async () => {

@@ -326,10 +326,10 @@ export class SaudeService {
         ? this.prisma.pessoas.findMany({ where: { id: { in: porTipo('pessoa') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
         : [],
       porTipo('prestador').length
-        ? this.prisma.prestadores_servico.findMany({ where: { id: { in: porTipo('prestador') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
+        ? this.prisma.prestadores_servico.findMany({ where: { id: { in: porTipo('prestador') }, id_condominio: idCondominio, bloqueado: 0, OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: agora } }] }, select: sel })
         : [],
       porTipo('visitante').length
-        ? this.prisma.visitantes.findMany({ where: { id: { in: porTipo('visitante') }, id_condominio: idCondominio, bloqueado: 0 }, select: sel })
+        ? this.prisma.visitantes.findMany({ where: { id: { in: porTipo('visitante') }, id_condominio: idCondominio, bloqueado: 0, data_hora_termino: { gte: agora } }, select: sel })
         : [],
     ]);
     const mor = new Map<number, any>(moradores.map((m: any) => [m.id, m]));
@@ -418,14 +418,15 @@ export class SaudeService {
    */
   private async contas(idCondominio: number): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
     const moradores: any[] = await this.prisma.moradores.findMany({
-      where: { id_condominio: idCondominio },
+      // Só quem tem conta (login preenchido): o valor do login (e-mail) nunca é lido, só filtrado.
+      where: { id_condominio: idCondominio, user: { is: { login: { not: null }, NOT: { login: '' } } } },
       select: {
         id: true, nome: true, bloco: true, apartamento: true, id_user: true, face_sync_error: true, data_nascimento: true,
-        created_at: true, user: { select: { login: true, fcm_token: true } },
+        created_at: true, user: { select: { fcm_token: true } },
       },
       orderBy: [{ bloco: 'asc' }, { apartamento: 'asc' }, { nome: 'asc' }],
     });
-    const comConta = moradores.filter((m) => m.id_user != null && !!String(m.user?.login ?? '').trim());
+    const comConta = moradores.filter((m) => m.id_user != null);
     if (!comConta.length) return { aguardando_aceite: [], sem_app: [] };
     const idsUser = [...new Set(comConta.map((m) => Number(m.id_user)))];
     const [respostas, devices] = await Promise.all([

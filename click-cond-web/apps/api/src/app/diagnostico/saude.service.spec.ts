@@ -16,6 +16,14 @@ export function casa(linha: any, where: any): boolean {
       if (!(cond as any[]).some((w) => casa(linha, w))) return false;
       continue;
     }
+    if (k === 'NOT') {
+      if (casa(linha, cond)) return false;
+      continue;
+    }
+    if (k === 'user' && cond && typeof cond === 'object' && 'is' in (cond as any)) {
+      if (!casa(linha.user ?? {}, (cond as any).is)) return false;
+      continue;
+    }
     if (k === 'AND') {
       if (!(cond as any[]).every((w) => casa(linha, w))) return false;
       continue;
@@ -167,10 +175,19 @@ describe('SaudeService.levantar', () => {
       saude_Fotos: [ruim('pessoa', 5), ruim('prestador', 6), ruim('visitante', 7), ruim('pessoa', 8)],
       pessoas: [{ id: 5, nome: 'P', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }, { id: 8, nome: 'Bloq', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 1 }],
       prestadores_servico: [{ id: 6, nome: 'S', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }],
-      visitantes: [{ id: 7, nome: 'V', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0 }],
+      visitantes: [{ id: 7, nome: 'V', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() + HORA) }],
     });
     const p = await svc.levantar(1);
     expect(grupo(p, 'foto_ruim')!.itens.map((i) => `${i.alvo.tipo}:${i.alvo.id}`).sort()).toEqual(['pessoa:5', 'prestador:6', 'visitante:7']);
+  });
+
+  it('foto_ruim de visita que já terminou não aparece', async () => {
+    const { svc } = montar({
+      saude_Fotos: [ruim('visitante', 7)],
+      visitantes: [{ id: 7, nome: 'V', id_condominio: 1, foto_pessoa: FOTO, bloqueado: 0, data_hora_termino: new Date(AGORA.getTime() - HORA) }],
+    });
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'foto_ruim')).toBeUndefined();
   });
 
   it('morador que revogou depois da varredura → some do foto_ruim', async () => {
@@ -239,6 +256,14 @@ describe('SaudeService.levantar', () => {
     });
     const p = await svc.levantar(1);
     expect(ids(p, 'aguardando_aceite')).toEqual([1]);
+  });
+
+  it('contas filtra o login no where e não o lê no select', async () => {
+    const { svc, prisma } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+    await svc.levantar(1);
+    const chamada = prisma.moradores.findMany.mock.calls.map((c: any) => c[0]).find((a: any) => a.select?.user);
+    expect(Object.keys(chamada.select.user.select)).not.toContain('login');
+    expect(JSON.stringify(chamada.where)).toContain('login');
   });
 
   it('sem_app só maior com conta e sem aparelho', async () => {

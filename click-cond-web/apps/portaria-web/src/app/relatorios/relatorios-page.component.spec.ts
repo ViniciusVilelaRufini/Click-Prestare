@@ -63,7 +63,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
         'ENTREGA', 'ONLINE', 'OFFLINE', 'FANTASMAS_REMOVIDOS', 'DISPOSITIVO_IP_CORRIGIDO',
         'DISPOSITIVO_MAC_ATUALIZADO', 'DEACTIVATE', 'REACTIVATE', 'EXECUTE', 'EXPORT', 'INTERFONE_ABRIR', 'INTERFONE_CONFIG',
         'INTERFONE_TRANSCRICAO_VER', 'INTERFONE_CADASTRO_RECUSADO', 'INTERFONE_FOTO_RECUSADA', 'INTERFONE_CONTATO_TROCOU',
-        'BIOMETRIA_SEM_DECLARACAO',
+        'BIOMETRIA_SEM_DECLARACAO', 'CONFIG',
       ]) {
         expect(c.getAcaoLabel(acao)).not.toBe(acao);
         expect(c.getAcaoColor(acao)).not.toBe(neutra);

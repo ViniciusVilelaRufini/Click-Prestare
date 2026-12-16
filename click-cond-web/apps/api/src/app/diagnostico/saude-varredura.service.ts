@@ -180,6 +180,11 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     const vivas = new Set(candidatas.map((c) => `${c.tipo}:${c.id}`));
     const orfas = existentes.filter((e) => !vivas.has(`${e.pessoa_tipo}:${e.pessoa_id}`)).map((e) => e.id);
     if (orfas.length) await this.prisma.saude_Fotos.deleteMany({ where: { id: { in: orfas }, id_condominio: idCondominio } });
+    // Morador que perdeu a base (revogou, menor sem termo): o veredito antigo sai já; base null (não verificável) não apaga.
+    const semBase = candidatas.filter((c) => c.tipo === 'morador' && c.base === false).map((c) => c.id);
+    if (semBase.length) {
+      await this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio, pessoa_tipo: 'morador', pessoa_id: { in: semBase } } });
+    }
 
     const teto = tetoPorPassada();
     let proxima = 0;
@@ -216,7 +221,8 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
       }
     };
     await Promise.all(Array.from({ length: CONCORRENCIA }, () => trabalhar()));
-    // Desligada no meio: uma avaliação em voo pode ter gravado depois da limpeza do síndico; nada fica guardado.
+    // O síndico pode ter desligado com avaliação em voo: relê sempre; desligada, nada fica guardado.
+    if (!(await this.ligada(idCondominio))) r.parou = 'desligada';
     if (r.parou === 'desligada') await this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } });
   }
 
@@ -254,8 +260,15 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     const v = await this.fotos.avaliar(c.foto, { origem: 'varredura', idCondominio });
     if (v.doCache) r.doCache++;
     if (v.estado === 'nao_verificado' || v.estado === 'sem_foto') {
-      if (v.estado === 'nao_verificado' && String(v.motivo ?? '').startsWith(PREFIXO_TETO_DIA)) parar('teto_dia');
-      else r.naoVerificadas++;
+      if (v.estado === 'nao_verificado' && String(v.motivo ?? '').startsWith(PREFIXO_TETO_DIA)) {
+        r.avaliadas--; // recusada pelo teto do dia: não foi avaliada
+        parar('teto_dia');
+      } else r.naoVerificadas++;
+      return;
+    }
+    // O síndico pode ter desligado durante a avaliação: nada é gravado com a varredura desligada.
+    if (!(await this.ligada(idCondominio))) {
+      parar('desligada');
       return;
     }
     if (v.estado === 'ruim') r.ruins++;
