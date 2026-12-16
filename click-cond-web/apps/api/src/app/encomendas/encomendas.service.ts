@@ -720,6 +720,7 @@ export class EncomendasService implements OnModuleInit {
       const moradores = await this.prisma.users.findMany({
         where: {
           OR: opcoes.onde ?? whereDaUnidade(e),
+          AND: [ALCANCAVEL_PELO_AVISO],
           notif_encomendas: 1,
           ...(opcoes.excluirIds?.length ? { id: { notIn: [...opcoes.excluirIds] } } : {}),
         },
