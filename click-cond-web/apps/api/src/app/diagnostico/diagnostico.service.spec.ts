@@ -66,9 +66,10 @@ describe('DiagnosticoService', () => {
   });
 
   it('outro condomínio -> 403', async () => {
-    const { servico } = montar();
+    const { servico, executar } = montar();
     const ex = await servico.executar('pessoa', ctx(), alvo);
     await expect(servico.corrigir(ex.correcoes[0].id, ctx(porteiro, 2))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(executar).not.toHaveBeenCalled();
   });
 
   it('porteiro + soSindico -> 403; síndico executa', async () => {
@@ -139,5 +140,53 @@ describe('DiagnosticoService', () => {
     const { servico, tabela } = montar();
     await servico.marcarResolveu('abc', 1, true);
     expect(tabela.updateMany).toHaveBeenCalledWith({ where: { id: 'abc', id_condominio: 1 }, data: { resolveu: 1 } });
+  });
+  it('ia + soSindico -> 403; ia + confirmar -> 403 sem executor', async () => {
+    const { servico, executar } = montar();
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
+    await expect(servico.corrigir(ex.correcoes[1].id, ctx(ia))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(servico.corrigir(ex.correcoes[0].id, ctx(ia))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(executar).not.toHaveBeenCalled();
+  });
+
+  it('sistema + sozinha roda; operadora + soSindico roda', async () => {
+    const executar = jest.fn(async () => ({ ok: true, texto: 'ok' }));
+    const { servico } = montar(executar);
+    servico.registrar({ id: 'aparelhos', alvos: ['morador'], conferir: async () => ({ rotulo: 'r', verificacoes: [], achados: [],
+      correcoes: [{ codigo: 's', titulo: 'S', autonomia: 'sozinha', executar }] }) });
+    const e2 = await servico.executar('aparelhos', ctx(), alvo);
+    expect((await servico.corrigir(e2.correcoes[0].id, ctx({ tipo: 'sistema', id: null, nome: 'sys' }))).ok).toBe(true);
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    expect((await servico.corrigir(ex.correcoes[1].id, ctx({ tipo: 'operadora', id: 2, nome: 'Op' }))).ok).toBe(true);
+  });
+
+  it('auditoria que lança não muda o resultado', async () => {
+    const { servico, auditoria } = montar();
+    auditoria.registrar.mockRejectedValue(new Error('x'));
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    const r = await servico.corrigir(ex.correcoes[0].id, ctx());
+    expect(r.ok).toBe(true);
+    expect(r.estado).toBe('aplicada');
+  });
+
+  it('executor que lança -> falhou, audita, e nova tentativa roda de novo', async () => {
+    const executar = jest.fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ ok: true, texto: 'ok' });
+    const { servico, auditoria } = montar(executar);
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    const r1 = await servico.corrigir(ex.correcoes[0].id, ctx());
+    expect(r1).toMatchObject({ ok: false, estado: 'falhou' });
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    const r2 = await servico.corrigir(ex.correcoes[0].id, ctx());
+    expect(r2).toMatchObject({ ok: true, estado: 'aplicada' });
+    expect(executar).toHaveBeenCalledTimes(2);
+  });
+
+  it('marcarResolveu(false) grava 0', async () => {
+    const { servico, tabela } = montar();
+    await servico.marcarResolveu('abc', 1, false);
+    expect(tabela.updateMany).toHaveBeenCalledWith({ where: { id: 'abc', id_condominio: 1 }, data: { resolveu: 0 } });
   });
 });

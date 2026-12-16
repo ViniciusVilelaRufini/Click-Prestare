@@ -108,8 +108,12 @@ export class DiagnosticoService {
       return { ok: false, texto: TEXTO_EXPIROU, estado: 'falhou' };
     }
     if (e.idCondominio !== ctx.idCondominio) throw new ForbiddenException('Correção de outro condomínio.');
-    if (e.publica.soSindico && ctx.quem.tipo === 'porteiro') {
+    const tipoQuem = ctx.quem.tipo;
+    if (e.publica.soSindico && tipoQuem !== 'sindico' && tipoQuem !== 'operadora') {
       throw new ForbiddenException('Só o síndico pode confirmar essa correção.');
+    }
+    if (e.publica.autonomia === 'confirmar' && !['porteiro', 'sindico', 'operadora'].includes(tipoQuem)) {
+      throw new ForbiddenException('Essa correção precisa de confirmação de uma pessoa.');
     }
     if (e.publica.estado === 'aplicada') {
       return { ok: true, texto: e.publica.texto ?? 'Essa correção já foi aplicada.', estado: 'aplicada' };
@@ -138,7 +142,8 @@ export class DiagnosticoService {
           data: { correcoes: JSON.stringify(e.todas) },
         })
         .catch((err: any) => this.logger.warn(`Falha ao gravar correções de ${e.idExecucao}: ${err?.message ?? err}`));
-      await this.auditoria.registrar({
+      try {
+        await this.auditoria.registrar({
         id_condominio: e.idCondominio,
         usuario_nome: ctx.quem.nome,
         acao: 'SUPORTE_IA',
@@ -146,7 +151,10 @@ export class DiagnosticoService {
         entidade_id: e.alvo.id ?? undefined,
         descricao: `Correção '${e.publica.codigo}' ${r.ok ? 'aplicada' : 'falhou'} (pedida por ${ctx.quem.tipo})`,
         detalhes: { execucao: e.idExecucao, codigo: e.publica.codigo, alvo: e.alvo, quem: ctx.quem, ok: r.ok },
-      });
+        });
+      } catch (err: any) {
+        this.logger.warn(`Falha ao auditar correção ${idCorrecao}: ${err?.message ?? err}`);
+      }
       return { ok: r.ok, texto: r.texto, estado: e.publica.estado };
     } finally {
       this.emAndamento.delete(idCorrecao);
