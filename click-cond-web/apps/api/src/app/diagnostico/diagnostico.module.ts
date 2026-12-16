@@ -5,6 +5,7 @@ import { FotoNaHoraController } from './foto-na-hora.controller';
 import { SaudeService } from './saude.service';
 import { SaudeController } from './saude.controller';
 import { SaudeVarreduraService } from './saude-varredura.service';
+import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
 import { BuscaAlvoService } from './busca-alvo.service';
 import { EnviosService } from './envios.service';
 import { FichaPessoa } from './fichas/ficha-pessoa';
@@ -21,16 +22,17 @@ import { SuporteModule } from '../suporte/suporte.module';
 import { MoradoresModule } from '../moradores/moradores.module';
 import { InterfoneModule } from '../interfone/interfone.module';
 import { PlantaoModule } from '../plantao/plantao.module';
+import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
 
 /**
  * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule, ConsentimentosModule,
  * NotificationsModule e MailModule são globais. FacialModule, SuporteModule, MoradoresModule, InterfoneModule e
- * PlantaoModule (R11) não importam este: sem ciclo.
+ * PlantaoModule (R11) não importam este: sem ciclo. OcorrenciasModule (R15 da Entrega 4) não importa nada.
  */
 @Module({
-  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule],
+  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
   controllers: [FotoNaHoraController, SaudeController],
-  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
+  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
   exports: [DiagnosticoService, FotoQualidadeService, SaudeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {

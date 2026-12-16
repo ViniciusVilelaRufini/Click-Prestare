@@ -98,7 +98,7 @@ export interface AutoriaOcorrencia {
  * Rótulos que só o createMessageDoSistema escreve no início da mensagem
  * (um ou mais, ignorando maiúsculas e espaços). A rota pública os retira.
  */
-const PREFIXO_RESERVADO = /^\s*(?:\[\s*(?:suporte\s+prestare|kabania)\s*\]\s*)+/i;
+const PREFIXO_RESERVADO = /^\s*(?:\[\s*(?:suporte\s+prestare|kabania|diagn[oó]stico\s+prestare)\s*\]\s*)+/i;
 
 /** Categoria criada pelo monitor de dispositivos (facial.service), não pela portaria. */
 const CATEGORIA_AUTOMATICA = 'Dispositivos';
@@ -998,12 +998,17 @@ export class OcorrenciasService {
    * antigo `1` fixo, que gravava em nome de quem tivesse esse id. A origem
    * vai no início do texto (`[Suporte Prestare] ...`), para o chat não
    * atribuir ao síndico o que veio da Prestare.
+   *
+   * `origem: 'diagnostico'`: nota do diagnóstico automático do chamado de aparelho offline (R8), com
+   * `notificar: false` (sem push: não acorda o síndico de madrugada por uma nota técnica). O padrão segue
+   * notificando (o CRM não muda).
    */
   async createMessageDoSistema(params: {
     idOcorrencia: number;
     mensagem: string;
     autorRotulo: string;
-    origem: 'crm';
+    origem: 'crm' | 'diagnostico';
+    notificar?: boolean;
   }) {
     const mensagem = typeof params.mensagem === 'string' ? params.mensagem.trim() : '';
     if (!mensagem) throw new BadRequestException('Escreva a mensagem.');
@@ -1031,6 +1036,7 @@ export class OcorrenciasService {
       include: INCLUDE_AUTOR_MENSAGEM,
     });
     this.logger.log(`[ocorrencias] mensagem de ${params.origem} na ocorrência #${params.idOcorrencia}`);
+    if (params.notificar === false) return mensagemParaResposta(msg);
 
     try {
       // Gravada em nome do síndico (ou do autor), mas não escrita por ele.

@@ -455,6 +455,14 @@ const MENSAGENS_DIAGNOSTICO: Record<MotivoDiagnostico, string> = {
     'Esta marca não é controlada pela rede por aqui; o teste de conexão não se aplica.',
 };
 
+/**
+ * Chamado automático de aparelho offline aberto ou fechado pela regra de sempre (R7 da Entrega 4). Quem escuta (o
+ * diagnóstico) é registrado por {@link FacialService.aoChamadoAutomatico}; o FacialService não importa o diagnóstico.
+ */
+export type EventoChamadoAutomatico =
+  | { evento: 'aberto'; idOcorrencia: number; categoria: string; device: { id: number; nome: string; tipo?: string | null; id_condominio: number } }
+  | { evento: 'resolvido'; idsOcorrencia: number[]; categoria: string; device: { id: number; nome: string; tipo?: string | null; id_condominio: number } };
+
 /** Descrição do chamado automático de aparelho offline (é por ela que o chamado é achado). */
 export function descricaoChamadoOffline(device: { nome: string; tipo?: string | null }): string {
   return `O dispositivo "${device.nome}" (${device.tipo || 'facial'}) está offline há mais de 10 minutos.`;
@@ -915,6 +923,8 @@ type CredencialVisitaWhere = {
 @Injectable()
 export class FacialService {
   private readonly logger = new Logger(FacialService.name);
+  /** Quem quer saber do chamado automático de aparelho offline (aberto ou fechado). */
+  private readonly ouvintesChamado: Array<(e: EventoChamadoAutomatico) => void | Promise<void>> = [];
   /** Condomínios cuja última passada do `tickSyncRetry` foi a carga de terminal pendente. */
   private readonly tickCargaPendenteFeita = new Set<number>();
   /** Espera pelo lock da pessoa (campo para os testes encurtarem). */
@@ -1339,6 +1349,22 @@ export class FacialService {
    * Processa transição de status de dispositivo com verificação em banco para evitar
    * duplicações de eventos e ocorrências (especialmente após restarts ou períodos longos offline).
    */
+  /**
+   * Inscreve quem quer saber do chamado automático de aparelho offline (R7). O ouvinte roda solto, depois do que a
+   * transição já faz: erro (síncrono ou não) vira aviso no log e nunca atrasa nem quebra o heartbeat.
+   */
+  aoChamadoAutomatico(fn: (e: EventoChamadoAutomatico) => void | Promise<void>): void {
+    this.ouvintesChamado.push(fn);
+  }
+
+  private emitirChamado(e: EventoChamadoAutomatico): void {
+    for (const fn of this.ouvintesChamado) {
+      void Promise.resolve()
+        .then(() => fn(e))
+        .catch((err: any) => this.logger.warn(`Ouvinte do chamado automático (${e.evento}) falhou: ${err?.message ?? err}`));
+    }
+  }
+
   private async handleDeviceStatusTransition(
     device: { id: number; nome: string; tipo?: string | null; id_condominio: number },
     online: boolean,
@@ -1399,7 +1425,7 @@ export class FacialService {
           });
         }
 
-        await this.prisma.ocorrencias.create({
+        const ocorrencia = await this.prisma.ocorrencias.create({
           data: {
             descricao: ticketDesc,
             tipo: categoria.id,
@@ -1408,6 +1434,14 @@ export class FacialService {
             origem: 'sistema',
           },
         });
+        if (ocorrencia?.id) {
+          this.emitirChamado({
+            evento: 'aberto',
+            idOcorrencia: ocorrencia.id,
+            categoria: categoria.nome ?? 'Dispositivos',
+            device: { id: device.id, nome: device.nome, tipo: device.tipo, id_condominio: device.id_condominio },
+          });
+        }
       }
     } else {
       // Online = true:
@@ -1442,6 +1476,7 @@ export class FacialService {
         },
       });
 
+      const fechados: number[] = [];
       for (const oco of openTickets) {
         await this.prisma.ocorrencias.update({
           where: { id: oco.id },
@@ -1450,6 +1485,15 @@ export class FacialService {
             resposta: 'O dispositivo voltou a ficar online.',
             resposta_at: new Date(),
           },
+        });
+        fechados.push(oco.id);
+      }
+      if (fechados.length) {
+        this.emitirChamado({
+          evento: 'resolvido',
+          idsOcorrencia: fechados,
+          categoria: 'Dispositivos',
+          device: { id: device.id, nome: device.nome, tipo: device.tipo, id_condominio: device.id_condominio },
         });
       }
     }

@@ -33,6 +33,9 @@ import { AuthModule } from '../auth/auth.module';
 import { AuthService } from '../auth/auth.service';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { AgentVersionService } from '../facial/agent-version.service';
+import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
+import { OcorrenciasService } from '../ocorrencias/ocorrencias.service';
+import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
 
 @Global()
 @Module({
@@ -51,7 +54,7 @@ class G {}
 // Os módulos de verdade trazem o facial inteiro: aqui só os serviços que a ficha usa.
 @Module({
   providers: [
-    { provide: FacialService, useValue: { syncMorador: jest.fn() } },
+    { provide: FacialService, useValue: { syncMorador: jest.fn(), aoChamadoAutomatico: jest.fn() } },
     { provide: AgentVersionService, useValue: { getLatest: jest.fn() } },
     { provide: AgentBridgeService, useValue: { agenteFalaCredencial: jest.fn() } },
   ],
@@ -75,6 +78,8 @@ class FakeMoradores {}
   exports: [InterfoneService, InterfonePushService],
 })
 class FakeInterfone {}
+@Module({ providers: [{ provide: OcorrenciasService, useValue: { createMessageDoSistema: jest.fn() } }], exports: [OcorrenciasService] })
+class FakeOcorrencias {}
 @Module({ providers: [{ provide: ResponsaveisService, useValue: { daHora: jest.fn(), sindicosDoCondominio: jest.fn() } }], exports: [ResponsaveisService] })
 class FakePlantao {}
 
@@ -94,6 +99,8 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
     .useModule(FakeInterfone)
     .overrideModule(PlantaoModule)
     .useModule(FakePlantao)
+    .overrideModule(OcorrenciasModule)
+    .useModule(FakeOcorrencias)
     .compile();
   await m.init();
   const diag: any = m.get(DiagnosticoService);
@@ -113,5 +120,9 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
   // Entrega 3: o serviço de envios a pessoas sai exportado para as fichas e a IA.
   expect(m.get(EnviosService)).toBeInstanceOf(EnviosService);
+  // Entrega 4 (R7/R15): o chamado automático chega ao diagnóstico pelo ouvinte do facial, registrado no init.
+  const chamados: any = m.get(ChamadosDiagnosticoService);
+  expect(chamados.ocorrencias).toBe(m.get(OcorrenciasService, { strict: false }));
+  expect((m.get(FacialService, { strict: false }) as any).aoChamadoAutomatico).toHaveBeenCalledTimes(1);
   await m.close();
 });

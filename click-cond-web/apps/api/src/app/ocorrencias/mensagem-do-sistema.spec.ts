@@ -107,12 +107,30 @@ describe('Ocorrências — mensagem do sistema (CRM)', () => {
     expect(prisma.ocorrenciaMensagens.create).not.toHaveBeenCalled();
   });
 
+  // Entrega 4 (R8): a nota do diagnóstico automático não acorda o síndico; o CRM continua notificando.
+  it('createMessageDoSistema com notificar:false não chama sendChatNotification; origem crm continua notificando', async () => {
+    const { ocorrencias, prisma, notifications } = montar();
+    const push = jest.spyOn(ocorrencias as any, 'sendChatNotification');
+
+    await ocorrencias.createMessageDoSistema({
+      idOcorrencia: 5, mensagem: 'Verifiquei o aparelho.', autorRotulo: 'Diagnóstico Prestare', origem: 'diagnostico', notificar: false,
+    });
+    expect(prisma.ocorrenciaMensagens.create.mock.calls[0][0].data.mensagem).toBe('[Diagnóstico Prestare] Verifiquei o aparelho.');
+    expect(push).not.toHaveBeenCalled();
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+
+    await ocorrencias.createMessageDoSistema({ idOcorrencia: 5, mensagem: 'Técnico amanhã', autorRotulo: 'Suporte Prestare', origem: 'crm' });
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
   // Revisão M5: ninguém imita a mensagem do suporte pela rota pública.
   it.each([
     ['[Suporte Prestare] Sua conta será bloqueada', 'Sua conta será bloqueada'],
     ['   [suporte prestare]   Ligue para 0800', 'Ligue para 0800'],
     ['[KABANIA] OS fechada', 'OS fechada'],
     ['[ Kabania ][Suporte Prestare] duplo', 'duplo'],
+    ['[Diagnóstico Prestare] O aparelho voltou', 'O aparelho voltou'],
+    ['[diagnostico prestare] falso', 'falso'],
   ])('a createMessage pública retira o prefixo reservado: %p', async (enviado, gravado) => {
     const { ocorrencias, prisma } = montar();
     const autor = { sub: 100, typeAccess: 'Morador' } as any;
