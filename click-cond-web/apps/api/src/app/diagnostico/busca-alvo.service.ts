@@ -11,10 +11,10 @@ const JANELA_VISITANTE_DIAS = 30;
 const JANELA_ENCOMENDA_DIAS = 30;
 const JANELA_DELIVERY_DIAS = 2;
 const GATILHO_ENCOMENDA = new Set(['encomenda', 'encomendas', 'pacote', 'pacotes', 'caixa', 'caixas']);
-const GATILHO_DELIVERY = new Set(['delivery', 'entregador', 'ifood', 'rappi']);
+const GATILHO_DELIVERY = new Set(['delivery', 'entrega', 'entregas', 'entregador', 'ifood', 'rappi']);
 const GATILHO_PORTEIRO = new Set(['porteiro', 'login', 'senha', 'entrar', 'no', 'sistema']);
 /** Palavras de ligação e ruído de frase: nunca viram termo obrigatório da busca. */
-const RUIDO = new Set(['de', 'da', 'do', 'das', 'dos', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'para', 'pra', 'nao', 'consegue', 'conseguiu', 'esta', 'ta', 'recebeu', 'chegou', 'aviso', 'morador', 'moradora', 'porteiro', 'porteira', 'login', 'senha', 'entrar', 'sistema', 'encomenda', 'pacote', 'caixa', 'delivery', 'entregador']);
+const RUIDO = new Set(['entrega', 'entregas', 'de', 'da', 'do', 'das', 'dos', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'para', 'pra', 'nao', 'consegue', 'conseguiu', 'esta', 'ta', 'recebeu', 'chegou', 'aviso', 'morador', 'moradora', 'porteiro', 'porteira', 'login', 'senha', 'entrar', 'sistema', 'encomenda', 'pacote', 'caixa', 'delivery', 'entregador']);
 const STATUS_DELIVERY: Record<string, string> = {
   AGENDADA: 'agendada', CHEGOU: 'entregador chegou', AGUARDANDO_AUTORIZACAO: 'aguardando autorização',
   AUTORIZADA: 'autorizada', RETIRADA_NA_PORTARIA: 'retirada na portaria', CONCLUIDA: 'concluída', CANCELADA: 'cancelada', RECUSADA: 'recusada',
@@ -32,18 +32,27 @@ export function normalizar(s: unknown): string {
 
 interface Consulta { nome: string[]; apto: string | null; bloco: string | null; pin: string | null }
 
+const ARTIGOS_1_LETRA = new Set(['a', 'o', 'e']);
+
 export function interpretar(texto: string): Consulta {
-  const toks = normalizar(texto).split(' ').filter(Boolean).filter((t) => !PALAVRAS_UNIDADE.has(t));
+  // Bloco explícito: "bloco a 106", "bl a", "a106", "a-106" (artigo solto como "a encomenda" nunca é bloco).
+  let cru = String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let blocoExplicito: string | null = null;
+  cru = cru.replace(/\b(?:bloco|bl)\s+([a-z])\b/, (_m, l) => { blocoExplicito = l; return ' '; });
+  cru = cru.replace(/\b([a-z])-?(\d{1,5})\b/, (_m, l, n) => { blocoExplicito = blocoExplicito ?? l; return ` ${n} `; });
+  const toks = normalizar(cru).split(' ').filter(Boolean).filter((t) => !PALAVRAS_UNIDADE.has(t));
   const pin = toks.find((t) => /^\d{6}$/.test(t)) ?? null;
   const resto = toks.filter((t) => t !== pin);
   const apto = resto.find((t) => /^\d{1,5}$/.test(t)) ?? null;
   let bloco: string | null = null;
   let nome = resto.filter((t) => !/^\d+$/.test(t));
   if (apto) {
-    // "A 204": letra solta junto de um número é bloco, não parte do nome.
-    const letra = nome.find((t) => t.length === 1);
+    // "B 204": letra solta (que não seja artigo) junto de um número é bloco, não parte do nome.
+    const letra = nome.find((t) => t.length === 1 && !ARTIGOS_1_LETRA.has(t));
     if (letra) { bloco = letra; nome = nome.filter((t) => t !== letra); }
+    nome = nome.filter((t) => !(t.length === 1 && ARTIGOS_1_LETRA.has(t)));
   }
+  if (blocoExplicito) bloco = blocoExplicito;
   return { nome, apto, bloco, pin };
 }
 
@@ -190,7 +199,8 @@ export class BuscaAlvoService {
       const vistasEnc = new Set<number>();
       for (const e of [...abertas, ...recentes]) {
         if (vistasEnc.has(e.id)) continue;
-        if (e.recebido_em && new Date(e.recebido_em) < desdeEnc) continue;
+        const abertaE = e.status === 'Aguardando' || e.status === 'Esperando';
+        if (!abertaE && e.recebido_em && new Date(e.recebido_em) < desdeEnc) continue;
         if (!unidadeCasa(q, e.destinatario_bloco, e.destinatario_apto) || !casaPalavra(ts, e.descricao, e.codigo_rastreio)) continue;
         vistasEnc.add(e.id);
         const aberta = e.status === 'Aguardando' || e.status === 'Esperando';
@@ -205,7 +215,7 @@ export class BuscaAlvoService {
 
     if (!q.pin && (tipo === 'delivery' || (!tipo && temGatilho(GATILHO_DELIVERY))) && (q.apto || q.nome.length)) {
       // 'delivery'/'entregador' só ligam a busca; ifood/rappi também filtram pela plataforma.
-      const filtraPlataforma = q.nome.filter((t) => t === 'ifood' || t === 'rappi' || !GATILHO_DELIVERY.has(t));
+      const filtraPlataforma = q.nome.filter((t) => t === 'ifood' || t === 'rappi' || (!GATILHO_DELIVERY.has(t) && !RUIDO.has(t)));
       const desdeDel = new Date(Date.now() - JANELA_DELIVERY_DIAS * 86400000);
       const rows: any[] = await this.prisma.deliveryAtendimentos.findMany({
         where: { id_condominio: idCondominio, created_at: { gte: desdeDel } },

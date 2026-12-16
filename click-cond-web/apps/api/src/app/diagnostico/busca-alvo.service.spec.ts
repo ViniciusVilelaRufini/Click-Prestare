@@ -128,9 +128,11 @@ describe('BuscaAlvoService', () => {
         { id: 32, nome: 'Marcos Outro', login: 'marcos.o', ativo: 1, id_condominio: 2 },
       ],
     };
-    it('encomenda pela unidade, só até 30 dias e só do condomínio', async () => {
+    it('encomenda pela unidade, só do condomínio; aberta antiga continua aparecendo', async () => {
       const r = await montar(extra).svc.buscar(1, 'A 106', 'encomenda');
-      expect(r).toEqual([{ tipo: 'encomenda', id: 11, rotulo: 'Encomenda — A 106, aguardando desde 15/12' }]);
+      expect(r.map((c) => c.id)).toEqual([11, 12]);
+      expect(r[0].rotulo).toBe('Encomenda — A 106, aguardando desde 15/12');
+      expect(r.find((c) => c.id === 13)).toBeUndefined();
     });
     it('sem tipo, a palavra pacote/caixa/encomenda traz a encomenda; sem ela não', async () => {
       const { svc } = montar(extra);
@@ -152,9 +154,31 @@ describe('BuscaAlvoService', () => {
     });
     it('frase natural: palavras de ligação não viram termo obrigatório', async () => {
       const { svc } = montar(extra);
-      expect((await svc.buscar(1, 'encomenda do 106')).map((c) => c.id)).toEqual([11]);
+      expect((await svc.buscar(1, 'encomenda do 106')).map((c) => c.id)).toEqual([11, 12]);
       expect((await svc.buscar(1, 'o porteiro Marcos não consegue entrar')).map((c) => c.id)).toEqual([31]);
       expect((await svc.buscar(1, 'senha do porteiro marcos')).map((c) => c.id)).toEqual([31]);
+    });
+    it('delivery em frase natural e plataforma', async () => {
+      const { svc } = montar(extra);
+      expect((await svc.buscar(1, 'o delivery do 106')).map((c) => c.id)).toEqual([21]);
+      expect((await svc.buscar(1, 'entrega do 106', 'delivery')).map((c) => c.id)).toEqual([21]);
+      expect((await svc.buscar(1, 'ifood do 106')).map((c) => c.id)).toEqual([21]);
+      expect((await svc.buscar(1, 'rappi do 106')).map((c) => c.id)).toEqual([]);
+    });
+    it('artigo "a" não vira bloco; "bloco a 106" e "a106" continuam casando bloco A', async () => {
+      const semA: Linhas = { encomendas: [{ id: 61, descricao: 'x', destinatario_apto: '106', destinatario_bloco: 'B', codigo_rastreio: null, status: 'Aguardando', recebido_em: dia(1), id_condominio: 1 }] };
+      expect((await montar(semA).svc.buscar(1, 'a encomenda do 106')).map((c) => c.id)).toEqual([61]);
+      expect((await montar(extra).svc.buscar(1, 'bloco a 106', 'encomenda')).map((c) => c.id)).toEqual([11, 12]);
+      expect((await montar(semA).svc.buscar(1, 'bloco a 106', 'encomenda')).map((c) => c.id)).toEqual([]);
+      expect((await montar(semA).svc.buscar(1, 'a106', 'encomenda')).map((c) => c.id)).toEqual([]);
+      expect((await montar(semA).svc.buscar(1, 'b-106', 'encomenda')).map((c) => c.id)).toEqual([61]);
+    });
+    it('encomenda aberta de 45 dias aparece; retirada de 45 dias não', async () => {
+      const d: Linhas = { encomendas: [
+        { id: 71, descricao: 'x', destinatario_apto: '9', destinatario_bloco: null, codigo_rastreio: null, status: 'Aguardando', recebido_em: dia(45), id_condominio: 1 },
+        { id: 72, descricao: 'x', destinatario_apto: '9', destinatario_bloco: null, codigo_rastreio: null, status: 'Retirada', recebido_em: dia(45), id_condominio: 1 },
+      ] };
+      expect((await montar(d).svc.buscar(1, 'encomenda 9')).map((c) => c.id)).toEqual([71]);
     });
     it('rótulo da encomenda não traz a descrição livre, mas a busca casa por ela', async () => {
       const { svc } = montar(extra);
