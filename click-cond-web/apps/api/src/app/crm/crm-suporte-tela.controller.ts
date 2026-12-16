@@ -72,10 +72,10 @@ export class CrmSuporteTelaController {
     return this.servico.continuar(sid, this.operador(user));
   }
 
-  /** Qualquer operadora pode encerrar (encerrar nunca é perigoso). */
+  /** Só a operadora dona da sessão encerra; a pedida ainda sem operadora, qualquer uma (409 para as outras). */
   @Post(':sid/encerrar')
   @HttpCode(200)
   async encerrar(@Param('sid', ParseIntPipe) sid: number, @ReqUser() user: JwtPayload) {
-    return this.servico.encerrar(sid, 'operadora', 'encerrada pelo suporte da Prestare', this.operador(user));
+    return this.servico.encerrarPelaOperadora(sid, this.operador(user));
   }
 }

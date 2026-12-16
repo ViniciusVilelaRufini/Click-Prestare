@@ -16,7 +16,7 @@ function montar() {
     sinal: jest.fn(async () => ({ ok: true, teto_em: null })),
     ligarControle: jest.fn(async () => ({ id: 1, controle: true })),
     continuar: jest.fn(async () => ({ id: 1 })),
-    encerrar: jest.fn(async () => ({ id: 1, status: 'encerrada' })),
+    encerrarPelaOperadora: jest.fn(async () => ({ id: 1, status: 'encerrada' })),
   };
   return { servico, ctrl: new CrmSuporteTelaController(servico) };
 }
@@ -59,7 +59,8 @@ describe('CrmSuporteTelaController', () => {
     expect(servico.sinal).toHaveBeenCalledWith(1, op);
     expect(servico.ligarControle).toHaveBeenCalledWith(1, op, true);
     expect(servico.continuar).toHaveBeenCalledWith(1, op);
-    expect(servico.encerrar).toHaveBeenCalledWith(1, 'operadora', 'encerrada pelo suporte da Prestare', op);
+    // Só a dona da sessão encerra (a pedida sem operadora, qualquer uma): a regra é do serviço.
+    expect(servico.encerrarPelaOperadora).toHaveBeenCalledWith(1, op);
   });
 
   it('controle sem booleano → 400', async () => {

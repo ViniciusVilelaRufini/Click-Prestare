@@ -1,17 +1,24 @@
-import { Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import {
+  ConnectedSocket,
+  MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
   OnGatewayInit,
+  SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { ConferenciaIndisponivelException, JwtStrategy } from '../auth/jwt.strategy';
-import { idFuncionarioPortariaDoToken } from '../auth/usuario-do-token.util';
+import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
+import { isSindicoEstrito } from '../auth/tenant.util';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { SUPORTE_TELA } from '../suporte-tela/suporte-tela.token';
+import { ClienteConsoles, ConsoleDoSocket, OperadoraDoSocket, ServicoTela, TelaNoSocket } from './tela.gateway-parte';
 import { ID_REPLICA, PresencaRedis, RENOVAR_PRESENCA_MS } from './presenca-redis';
 import { PrismaService } from '../prisma/prisma.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -59,6 +66,9 @@ const prefixoPresencaBanco = (sala: string) => `rt:presenca:${sala}:`;
 /** O token não pôde ser conferido agora (banco/JwtStrategy fora) — não é revogação. */
 class SemConferencia extends Error {}
 
+/** Mensagem do socket.io: 2 MB (o snapshot da tela vai em pedaços de até 256 KB; o padrão é 1 MB). */
+export const MAX_MENSAGEM_SOCKET = 2 * 1024 * 1024;
+
 /**
  * Gateway WebSocket para eventos em tempo real do portaria-web — hoje só a
  * autorização remota de visitante (era o polling mais agressivo, 3s).
@@ -81,12 +91,17 @@ class SemConferencia extends Error {}
  * com a credencial trocada; síndico/QR sem vínculo; senha trocada). Antes era só jwt.verify, e quem perdia o
  * acesso seguia recebendo os eventos do condomínio. As conexões abertas são reconferidas a cada RECONFERIR_MS,
  * e o token vencido também cai.
+ *
+ * Tela do console (suporte remoto): o token do CRM (`role: 'crm_admin'`, conferido como no CrmAdminGuard) conecta
+ * sem sala de condomínio e só entra na sala `tela:<sid>` da sessão ativa dele (`tela:entrar`). A presença dos
+ * consoles (`console:onde`), o repasse e os comandos ficam em tela.gateway-parte.ts.
  */
 @WebSocketGateway({
   path: '/api/socket.io',
   cors: { origin: true, credentials: true },
+  maxHttpBufferSize: MAX_MENSAGEM_SOCKET,
 })
-export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, OnModuleDestroy {
+export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeGateway.name);
   private timer?: ReturnType<typeof setInterval>;
   private strategy: JwtStrategy | null = null;
@@ -112,6 +127,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Salas que esta réplica gravou no banco (sala esvaziada → linha apagada). */
   private readonly salasNoBanco = new Set<string>();
   private _estadoComp?: EstadoCompartilhado | null;
+  /** Tela do console: presença dos consoles, sala da sessão, repasse e comandos. */
+  readonly tela = new TelaNoSocket(() => this.server);
 
   @WebSocketServer()
   server!: Server;
@@ -164,6 +181,25 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
+  /**
+   * Liga a tela ao SuporteTelaService (por token, sem importar a classe: ciclo de import pelo
+   * SuporteConversasService) e passa a ser a presença dos consoles dele. Sem o serviço (testes antigos), nada.
+   */
+  onModuleInit(): void {
+    this.ligarTela();
+  }
+
+  private ligarTela(): void {
+    const pegar = <T>(token: unknown): T | null => {
+      try {
+        return (this.moduleRef?.get(token as any, { strict: false }) as T) ?? null;
+      } catch {
+        return null;
+      }
+    };
+    this.tela.ligar(pegar<ServicoTela>(SUPORTE_TELA), pegar<AuditoriaService>(AuditoriaService));
+  }
+
   async afterInit(server?: Server) {
     // O timer sobe antes do Redis: a revogação das sessões não pode esperar a conexão.
     this.timer = setInterval(() => void this.reconferirConexoes(), RECONFERIR_MS);
@@ -178,6 +214,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (redis && alvo) {
         alvo.adapter(redis.adaptador);
         this.presenca = new PresencaRedis(redis.redis);
+        // O mesmo cliente (node-redis) guarda os consoles abertos num hash por condomínio.
+        this.tela.usarRedis(redis.redis as unknown as ClienteConsoles);
         this.timerPresenca = setInterval(() => void this.renovarPresenca(), RENOVAR_PRESENCA_MS);
         this.timerPresenca.unref?.();
       }
@@ -208,6 +246,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    await this.tela.parar().catch(() => undefined);
     if (this.timerPresenca) clearInterval(this.timerPresenca);
     this.timerPresenca = undefined;
     if (this.timerBatimento) clearInterval(this.timerBatimento);
@@ -266,6 +305,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         comandos.push(presenca.anunciar(sala, true));
       }
       comandos.push(...this.retiradasVazias(presenca));
+      comandos.push(this.tela.renovar());
       await Promise.allSettled(comandos);
     } catch (err: any) {
       this.logger.warn(`Renovação da presença falhou: ${err?.message ?? err}`);
@@ -309,7 +349,40 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     // O token do operador enxerga vários condomínios: sem a JwtStrategy (ativo + cred), a assinatura
     // sozinha não basta. Fail-closed, ao contrário dos tokens de condomínio.
     else if (payload?.papel === 'operador_central') throw new SemConferencia('operador da central sem conferência de revogação');
+    if (payload?.role === 'crm_admin') await this.conferirCrm(payload);
     return payload;
+  }
+
+  /**
+   * Token do CRM: a mesma regra do CrmAdminGuard (o admin segue ativo no banco; o token vale 365 dias). Sem
+   * Prisma nenhum: fail-closed. Banco em modo mock (dev, sem conexão): aceita, como o guard.
+   */
+  private async conferirCrm(payload: JwtPayload): Promise<void> {
+    const prisma = this.prisma;
+    if (!prisma) throw new SemConferencia('CRM sem banco para conferir o admin');
+    if (!prisma.isConnected) return;
+    const id = Number(payload.sub);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('token do CRM sem admin');
+    let admin: { id: number } | null;
+    try {
+      admin = await prisma.crm_Admins.findFirst({ where: { id, ativo: 1 }, select: { id: true } });
+    } catch (err: any) {
+      throw new SemConferencia(`admin do CRM não conferido (${err?.message ?? err})`);
+    }
+    if (!admin) throw new Error('conta do CRM desativada');
+  }
+
+  /** Quem está no console, pelo JWT: porteiro (Funcionarios_Portaria.id) ou síndico (Users.id). Outro: null. */
+  private consoleDoToken(payload: JwtPayload, idCondominio: number): ConsoleDoSocket | null {
+    const u: any = payload;
+    const nome = (padrao: string) => String(u?.nome || u?.user?.nome || u?.user?.name || padrao).slice(0, 120);
+    const idPorteiro = idFuncionarioPortariaDoToken(payload);
+    if (idPorteiro) return { idCondominio, tipo: 'funcionario_portaria', id: idPorteiro, nome: nome('Portaria') };
+    if (isSindicoEstrito(payload)) {
+      const id = idUsuarioDoToken(payload);
+      if (id) return { idCondominio, tipo: 'sindico', id, nome: nome('Síndico') };
+    }
+    return null;
   }
 
   async handleConnection(client: Socket) {
@@ -324,6 +397,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       await this.esperarAdaptador();
       // Caiu durante a espera: join agora deixaria o id órfão nas salas do adaptador.
       if (client.disconnected) return;
+      // CRM: nenhuma sala aqui; só a da sessão de tela, pelo tela:entrar (dona da sessão ativa).
+      if (payload?.role === 'crm_admin') {
+        const crm: OperadoraDoSocket = { id: Number(payload.sub), nome: String(payload.nome ?? 'Operador').slice(0, 120) };
+        client.data = { ...(client.data ?? {}), token, crm };
+        return;
+      }
       if (payload?.papel === 'operador_central' && !payload?.id_condominio) {
         // Senha temporária ainda não trocada: nenhuma rota da central vale (operadorDoToken), o socket também não.
         if (payload.trocar_senha) throw new Error('operador da central precisa trocar a senha');
@@ -335,7 +414,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       const idCondominio = payload?.id_condominio;
       if (!idCondominio) throw new Error('token sem id_condominio (console apenas)');
 
-      client.data = { ...(client.data ?? {}), token };
+      const console_ = this.consoleDoToken(payload, Number(idCondominio));
+      client.data = { ...(client.data ?? {}), token, ...(console_ ? { console: console_ } : {}) };
       client.join(`condominio:${idCondominio}`);
       // Interfone: sala só dos porteiros (o síndico no console não atende o
       // interfone). É ela que diz se há "porteiro online" para transferir.
@@ -377,8 +457,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  /** O socket.io já tirou o client das salas; aqui só se retira o anúncio da sala que ficou vazia. Nunca lança. */
-  async handleDisconnect(_client?: Socket): Promise<void> {
+  /**
+   * O socket.io já tirou o client das salas; aqui se retira o anúncio da sala que ficou vazia e o console da
+   * presença (com a graça da sessão de tela, se ele era o alvo). Nunca lança.
+   */
+  async handleDisconnect(client?: Socket): Promise<void> {
+    if (client) await this.tela.aoDesconectar(client);
     const presenca = this.presenca;
     if (!presenca) return;
     try {
@@ -445,6 +529,52 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Evento só para os operadores da central conectados. */
   emitirCentral(evento: string, dados: unknown): void {
     this.server?.to(SALA_CENTRAL).emit(evento, dados);
+  }
+
+  // ------------------------------------------------------------ tela do console (tela.gateway-parte.ts)
+  // Sem guard global aqui (o Nest não aplica APP_GUARD nos gateways): quem é quem vem do handshake
+  // (client.data.console / client.data.crm). Cada handler nunca lança e responde no ack { ok, erro? }.
+
+  /** Console: `console:onde {rota}` ao conectar e a cada troca de rota (presença). */
+  @SubscribeMessage('console:onde')
+  consoleOnde(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.registrarConsole(client, dados);
+  }
+
+  /** Console: `tela:retomar {sid}` depois do F5 ou de reconectar (socket novo). */
+  @SubscribeMessage('tela:retomar')
+  telaRetomar(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.retomar(client, dados);
+  }
+
+  /** Console → operadora: lote de eventos da gravação (a cada 200 ms). */
+  @SubscribeMessage('tela:eventos')
+  telaEventos(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.eventos(client, dados);
+  }
+
+  /** Console → operadora: snapshot completo em pedaços. */
+  @SubscribeMessage('tela:snapshot')
+  telaSnapshot(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.snapshot(client, dados);
+  }
+
+  /** CRM: entra na sala da sessão ativa dela. */
+  @SubscribeMessage('tela:entrar')
+  telaEntrar(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.entrar(client, dados);
+  }
+
+  /** CRM: sai da sala da sessão (fechou o visor). */
+  @SubscribeMessage('tela:sair')
+  telaSair(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.sair(client, dados);
+  }
+
+  /** CRM → console: destacar, clicar, digitar, rolar. */
+  @SubscribeMessage('tela:comando')
+  telaComando(@ConnectedSocket() client: Socket, @MessageBody() dados: unknown) {
+    return this.tela.comando(client, dados);
   }
 
   /** Há ao menos um operador da central conectado (em qualquer réplica)? Nunca lança. */

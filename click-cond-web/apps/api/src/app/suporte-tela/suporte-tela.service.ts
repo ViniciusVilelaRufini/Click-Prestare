@@ -104,6 +104,7 @@ export const MOTIVO_CHAVE_DESLIGADA = 'o síndico desligou o acesso direto';
 export const MOTIVO_PEDIDO_EXPIROU = 'pedido sem resposta por 15 min';
 export const MOTIVO_SEM_SINAL = 'visor sem sinal por 10 min';
 export const MOTIVO_TETO = 'teto de 60 min';
+export const MOTIVO_OPERADORA = 'encerrada pelo suporte da Prestare';
 
 const ABERTAS: StatusTela[] = ['pedida', 'ativa'];
 const MAX_NOME = 120;
@@ -351,12 +352,19 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
    * Encerra (idempotente): a primeira chamada grava o fim, emite, audita e avisa o chat; as seguintes só
    * devolvem a sessão como está.
    */
-  async encerrar(id: number, por: EncerradaPor, motivo: string, quem?: QuemConsole | Operadora): Promise<SessaoTela> {
+  async encerrar(
+    id: number,
+    por: EncerradaPor,
+    motivo: string,
+    quem?: QuemConsole | Operadora,
+    /** Só encerra se a operadora da sessão ainda for esta (null = sem operadora). Ausente = qualquer. */
+    seOperador?: number | null,
+  ): Promise<SessaoTela> {
     const antes = await this.sessaoOu404(id);
     if (antes.status === 'encerrada') return antes;
     const motivoFim = String(motivo ?? '').trim().slice(0, MAX_MOTIVO) || 'encerrada';
     const r = await this.prisma.suporte_Telas.updateMany({
-      where: { id, status: { in: ABERTAS } },
+      where: { id, status: { in: ABERTAS }, ...(seOperador !== undefined ? { operador_id: seOperador } : {}) },
       data: { status: 'encerrada', fim: new Date(), encerrada_por: por, motivo_fim: motivoFim },
     });
     const depois = await this.sessaoOu404(id);
@@ -373,6 +381,32 @@ export class SuporteTelaService implements OnModuleInit, OnModuleDestroy {
     });
     await this.avisarChat(depois, TEXTO_ENCERRADA);
     return depois;
+  }
+
+  /**
+   * Encerrar pelo CRM: só a operadora dona da sessão. A pedida ainda sem operadora qualquer uma encerra.
+   * O update é condicional à operadora vista, então quem abriu o visor no meio do caminho não perde a sessão.
+   */
+  async encerrarPelaOperadora(id: number, operador: Operadora): Promise<SessaoTela> {
+    const s = await this.sessaoOu404(id);
+    if (s.status === 'encerrada') return s;
+    if (s.operador_id != null && s.operador_id !== operador.id) throw new ConflictException('outra operadora está nesta sessão');
+    const depois = await this.encerrar(id, 'operadora', MOTIVO_OPERADORA, operador, s.operador_id);
+    if (depois.status !== 'encerrada') throw new ConflictException('outra operadora está nesta sessão');
+    return depois;
+  }
+
+  /**
+   * O console reconectou (F5 ou queda da rede) com outro socket: a sessão aberta passa para o socket novo.
+   * Condicional ao socket antigo; devolve null se não conferiu ou se a sessão já não está aberta.
+   */
+  async trocarSocket(id: number, antigo: string, novo: string): Promise<SessaoTela | null> {
+    const r = await this.prisma.suporte_Telas.updateMany({
+      where: { id, alvo_socket: antigo, status: { in: ABERTAS } },
+      data: { alvo_socket: novo },
+    });
+    if (Number(r?.count ?? 0) !== 1) return null;
+    return this.porId(id);
   }
 
   /** Sinal do visor da operadora (a cada 30 s enquanto aberto e visível). Guardado entre instâncias. */

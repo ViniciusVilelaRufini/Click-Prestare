@@ -241,6 +241,68 @@ describe('SuporteTelaService', () => {
     });
   });
 
+  describe('encerrarPelaOperadora (CRM: só a dona da sessão)', () => {
+    it('a dona encerra (por operadora, motivo do suporte)', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.abrirVisor(1, ana);
+      await expect(servico.encerrarPelaOperadora(1, ana)).resolves.toMatchObject({ status: 'encerrada', encerrada_por: 'operadora' });
+    });
+
+    it('outra operadora → 409 e a sessão segue ativa', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.abrirVisor(1, ana);
+      await expect(servico.encerrarPelaOperadora(1, bia)).rejects.toBeInstanceOf(ConflictException);
+      expect((await servico.porId(1))!.status).toBe('ativa');
+    });
+
+    it('pedida sem operadora: qualquer operadora encerra', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await expect(servico.encerrarPelaOperadora(1, bia)).resolves.toMatchObject({ status: 'encerrada', encerrada_por: 'operadora' });
+    });
+
+    it('a pedida virou de outra operadora no meio do caminho → 409, sem encerrar', async () => {
+      const { servico, prisma, telas } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      // Ana abre o visor entre a leitura de Bia e o update condicional.
+      const original = prisma.suporte_Telas.findFirst.getMockImplementation();
+      prisma.suporte_Telas.findFirst.mockImplementationOnce(async (a: any) => {
+        const r = await original(a);
+        Object.assign(telas[0], { status: 'ativa', operador_id: 7, operador_nome: 'Ana' });
+        return r;
+      });
+      await expect(servico.encerrarPelaOperadora(1, bia)).rejects.toBeInstanceOf(ConflictException);
+      expect(telas[0].status).toBe('ativa');
+    });
+
+    it('já encerrada devolve como está; inexistente → 404', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await servico.encerrar(1, 'porteiro', 'x');
+      await expect(servico.encerrarPelaOperadora(1, bia)).resolves.toMatchObject({ status: 'encerrada', encerrada_por: 'porteiro' });
+      await expect(servico.encerrarPelaOperadora(9, bia)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('trocarSocket (F5/reconexão do console)', () => {
+    it('move a sessão aberta do socket antigo para o novo', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await expect(servico.trocarSocket(1, 'sock-porteiro', 'sock-novo')).resolves.toMatchObject({ alvo_socket: 'sock-novo' });
+      await expect(servico.atualDoConsole(3, 'sock-novo')).resolves.toMatchObject({ id: 1 });
+    });
+
+    it('socket antigo que não confere ou sessão encerrada → null', async () => {
+      const { servico } = montar();
+      await servico.pedirPeloConsole(3, porteiro, 'sock-porteiro');
+      await expect(servico.trocarSocket(1, 'outro', 'sock-novo')).resolves.toBeNull();
+      await servico.encerrar(1, 'porteiro', 'x');
+      await expect(servico.trocarSocket(1, 'sock-porteiro', 'sock-novo')).resolves.toBeNull();
+    });
+  });
+
   describe('sinal, controle e continuar (só a operadora da sessão ativa)', () => {
     async function ativa() {
       const m = montar();
