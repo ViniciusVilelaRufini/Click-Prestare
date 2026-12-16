@@ -413,6 +413,55 @@ Testes:
 
 - [ ] Steps TDD e commit `feat(crm): diagnóstico da IA no Atendimento com confirmação`.
 
+### Task 11b: Chat — Nova conversa, Arquivar, Limpar tela, Arquivadas
+
+Pedido do dono em 16/12, aprovado: "Limpar" só limpa a tela do porteiro, e a Prestare mantém o histórico no CRM.
+
+**Files:**
+- `click-cond-web/prisma/sql/2026-12-16-diagnostico.sql` (acrescentar ALTER) e `schema.prisma` (`Suporte_Conversas`).
+- `apps/api/src/app/suporte-conversas/suporte-conversas.service.ts` e `.controller.ts` (+specs).
+- `apps/portaria-web/src/app/ajuda/ajuda-painel.component.ts` e `ajuda.service.ts` (+specs).
+- `apps/crm-web/src/app/crm/tabs/crm-atendimento.component.ts` (só o selo).
+
+**Interfaces:**
+
+Colunas novas em `suporte_conversas`:
+- `arquivada_em DATETIME(3) NULL`;
+- `limpa_ate_id INT NULL` (o console esconde mensagens com id ≤ esse valor).
+
+Endpoints do console. Só o abridor (`minha()`); qualquer outra conversa → 404.
+- `POST condominios/:idCondominio/suporte/conversas/:id/arquivar`:
+  - grava `status='resolvida'`, `resolvida_em=agora`, `arquivada_em=agora`, `ia_ativa=0`, `como_resolveu='Arquivada pela portaria'`;
+  - grava uma mensagem de sistema "Conversa arquivada pela portaria";
+  - cancela a resposta da IA em curso;
+  - é idempotente;
+  - auditoria `SUPORTE_REMOTO`.
+- `POST .../conversas/:id/limpar`: `limpa_ate_id = id da última mensagem`.
+- `GET .../conversas/arquivadas`: as 20 últimas do abridor com `arquivada_em` não nulo, como `{id, criada_em, arquivada_em, resumo}`. O `resumo` é a 1ª mensagem do porteiro com até 80 caracteres.
+- `GET .../conversas/:id/mensagens`: passa a filtrar `id > limpa_ate_id` só para o console (o CRM continua vendo tudo). Funciona também para conversa arquivada, que é só leitura: enviar mensagem nela → 409.
+
+"Nova conversa" é do lado do console: arquiva a atual e limpa o estado do painel. A próxima mensagem abre conversa nova pelo `POST` de sempre (`abrirOuAtual` só reaproveita conversa não resolvida).
+
+Console (menu "⋯" ao lado do ✕):
+- **Nova conversa**, **Arquivar**, **Limpar tela** e **Arquivadas (N)**.
+- Com status `em_atendimento`, Nova conversa e Arquivar pedem confirmação pelo `ConfirmService` existente: "Um atendente da Prestare está nesta conversa. Arquivar mesmo assim?".
+- **Arquivadas** abre uma lista. Clicar num item mostra a conversa só para leitura, com o botão "Voltar".
+- O passo a passo em andamento não é parado por nenhuma dessas ações.
+
+CRM: conversa com `arquivada_em` mostra o selo "Arquivada pela portaria".
+
+Testes:
+- arquivar outra conversa → 404;
+- arquivar duas vezes → idempotente;
+- limpar esconde do console e não do CRM;
+- enviar em arquivada → 409;
+- a próxima mensagem depois de arquivar abre conversa nova;
+- o menu renderiza;
+- confirmação em `em_atendimento`;
+- a lista de arquivadas abre só leitura.
+
+- [ ] Steps TDD e commit `feat(ajuda): nova conversa, arquivar, limpar tela e arquivadas no chat`.
+
 ### Task 12: Verificação, SQL no RDS, publicação e teste em produção
 
 - [ ] Rodar `scratchpad/verifica.sh`: tsc, jest de api, crm e console, build dos três, boot da API mapeando as rotas novas.
