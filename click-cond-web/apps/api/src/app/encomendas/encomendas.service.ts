@@ -52,7 +52,7 @@ type DestinoEncomenda = {
  * sem os avisos (pendência J13). Sem bloco, casa o número em qualquer bloco,
  * como sempre fez o ramo de Moradores.
  */
-function whereDaUnidade(e: {
+export function whereDaUnidade(e: {
   id_condominio: number | null;
   destinatario_apto: string | null;
   destinatario_bloco: string | null;
