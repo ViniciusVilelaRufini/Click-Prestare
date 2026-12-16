@@ -389,6 +389,11 @@ export class FichaConvite implements Ficha {
     ]);
     const { liberaEntrada, dentro, categoria } = onde;
     const out: PinNoTerminal[] = [];
+    // Categorias de todos os aparelhos que gravam senha, em paralelo (fora do laço sequencial).
+    const comSenha = devices.filter((d) => capacidadeCredencial(d).senha);
+    const categorias = new Map(await Promise.all(
+      comSenha.map(async (d) => [d.id, await comPrazo(() => this.facial.categoriasPermitidasNoDispositivo(d), PRAZO_CONSULTA_MS)] as const),
+    ));
     for (const d of devices) {
       if (!capacidadeCredencial(d).senha) continue;
       const conflito = idsAlheiosDoDevice(d).has(pin) || conflitos.has(`${d.id}|${pin}`);
@@ -401,7 +406,7 @@ export class FichaConvite implements Ficha {
         out.push({ device: d, estado: 'nao_precisa', porque: 'é só de entrada e a pessoa já está dentro' });
         continue;
       }
-      const rCat = await comPrazo(() => this.facial.categoriasPermitidasNoDispositivo(d), PRAZO_CONSULTA_MS);
+      const rCat = categorias.get(d.id)!;
       if (rCat.ok && !this.facial.categoriaAutorizada(rCat.valor, categoria)) {
         out.push({ device: d, estado: 'nao_precisa', porque: `não aceita ${categoria}` });
         continue;

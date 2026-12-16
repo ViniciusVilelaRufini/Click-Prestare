@@ -39,6 +39,13 @@ describe('DiagnosticoService', () => {
   beforeEach(() => jest.useFakeTimers({ now: AGORA }));
   afterEach(() => jest.useRealTimers());
 
+  it('alvo corrigido pela ficha vale para a execução e para a linha gravada', async () => {
+    const { servico, tabela } = montar();
+    servico.registrar({ id: 'aparelhos', alvos: ['morador'], conferir: async () => ({ alvo: { tipo: 'pessoa' as const, id: 99 }, rotulo: 'r', verificacoes: [], achados: [], correcoes: [] }) });
+    await servico.executar('aparelhos', ctx(), alvo);
+    expect(tabela.create.mock.calls[0][0].data).toMatchObject({ alvo_tipo: 'pessoa', alvo_id: 99 });
+  });
+
   it('emite ids por execução e grava a linha', async () => {
     const { servico, tabela } = montar();
     const ex = await servico.executar('pessoa', ctx(), alvo);

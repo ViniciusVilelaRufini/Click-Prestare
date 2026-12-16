@@ -127,6 +127,19 @@ describe('FichaConvite', () => {
     expect(ficha.alvos).toEqual(['pessoa', 'visitante']);
   });
 
+  it('categorias dos aparelhos são consultadas em paralelo, não uma a uma', async () => {
+    const { ficha, facial } = montar();
+    let abertos = 0;
+    let liberar!: () => void;
+    const porta = new Promise<void>((res) => { liberar = res; });
+    facial.categoriasPermitidasNoDispositivo.mockImplementation(async () => { abertos++; await porta; return null; });
+    const p = ficha.conferir(ctx, alvoPessoa);
+    for (let i = 0; i < 60; i++) await Promise.resolve();
+    expect(abertos).toBeGreaterThanOrEqual(2);
+    liberar();
+    await p;
+  });
+
   it('tudo gravado: 5 verificações na ordem, PIN só pelos 2 últimos dígitos e só escalar (mesmo assim não abre)', async () => {
     const { ficha, prisma } = montar();
     const r = await ficha.conferir(ctx, alvoPessoa);

@@ -269,6 +269,7 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
       const r = await Promise.race([Promise.resolve().then(() => f.conferir(ctx, alvo)), teto]);
       if (r === 'teto') return semFicha('A verificação demorou demais e foi interrompida.', f.id);
       return {
+        ...(r.alvo ? { alvo: r.alvo } : {}),
         rotulo: r.rotulo ?? '',
         verificacoes: r.verificacoes ?? [],
         achados: r.achados ?? [],
