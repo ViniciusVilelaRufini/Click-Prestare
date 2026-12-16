@@ -23,6 +23,8 @@ function montar(dados: Linhas) {
 
 const mor = (id: number, nome: string, apto: string, cond = 1, bloco = 'A') => ({ id, nome, tipo: 'morador', bloco, apartamento: apto, id_condominio: cond });
 
+const dataCurtaTeste = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+
 describe('BuscaAlvoService', () => {
   const dados: Linhas = {
     moradores: [
@@ -128,7 +130,7 @@ describe('BuscaAlvoService', () => {
     };
     it('encomenda pela unidade, só até 30 dias e só do condomínio', async () => {
       const r = await montar(extra).svc.buscar(1, 'A 106', 'encomenda');
-      expect(r).toEqual([{ tipo: 'encomenda', id: 11, rotulo: 'Encomenda Caixa Amazon grande — A 106, aguardando desde 15/12' }]);
+      expect(r).toEqual([{ tipo: 'encomenda', id: 11, rotulo: 'Encomenda — A 106, aguardando desde 15/12' }]);
     });
     it('sem tipo, a palavra pacote/caixa/encomenda traz a encomenda; sem ela não', async () => {
       const { svc } = montar(extra);
@@ -147,6 +149,24 @@ describe('BuscaAlvoService', () => {
     });
     it('delivery pela unidade com a palavra delivery', async () => {
       expect((await montar(extra).svc.buscar(1, 'delivery A 106')).map((c) => c.id)).toEqual([21]);
+    });
+    it('frase natural: palavras de ligação não viram termo obrigatório', async () => {
+      const { svc } = montar(extra);
+      expect((await svc.buscar(1, 'encomenda do 106')).map((c) => c.id)).toEqual([11]);
+      expect((await svc.buscar(1, 'o porteiro Marcos não consegue entrar')).map((c) => c.id)).toEqual([31]);
+      expect((await svc.buscar(1, 'senha do porteiro marcos')).map((c) => c.id)).toEqual([31]);
+    });
+    it('rótulo da encomenda não traz a descrição livre, mas a busca casa por ela', async () => {
+      const { svc } = montar(extra);
+      const r = await svc.buscar(1, 'amazon', 'encomenda');
+      expect(r[0].rotulo).not.toMatch(/amazon/i);
+    });
+    it('consulta das abertas não leva a janela de 30 dias', async () => {
+      const { svc, prisma } = montar(extra);
+      await svc.buscar(1, 'A 106', 'encomenda');
+      const abertas = prisma.encomendas.findMany.mock.calls.map((c: any) => c[0]).find((a: any) => a.where.status?.in);
+      expect(abertas.where.recebido_em).toBeUndefined();
+      expect(abertas.take).toBeGreaterThan(0);
     });
     it('porteiro pelo login, só do condomínio', async () => {
       const { svc } = montar(extra);
@@ -171,17 +191,16 @@ describe('BuscaAlvoService', () => {
       await svc.buscar(1, 'A 106', 'encomenda');
       expect(prisma.encomendas.findMany.mock.calls[0][0].where.destinatario_apto).toEqual({ contains: '106' });
     });
-    it('rótulos: Esperando = a chegar; Retirada usa retirado_em; descrição cortada a 30', async () => {
+    it('rótulos: Esperando = a chegar; Retirada usa retirado_em; sem descrição', async () => {
       const r = await montar({ encomendas: [
         { id: 51, descricao: 'Mala', destinatario_apto: '9', destinatario_bloco: null, status: 'Esperando', recebido_em: new Date('2026-12-10T12:00:00'), id_condominio: 1 },
         { id: 52, descricao: 'Mala', destinatario_apto: '9', destinatario_bloco: null, status: 'Retirada', recebido_em: dia(10), retirado_em: new Date('2026-12-14T12:00:00'), id_condominio: 1 },
         { id: 53, descricao: 'X'.repeat(50), destinatario_apto: '9', destinatario_bloco: null, status: 'Aguardando', recebido_em: dia(3), id_condominio: 1 },
       ] }).svc.buscar(1, 'encomenda 9');
       const rot = (id: number) => r.find((c) => c.id === id)!.rotulo;
-      expect(rot(51)).toBe('Encomenda Mala — 9, a chegar, registrada em 10/12');
-      expect(rot(52)).toBe('Encomenda Mala — 9, retirada em 14/12');
-      expect(rot(53)).toContain('X'.repeat(30) + ' —');
-      expect(rot(53)).not.toContain('X'.repeat(31));
+      expect(rot(51)).toBe('Encomenda — 9, a chegar, registrada em 10/12');
+      expect(rot(52)).toBe('Encomenda — 9, retirada em 14/12');
+      expect(rot(53)).toBe('Encomenda — 9, aguardando desde ' + dataCurtaTeste(dia(3)));
     });
     it('PIN de visita não liberada em Visitas também não casa', async () => {
       const r = await montar({ visitas: [{ id: 1, id_pessoa: 5, codigo_acesso: '654321', liberado: 0, bloqueado: 0, data_hora_termino: null, is_prestador: 0, id_condominio: 1, pessoa: { id: 5, nome: 'Zé' }, apartamento: null }] }).svc.buscar(1, '654321');

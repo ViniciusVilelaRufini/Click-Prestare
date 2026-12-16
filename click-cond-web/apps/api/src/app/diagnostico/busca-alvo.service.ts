@@ -13,6 +13,8 @@ const JANELA_DELIVERY_DIAS = 2;
 const GATILHO_ENCOMENDA = new Set(['encomenda', 'encomendas', 'pacote', 'pacotes', 'caixa', 'caixas']);
 const GATILHO_DELIVERY = new Set(['delivery', 'entregador', 'ifood', 'rappi']);
 const GATILHO_PORTEIRO = new Set(['porteiro', 'login', 'senha', 'entrar', 'no', 'sistema']);
+/** Palavras de ligação e ruído de frase: nunca viram termo obrigatório da busca. */
+const RUIDO = new Set(['de', 'da', 'do', 'das', 'dos', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'para', 'pra', 'nao', 'consegue', 'conseguiu', 'esta', 'ta', 'recebeu', 'chegou', 'aviso', 'morador', 'moradora', 'porteiro', 'porteira', 'login', 'senha', 'entrar', 'sistema', 'encomenda', 'pacote', 'caixa', 'delivery', 'entregador']);
 const STATUS_DELIVERY: Record<string, string> = {
   AGENDADA: 'agendada', CHEGOU: 'entregador chegou', AGUARDANDO_AUTORIZACAO: 'aguardando autorização',
   AUTORIZADA: 'autorizada', RETIRADA_NA_PORTARIA: 'retirada na portaria', CONCLUIDA: 'concluída', CANCELADA: 'cancelada', RECUSADA: 'recusada',
@@ -167,7 +169,7 @@ export class BuscaAlvoService {
     }
 
     // Termos livres de uma consulta depois de tirar as palavras-gatilho (sobra o que filtra de fato).
-    const termos = (gatilho: Set<string>) => q.nome.filter((t) => !gatilho.has(t));
+    const termos = (gatilho: Set<string>) => q.nome.filter((t) => !gatilho.has(t) && !RUIDO.has(t));
     const temGatilho = (gatilho: Set<string>) => q.nome.some((t) => gatilho.has(t));
     const casaPalavra = (ts: string[], ...campos: unknown[]) => {
       const palavras = campos.flatMap((c) => normalizar(c).split(' ')).filter(Boolean);
@@ -183,7 +185,7 @@ export class BuscaAlvoService {
       // Recentes (qualquer status) + abertas dos 30 dias: a encomenda parada nunca some atrás das mais novas.
       const [recentes, abertas]: any[][] = await Promise.all([
         this.prisma.encomendas.findMany({ where: base, select: sel, orderBy: { recebido_em: 'desc' }, take: LIMITE_CONSULTA }),
-        this.prisma.encomendas.findMany({ where: { ...base, status: { in: ['Aguardando', 'Esperando'] } }, select: sel, orderBy: { recebido_em: 'desc' }, take: LIMITE_CONSULTA }),
+        this.prisma.encomendas.findMany({ where: { id_condominio: idCondominio, ...filtroUn, status: { in: ['Aguardando', 'Esperando'] } }, select: sel, orderBy: { recebido_em: 'desc' }, take: LIMITE_CONSULTA }),
       ]);
       const vistasEnc = new Set<number>();
       for (const e of [...abertas, ...recentes]) {
@@ -192,13 +194,12 @@ export class BuscaAlvoService {
         if (!unidadeCasa(q, e.destinatario_bloco, e.destinatario_apto) || !casaPalavra(ts, e.descricao, e.codigo_rastreio)) continue;
         vistasEnc.add(e.id);
         const aberta = e.status === 'Aguardando' || e.status === 'Esperando';
-        const curta = String(e.descricao ?? '').trim().slice(0, 30);
         const quando = e.status === 'Esperando' ? `a chegar, registrada em ${dataCurta(e.recebido_em)}`
           : e.status === 'Aguardando' ? `aguardando desde ${dataCurta(e.recebido_em)}`
           : e.status === 'Retirada' ? `retirada${e.retirado_em ? ' em ' + dataCurta(e.retirado_em) : ''}`
           : `${normalizar(e.status) || 'registrada'} em ${dataCurta(e.recebido_em)}`;
         const un = rotuloUnidade(e.destinatario_bloco, e.destinatario_apto);
-        achados.push({ tipo: 'encomenda', id: e.id, rotulo: `Encomenda ${curta} — ${un}, ${quando}`.trim(), exato: false, pin: false, ordem: aberta ? 5 : 6 });
+        achados.push({ tipo: 'encomenda', id: e.id, rotulo: `Encomenda — ${un ? un + ', ' : ''}${quando}`, exato: false, pin: false, ordem: aberta ? 5 : 6 });
       }
     }
 
