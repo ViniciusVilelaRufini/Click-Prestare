@@ -56,7 +56,9 @@ function montar() {
     }),
     estadoAjudante: jest.fn(async () => marca),
   };
-  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  // Uma função só para os dois: o comando de PC usa a obrigatória (a falha propaga), o resto a comum.
+  const registrar = jest.fn(async (_d?: any) => undefined);
+  const auditoria: any = { registrar, registrarObrigatorio: registrar };
   const strategy = { validate: jest.fn(async (p: any) => p) };
   const moduleRef: any = {
     get: jest.fn((tok: unknown) => {
@@ -404,6 +406,43 @@ describe('RealtimeGateway — tela inteira do computador (ajudante do PC)', () =
       for (let i = 0; i < 41; i++) r.push(await m.gw.telaComandoPc(op, { sid: 12, tipo: 'mover', x: 0.5, y: 0.5 }));
       expect(r.filter((x) => x.ok)).toHaveLength(40);
       expect(r[40]).toMatchObject({ ok: false, erro: 'comandos demais' });
+    });
+
+    it('auditoria fora do ar: o comando auditado NÃO vai ao ajudante e a operadora recebe o motivo; mover segue', async () => {
+      const m = montar();
+      m.sessoes.set(12, sessaoPc({ controle: true }));
+      const op = await crm(m);
+      m.auditoria.registrar.mockRejectedValue(new Error('banco fora'));
+      for (const c of [
+        { sid: 12, tipo: 'clicar', x: 0.1, y: 0.2 },
+        { sid: 12, tipo: 'texto', texto: 'oi' },
+        { sid: 12, tipo: 'tecla', tecla: 'Enter' },
+        { sid: 12, tipo: 'destacar', x: 0.1, y: 0.2 },
+        { sid: 12, tipo: 'rolar', x: 0.1, y: 0.2, delta: 1 },
+      ]) {
+        await expect(m.gw.telaComandoPc(op, c)).resolves.toEqual({ ok: false, erro: 'auditoria indisponível: comando não enviado' });
+      }
+      expect(m.emitidos.filter((e) => e.evento === 'tela:comando-pc')).toEqual([]);
+      expect(m.logger.warn).toHaveBeenCalledWith(expect.stringMatching(/auditoria/i));
+      // mover não é auditado: segue
+      await expect(m.gw.telaComandoPc(op, { sid: 12, tipo: 'mover', x: 0.5, y: 0.5 })).resolves.toEqual({ ok: true });
+      // rolar recusado não gastou a janela de 10 s: com a auditoria de volta, o próximo audita e vai
+      m.auditoria.registrar.mockResolvedValue(undefined);
+      await expect(m.gw.telaComandoPc(op, { sid: 12, tipo: 'rolar', x: 0.1, y: 0.2, delta: 1 })).resolves.toEqual({ ok: true });
+      expect(m.auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ descricao: expect.stringMatching(/rolou/) }));
+    });
+
+    it('sessão encerrada zera o limitador de comandos da operadora (a próxima sessão começa livre)', async () => {
+      const m = montar();
+      m.sessoes.set(12, sessaoPc({ controle: true }));
+      const op = await crm(m);
+      await m.gw.telaEntrar(op, { sid: 12 });
+      for (let i = 0; i < 40; i++) await m.gw.telaComandoPc(op, { sid: 12, tipo: 'mover', x: 0.5, y: 0.5 });
+      await expect(m.gw.telaComandoPc(op, { sid: 12, tipo: 'mover', x: 0.5, y: 0.5 })).resolves.toMatchObject({ erro: 'comandos demais' });
+      m.sessoes.get(12)!.status = 'encerrada';
+      m.transicoes.next({ sid: 12, idCondominio: 3, alvoSocketId: 'pc:portaria:2', status: 'encerrada', controle: false, operadora: 'Ana', forma: 'pc' });
+      m.sessoes.set(13, sessaoPc({ id: 13, controle: true }));
+      await expect(m.gw.telaComandoPc(op, { sid: 13, tipo: 'mover', x: 0.5, y: 0.5 })).resolves.toEqual({ ok: true });
     });
 
     it('tela:comando da forma A numa sessão de PC é recusado', async () => {

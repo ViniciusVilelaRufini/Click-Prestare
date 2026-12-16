@@ -62,7 +62,8 @@ export const TIPOS_COMANDO = ['destacar', 'clicar', 'digitar', 'rolar'] as const
 export type TipoComando = (typeof TIPOS_COMANDO)[number];
 
 export type ServicoTela = Pick<SuporteTelaService, 'porId' | 'atualDoConsole' | 'encerrar' | 'trocarSocket' | 'definirPresenca' | 'transicoes$'>;
-export type AuditoriaTela = Pick<AuditoriaService, 'registrar'>;
+/** `registrarObrigatorio` (a falha propaga) é usado pelos comandos de PC, que não saem sem auditoria. */
+export type AuditoriaTela = Pick<AuditoriaService, 'registrar'> & Partial<Pick<AuditoriaService, 'registrarObrigatorio'>>;
 
 /** O pedaço do node-redis usado aqui: só comandos de uma chave (o ElastiCache Serverless aceita). */
 export interface ClienteConsoles {

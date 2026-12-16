@@ -25,7 +25,8 @@ import {
  *  - quadros (JPEG do retângulo que mudou), cursor e estado de bloqueio vão do ajudante para a operadora
  *    (sala `tela:<sid>`), só de sessão `pc` ativa e dentro dos limites;
  *  - comandos de mouse e teclado vão da operadora dona da sessão para o ajudante, auditados (texto só pelo
- *    tamanho; clique sempre com a janela, ou "janela não identificada");
+ *    tamanho; clique sempre com a janela, ou "janela não identificada"). A auditoria é a garantia (LGPD): se o
+ *    registro falhar, o comando auditado NÃO vai e a operadora recebe "auditoria indisponível";
  *  - 30 s de graça quando o ajudante cai.
  *
  * Nada da tela é guardado: a API só repassa.
@@ -46,6 +47,7 @@ export const MARCA_A_CADA_MS = 10_000;
 /** Rolar é auditado no máximo uma vez a cada 10 s por sessão. */
 export const ROLAR_AUDITA_A_CADA_MS = 10_000;
 export const SEM_JANELA = 'janela não identificada';
+export const ERRO_AUDITORIA = 'auditoria indisponível: comando não enviado';
 
 const CACHE_SESSAO_MS = 2_000;
 const TETO_ADAPTADOR_MS = 2_000;
@@ -330,7 +332,7 @@ export class TelaPcNoSocket implements PcNaTela {
     const s = await this.sessao(sid, true);
     if (!s || s.forma !== 'pc' || s.status !== 'ativa' || s.operador_id !== op.id) return recusa('sessão não é sua ou não está ativa');
     if (tipo !== 'destacar' && !s.controle) return recusa('controle desligado');
-    await this.auditarComando(s, op, tipo, limpo, dados?.rotulo);
+    if (!(await this.auditarComando(s, op, tipo, limpo, dados?.rotulo))) return recusa(ERRO_AUDITORIA);
     this.servidor()?.to(salaTelaPc(sid)).emit('tela:comando-pc', limpo);
     return { ok: true };
   }
@@ -383,15 +385,15 @@ export class TelaPcNoSocket implements PcNaTela {
     }
   }
 
-  /** Auditoria do comando de PC: nunca o texto; clique sempre com a janela; mover não; rolar ≤ 1 a cada 10 s. */
-  private async auditarComando(s: SessaoTela, op: OperadoraDoSocket, tipo: TipoComandoPc, c: Record<string, unknown>, rotuloBruto: unknown): Promise<void> {
-    if (tipo === 'mover') return;
-    if (tipo === 'rolar') {
-      const agora = Date.now();
-      if (agora - (this.rolouEm.get(s.id) ?? 0) < ROLAR_AUDITA_A_CADA_MS) return;
-      if (this.rolouEm.size > 500) this.rolouEm.clear();
-      this.rolouEm.set(s.id, agora);
-    }
+  /**
+   * Auditoria do comando de PC: nunca o texto; clique sempre com a janela; mover não; rolar ≤ 1 a cada 10 s.
+   * true = pode seguir (auditado, ou não precisava). false = o registro falhou (ou não há auditoria): o comando
+   * não vai. Usa o `registrarObrigatorio` (a falha propaga) — o `registrar` comum engole o erro.
+   */
+  private async auditarComando(s: SessaoTela, op: OperadoraDoSocket, tipo: TipoComandoPc, c: Record<string, unknown>, rotuloBruto: unknown): Promise<boolean> {
+    if (tipo === 'mover') return true;
+    const agora = Date.now();
+    if (tipo === 'rolar' && agora - (this.rolouEm.get(s.id) ?? 0) < ROLAR_AUDITA_A_CADA_MS) return true;
     const detalhes: Record<string, unknown> = { sessao: s.id, evento: 'comando_pc', tipo };
     let acao: string;
     if (tipo === 'clicar') {
@@ -414,19 +416,30 @@ export class TelaPcNoSocket implements PcNaTela {
     } else {
       acao = 'rolou a tela';
     }
-    await this.auditoria
-      ?.registrar({
-        id_condominio: s.id_condominio,
-        usuario_nome: op.nome,
-        autor_id: op.id,
-        autor_tipo: 'crm_admin',
-        acao: 'SUPORTE_REMOTO',
-        modulo: 'suporte-tela',
-        entidade_id: s.id,
-        descricao: `Suporte da Prestare (${op.nome}) ${acao} na tela do computador ${s.alvo_nome}`,
-        detalhes,
-      })
-      .catch(() => undefined);
+    const auditoria = this.auditoria;
+    const registro = {
+      id_condominio: s.id_condominio,
+      usuario_nome: op.nome,
+      autor_id: op.id,
+      autor_tipo: 'crm_admin' as const,
+      acao: 'SUPORTE_REMOTO',
+      modulo: 'suporte-tela',
+      entidade_id: s.id,
+      descricao: `Suporte da Prestare (${op.nome}) ${acao} na tela do computador ${s.alvo_nome}`,
+      detalhes,
+    };
+    try {
+      if (!auditoria) throw new Error('auditoria não ligada');
+      await (auditoria.registrarObrigatorio ? auditoria.registrarObrigatorio(registro) : auditoria.registrar(registro));
+    } catch (err: any) {
+      this.logger.warn(`Auditoria do comando ${tipo} da sessão de PC ${s.id} falhou; comando não enviado: ${err?.message ?? err}`);
+      return false;
+    }
+    if (tipo === 'rolar') {
+      if (this.rolouEm.size > 500) this.rolouEm.clear();
+      this.rolouEm.set(s.id, agora);
+    }
+    return true;
   }
 
   // ------------------------------------------------------------ PcNaTela (TelaNoSocket)
@@ -450,6 +463,12 @@ export class TelaPcNoSocket implements PcNaTela {
       const e: EstadoTela = local && t.status === 'ativa' ? { ...estado, pc: this.bloqueadas.get(t.sid) ? 'bloqueada' : 'conectado' } : estado;
       srv?.to([salaTela(t.sid), salaTelaPc(t.sid)]).emit('tela:estado', e);
       if (t.status === 'encerrada') {
+        // Limitadores zerados: a operadora (e um ajudante novo) começam a próxima sessão livres.
+        for (const id of this.locaisNaSala(salaTela(t.sid))) this.taxaComandos.esquecer(id);
+        for (const id of this.locaisNaSala(salaTelaPc(t.sid))) {
+          this.taxaQuadros.esquecer(id);
+          this.taxaCursor.esquecer(id);
+        }
         this.cancelarGraca(t.sid);
         this.marcadoEm.delete(t.sid);
         this.rolouEm.delete(t.sid);
