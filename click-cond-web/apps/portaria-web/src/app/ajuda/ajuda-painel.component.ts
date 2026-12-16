@@ -34,7 +34,7 @@ const CONSULTA_COLUNA_AJUDA = '(min-width: 1024px)';
       data-teste="ajuda-painel"
       role="dialog"
       aria-label="Ajuda — Suporte Prestare"
-      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px] min-[1024px]:relative min-[1024px]:top-auto min-[1024px]:right-auto min-[1024px]:bottom-auto min-[1024px]:h-[calc(100vh-var(--chamada-faixa,0px))]min-[1024px]:shrink-0"
+      class="fixed top-0 left-0 right-[var(--chamada-coluna,0px)] bottom-[var(--chamada-faixa,0px)] z-[190] flex flex-col bg-[var(--bg-100)] border-l border-[var(--line-100)] min-[900px]:left-auto min-[900px]:w-[360px] ps-ajuda-painel"
     >
       <header class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--line-100)] relative">
         @if (ajuda.arquivadasAberta()) {

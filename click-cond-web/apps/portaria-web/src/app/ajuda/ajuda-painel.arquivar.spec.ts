@@ -87,7 +87,7 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     TestBed.resetTestingModule();
   });
 
-  it('coluna: abrir o painel publica --ajuda-coluna (360px) e fechar remove; o painel é filho do fluxo a partir de 1024 px', async () => {
+  it('coluna: abrir o painel publica --ajuda-coluna (360px) e fechar remove; o painel usa a classe de coluna', async () => {
     const raiz = document.documentElement.style;
     raiz.removeProperty('--ajuda-coluna');
     await montar(null);
@@ -97,7 +97,7 @@ describe('Ajuda — nova conversa, arquivar, limpar tela, arquivadas', () => {
     req('GET', /\/atual\?com_arquivadas=1$/).flush(null);
     await assentar();
     expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('360px');
-    expect(q('ajuda-painel')!.className).toContain('min-[1024px]:relative');
+    expect(q('ajuda-painel')!.className).toContain('ps-ajuda-painel');
     await clicar('ajuda-fechar');
     expect(q('ajuda-painel')).toBeNull();
     expect(raiz.getPropertyValue('--ajuda-coluna')).toBe('');
