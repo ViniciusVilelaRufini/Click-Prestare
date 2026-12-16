@@ -556,6 +556,8 @@ describe('SuporteIaService — buscar, diagnosticar e corrigir', () => {
     const prompt = ia.gerarComFerramentas.mock.calls[0][2];
     expect(prompt).toMatch(/não recebe notificação.*ficha app/);
     expect(prompt).toMatch(/Configurações > Reconhecimento facial/);
+    expect(prompt).toMatch(/app atualizado, em Configurações > Reconhecimento facial; se a opção não aparecer.*chame um atendente/);
+    expect(prompt).toMatch(/síndico também pode \(Moradores > abrir o morador > Revogar Biometria\)/);
     expect(prompt).toMatch(/nunca diga que enviou antes do botão/);
     expect(prompt).toMatch(/Nunca cite nome de outros moradores da unidade nem de visitantes/);
   });

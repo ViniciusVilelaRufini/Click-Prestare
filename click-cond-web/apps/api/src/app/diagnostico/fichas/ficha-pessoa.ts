@@ -44,7 +44,7 @@ const JANELA_NAO_IDENTIFICADO_MS = 2 * 3600_000;
 const GRAVADO_HA_MAIS_DE_MS = 10 * 60_000;
 const LIMITE_HISTORICO = 100;
 /** Reconhecimento facial no app (Task 9): onde o titular muda a resposta da biometria. */
-const ONDE_MUDA_BIOMETRIA = 'em Configurações > Reconhecimento facial (app atualizado)';
+const ONDE_MUDA_BIOMETRIA = 'no app atualizado, em Configurações > Reconhecimento facial (se a opção não aparecer, o app dele ainda não foi atualizado: chame um atendente)';
 const TEXTO_LEMBRETE_BIOMETRIA =
   'Abra o app para responder se autoriza o reconhecimento facial na portaria. Você pode aceitar ou recusar; a entrada por PIN e pela portaria continua.';
 

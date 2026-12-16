@@ -678,7 +678,7 @@ describe('FichaPessoa — pedir foto nova e lembrete de biometria (entrega 3)', 
     const { ficha } = montar({ autorizou: false, ultimosConsentimentos: [{ id_user: 50, aceito: 0 }], app: true });
     const r = await ficha.conferir(ctx, alvo);
     expect(codigos(r)).not.toContain('lembrar_biometria');
-    expect(r.achados[0]).toBe('Ana recusou a biometria no app. Só Ana pode mudar isso, em Configurações > Reconhecimento facial (app atualizado).');
+    expect(r.achados[0]).toBe('Ana recusou a biometria no app. Só Ana pode mudar isso, no app atualizado, em Configurações > Reconhecimento facial (se a opção não aparecer, o app dele ainda não foi atualizado: chame um atendente).');
   });
 
   it('lembrar_biometria não é soSindico (porteiro confirma pelo motor)', async () => {
@@ -703,7 +703,7 @@ describe('FichaPessoa — pedir foto nova e lembrete de biometria (entrega 3)', 
     const r = await ficha.conferir(ctx, alvo);
     expect(codigos(r)).not.toContain('lembrar_biometria');
     expect(consentimentos.situacaoBiometria).not.toHaveBeenCalled();
-    expect(r.achados[0]).toContain('Configurações > Reconhecimento facial (app atualizado)');
+    expect(r.achados[0]).toContain('no app atualizado, em Configurações > Reconhecimento facial');
   });
 
   it('pendente revogado pelo operador em outro cadastro → sem lembrete', async () => {
