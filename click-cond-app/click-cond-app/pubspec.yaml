@@ -6,7 +6,13 @@ publish_to: 'none'
 version: 1.2.61+116
 
 environment:
+  # O pubspec.lock exige Flutter >= 3.41.0 / Dart >= 3.11 (camera_avfoundation
+  # 0.10.3+1); o CI usa o Flutter 3.41.9. O piso do `sdk` fica em 3.4 de
+  # propósito: ele define a versão da linguagem do app, e subir para 3.11
+  # muda a semântica de `_` (wildcard, Dart 3.7) e liga 188 avisos novos.
+  # O `flutter: >=3.41.0` já garante o Dart 3.11 na prática.
   sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.41.0"
 
 dependencies:
   cupertino_icons: ^1.0.8
@@ -64,8 +70,12 @@ dependencies:
   flutter_callkit_incoming: ^3.1.6
   sip_ua: ^1.1.0
   flutter_webrtc: ^1.7.0
+  # Câmera própria da foto de rosto, com o detector no aparelho.
   camera: 0.12.0+2
-  google_mlkit_face_detection: 0.14.0
+  # 0.11.1 é a última com GoogleMLKit 6 / MLKitCommon 11 no iOS, que aceita
+  # GoogleUtilities 7 e GoogleDataTransport 9 — os do Firebase 10.29.0 fixado
+  # no ios/Podfile. As 0.12+ pedem GoogleMLKit 7-9 e o `pod install` falha.
+  google_mlkit_face_detection: 0.11.1
 dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_native_splash: ^2.4.0
