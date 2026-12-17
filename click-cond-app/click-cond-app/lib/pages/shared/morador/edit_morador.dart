@@ -28,7 +28,10 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 class EditMorador extends StatefulWidget {
-  const EditMorador({super.key});
+  const EditMorador({super.key, this.escolherFoto});
+
+  /// Troca o [getFotoRosto] nos testes.
+  final Future<FotoRosto?> Function(BuildContext)? escolherFoto;
 
   @override
   _EditMoradorPageState createState() => _EditMoradorPageState();
@@ -156,7 +159,9 @@ class _EditMoradorPageState extends State<EditMorador> {
   Future<void> _selectPhoto() async {
     // Selfie do titular: câmera própria com prova de vida. Galeria ou câmera
     // indisponível vão marcadas "sem prova de vida" (só aparece na ficha).
-    final res = await getFotoRosto(context, titular: true);
+    final escolher = widget.escolherFoto ??
+        (BuildContext c) => getFotoRosto(c, titular: true);
+    final res = await escolher(context);
     if (res == null) return; // cancelou: mantém a foto atual
     imageFile = res.arquivo;
     _provaDeVidaFeita = res.provaDeVidaFeita;
