@@ -1,0 +1,8 @@
+node_modules/
+package-lock.json
+# gerados por npm run bundle (vão no zip, não no git)
+extrator.cjs
+voz-producao.mjs
+transcribe-producao.mjs
+bundle-info.json
+resultado*.json
