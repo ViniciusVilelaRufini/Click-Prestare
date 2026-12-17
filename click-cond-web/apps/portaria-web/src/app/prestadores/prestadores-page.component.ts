@@ -196,21 +196,25 @@ export class PrestadoresPageComponent implements OnInit {
   onFotoAcessoSelecionada(event: any) {
     const file = event.target.files?.[0];
     if (!file) return;
-    compressImage(file)
-      .then((compressedBase64) => {
-        this.editAcessoFoto.set(compressedBase64);
-        this.editAcessoForm.foto_pessoa = compressedBase64;
-      })
-      .catch((err) => {
+    compressImage(file).then(
+      (compressedBase64) => this.usarFotoAcesso(event, compressedBase64),
+      (err) => {
         console.error('Erro ao comprimir imagem:', err);
         const reader = new FileReader();
-        reader.onload = (e: any) => {
-          const dataUrl = e.target.result as string;
-          this.editAcessoFoto.set(dataUrl);
-          this.editAcessoForm.foto_pessoa = dataUrl;
-        };
+        reader.onload = (e: any) => void this.usarFotoAcesso(event, e.target.result as string);
         reader.readAsDataURL(file);
-      });
+      },
+    );
+  }
+
+  /** Foto de rosto do acesso: mesma conferência do cadastro; recusou → limpa o input e não troca. */
+  private async usarFotoAcesso(event: any, dataUrl: string) {
+    if (!(await aceitarFotoDeUpload(dataUrl, this.analisarFoto))) {
+      if (event?.target) event.target.value = '';
+      return;
+    }
+    this.editAcessoFoto.set(dataUrl);
+    this.editAcessoForm.foto_pessoa = dataUrl;
   }
 
   salvarAcesso() {
