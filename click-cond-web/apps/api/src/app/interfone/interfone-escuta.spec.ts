@@ -638,6 +638,109 @@ describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => 
   });
 });
 
+describe('InterfoneEscutaService — escuta do porteiro fala a fala (17/12)', () => {
+  /** Manda as falas como o serviço de voz: a cada fala final, as últimas 3, uma por linha. */
+  async function falar(s: InterfoneEscutaService, falas: string[], passoMs = 2_000) {
+    const janela: string[] = [];
+    let agora = 5_000_000;
+    s.agora = () => agora;
+    for (const f of falas) {
+      janela.push(f);
+      if (janela.length > 3) janela.shift();
+      agora += passoMs;
+      await s.trecho(9, janela.join('\n'));
+    }
+  }
+  const sugestoes = (rt: { emitirPorteiro: jest.Mock }) =>
+    rt.emitirPorteiro.mock.calls.filter((c) => c[1] === 'interfone:sugestao').map((c) => c[2]);
+  const nomes = (rt: { emitirPorteiro: jest.Mock }) => sugestoes(rt).filter((d) => d.nome).map((d) => d.nome);
+
+  it('só a fala nova conta: "Meu nome é Vinícius" e depois "Qual é o sobrenome" dá só "Vinícius"', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['Meu nome é Vinícius', 'Qual é o sobrenome']);
+    expect(nomes(rt)).toEqual(['Vinícius']);
+  });
+
+  it('nome sem gatilho: "Vinícius Rufini"', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['bom dia', 'Vinícius Rufini']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Vinícius Rufini' }]);
+  });
+
+  it('sobrenome em outra fala: "Vinícius" + "Rufini" e "Vinícius" + "Vilela Rufini"; a sugestão leva o nome completo', async () => {
+    const um = montar();
+    await um.s.inicio(9);
+    await falar(um.s, ['meu nome é Vinícius', 'Rufini']);
+    expect(nomes(um.rt)).toEqual(['Vinícius', 'Vinícius Rufini']);
+    const dois = montar();
+    await dois.s.inicio(9);
+    await falar(dois.s, ['Vinícius', 'Vilela Rufini']);
+    expect(nomes(dois.rt)).toEqual(['Vinícius', 'Vinícius Vilela Rufini']);
+  });
+
+  it('sobrenome depois de ~30 s não entra; gatilho troca o nome', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['Vinícius', 'Rufini'], 31_000);
+    expect(nomes(rt)).toEqual(['Vinícius']);
+    await falar(s, ['meu nome é João Silva']);
+    expect(nomes(rt)).toEqual(['Vinícius', 'João Silva']);
+  });
+
+  it('CPF em grupos por extenso ao longo de três falas', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('CPF dígito a dígito em três falas', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['meu cpf é cinco dois nove', 'nove oito dois dois', 'quatro sete dois cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '52998224725' }]);
+  });
+
+  it('primeiro trecho com várias falas (as anteriores se perderam): lê todas, em ordem', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await s.trecho(9, 'Meu nome é Vinícius\nRufini\nsetecentos e setenta e sete');
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Vinícius Rufini' }]);
+    await s.trecho(9, 'Rufini\nsetecentos e setenta e sete\nRufini');
+    expect(sugestoes(rt)).toHaveLength(1);
+  });
+
+  it('o fim apaga o que a chamada ouviu: a escuta nova recomeça (nome solto volta a valer, dígitos zerados)', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['Vinícius Rufini', 'cento e onze, quatrocentos e quarenta e quatro']);
+    await s.fim(9, 'porteiro');
+    await s.inicio(9);
+    rt.emitirPorteiro.mockClear();
+    await falar(s, ['Ana Souza', 'setecentos e setenta e sete', 'trinta e cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Ana Souza' }]);
+  });
+
+  it('LGPD: nada do que foi ouvido (nome, sobrenome, dígitos) vai a log', async () => {
+    const espias = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+      jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+    );
+    try {
+      const { s } = montar();
+      await s.inicio(9);
+      await falar(s, ['Vinícius', 'Rufini', 'cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('nome=true'))).toBe(true);
+      expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('cpf=true'))).toBe(true);
+      for (const l of linhas) expect(l).not.toMatch(/Vin[ií]cius|Rufini|111444|11144477735|cento|setecentos/i);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+});
+
 describe('InterfoneEscutaService — diagnóstico do trecho do porteiro (15/12)', () => {
   /** Linhas de log do prefixo "escuta porteiro" (só metadados). */
   async function linhasDoTrecho(texto: string, chamada: any = base()): Promise<string[]> {

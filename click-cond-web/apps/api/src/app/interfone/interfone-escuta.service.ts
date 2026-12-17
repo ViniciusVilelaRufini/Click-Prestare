@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { juntarSugestao, sugestoesDaFala } from './fala-escutada';
+import { escutaPorteiroVazia, ouvirFala, type EstadoEscutaPorteiro } from './escuta-porteiro';
+import { entregaNaFala, juntarSugestao, sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
 import { InterfoneService, ehResponsavelDaChamada } from './interfone.service';
 import { InterfoneFotoService } from './interfone-foto.service';
@@ -63,6 +64,8 @@ interface EscutaMoradorGuardada extends EscutaDoMorador {
 
 const chaveFim = (id: number) => `interfone:escuta:fim:${id}`;
 const chaveMorador = (id: number) => `interfone:escuta:morador:${id}`;
+/** Escuta do porteiro (17/12): o que a chamada já ouviu (nome, CPF e dígitos dele), sem texto de fala. */
+const chavePorteiro = (id: number) => `interfone:escuta:porteiro:${id}`;
 
 function escutaVazia(escuta: EstadoEscuta): EscutaDoMorador {
   return { escuta, nome: null, cpf: null, motivo: null, entrega: false, empresa: null };
@@ -82,7 +85,10 @@ function linhasComPista(texto: string): { texto: string; pista: boolean }[] {
     .map((l) => ({ texto: l, pista: PISTA_UNIDADE.test(textoSimples(l)) || /\d{3,}/.test(l) }));
 }
 
-/** Payload de `interfone:sugestao` para o porteiro (valores brutos de cada trecho, sem estado). */
+/**
+ * Payload de `interfone:sugestao` para o porteiro. Escuta 17/12: o nome vai completo (com o sobrenome dito em
+ * outra fala) e o nome e o CPF só vão quando mudaram na chamada.
+ */
 export interface SugestaoPorteiro {
   id: number;
   nome?: string;
@@ -145,9 +151,10 @@ export function escutaPermitida(c: ChamadaEscuta): boolean {
 }
 
 /**
- * Escuta da IA na chamada do porteiro (serviço de voz → API). Nada é gravado: o trecho vira, no máximo,
- * uma sugestão de nome/CPF emitida só na sala `porteiro:<atendida_por_id>`; nenhum trecho vai para log,
- * auditoria ou outra sala. Fora do escopo (escutaPermitida) nada é emitido.
+ * Escuta da IA na chamada do porteiro (serviço de voz → API). Nada é gravado no cadastro: a fala nova vira, no
+ * máximo, uma sugestão de nome/CPF emitida só na sala `porteiro:<atendida_por_id>`; nenhum trecho vai para log,
+ * auditoria ou outra sala. Fora do escopo (escutaPermitida) nada é emitido. Escuta 17/12: o que a chamada já
+ * ouviu (nome, CPF e dígitos dele; nunca o texto) fica no EstadoCompartilhado até o fim da escuta.
  *
  * Morador que atendeu no app (30/11): sem socket. O estado e a última sugestão (nome, CPF, motivo e
  * entrega/empresa, melhorias de 30/11) ficam em memória desta
@@ -199,6 +206,8 @@ export class InterfoneEscutaService {
       await this.guardarMorador(id, { uid: Number(c.atendida_por_id), ...escutaVazia('ouvindo'), desde: this.agora(), expira: null });
       return { ok: true };
     }
+    // Escuta nova do porteiro começa sem o que a anterior ouviu.
+    await this.estadoComp.remover(chavePorteiro(id));
     this.emitirEstado(c, id, 'ouvindo');
     return { ok: true };
   }
@@ -212,8 +221,8 @@ export class InterfoneEscutaService {
       if (!doMorador(c)) this.logger.log(`escuta porteiro chamada=${id} tamanho=${texto.length} descartado=${descartado}`);
       return { ok: true };
     }
-    const s = sugestoesDaFala(texto);
     if (doMorador(c)) {
+      const s = sugestoesDaFala(texto);
       const m = await this.moradorAtivo(id, Number(c.atendida_por_id));
       if (m) {
         // Auditoria 30/11: a primeira sugestão confirmada (ouvida em dois trechos) fica.
@@ -232,10 +241,7 @@ export class InterfoneEscutaService {
       }
       return { ok: true };
     }
-    const dados: SugestaoPorteiro = { id };
-    if (s.nome) dados.nome = s.nome;
-    if (s.cpf) dados.cpf = s.cpf;
-    if (s.entrega?.empresa) dados.empresa = s.entrega.empresa;
+    const dados: SugestaoPorteiro = { id, ...(await this.ouvirFalasNovas(id, texto)) };
     const porteiro = Number(c.atendida_por_id);
     // Nome, CPF e empresa saem já; a unidade (leitura no banco) vai num segundo evento, que o console junta.
     if (dados.nome || dados.cpf || dados.empresa) this.realtime.emitirPorteiro(porteiro, 'interfone:sugestao', dados);
@@ -246,6 +252,42 @@ export class InterfoneEscutaService {
       `escuta porteiro chamada=${id} tamanho=${texto.length} nome=${!!dados.nome} cpf=${!!dados.cpf} empresa=${!!dados.empresa} unidade=${!!unidade}`,
     );
     return { ok: true };
+  }
+
+  /**
+   * Escuta 17/12: o trecho é a janela das últimas falas (uma por linha) e só a fala NOVA — a última linha —
+   * entra, com o que a chamada já ouviu (nome, sobrenome, dígitos do CPF; escuta-porteiro.ts). Sem estado
+   * guardado (primeiro trecho da escuta), todas as linhas entram, em ordem. Devolve o nome completo e o CPF só
+   * quando mudaram, e a empresa da entrega dita na fala nova. O estado fica no EstadoCompartilhado (as duas
+   * instâncias) pelo tempo da chamada e some no início e no fim da escuta; banco com erro: segue sem estado.
+   */
+  private async ouvirFalasNovas(id: number, texto: string): Promise<Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'>> {
+    let guardado: EstadoEscutaPorteiro | null = null;
+    try {
+      guardado = (await this.estadoComp.obter<EstadoEscutaPorteiro>(chavePorteiro(id)))?.valor ?? null;
+    } catch {
+      this.logger.warn(`escuta porteiro chamada=${id} estado indisponível`);
+    }
+    const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
+    const novas = guardado ? linhas.slice(-1) : linhas;
+    let estado = guardado ?? escutaPorteiroVazia();
+    const r: Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'> = {};
+    for (const fala of novas) {
+      const ouvido = ouvirFala(estado, fala, this.agora());
+      estado = ouvido.estado;
+      if (ouvido.nome) r.nome = ouvido.nome;
+      if (ouvido.cpf) r.cpf = ouvido.cpf;
+      const empresa = entregaNaFala(fala)?.empresa;
+      if (empresa) r.empresa = empresa;
+    }
+    if (!guardado || JSON.stringify(estado) !== JSON.stringify(guardado)) {
+      try {
+        await this.estadoComp.definir(chavePorteiro(id), estado, MORADOR_TETO_MS);
+      } catch {
+        this.logger.warn(`escuta porteiro chamada=${id} estado não gravado`);
+      }
+    }
+    return r;
   }
 
   /** Unidades do condomínio visíveis ao portão da chamada, guardadas 60 s por chamada. */
@@ -312,6 +354,8 @@ export class InterfoneEscutaService {
     // A caça do rosto para com a escuta, seja qual for o estado da chamada agora.
     this.fotos?.pararCacaDoRosto(id);
     this.unidadesDaChamada.delete(id);
+    // O que a escuta do porteiro ouviu (o CPF e os dígitos dele) some com o fim, seja qual for o escopo agora.
+    await this.estadoComp.remover(chavePorteiro(id));
     if (!noEscopo(c)) return { ok: true };
     await this.lembrarFim(id);
     let estado: EstadoEscuta = mapeado;
