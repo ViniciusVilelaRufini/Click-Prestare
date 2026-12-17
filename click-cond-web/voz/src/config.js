@@ -87,6 +87,11 @@ export function lerConfig(env) {
       max: inteiroPositivo(env.VOZ_ESCUTA_MAX) ?? 5, // escutas ao mesmo tempo
       tetoS: inteiroPositivo(env.VOZ_ESCUTA_MAX_S) ?? 300, // duração máxima de cada escuta
       regiao: texto(env.VOZ_ESCUTA_REGIAO) || 'sa-east-1',
+      // Taxa do PCM ao Transcribe: 16000 (μ-law interpolado, o de sempre) ou 8000 (μ-law decodificado,
+      // sem reamostrar). Fica 16000 até a bancada de voz (test/bancada-escuta) provar que 8000 é melhor.
+      taxa: texto(env.VOZ_ESCUTA_TAXA) === '8000' ? 8000 : 16000,
+      // Vocabulário personalizado do Transcribe (deploy/criar-vocabulario-escuta.sh); vazio = sem.
+      vocabulario: /^[0-9A-Za-z._-]{1,200}$/.test(texto(env.VOZ_ESCUTA_VOCABULARIO)) ? texto(env.VOZ_ESCUTA_VOCABULARIO) : null,
     },
   };
 }

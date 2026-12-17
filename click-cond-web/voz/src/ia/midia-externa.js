@@ -6,7 +6,7 @@
 import nodeDgram from 'node:dgram';
 import { randomInt } from 'node:crypto';
 import { lerRtp, montarRtp, trocarBytes16, QUADRO_BYTES, QUADRO_MS } from './rtp.js';
-import { criarConversorUlaw } from './g711.js';
+import { criarConversorUlaw, ulawParaPcm8k } from './g711.js';
 
 const AMOSTRAS_POR_QUADRO = QUADRO_BYTES / 2; // 320 a 16 kHz
 const BYTES_POR_MS = QUADRO_BYTES / QUADRO_MS; // 32
@@ -49,7 +49,14 @@ export async function abrirMidiaExterna({
   // 'ligado' | 'medir' (calcula e conta, não envia) | 'desligado'; true/false = ligado/desligado.
   resgateEco = 'medir',
   guardaEcoMs = GUARDA_ECO_MS,
+  // Taxa do PCM entregue ao aoAudio: 16000 (padrão; o motor da IA) ou 8000 (escuta com VOZ_ESCUTA_TAXA=8000:
+  // o μ-law decodificado amostra a amostra, sem interpolar). 8000 só em ulaw e sem meio-duplex (a cauda
+  // conta quadros de 16 kHz).
+  taxaAoAudio = 16000,
 } = {}) {
+  if (taxaAoAudio !== 16000 && (taxaAoAudio !== 8000 || formato !== 'ulaw' || silencioAposFalaMs > 0)) {
+    throw new Error(`taxaAoAudio ${taxaAoAudio} inválida (8000 só com formato ulaw e sem silencioAposFalaMs)`);
+  }
   const modoResgate = resgateEco === true ? 'ligado' : resgateEco === false ? 'desligado' : ['ligado', 'medir', 'desligado'].includes(resgateEco) ? resgateEco : 'medir';
   const ulaw = formato === 'ulaw';
   const conversor = ulaw ? criarConversorUlaw() : null;
@@ -218,7 +225,7 @@ export async function abrirMidiaExterna({
     remoto = { address: rinfo.address, port: rinfo.port };
     if (pt == null) pt = p.pt;
     if (p.pt !== pt) return;
-    let pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
+    let pcm = taxaAoAudio === 8000 ? ulawParaPcm8k(p.carga) : ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     const agora = relogio();
     const comFila = fila.length > 0 || resto.length > 0;
     const naCauda = !comFila && ultimoEnvio != null && agora - ultimoEnvio < silencioAposFalaMs;
@@ -346,6 +353,7 @@ export async function abrirMidiaExterna({
     },
 
     formato,
+    taxaAoAudio,
     filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
     quadrosEnviados: () => enviados,

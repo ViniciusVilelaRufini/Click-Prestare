@@ -232,13 +232,24 @@ test('portaria virtual: VOZ_IA_SOLETRACAO (N7) padrão log; ligado e desligado a
 
 test('escuta do porteiro: VOZ_ESCUTA_* com padrões (desligada, 5 escutas, 300 s, sa-east-1)', () => {
   const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
-  assert.deepEqual(lerConfig(base).escuta, { ativa: false, max: 5, tetoS: 300, regiao: 'sa-east-1' });
+  assert.deepEqual(lerConfig(base).escuta, { ativa: false, max: 5, tetoS: 300, regiao: 'sa-east-1', taxa: 16000, vocabulario: null });
   assert.deepEqual(
     lerConfig({ ...base, VOZ_ESCUTA_ATIVA: '1', VOZ_ESCUTA_MAX: '2', VOZ_ESCUTA_MAX_S: '120' }).escuta,
-    { ativa: true, max: 2, tetoS: 120, regiao: 'sa-east-1' },
+    { ativa: true, max: 2, tetoS: 120, regiao: 'sa-east-1', taxa: 16000, vocabulario: null },
   );
   assert.equal(lerConfig({ ...base, VOZ_ESCUTA_MAX: '0' }).escuta.max, 5);
   assert.equal(lerConfig({ ...base, VOZ_ESCUTA_ATIVA: 'true' }).escuta.ativa, true);
   assert.equal(lerConfig({ ...base, VOZ_ESCUTA_ATIVA: '0' }).escuta.ativa, false);
   assert.equal(lerConfig({ ...base, VOZ_ESCUTA_REGIAO: 'us-east-1' }).escuta.regiao, 'us-east-1');
+});
+
+test('escuta do porteiro: VOZ_ESCUTA_TAXA (8000|16000, padrão 16000) e VOZ_ESCUTA_VOCABULARIO (nome válido ou nada)', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_TAXA: '8000' }).escuta.taxa, 8000);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_TAXA: ' 16000 ' }).escuta.taxa, 16000);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_TAXA: '44100' }).escuta.taxa, 16000);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_TAXA: 'oito' }).escuta.taxa, 16000);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_VOCABULARIO: ' prestare-escuta-ptbr ' }).escuta.vocabulario, 'prestare-escuta-ptbr');
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_VOCABULARIO: 'com espaço' }).escuta.vocabulario, null);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_VOCABULARIO: '' }).escuta.vocabulario, null);
 });

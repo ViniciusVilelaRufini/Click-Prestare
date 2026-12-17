@@ -413,3 +413,33 @@ test('sintético 12/12: o eco só é medido nas caudas em que o visitante espero
   assert.equal(midia.estatisticasEco().eco_fim_max_ms, 160);
   await midia.fechar();
 });
+
+test('ulawParaPcm8k: 160 B μ-law viram 320 B PCM 8 kHz LE, amostra a amostra, sem reamostrar', async () => {
+  const { ulawParaPcm8k } = await import('../src/ia/g711.js');
+  const ulaw = Buffer.from([0xff, amostraParaUlaw(1000), amostraParaUlaw(-1000), amostraParaUlaw(30000)]);
+  const pcm = ulawParaPcm8k(ulaw);
+  assert.equal(pcm.length, 8);
+  for (let i = 0; i < ulaw.length; i++) assert.equal(pcm.readInt16LE(i * 2), ulawParaAmostra(ulaw[i]));
+  // as amostras ímpares do paraPcm16k são exatamente essas (as pares são interpoladas)
+  const p16 = criarConversorUlaw().paraPcm16k(ulaw);
+  for (let i = 0; i < ulaw.length; i++) assert.equal(p16.readInt16LE(i * 4 + 2), pcm.readInt16LE(i * 2));
+});
+
+test('midia com taxaAoAudio 8000 (escuta): entrega PCM 8 kHz decodificado, sem interpolar', async () => {
+  const dgram = dgramFalso();
+  const midia = await abrirMidiaExterna({ dgram, agendar: () => {}, formato: 'ulaw', taxaAoAudio: 8000 });
+  const recebidos = [];
+  midia.aoAudio((pcm) => recebidos.push(pcm));
+  const carga = Buffer.alloc(160, amostraParaUlaw(1000));
+  dgram.sockets[0].receber(montarRtp({ pt: 0, seq: 1, ts: 160, ssrc: 9, carga }));
+  assert.equal(recebidos[0].length, 320, '20 ms a 8 kHz');
+  assert.equal(recebidos[0].readInt16LE(0), ulawParaAmostra(carga[0]));
+  assert.equal(midia.taxaAoAudio, 8000);
+  await midia.fechar();
+});
+
+test('midia: taxaAoAudio 8000 só em ulaw e sem meio-duplex; outra taxa é recusada', async () => {
+  await assert.rejects(abrirMidiaExterna({ dgram: dgramFalso(), formato: 'slin16', taxaAoAudio: 8000 }), /taxaAoAudio/);
+  await assert.rejects(abrirMidiaExterna({ dgram: dgramFalso(), formato: 'ulaw', taxaAoAudio: 8000, silencioAposFalaMs: 700 }), /taxaAoAudio/);
+  await assert.rejects(abrirMidiaExterna({ dgram: dgramFalso(), formato: 'ulaw', taxaAoAudio: 11025 }), /taxaAoAudio/);
+});

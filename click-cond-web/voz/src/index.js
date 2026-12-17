@@ -109,15 +109,16 @@ const escuta = {
   criarEscuta: ({ registrarCanal }) => criarEscuta({
     ari,
     api,
-    abrirMidia: () => abrirMidiaExterna({ log, formato: 'ulaw' }),
-    transcritor: criarTranscritor({ cliente: clienteTranscribe, log }),
+    // A mesma taxa nas duas pontas: a mídia entrega PCM nela e o transcritor a declara ao Transcribe.
+    abrirMidia: () => abrirMidiaExterna({ log, formato: 'ulaw', taxaAoAudio: cfg.escuta.taxa }),
+    transcritor: criarTranscritor({ cliente: clienteTranscribe, log, taxa: cfg.escuta.taxa, vocabulario: cfg.escuta.vocabulario }),
     registrarCanal,
     tetoMs: cfg.escuta.tetoS * 1000,
     log,
   }),
 };
 log.info(cfg.escuta.ativa
-  ? `[escuta] ligada: até ${cfg.escuta.max} escutas, teto ${cfg.escuta.tetoS} s, região ${cfg.escuta.regiao}`
+  ? `[escuta] ligada: até ${cfg.escuta.max} escutas, teto ${cfg.escuta.tetoS} s, região ${cfg.escuta.regiao}, ${cfg.escuta.taxa} Hz, vocabulário ${cfg.escuta.vocabulario ?? 'nenhum'}`
   : '[escuta] desligada (VOZ_ESCUTA_ATIVA)');
 
 servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia, escuta });

@@ -1,0 +1,23 @@
+{
+  "name": "bancada-escuta",
+  "private": true,
+  "description": "Bancada de voz real da escuta do porteiro (Polly → μ-law 8 kHz → Transcribe → extração da API)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "bundle": "node bundle.mjs",
+    "simular": "node rodar.mjs --simular",
+    "teste": "node teste.mjs",
+    "pacote": "node empacotar.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-polly": "^3.1180.0",
+    "@aws-sdk/client-sts": "^3.1180.0",
+    "@aws-sdk/client-transcribe-streaming": "^3.1180.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.3"
+  }
+}
