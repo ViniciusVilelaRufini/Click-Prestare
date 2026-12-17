@@ -241,28 +241,33 @@ describe('escuta do porteiro — CPF ao longo de várias falas (17/12)', () => {
     expect(ouvir(['meu cpf é 529.982.247-25']).emitidos).toEqual([{ cpf: '52998224725' }]);
   });
 
-  it('dígito verificador errado limpa o acumulado (sai a fala mais antiga); o CPF ditado de novo sai certo', () => {
+  it('dígito verificador errado não emite; o CPF ditado de novo sai certo', () => {
     const errado = ouvir(['cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e seis']);
     expect(errado.emitidos.every((e) => !e.cpf)).toBe(true);
-    expect(errado.estado.digitos.join('')).toBe('77736');
+    // Teste do dono 17/12: guarda até 16 dígitos (a metade dita antes de um número solto não se perde).
+    expect(errado.estado.digitos.join('')).toBe('11144477736');
     const deNovo = ouvir(['cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco'], errado.estado);
     expect(deNovo.emitidos[2]).toEqual({ cpf: '11144477735' });
     // Uma fala com 11 dígitos errados some inteira.
     expect(ouvir(['cinco dois nove nove oito dois dois quatro sete dois seis']).estado.digitos).toEqual([]);
   });
 
-  it('passou de 11 dígitos: saem as falas mais antigas até caber (número solto antes do CPF não o estraga)', () => {
+  it('passou de 16 dígitos guardados: saem as falas mais antigas (número solto antes do CPF não o estraga)', () => {
     const { emitidos, estado } = ouvir(['um dois três quatro', '529.982.247 25']);
     expect(emitidos[1]).toEqual({ cpf: '52998224725' });
     expect(estado.digitos).toEqual([]);
-    expect(ouvir(['um dois três quatro cinco seis sete oito', 'um dois três quatro']).estado.digitos).toEqual(['1234']);
+    expect(ouvir(['um dois três quatro cinco seis sete oito', 'um dois três quatro']).estado.digitos).toEqual(['12345678', '1234']);
+    expect(ouvir(['um dois três quatro cinco seis sete oito', 'um dois três quatro', 'cinco seis sete oito nove']).estado.digitos).toEqual([
+      '1234',
+      '56789',
+    ]);
     const comUnidade = ouvir(['é o 106', 'cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
     expect(comUnidade.emitidos[3]).toEqual({ cpf: '11144477735' });
-    // Fala com mais de 11 dígitos não entra.
-    expect(ouvir(['dois dois', '5299822472552998224725']).estado.digitos).toEqual([]);
+    // Fala com mais de 11 dígitos não entra (o que já estava guardado fica).
+    expect(ouvir(['dois dois', '5299822472552998224725']).estado.digitos).toEqual(['22']);
   });
 
-  it('pausa maior que ~15 s entre as falas recomeça o acumulado', () => {
+  it('pausa maior que a janela do CPF entre as falas recomeça o acumulado', () => {
     const t0 = 1_000_000;
     const { emitidos, estado } = ouvir([
       ['cento e onze, quatrocentos e quarenta e quatro', t0],

@@ -46,8 +46,13 @@ export interface EstadoEscutaPorteiro {
 
 /** O sobrenome dito numa fala solta só entra até isto depois do nome. */
 export const SOBRENOME_JANELA_MS = 30_000;
-/** Dígitos do CPF só se juntam com a fala anterior até isto depois dela. */
-export const CPF_JANELA_MS = 15_000;
+/**
+ * Dígitos do CPF só se juntam com a fala anterior até isto depois dela. Teste do dono 17/12: metade do CPF, uma
+ * frase sem nada a ver e o resto levaram 15 s (era 15 s).
+ */
+export const CPF_JANELA_MS = 45_000;
+/** Dígitos guardados no máximo entre as falas (um "106" solto no meio não derruba a metade já dita). */
+const CPF_GUARDA_MAX = 16;
 /** Teto de palavras: nome sem gatilho (de 2 a 4), sobrenome solto e nome depois de juntar o sobrenome. */
 const NOME_SOLTO_MIN = 2;
 const NOME_SOLTO_MAX = 4;
@@ -279,9 +284,15 @@ const JUNTO_DO_CPF = new Set(
   (
     'meu minha o a e eh numero numeros do da de documento ponto traco hifen barra virgula ta ok isso entao depois ' +
     'mais final digito digitos sao comeca termina com ai hum ahn tipo continuando continua resto agora falta faltou ' +
-    'ultimo ultimos primeiro primeiros sim certo'
+    'ultimo ultimos primeiro primeiros sim certo ' +
+    // Teste do dono 17/12: "e o restante é...", "completando...", "os últimos são...".
+    'os as restante completando complementando terminando segunda parte outra metade faltam finalzinho so pronto ' +
+    'olha anota anotando la vai seria que'
   ).split(' '),
 );
+/** A fala continua o CPF já começado ("o resto do meu CPF é..."): o "cpf" dela não recomeça a conta. */
+const CONTINUA_O_CPF =
+  /(?:^| )(?:resto|restante|final|finalzinho|ultimos?|completando|complementando|continuando|continua|terminando|segunda parte|outra parte|outra metade|faltou|falta|faltam)(?: |$)/;
 
 /**
  * Dígitos de CPF numa fala só de números ("cento e onze, quatrocentos...", "um um um quatro", "529 982"), com
@@ -292,34 +303,51 @@ function digitosDeCpf(fala: string): { digitos: string; recomeca: boolean } | nu
   let tokens = textoSimples(fala).split(' ').filter(Boolean);
   if (tokens.some((t) => NAO_E_CPF.has(t))) return null;
   const cpf = tokens.lastIndexOf('cpf');
-  const recomeca = cpf >= 0;
-  tokens = trocarNumerosPorExtenso(recomeca ? tokens.slice(cpf + 1).join(' ') : fala).split(' ').filter(Boolean);
+  const recomeca = cpf >= 0 && !CONTINUA_O_CPF.test(tokens.join(' '));
+  tokens = trocarNumerosPorExtenso(cpf >= 0 ? tokens.slice(cpf + 1).join(' ') : fala).split(' ').filter(Boolean);
   if (tokens.some((t) => !/^\d+$/.test(t) && !JUNTO_DO_CPF.has(t))) return null;
   const seqs = sequenciasNumericas(tokens.join(' '));
   return seqs.length === 1 ? { digitos: seqs[0], recomeca } : null;
 }
 
 /**
- * Junta os dígitos novos (um bloco) aos da chamada. Passou de 11: saem os blocos mais antigos até caber (o
- * "106" dito antes não estraga o CPF). 11 com dígito certo vira o CPF e o acumulado zera; 11 com dígito
- * errado tira o bloco mais antigo (a fala inteira de 11 errados some).
+ * Blocos em ordem que terminam no último (o que acabou de ser dito) e somam 11 dígitos com o dígito verificador
+ * certo; prefere os blocos mais recentes. Teste do dono 17/12: "529 982" + "cento e seis" + "247 25" → os blocos
+ * 1 e 3. Senão null.
+ */
+function cpfNosBlocos(blocos: readonly string[]): string | null {
+  const n = blocos.length;
+  const ultimo = n - 1;
+  let melhor: { cpf: string; chave: number } | null = null;
+  for (let mascara = 0; mascara < 1 << ultimo; mascara++) {
+    const escolhidos = blocos.filter((_, i) => i === ultimo || (mascara >> i) & 1);
+    const junto = escolhidos.join('');
+    if (junto.length !== 11 || !cpfValido(junto)) continue;
+    // Mais recentes primeiro: a máscara com os bits mais altos vence.
+    if (!melhor || mascara > melhor.chave) melhor = { cpf: junto, chave: mascara };
+  }
+  return melhor?.cpf ?? null;
+}
+
+/**
+ * Junta os dígitos novos (um bloco) aos da chamada. Procura um CPF com o dígito certo entre os blocos guardados que
+ * termine no bloco novo (um "106" dito no meio fica de fora); achou, vira o CPF e o acumulado zera. Senão guarda
+ * até 16 dígitos, saindo os blocos mais antigos; 11 errados numa fala só somem.
  */
 function somarDigitos(e: EstadoEscutaPorteiro, novos: { digitos: string; recomeca: boolean }, agora: number): string | null {
   const blocos = novos.recomeca || agora - e.digitos_em > CPF_JANELA_MS ? [] : [...e.digitos];
   blocos.push(novos.digitos);
   const total = () => blocos.reduce((n, b) => n + b.length, 0);
-  while (total() > 11) blocos.shift();
   e.digitos_em = agora;
-  let cpf: string | null = null;
-  if (total() === 11) {
-    const junto = blocos.join('');
-    if (cpfValido(junto)) {
-      cpf = junto;
-      blocos.length = 0;
-    } else blocos.shift();
+  const cpf = cpfNosBlocos(blocos.slice(-8));
+  if (cpf) {
+    e.digitos = [];
+    return cpf;
   }
+  if (novos.digitos.length >= 11) blocos.pop();
+  while (total() > CPF_GUARDA_MAX) blocos.shift();
   e.digitos = blocos;
-  return cpf;
+  return null;
 }
 
 /** Teste do dono 17/12: o sobrenome dito com gatilho ("meu sobrenome é...") entra até isto depois do nome. */
@@ -440,8 +468,8 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   else {
     const novos = digitosDeCpf(texto);
     if (novos) cpf = somarDigitos(e, novos, agora);
-    else if (/(?:^| )cpf(?: |$)/.test(textoSimples(texto))) {
-      // Revisão final 17/12 (m-5): "meu CPF é" sozinho recomeça a contagem dos dígitos.
+    else if (/(?:^| )cpf(?: |$)/.test(textoSimples(texto)) && !CONTINUA_O_CPF.test(textoSimples(texto))) {
+      // Revisão final 17/12 (m-5): "meu CPF é" sozinho recomeça a contagem dos dígitos ("o resto do CPF" não).
       e.digitos = [];
       e.digitos_em = agora;
     }
