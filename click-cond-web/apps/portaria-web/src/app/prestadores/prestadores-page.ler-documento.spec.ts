@@ -80,7 +80,7 @@ describe('PrestadoresPageComponent (Funcionários) — Ler documento', () => {
     expect(input('[data-guia="funcionario-nome"]').value).toBe('Ana Souza');
     expect(comp.novo.nome).toBe('Ana Souza');
     expect(texto('[data-testid="lido-doc-nome"]')).toBe('lido do documento — confira');
-    expect(input('[data-guia="funcionario-nome"]').style.borderColor).toBe('var(--signal-warning)');
+    expect(input('[data-guia="funcionario-nome"]').style.borderColor).toBe('var(--signal-warn)');
     expect(texto('[data-testid="resumo-ler-documento"]')).toBe('Preenchido do documento: nome — confira.');
     expect(comp.camposLidos().has('documento')).toBe(false);
     expect(el.querySelector('[data-testid="lido-doc-documento"]')).toBeNull();

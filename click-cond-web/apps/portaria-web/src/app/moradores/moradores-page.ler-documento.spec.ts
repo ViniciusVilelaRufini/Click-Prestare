@@ -94,7 +94,7 @@ describe('MoradoresPageComponent — Ler documento', () => {
     expect(texto('[data-testid="lido-doc-documento"]')).toBe('lido do documento — confira');
     expect(texto('[data-testid="lido-doc-nascimento"]')).toBe('lido do documento — confira com atenção');
     expect(texto('[data-testid="resumo-ler-documento"]')).toBe('Preenchido do documento: nome, CPF, data de nascimento — confira.');
-    expect(input('[data-guia="morador-nascimento"]').style.borderColor).toBe('var(--signal-warning)');
+    expect(input('[data-guia="morador-nascimento"]').style.borderColor).toBe('var(--signal-warn)');
   });
 
   it('nascimento lido de menor passa pela regra de menor', async () => {

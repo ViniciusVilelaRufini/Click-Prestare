@@ -95,8 +95,8 @@ describe('VisitantesPageComponent — Ler documento', () => {
     expect(texto('[data-testid="lido-doc-documento"]')).toBe('lido do documento — confira');
     expect(texto('[data-testid="lido-doc-nome"]')).toBe('lido do documento — confira');
     expect(texto('[data-testid="resumo-ler-documento"]')).toBe('Preenchido do documento: nome, CPF — confira.');
-    expect(input('[data-campo="doc"]').style.borderColor).toBe('var(--signal-warning)');
-    expect(input('[data-campo="nome"]').style.borderColor).toBe('var(--signal-warning)');
+    expect(input('[data-campo="doc"]').style.borderColor).toBe('var(--signal-warn)');
+    expect(input('[data-campo="nome"]').style.borderColor).toBe('var(--signal-warn)');
     expect(spy).toHaveBeenCalled();
     expect(service.buscarPessoa).toHaveBeenCalledWith('529.982.247-25');
     expect(el.textContent).toContain('Pessoa já cadastrada');

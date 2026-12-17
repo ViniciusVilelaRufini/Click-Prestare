@@ -329,7 +329,7 @@
                 data-campo="nome"
                 data-guia="visita-nome"
                 [attr.aria-invalid]="erroCampo()?.campo === 'nome' ? 'true' : null"
-                [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : (camposLidos().has('nome') ? 'var(--signal-warning)' : null)"
+                [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : (camposLidos().has('nome') ? 'var(--signal-warn)' : null)"
                 placeholder="Ex: João da Silva"
                 class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition"
               />
@@ -337,10 +337,10 @@
                 <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="nome">{{ erroCampo()?.msg }}</span>
               }
               @if (camposLidos().has('nome')) {
-                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="lido-doc-nome">{{ camposBaixa().has('nome') ? textoLidoDocBaixa : textoLidoDoc }}</span>
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warn)" data-testid="lido-doc-nome">{{ camposBaixa().has('nome') ? textoLidoDocBaixa : textoLidoDoc }}</span>
               }
               @if (camposDivergentes().has('nome')) {
-                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="diverge-doc-nome">{{ textoDivergeDoc }}</span>
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warn)" data-testid="diverge-doc-nome">{{ textoDivergeDoc }}</span>
               }
             </label>
 
@@ -369,7 +369,7 @@
                   data-campo="doc"
                   data-guia="visita-doc"
                   [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
-                  [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : (camposLidos().has('documento') ? 'var(--signal-warning)' : null)"
+                  [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : (camposLidos().has('documento') ? 'var(--signal-warn)' : null)"
                   appMask="cpfCnpj"
                   placeholder="000.000.000-00"
                   (blur)="verificarPessoaExistente()"
@@ -380,10 +380,10 @@
                 <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="doc">{{ erroCampo()?.msg }}</span>
               }
               @if (camposLidos().has('documento')) {
-                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="lido-doc-documento">{{ camposBaixa().has('documento') ? textoLidoDocBaixa : textoLidoDoc }}</span>
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warn)" data-testid="lido-doc-documento">{{ camposBaixa().has('documento') ? textoLidoDocBaixa : textoLidoDoc }}</span>
               }
               @if (camposDivergentes().has('documento')) {
-                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="diverge-doc-documento">{{ textoDivergeDoc }}</span>
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warn)" data-testid="diverge-doc-documento">{{ textoDivergeDoc }}</span>
               }
             </label>
 
@@ -788,7 +788,7 @@
                   }
                 </div>
                 @if (resumoDocumento(); as resumo) {
-                  <p class="text-[11px] font-semibold" style="color: var(--signal-warning)" data-testid="resumo-ler-documento" role="status">{{ resumo }}</p>
+                  <p class="text-[11px] font-semibold" style="color: var(--signal-warn)" data-testid="resumo-ler-documento" role="status">{{ resumo }}</p>
                 }
               </div>
             </div>
