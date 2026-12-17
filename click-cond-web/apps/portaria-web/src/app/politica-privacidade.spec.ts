@@ -47,12 +47,22 @@ describe('política de privacidade: portaria virtual', () => {
     expect(t).toContain('Documento e empresa ditos à portaria virtual do interfone 90 dias, apagados por rotina automática');
   });
 
+  it('fotos com IA: conferência da foto, índice de duplicado e leitura de documento, tudo em São Paulo', () => {
+    const t = texto(politica());
+    expect(t).toContain('nenhuma imagem de rosto é criada ou alterada por inteligência artificial generativa');
+    expect(t).toContain('guardada num índice exclusivo daquele condomínio no Amazon Rekognition, em São Paulo');
+    expect(t).toContain('quando o consentimento é revogado');
+    expect(t).toContain('Funcionários não entram nesse índice');
+    expect(t).toContain('Qwen, executado pela Amazon na região de São Paulo');
+    expect(t).toContain('Conferência da foto do rosto, índice de cadastro duplicado e leitura da foto do documento');
+  });
+
   it('data de revisão atualizada no topo, no JSON-LD e no sitemap', () => {
     const html = politica();
-    expect(html).toContain('Última atualização: <b>28 de novembro de 2026</b>');
-    expect(html).toContain('"dateModified":"2026-11-28"');
+    expect(html).toContain('Última atualização: <b>17 de dezembro de 2026</b>');
+    expect(html).toContain('"dateModified":"2026-12-17"');
     expect(readFileSync(pub('sitemap.xml'), 'utf8')).toContain(
-      '<loc>https://www.prestarecondominios.com.br/politica-de-privacidade.html</loc><lastmod>2026-11-28</lastmod>',
+      '<loc>https://www.prestarecondominios.com.br/politica-de-privacidade.html</loc><lastmod>2026-12-17</lastmod>',
     );
   });
 });
