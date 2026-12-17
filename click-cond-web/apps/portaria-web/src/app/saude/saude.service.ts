@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
 import { AuthService } from '../auth/auth.service';
@@ -29,6 +29,8 @@ export interface PainelSaude {
   grupos: GrupoSaude[];
 }
 export interface ResumoGrupoSaude { tipo: TipoItemSaude; titulo: string; total: number; naoVerificado?: boolean }
+/** Query opcional do painel: `busca` (2 a 60 letras) e/ou `tipo`, com paginação dentro do grupo. */
+export interface ConsultaSaude { tipo?: TipoItemSaude; busca?: string; limite?: number; desde?: number }
 export type RespostaResolver =
   | { acao: 'aplicada'; ok: boolean; texto: string; idExecucao: string }
   | { acao: 'chat'; idExecucao: string; rotulo: string };
@@ -50,6 +52,16 @@ export class SaudeService {
   /** Painel completo (grupos e itens; os 50 primeiros de cada grupo). */
   painel(): Observable<PainelSaude> {
     return this.http.get<PainelSaude>(this.base);
+  }
+
+  /** Painel filtrado: só o `tipo` pedido e/ou os itens que casam com a `busca`, paginados por `desde`/`limite`. */
+  consultar(q: ConsultaSaude): Observable<PainelSaude> {
+    let params = new HttpParams();
+    if (q.tipo) params = params.set('tipo', q.tipo);
+    if (q.busca) params = params.set('busca', q.busca);
+    if (q.limite != null) params = params.set('limite', String(q.limite));
+    if (q.desde != null) params = params.set('desde', String(q.desde));
+    return this.http.get<PainelSaude>(this.base, { params });
   }
 
   /** Só os grupos com o total (card do Dashboard). */

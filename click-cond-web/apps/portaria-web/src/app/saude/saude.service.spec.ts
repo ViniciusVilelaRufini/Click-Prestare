@@ -25,6 +25,20 @@ describe('SaudeService (console)', () => {
     http.expectOne(`${API_BASE}/condominios/4/saude/resumo`).flush([]);
   });
 
+  it('consultar: manda só o que veio (tipo, busca, limite, desde)', () => {
+    s.consultar({ busca: 'a106' }).subscribe();
+    const a = http.expectOne((r) => r.url === `${API_BASE}/condominios/4/saude`);
+    expect(a.request.params.keys()).toEqual(['busca']);
+    expect(a.request.params.get('busca')).toBe('a106');
+    a.flush({ grupos: [] });
+    s.consultar({ tipo: 'sem_app', desde: 50, limite: 50 }).subscribe();
+    const b = http.expectOne((r) => r.url === `${API_BASE}/condominios/4/saude`);
+    expect(b.request.params.get('tipo')).toBe('sem_app');
+    expect(b.request.params.get('desde')).toBe('50');
+    expect(b.request.params.get('limite')).toBe('50');
+    b.flush({ grupos: [] });
+  });
+
   it('resolver manda só a chave', () => {
     s.resolver({ tipo: 'agente_offline', alvo: { tipo: 'portaria', id: null } }).subscribe();
     const r = http.expectOne(`${API_BASE}/condominios/4/saude/resolver`);

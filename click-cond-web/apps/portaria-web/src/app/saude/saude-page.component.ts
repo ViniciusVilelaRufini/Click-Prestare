@@ -1,10 +1,11 @@
 import { Component, Input, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
+import { NgTemplateOutlet } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { AjudaService } from '../ajuda/ajuda.service';
 import { ToastService } from '../shared/toast.service';
-import { ItemSaude, PainelSaude, RespostaResolver, SaudeService } from './saude.service';
+import { GrupoSaude, ItemSaude, PainelSaude, RespostaResolver, SaudeService, TipoItemSaude } from './saude.service';
 
 export const TEXTO_VARREDURA_DESLIGADA = 'Conferência noturna das fotos desligada pelo síndico (logo abaixo, nesta aba)';
 export const TEXTO_NAO_VERIFICADO = 'Não consegui ler isto agora';
@@ -28,18 +29,29 @@ export function quandoBrasilia(iso: string | null | undefined): string {
   return `${p['day']}/${p['month']} às ${p['hour'] === '24' ? '00' : p['hour']}:${p['minute']}`;
 }
 
+/** Grupos que dependem do morador (aceitar a biometria, instalar o app): seção à parte, sem cor de perigo. */
+export const TIPOS_PENDENCIAS: ReadonlySet<TipoItemSaude> = new Set<TipoItemSaude>(['aguardando_aceite', 'sem_app']);
+/** Itens mostrados ao abrir um grupo e a cada "Mostrar mais". */
+export const PASSO_ITENS = 10;
+const BUSCA_MIN = 2;
+const BUSCA_MAX = 60;
+const ESPERA_BUSCA_MS = 300;
+/** Quanto pedir à API quando acabar o que veio no painel. */
+const LOTE_API = 50;
+
 /**
- * Tela "Saúde do condomínio" (porteiro e síndico): o que está errado agora, lido ao vivo pela API, com o botão
- * Resolver. Correção simples aplica na hora; o resto abre o "Pedir ajuda" com o diagnóstico pronto.
+ * Tela "Saúde do condomínio" (porteiro e síndico): um índice do que está errado agora, lido ao vivo pela API.
+ * Cada grupo é uma linha fechada (um aberto por vez, 10 itens e "Mostrar mais"); a busca procura morador, unidade ou
+ * aparelho na API. Botão Resolver: correção simples aplica na hora; o resto abre o "Pedir ajuda" com o diagnóstico.
  */
 @Component({
   selector: 'app-saude-page',
   standalone: true,
-  imports: [RouterLink],
+  imports: [RouterLink, NgTemplateOutlet],
   template: `
-<div [class]="embutido ? 'space-y-6' : 'min-h-screen p-6 lg:p-8 space-y-6'">
+<div [class]="embutido ? 'space-y-5' : 'min-h-screen p-6 lg:p-8 space-y-5'">
   <div [class]="embutido ? 'flex flex-wrap items-start justify-between gap-4' : 'ps-phead'">
-    <div class="ps-phead-t">
+    <div class="ps-phead-t min-w-0">
       @if (embutido) {
         <h2 class="ps-h2">Saúde do condomínio</h2>
         <p class="text-sm text-[var(--ink-muted)]" data-teste="saude-para-que">{{ textoParaQue }}</p>
@@ -48,65 +60,92 @@ export function quandoBrasilia(iso: string | null | undefined): string {
       }
       @if (painel(); as p) {
         @if (p.varreduraLigada === false) {
-          <p class="text-sm" data-teste="saude-varredura-desligada">{{ textoDesligada }}</p>
+          <p class="ps-cap mt-1" data-teste="saude-varredura-desligada">{{ textoDesligada }}</p>
         } @else {
-          <p class="text-sm" data-teste="saude-fotos">{{ textoFotos() }}</p>
+          <p class="ps-cap mt-1" data-teste="saude-fotos">{{ textoFotos() }}</p>
         }
-      } @else {
-        <p class="text-sm">O que precisa de atenção agora: fotos, faciais, aparelhos, PIN e encomendas.</p>
       }
     </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="ps-btn ps-btn-sec" (click)="carregar()" [disabled]="carregando()">Atualizar</button>
-    </div>
+    <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()" [disabled]="carregando()">Atualizar</button>
+  </div>
+
+  <div class="flex flex-wrap gap-2">
+    <label class="ps-field flex-1 min-w-[220px]">
+      <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+      </svg>
+      <input #campoBusca type="text" data-teste="saude-busca" aria-label="Buscar morador, unidade ou aparelho"
+             placeholder="Buscar morador, unidade ou aparelho" [attr.maxlength]="buscaMax"
+             [value]="textoBusca()" (input)="aoDigitar(campoBusca.value)" />
+    </label>
+    @if (textoBusca()) {
+      <button type="button" class="ps-btn ps-btn-sec" data-teste="saude-limpar-busca" (click)="limparBusca()">Limpar busca</button>
+    }
   </div>
 
   @if (erro()) {
     <div class="ps-panel p-5 text-sm text-[var(--signal-danger)]" role="alert">{{ erro() }}</div>
   }
 
-  @if (painel(); as p) {
+  @if (buscaAtiva(); as q) {
+    <section class="space-y-3" data-teste="saude-resultados" aria-live="polite">
+      @if (resultado(); as r) {
+        @if (!r.grupos.length) {
+          <div class="ps-panel p-6 text-center text-sm text-[var(--ink-muted)]" data-teste="saude-sem-resultado">
+            Nada encontrado para “{{ q }}”.
+          </div>
+        }
+        @for (g of r.grupos; track g.tipo) {
+          <div class="ps-panel" [attr.data-grupo]="g.tipo">
+            <div class="flex items-center gap-3 px-4 py-3 border-b border-[var(--line-100)]">
+              <span class="ps-dot" [class.ps-dot-danger]="!ehPendencia(g)"></span>
+              <span class="flex-1 min-w-0 font-medium">{{ g.titulo }}</span>
+              <span class="ps-tag">{{ g.total }}</span>
+            </div>
+            <ng-container *ngTemplateOutlet="listaTpl; context: { $implicit: g.itens }" />
+            @if (g.total > g.itens.length) {
+              <p class="px-4 py-2 ps-cap">Mostrando {{ g.itens.length }} de {{ g.total }}. Escreva mais para achar o que procura.</p>
+            }
+          </div>
+        }
+      } @else if (buscando()) {
+        <div class="ps-panel p-6 text-center text-sm text-[var(--ink-muted)]">Buscando…</div>
+      }
+    </section>
+  } @else if (painel(); as p) {
     @if (!p.grupos.length) {
       <div class="ps-panel ps-empty p-8 text-center" data-teste="saude-tudo-certo">
         <p class="ps-h2">Tudo em ordem</p>
         <p class="text-sm text-[var(--ink-muted)] mt-1">Nada precisa de atenção agora.</p>
       </div>
-    }
-    @for (g of p.grupos; track g.tipo) {
-      <section class="ps-panel" [attr.data-grupo]="g.tipo">
-        <div class="ps-panel-head">
-          <h2 class="ps-h2">{{ g.titulo }}</h2>
-          @if (g.naoVerificado) {
-            <span class="ps-tag"><span class="ps-dot ps-dot-warn"></span>{{ textoNaoVerificado }}</span>
-          } @else {
-            <span class="ps-tag">{{ g.total }}</span>
-          }
+    } @else {
+      <section class="ps-panel" data-secao="acao">
+        <div class="px-4 py-3 border-b border-[var(--line-100)]">
+          <h3 class="font-semibold">Precisa de ação</h3>
         </div>
-        @if (g.naoVerificado) {
-          <p class="px-5 py-4 text-sm text-[var(--ink-muted)]">{{ textoNaoVerificado }}. Tente de novo em instantes.</p>
-        } @else {
+        @if (gruposAcao().length) {
           <ul class="divide-y divide-[var(--line-100)]">
-            @for (it of g.itens; track it.chave) {
-              <li class="flex items-start justify-between gap-4 px-5 py-3" [attr.data-item]="it.chave">
-                <div class="min-w-0">
-                  <p class="font-medium truncate">{{ it.titulo }}</p>
-                  <p class="text-sm text-[var(--ink-muted)]">{{ it.texto }}</p>
-                  @if (desde(it); as d) {
-                    <p class="ps-cap mt-0.5">Desde {{ d }}</p>
-                  }
-                </div>
-                <button type="button" class="ps-btn ps-btn-sm shrink-0" data-teste="saude-resolver"
-                        [disabled]="resolvendo() !== null" (click)="resolver(it)">
-                  {{ resolvendo() === it.chave ? 'Resolvendo…' : 'Resolver' }}
-                </button>
-              </li>
+            @for (g of gruposAcao(); track g.tipo) {
+              <ng-container *ngTemplateOutlet="grupoTpl; context: { $implicit: g, perigo: true }" />
             }
           </ul>
-          @if (g.total > g.itens.length) {
-            <p class="px-5 py-3 ps-cap">Mostrando {{ g.itens.length }} de {{ g.total }}.</p>
-          }
+        } @else {
+          <p class="px-4 py-3 text-sm text-[var(--ink-muted)]">Nada urgente agora.</p>
         }
       </section>
+      @if (gruposPendencias().length) {
+        <section class="ps-panel" data-secao="pendencias">
+          <div class="px-4 py-3 border-b border-[var(--line-100)]">
+            <h3 class="font-semibold">Pendências dos moradores</h3>
+            <p class="ps-cap">Dependem do morador: aceitar a biometria ou instalar o app.</p>
+          </div>
+          <ul class="divide-y divide-[var(--line-100)]">
+            @for (g of gruposPendencias(); track g.tipo) {
+              <ng-container *ngTemplateOutlet="grupoTpl; context: { $implicit: g, perigo: false }" />
+            }
+          </ul>
+        </section>
+      }
     }
   } @else if (carregando()) {
     <div class="ps-panel p-8 text-center text-sm text-[var(--ink-muted)]">Carregando…</div>
@@ -114,12 +153,70 @@ export function quandoBrasilia(iso: string | null | undefined): string {
 
   <p class="ps-cap">A lista se atualiza sozinha a cada minuto.@if (!embutido) { <a routerLink="/dashboard" class="underline">Voltar ao Dashboard</a>}</p>
 </div>
+
+<ng-template #grupoTpl let-g let-perigo="perigo">
+  <li [attr.data-grupo]="g.tipo">
+    @if (g.naoVerificado) {
+      <div class="flex items-center gap-3 px-4 py-3">
+        <span class="ps-dot ps-dot-warn"></span>
+        <span class="flex-1 min-w-0 font-medium">{{ g.titulo }}</span>
+        <span class="ps-cap">{{ textoNaoVerificado }}</span>
+      </div>
+    } @else {
+      <button type="button" data-teste="saude-grupo-abrir" (click)="alternar(g)"
+              class="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[var(--bg-300)]"
+              [attr.aria-expanded]="aberto() === g.tipo">
+        <span class="ps-dot" [class.ps-dot-danger]="perigo"></span>
+        <span class="flex-1 min-w-0 font-medium">{{ g.titulo }}</span>
+        <span class="ps-tag">{{ g.total }}</span>
+        <svg class="w-4 h-4 shrink-0 transition-transform" [class.rotate-90]="aberto() === g.tipo"
+             fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
+      @if (aberto() === g.tipo) {
+        <div class="border-t border-[var(--line-100)] bg-[var(--bg-100)]">
+          <ng-container *ngTemplateOutlet="listaTpl; context: { $implicit: visiveis(g) }" />
+          @if (faltam(g) > 0) {
+            <div class="px-4 py-2">
+              <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" data-teste="saude-mais"
+                      [disabled]="carregandoMais()" (click)="mostrarMais(g)">
+                {{ carregandoMais() ? 'Carregando…' : 'Mostrar mais (faltam ' + faltam(g) + ')' }}
+              </button>
+            </div>
+          }
+        </div>
+      }
+    }
+  </li>
+</ng-template>
+
+<ng-template #listaTpl let-itens>
+  <ul class="divide-y divide-[var(--line-100)]">
+    @for (it of itens; track it.chave) {
+      <li class="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4" [attr.data-item]="it.chave">
+        <p class="min-w-0 text-sm">
+          <span class="font-semibold">{{ it.titulo }}</span>
+          <span class="text-[var(--ink-muted)]"> · {{ it.texto }}</span>
+          @if (desde(it); as d) {
+            <span class="ps-cap whitespace-nowrap"> · Desde {{ d }}</span>
+          }
+        </p>
+        <button type="button" class="ps-btn ps-btn-sm shrink-0 self-start sm:self-auto" data-teste="saude-resolver"
+                [disabled]="resolvendo() !== null" (click)="resolver(it)">
+          {{ resolvendo() === it.chave ? 'Resolvendo…' : 'Resolver' }}
+        </button>
+      </li>
+    }
+  </ul>
+</ng-template>
   `,
 })
 export class SaudePageComponent implements OnInit, OnDestroy {
   /** Dentro da aba de Configurações: sem o cabeçalho de página e sem o link de volta. */
   @Input() embutido = false;
   readonly textoParaQue = TEXTO_PARA_QUE_SERVE;
+  readonly buscaMax = BUSCA_MAX;
   private readonly saude = inject(SaudeService);
   private readonly ajuda = inject(AjudaService);
   private readonly toast = inject(ToastService);
@@ -132,12 +229,32 @@ export class SaudePageComponent implements OnInit, OnDestroy {
   readonly textoDesligada = TEXTO_VARREDURA_DESLIGADA;
   readonly textoNaoVerificado = TEXTO_NAO_VERIFICADO;
 
+  /** Grupo aberto (um por vez) e quantos itens dele estão à mostra. */
+  readonly aberto = signal<TipoItemSaude | null>(null);
+  readonly mostrar = signal(PASSO_ITENS);
+  /** Itens além dos 50 do painel, trazidos da API com `tipo` + `desde`. */
+  readonly extras = signal<Partial<Record<TipoItemSaude, ItemSaude[]>>>({});
+  /** A API não devolveu mais nada: o total do painel estava velho. */
+  private readonly esgotados = signal<ReadonlySet<TipoItemSaude>>(new Set());
+  readonly carregandoMais = signal(false);
+
+  /** O que está no campo; `buscaAtiva` é o texto já mandado à API (2 letras ou mais). */
+  readonly textoBusca = signal('');
+  readonly buscaAtiva = signal<string | null>(null);
+  readonly resultado = signal<PainelSaude | null>(null);
+  readonly buscando = signal(false);
+
+  readonly gruposAcao = computed(() => (this.painel()?.grupos ?? []).filter((g) => !TIPOS_PENDENCIAS.has(g.tipo)));
+  readonly gruposPendencias = computed(() => (this.painel()?.grupos ?? []).filter((g) => TIPOS_PENDENCIAS.has(g.tipo)));
+
   readonly textoFotos = computed(() => {
     const q = quandoBrasilia(this.painel()?.ultimaVarreduraEm);
     return q ? `Fotos conferidas pela última vez em ${q}` : 'Fotos ainda não conferidas';
   });
 
   private timer: ReturnType<typeof setInterval> | null = null;
+  private esperaBusca: ReturnType<typeof setTimeout> | null = null;
+  private seqBusca = 0;
   private deNovo = false;
   private readonly aoVoltar = () => {
     if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void this.carregar();
@@ -152,6 +269,7 @@ export class SaudePageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.esperaBusca) clearTimeout(this.esperaBusca);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.aoVoltar);
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.aoVoltar);
   }
@@ -160,7 +278,109 @@ export class SaudePageComponent implements OnInit, OnDestroy {
     return quandoBrasilia(it.desde);
   }
 
-  /** Uma leitura por vez; pedido no meio de outra leitura faz mais uma volta no fim (o item resolvido some). */
+  ehPendencia(g: GrupoSaude): boolean {
+    return TIPOS_PENDENCIAS.has(g.tipo);
+  }
+
+  /** O que já veio do grupo: os do painel e os trazidos depois (sem repetir). */
+  private carregados(g: GrupoSaude): ItemSaude[] {
+    const mais = this.extras()[g.tipo];
+    if (!mais?.length) return g.itens;
+    const vistos = new Set(g.itens.map((i) => i.chave));
+    return [...g.itens, ...mais.filter((i) => !vistos.has(i.chave))];
+  }
+
+  private totalDe(g: GrupoSaude): number {
+    return this.esgotados().has(g.tipo) ? this.carregados(g).length : g.total;
+  }
+
+  visiveis(g: GrupoSaude): ItemSaude[] {
+    return this.carregados(g).slice(0, this.mostrar());
+  }
+
+  faltam(g: GrupoSaude): number {
+    return Math.max(0, this.totalDe(g) - this.visiveis(g).length);
+  }
+
+  /** Abre o grupo (fechando o outro) com os 10 primeiros; clicar no aberto fecha. */
+  alternar(g: GrupoSaude): void {
+    if (this.aberto() === g.tipo) {
+      this.aberto.set(null);
+      return;
+    }
+    this.aberto.set(g.tipo);
+    this.mostrar.set(PASSO_ITENS);
+  }
+
+  /** Mais 10. Quando acabar o que veio no painel, pede o resto à API (`tipo` + `desde`). */
+  async mostrarMais(g: GrupoSaude): Promise<void> {
+    if (this.carregandoMais()) return;
+    const alvo = this.mostrar() + PASSO_ITENS;
+    const ja = this.carregados(g);
+    if (alvo > ja.length && ja.length < this.totalDe(g)) {
+      this.carregandoMais.set(true);
+      try {
+        const r = await firstValueFrom(this.saude.consultar({ tipo: g.tipo, desde: ja.length, limite: LOTE_API }));
+        const novos = r.grupos.find((x) => x.tipo === g.tipo)?.itens ?? [];
+        if (!novos.length) this.esgotados.update((s) => new Set(s).add(g.tipo));
+        this.extras.update((e) => ({ ...e, [g.tipo]: [...(e[g.tipo] ?? []), ...novos] }));
+      } catch (e) {
+        this.toast.error(mensagemDoErro(e, 'Não consegui carregar mais agora. Tente de novo.'), 5000);
+        return;
+      } finally {
+        this.carregandoMais.set(false);
+      }
+    }
+    this.mostrar.set(alvo);
+  }
+
+  /** Campo de busca: espera 300 ms sem digitar; com menos de 2 letras volta ao índice. */
+  aoDigitar(valor: string): void {
+    this.textoBusca.set(valor);
+    if (this.esperaBusca) clearTimeout(this.esperaBusca);
+    this.esperaBusca = null;
+    const q = valor.trim().slice(0, BUSCA_MAX);
+    if (q.length < BUSCA_MIN) {
+      this.seqBusca++;
+      this.buscaAtiva.set(null);
+      this.resultado.set(null);
+      return;
+    }
+    this.esperaBusca = setTimeout(() => {
+      this.esperaBusca = null;
+      this.buscaAtiva.set(q);
+      this.resultado.set(null);
+      void this.buscar();
+    }, ESPERA_BUSCA_MS);
+  }
+
+  limparBusca(): void {
+    this.aoDigitar('');
+  }
+
+  /** Busca na API o texto ativo; resposta atrasada de uma busca anterior é descartada. */
+  private async buscar(): Promise<void> {
+    const q = this.buscaAtiva();
+    if (!q) return;
+    const seq = ++this.seqBusca;
+    this.buscando.set(true);
+    try {
+      const r = await firstValueFrom(this.saude.consultar({ busca: q }));
+      if (seq === this.seqBusca) {
+        this.resultado.set(r);
+        this.erro.set(null);
+      }
+    } catch {
+      if (seq === this.seqBusca) this.erro.set('Não consegui buscar agora. Tente de novo.');
+    } finally {
+      if (seq === this.seqBusca) this.buscando.set(false);
+    }
+  }
+
+  /**
+   * Uma leitura por vez; pedido no meio de outra leitura faz mais uma volta no fim (o item resolvido some). Mantém o
+   * grupo aberto e quantos itens estão à mostra; refaz a busca ativa e os itens trazidos além dos 50 do grupo aberto.
+   */
   async carregar(): Promise<void> {
     if (this.carregando()) {
       this.deNovo = true;
@@ -170,14 +390,34 @@ export class SaudePageComponent implements OnInit, OnDestroy {
     try {
       this.painel.set(await firstValueFrom(this.saude.painel()));
       this.erro.set(null);
+      await this.recarregarExtras();
     } catch {
       this.erro.set('Não consegui carregar a Saúde do condomínio agora.');
     } finally {
       this.carregando.set(false);
     }
+    if (this.buscaAtiva()) await this.buscar();
     if (this.deNovo) {
       this.deNovo = false;
       await this.carregar();
+    }
+  }
+
+  /** Painel novo: os itens extras dos grupos fechados saem; os do grupo aberto são pedidos de novo. */
+  private async recarregarExtras(): Promise<void> {
+    const tipo = this.aberto();
+    const antes = tipo ? this.extras()[tipo] : undefined;
+    this.extras.set({});
+    this.esgotados.set(new Set());
+    const g = tipo ? this.painel()?.grupos.find((x) => x.tipo === tipo) : undefined;
+    if (!g || !antes?.length || g.itens.length >= g.total) return;
+    try {
+      const r = await firstValueFrom(
+        this.saude.consultar({ tipo: g.tipo, desde: g.itens.length, limite: Math.min(100, Math.max(LOTE_API, antes.length)) }),
+      );
+      this.extras.set({ [g.tipo]: r.grupos.find((x) => x.tipo === g.tipo)?.itens ?? [] });
+    } catch {
+      // Sem os extras, o "Mostrar mais" pede de novo.
     }
   }
 
