@@ -2179,6 +2179,14 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Valida tenant da pessoa de referência: sem isso, dá pra criar visita
     // copiando o id_condominio de um registro de outro condomínio.
     const ref = await this.assertPodeAcessarVisitante(idPessoaRef, payload);
+    // Mesma regra do caminho Pessoas/Visitas: herda só dias de visita recorrente, e a visita de um
+    // dia que começa hoje não nasce fora do dia de hoje (produção 17/12/2026).
+    const dias = this.diasDaNovaVisita(
+      idPessoaRef,
+      diasEscolhidos !== undefined ? diasEscolhidos : diasHerdaveis(ref),
+      parseLocalTimeToUTC(dto.data_hora_inicio),
+      parseLocalTimeToUTCNullable(dto.data_hora_termino),
+    );
     return this.create({
       nome: ref.nome,
       doc_identificacao: ref.doc_identificacao ?? undefined,
@@ -2190,7 +2198,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       id_condominio: ref.id_condominio,
       data_hora_inicio: dto.data_hora_inicio,
       data_hora_termino: dto.data_hora_termino,
-      dias_semana: diasEscolhidos !== undefined ? (diasEscolhidos ?? undefined) : (ref.dias_semana ?? undefined),
+      dias_semana: dias ?? undefined,
       categorias: ref.categorias ?? undefined,
       // Fotos copiadas aqui, pelo servidor, do registro já autorizado acima —
       // não vêm do cliente (a busca de reaproveitáveis pararia em 20 registros).
