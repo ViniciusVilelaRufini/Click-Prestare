@@ -62,6 +62,7 @@ describe('FotoQualidadeService: teto e contagem do Rekognition', () => {
     delete process.env['REKOGNITION_TETO_DIA'];
     delete process.env['REKOGNITION_TETO_NA_HORA'];
     delete process.env['REKOGNITION_TETO_VARREDURA'];
+    delete process.env['REKOGNITION_TETO_SALVAR'];
   });
 
   it('tetos padrão e lidos do env', () => {
@@ -171,6 +172,48 @@ describe('FotoQualidadeService: teto e contagem do Rekognition', () => {
       { dia: '2026-12-16', origem: 'na_hora', imagens: 4 },
       { dia: '2026-12-16', origem: 'varredura', imagens: 120 },
     ]);
+  });
+
+  // Entrega A (17/12): a origem `salvar` tem teto próprio por condomínio e conta no global.
+  it('salvar conta no teto do condomínio e no global', async () => {
+    const { svc, estado } = await montar();
+    await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 });
+    expect(estado.incrementarSeAbaixo.mock.calls.map((c: any[]) => [c[0], c[1]])).toEqual([
+      [`rekognition:teto:${DIA}:salvar:7`, 300],
+      [`rekognition:teto:${DIA}`, 3000],
+    ]);
+    expect(estado.valores.get(`rekognition:uso:${DIA}:salvar`)).toBe(1);
+  });
+
+  it('teto salvar estourado → nao_verificado sem chamar o detector', async () => {
+    const estado = estadoFalso({ [`rekognition:teto:${DIA}:salvar:7`]: 300 });
+    const { svc, detectar } = await montar({ estado });
+    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'nao_verificado', motivo: LIMITE });
+    expect(detectar).not.toHaveBeenCalled();
+    expect(estado.valores.get(`rekognition:teto:${DIA}`)).toBeUndefined();
+    // Outro condomínio segue com a cota própria.
+    expect((await svc.avaliar('k', { origem: 'salvar', idCondominio: 8 })).estado).toBe('ruim');
+  });
+
+  it('teto global estourado devolve a cota do salvar', async () => {
+    const estado = estadoFalso({ [`rekognition:teto:${DIA}`]: 3000 });
+    const { svc } = await montar({ estado });
+    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'nao_verificado', motivo: LIMITE });
+    expect(estado.valores.get(`rekognition:teto:${DIA}:salvar:7`)).toBe(0);
+  });
+
+  it('REKOGNITION_TETO_SALVAR=5 → salvarPorCondominio 5; vazio → 300', () => {
+    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(300);
+    process.env['REKOGNITION_TETO_SALVAR'] = '5';
+    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(5);
+    process.env['REKOGNITION_TETO_SALVAR'] = '';
+    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(300);
+  });
+
+  it('usoPorDia aceita a origem salvar', async () => {
+    const estado = estadoFalso({ 'rekognition:uso:2026-12-16:salvar': 11 });
+    const { svc } = await montar({ estado });
+    await expect(svc.usoPorDia(7)).resolves.toEqual([{ dia: '2026-12-16', origem: 'salvar', imagens: 11 }]);
   });
 
   it('DICA_FOTO_NA_HORA tem texto para todo motivo, boa e nao_verificado', () => {

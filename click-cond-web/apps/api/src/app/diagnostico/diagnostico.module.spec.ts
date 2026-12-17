@@ -36,6 +36,8 @@ import { AgentVersionService } from '../facial/agent-version.service';
 import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
 import { OcorrenciasService } from '../ocorrencias/ocorrencias.service';
 import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
+import { FotoQualidadeModule } from './foto-qualidade.module';
+import { FotoQualidadeService } from './foto-qualidade.service';
 
 @Global()
 @Module({
@@ -124,5 +126,41 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
   const chamados: any = m.get(ChamadosDiagnosticoService);
   expect(chamados.ocorrencias).toBe(m.get(OcorrenciasService, { strict: false }));
   expect((m.get(FacialService, { strict: false }) as any).aoChamadoAutomatico).toHaveBeenCalledTimes(1);
+  await m.close();
+});
+
+it('FotoQualidadeService vem do FotoQualidadeModule e continua exportado pelo DiagnosticoModule', async () => {
+  const imports = Reflect.getMetadata('imports', DiagnosticoModule) as unknown[];
+  const providers = Reflect.getMetadata('providers', DiagnosticoModule) as unknown[];
+  const exports = Reflect.getMetadata('exports', DiagnosticoModule) as unknown[];
+  expect(imports).toContain(FotoQualidadeModule);
+  expect(exports).toContain(FotoQualidadeModule);
+  expect(providers).not.toContain(FotoQualidadeService);
+  expect(exports).not.toContain(FotoQualidadeService);
+  expect(Reflect.getMetadata('providers', FotoQualidadeModule)).toEqual([FotoQualidadeService]);
+  expect(Reflect.getMetadata('exports', FotoQualidadeModule)).toEqual([FotoQualidadeService]);
+
+  // Quem importa o DiagnosticoModule continua recebendo o serviço (a mesma instância do módulo novo).
+  const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
+    .overrideModule(FacialModule)
+    .useModule(FakeFacial)
+    .overrideModule(SuporteModule)
+    .useModule(FakeSuporte)
+    .overrideModule(EncomendasModule)
+    .useModule(FakeEncomendas)
+    .overrideModule(AuthModule)
+    .useModule(FakeAuth)
+    .overrideModule(MoradoresModule)
+    .useModule(FakeMoradores)
+    .overrideModule(InterfoneModule)
+    .useModule(FakeInterfone)
+    .overrideModule(PlantaoModule)
+    .useModule(FakePlantao)
+    .overrideModule(OcorrenciasModule)
+    .useModule(FakeOcorrencias)
+    .compile();
+  const svc = m.get(FotoQualidadeService, { strict: false });
+  expect(svc).toBeInstanceOf(FotoQualidadeService);
+  expect(m.select(FotoQualidadeModule).get(FotoQualidadeService)).toBe(svc);
   await m.close();
 });

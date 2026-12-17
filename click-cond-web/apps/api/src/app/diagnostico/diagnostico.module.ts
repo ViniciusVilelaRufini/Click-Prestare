@@ -1,6 +1,6 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { DiagnosticoService } from './diagnostico.service';
-import { FotoQualidadeService } from './foto-qualidade.service';
+import { FotoQualidadeModule } from './foto-qualidade.module';
 import { FotoNaHoraController } from './foto-na-hora.controller';
 import { SaudeService } from './saude.service';
 import { SaudeController } from './saude.controller';
@@ -30,12 +30,14 @@ import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
  * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule, ConsentimentosModule,
  * NotificationsModule e MailModule são globais. FacialModule, SuporteModule, MoradoresModule, InterfoneModule e
  * PlantaoModule (R11) não importam este: sem ciclo. OcorrenciasModule (R15 da Entrega 4) não importa nada.
+ * FotoQualidadeModule (Entrega A das fotos) é importado e reexportado: quem importava o FotoQualidadeService
+ * daqui continua recebendo.
  */
 @Module({
-  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
+  imports: [FotoQualidadeModule, FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
   controllers: [FotoNaHoraController, SaudeController, CrmDiagnosticoController],
-  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
-  exports: [DiagnosticoService, FotoQualidadeService, SaudeService, BuscaAlvoService, EnviosService],
+  providers: [DiagnosticoService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
+  exports: [FotoQualidadeModule, DiagnosticoService, SaudeService, BuscaAlvoService, EnviosService],
 })
 export class DiagnosticoModule implements OnModuleInit {
   constructor(

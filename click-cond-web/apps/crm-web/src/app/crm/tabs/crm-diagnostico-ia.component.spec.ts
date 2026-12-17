@@ -119,4 +119,12 @@ describe('CrmDiagnosticoIaComponent', () => {
     fixture.detectChanges();
     expect(q('[data-ficha="aparelhos"]')).toBeTruthy();
   });
+
+  it('origem salvar aparece como "Foto salva" no custo do Rekognition', () => {
+    const custo = { ...PLACAR.custo, rekognition: [...(PLACAR.custo.rekognition ?? []), { dia: '2026-12-15', origem: 'salvar', imagens: 42 }] };
+    const { q } = render(jest.fn(() => of({ ...PLACAR, custo })));
+    const tabela = q('[data-custo]').textContent ?? '';
+    expect(tabela).toContain('Foto salva');
+    expect(q('[data-dia="2026-12-15"]').textContent).toContain('42');
+  });
 });

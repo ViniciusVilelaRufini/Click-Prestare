@@ -4,7 +4,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { hojeBrasilia } from '../common/hora-brasilia.util';
-import { conferirFoto, DetectorRekognition, DetectorRostos, MotivoRosto, PRAZO_REKOGNITION_MS } from '../interfone/foto-rosto';
+import {
+  conferirFoto,
+  DetectorRekognition,
+  DetectorRostos,
+  MotivoRosto,
+  PRAZO_REKOGNITION_MS,
+  RostoDetectado,
+  RostoParaRecorte,
+  rostoParaRecorte,
+} from '../interfone/foto-rosto';
 
 export type VereditoFoto =
   | { estado: 'boa' }
@@ -36,8 +45,11 @@ export const DICA_FOTO_NA_HORA: Record<MotivoRosto | 'boa' | 'nao_verificado', s
   nao_verificado: 'Não deu para conferir a foto agora; pode salvar assim mesmo.',
 };
 
-/** Quem pediu a avaliação: a ficha (porteiro/IA), a conferência na hora do console ou a varredura noturna. */
-export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura';
+/**
+ * Quem pediu a avaliação: a ficha (porteiro/IA), a conferência na hora do console, a varredura noturna ou a foto
+ * nova salva no cadastro (Entrega A: só esta marca `recortar` no cache).
+ */
+export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura' | 'salvar';
 export interface OpcoesAvaliacao { origem?: OrigemAvaliacao; idCondominio?: number }
 /** `hash`: sha256 dos bytes (chave do cache); `doCache`: veio do cache, sem chamar o Rekognition. */
 export type VereditoAvaliado = VereditoFoto & { hash?: string; doCache?: boolean };
@@ -49,15 +61,22 @@ function inteiroDoEnv(nome: string, padrao: number): number {
 
 /**
  * Tetos do Rekognition em imagens (R3; ~US$ 0,001 cada), lidos do env a cada uso:
- * global por dia (todas as origens), conferência na hora por condomínio por dia e varredura global por noite.
+ * global por dia (todas as origens), conferência na hora por condomínio por dia, varredura global por noite e
+ * foto salva no cadastro por condomínio por dia.
  */
-export const TETOS_REKOGNITION: { readonly dia: number; readonly naHoraPorCondominio: number; readonly varreduraDia: number } = {
+export const TETOS_REKOGNITION: {
+  readonly dia: number;
+  readonly naHoraPorCondominio: number;
+  readonly varreduraDia: number;
+  readonly salvarPorCondominio: number;
+} = {
   get dia() { return inteiroDoEnv('REKOGNITION_TETO_DIA', 3000); },
   get naHoraPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_NA_HORA', 300); },
   get varreduraDia() { return inteiroDoEnv('REKOGNITION_TETO_VARREDURA', 1500); },
+  get salvarPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_SALVAR', 300); },
 };
 
-const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura']);
+const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura', 'salvar']);
 const TEXTO_LIMITE = 'limite de conferências do dia atingido; tente amanhã';
 const DIA_MS = 86_400_000;
 /** As chaves de teto só valem no dia; 2 dias de folga para o fuso. */
@@ -108,6 +127,10 @@ export class FotoQualidadeService {
   /**
    * Cache por hash dos bytes → (só no cache miss) tetos do dia → Rekognition. O teto é contado antes de chamar;
    * estourado vira `nao_verificado`, nunca "foto boa". Sem opções = origem 'ficha' (só obedece ao teto global).
+   *
+   * Entrega A (17/12): a avaliação grava no cache a caixa do rosto (`rostoParaRecorte`, mesmo com veredito ruim),
+   * o brilho e `caixa_lida = 1`. A origem `salvar` também marca `recortar = 1`; com cache já lido pelo código novo
+   * (`caixa_lida = 1`) ela só marca, sem detector; com linha antiga (sem caixa) conta como miss.
    */
   async avaliar(urlOuDataUrl: string | null | undefined, opcoes: OpcoesAvaliacao = {}): Promise<VereditoAvaliado> {
     const valor = (urlOuDataUrl ?? '').trim();
@@ -119,11 +142,22 @@ export class FotoQualidadeService {
       const hash = createHash('sha256').update(bruto).digest('hex');
 
       const cache = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } }).catch(() => null);
-      if (cache) {
-        if (cache.ok === 1) return { estado: 'boa', hash, doCache: true };
-        if (cache.motivo && MOTIVOS.has(cache.motivo)) {
-          return { estado: 'ruim', motivo: cache.motivo as MotivoRosto, hash, doCache: true };
+      const doCache: VereditoAvaliado | null = !cache
+        ? null
+        : cache.ok === 1
+          ? { estado: 'boa', hash, doCache: true }
+          : cache.motivo && MOTIVOS.has(cache.motivo)
+            ? { estado: 'ruim', motivo: cache.motivo as MotivoRosto, hash, doCache: true }
+            : null;
+      if (doCache) {
+        if (origem !== 'salvar') return doCache;
+        if (cache?.caixa_lida === 1) {
+          await this.prisma.fotos_Avaliacao
+            .update({ where: { hash }, data: { recortar: 1 } })
+            .catch((e: unknown) => this.logger.warn(`recorte da foto não marcado: ${(e as Error)?.message ?? e}`));
+          return doCache;
         }
+        // Linha antiga (sem a caixa do rosto): a foto salva precisa da caixa; segue como miss.
       }
 
       const dia = diaBrasilia();
@@ -134,10 +168,12 @@ export class FotoQualidadeService {
       const jpeg = await this.paraJpeg(bruto);
       const real = this.detector ?? (this.detector = new DetectorRekognition());
       let chamou = false;
+      let faces: RostoDetectado[] | null = null;
       const detector: DetectorRostos = {
-        detectar: (img) => {
+        detectar: async (img) => {
           chamou = true;
-          return real.detectar(img);
+          faces = await real.detectar(img);
+          return faces;
         },
       };
       let relogio: ReturnType<typeof setTimeout> | undefined;
@@ -159,11 +195,23 @@ export class FotoQualidadeService {
       if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
 
       const motivo = r.ok ? null : r.motivo;
+      const rosto = rostoParaRecorte(faces);
+      // Caixa do rosto (frações da imagem endireitada) e brilho; nulos = não há um rosto só.
+      const caixa = {
+        rosto_esq: rosto?.esq ?? null,
+        rosto_topo: rosto?.topo ?? null,
+        rosto_larg: rosto?.larg ?? null,
+        rosto_alt: rosto?.alt ?? null,
+        brilho: rosto?.brilho ?? null,
+        caixa_lida: 1,
+      };
+      // Só a foto salva marca o recorte; as outras origens nem tocam na marca (não desfazem a de quem salvou).
+      const marca = origem === 'salvar' ? { recortar: 1 } : {};
       await this.prisma.fotos_Avaliacao
         .upsert({
           where: { hash },
-          create: { hash, ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date() },
-          update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date() },
+          create: { hash, ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
+          update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
         })
         .catch((e: unknown) => this.logger.warn(`cache da foto não gravado: ${(e as Error)?.message ?? e}`));
       return r.ok
@@ -176,8 +224,8 @@ export class FotoQualidadeService {
   }
 
   /**
-   * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora por condomínio; varredura global da
-   * noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
+   * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora e foto salva por condomínio; varredura
+   * global da noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
    */
   private async reservarTeto(dia: string, origem: OrigemAvaliacao, idCondominio?: number): Promise<boolean> {
     let chaveOrigem: string | null = null;
@@ -188,6 +236,9 @@ export class FotoQualidadeService {
     } else if (origem === 'varredura') {
       chaveOrigem = `rekognition:teto:${dia}:varredura`;
       limiteOrigem = TETOS_REKOGNITION.varreduraDia;
+    } else if (origem === 'salvar') {
+      chaveOrigem = `rekognition:teto:${dia}:salvar:${Number(idCondominio) || 0}`;
+      limiteOrigem = TETOS_REKOGNITION.salvarPorCondominio;
     }
     if (chaveOrigem && !(await this.estado.incrementarSeAbaixo(chaveOrigem, limiteOrigem, TTL_TETO_MS))) return false;
     if (await this.estado.incrementarSeAbaixo(`rekognition:teto:${dia}`, TETOS_REKOGNITION.dia, TTL_TETO_MS)) return true;
@@ -197,6 +248,24 @@ export class FotoQualidadeService {
         .catch((e: unknown) => this.logger.warn(`teto da origem não devolvido: ${(e as Error)?.message ?? e}`));
     }
     return false;
+  }
+
+  /**
+   * Caixa do rosto guardada no cache para recortar a cópia que vai ao terminal (Entrega A). Só devolve com
+   * `recortar = 1`, `caixa_lida = 1` e caixa presente. Só lê o cache: nunca chama o detector e nunca lança.
+   */
+  async recorteDoCache(bytes: Buffer): Promise<RostoParaRecorte | null> {
+    try {
+      if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      const c = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } });
+      if (!c || c.recortar !== 1 || c.caixa_lida !== 1 || c.rosto_larg == null) return null;
+      if (c.rosto_esq == null || c.rosto_topo == null || c.rosto_alt == null) return null;
+      return { esq: c.rosto_esq, topo: c.rosto_topo, larg: c.rosto_larg, alt: c.rosto_alt, brilho: c.brilho ?? null };
+    } catch (e) {
+      this.logger.warn(`caixa do rosto ilegível no cache: ${(e as Error)?.message ?? e}`);
+      return null;
+    }
   }
 
   /**
