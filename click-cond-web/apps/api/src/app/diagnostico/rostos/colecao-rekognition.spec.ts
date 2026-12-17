@@ -1,0 +1,201 @@
+const construidos: any[] = [];
+jest.mock('@aws-sdk/client-rekognition', () => {
+  const real = jest.requireActual('@aws-sdk/client-rekognition');
+  return {
+    ...real,
+    RekognitionClient: jest.fn().mockImplementation((opcoes: unknown) => {
+      construidos.push(opcoes);
+      return { send: jest.fn(async () => ({})) };
+    }),
+  };
+});
+
+import { opcoesClienteRekognition, PRAZO_REKOGNITION_MS } from '../../interfone/foto-rosto';
+import {
+  ColecaoRekognition,
+  idExterno,
+  LIMIAR_DUPLICADO,
+  lerIdExterno,
+  MAX_ROSTOS_BUSCA,
+  nomeColecao,
+} from './colecao-rekognition';
+
+/** Cliente falso: grava cada comando (nome da classe e input) e responde pela fila ou pela função. */
+function clienteFalso(responder: (nome: string, input: any) => any) {
+  const enviados: Array<{ nome: string; input: any }> = [];
+  const send = jest.fn(async (cmd: any, op?: { abortSignal?: AbortSignal }) => {
+    expect(op?.abortSignal).toBeInstanceOf(AbortSignal);
+    const nome = cmd?.constructor?.name;
+    enviados.push({ nome, input: cmd?.input });
+    return responder(nome, cmd?.input);
+  });
+  return { send, enviados };
+}
+
+const erro = (name: string) => Object.assign(new Error(name), { name });
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]);
+
+describe('colecao-rekognition', () => {
+  it('nomeColecao(12) = "prestare-cond-12"; idExterno("pessoa", 7) = "pessoa:7"; lerIdExterno("x:1") = null; lerIdExterno("visitante:9") = { tipo: "visitante", id: 9 }', () => {
+    expect(nomeColecao(12)).toBe('prestare-cond-12');
+    expect(idExterno('pessoa', 7)).toBe('pessoa:7');
+    expect(lerIdExterno('x:1')).toBeNull();
+    expect(lerIdExterno('visitante:9')).toEqual({ tipo: 'visitante', id: 9 });
+    expect(lerIdExterno('morador:1')).toEqual({ tipo: 'morador', id: 1 });
+    expect(lerIdExterno('prestador:3')).toEqual({ tipo: 'prestador', id: 3 });
+    // Funcionário nunca entra; id inválido, vazio e nulo também não.
+    expect(lerIdExterno('funcionario:4')).toBeNull();
+    expect(lerIdExterno('pessoa:0')).toBeNull();
+    expect(lerIdExterno('pessoa:-2')).toBeNull();
+    expect(lerIdExterno('pessoa:1.5')).toBeNull();
+    expect(lerIdExterno('pessoa:abc')).toBeNull();
+    expect(lerIdExterno('pessoa:7:extra')).toBeNull();
+    expect(lerIdExterno('')).toBeNull();
+    expect(lerIdExterno(null)).toBeNull();
+    expect(lerIdExterno(undefined)).toBeNull();
+  });
+
+  it('garantirColecao: CreateCollection; ResourceAlreadyExistsException conta como sucesso', async () => {
+    const ok = clienteFalso(() => ({ StatusCode: 200 }));
+    await new ColecaoRekognition(ok as any).garantirColecao('prestare-cond-1');
+    expect(ok.enviados).toEqual([{ nome: 'CreateCollectionCommand', input: { CollectionId: 'prestare-cond-1' } }]);
+
+    const existe = clienteFalso(() => Promise.reject(erro('ResourceAlreadyExistsException')));
+    await expect(new ColecaoRekognition(existe as any).garantirColecao('prestare-cond-1')).resolves.toBeUndefined();
+
+    const negado = clienteFalso(() => Promise.reject(erro('AccessDeniedException')));
+    await expect(new ColecaoRekognition(negado as any).garantirColecao('prestare-cond-1')).rejects.toMatchObject({
+      name: 'AccessDeniedException',
+    });
+  });
+
+  it('buscar: SearchFacesByImage com FaceMatchThreshold 95 e MaxFaces 5; devolve faceId, ExternalImageId e Similarity', async () => {
+    expect(LIMIAR_DUPLICADO).toBe(95);
+    expect(MAX_ROSTOS_BUSCA).toBe(5);
+    const c = clienteFalso(() => ({
+      FaceMatches: [
+        { Similarity: 99.1, Face: { FaceId: 'f-1', ExternalImageId: 'pessoa:7' } },
+        { Similarity: 96, Face: { FaceId: 'f-2', ExternalImageId: 'morador:3' } },
+        { Similarity: 97, Face: {} },
+      ],
+    }));
+    const r = await new ColecaoRekognition(c as any).buscar('prestare-cond-2', JPEG);
+    expect(c.enviados).toHaveLength(1);
+    expect(c.enviados[0].nome).toBe('SearchFacesByImageCommand');
+    expect(c.enviados[0].input).toEqual({
+      CollectionId: 'prestare-cond-2',
+      Image: { Bytes: JPEG },
+      FaceMatchThreshold: 95,
+      MaxFaces: 5,
+    });
+    expect(r).toEqual([
+      { faceId: 'f-1', idExterno: 'pessoa:7', semelhanca: 99.1 },
+      { faceId: 'f-2', idExterno: 'morador:3', semelhanca: 96 },
+    ]);
+
+    const vazio = clienteFalso(() => ({}));
+    await expect(new ColecaoRekognition(vazio as any).buscar('c', JPEG)).resolves.toEqual([]);
+  });
+
+  it('buscar: InvalidParameterException (sem rosto na imagem) → []; outro erro lança', async () => {
+    const semRosto = clienteFalso(() => Promise.reject(erro('InvalidParameterException')));
+    await expect(new ColecaoRekognition(semRosto as any).buscar('c', JPEG)).resolves.toEqual([]);
+    const fora = clienteFalso(() => Promise.reject(erro('ThrottlingException')));
+    await expect(new ColecaoRekognition(fora as any).buscar('c', JPEG)).rejects.toMatchObject({ name: 'ThrottlingException' });
+  });
+
+  it('buscar: prazo estourado lança (abort + corrida com o relógio)', async () => {
+    const send = jest.fn((_cmd: any, _op?: any) => new Promise<any>(() => undefined));
+    const c = new ColecaoRekognition({ send } as any, 20);
+    await expect(c.buscar('c', JPEG)).rejects.toMatchObject({ name: 'PrazoRekognition' });
+    expect((send.mock.calls[0][1] as any).abortSignal.aborted).toBe(true);
+  });
+
+  it('indexar: IndexFaces com MaxFaces 1, QualityFilter "AUTO" e ExternalImageId; sem FaceRecords → null', async () => {
+    const c = clienteFalso(() => ({ FaceRecords: [{ Face: { FaceId: 'novo-1' } }] }));
+    await expect(new ColecaoRekognition(c as any).indexar('prestare-cond-3', JPEG, 'morador:5')).resolves.toBe('novo-1');
+    expect(c.enviados[0].nome).toBe('IndexFacesCommand');
+    expect(c.enviados[0].input).toEqual(
+      expect.objectContaining({
+        CollectionId: 'prestare-cond-3',
+        Image: { Bytes: JPEG },
+        ExternalImageId: 'morador:5',
+        MaxFaces: 1,
+        QualityFilter: 'AUTO',
+      }),
+    );
+    const sem = clienteFalso(() => ({ FaceRecords: [], UnindexedFaces: [{}] }));
+    await expect(new ColecaoRekognition(sem as any).indexar('c', JPEG, 'pessoa:1')).resolves.toBeNull();
+    const semId = clienteFalso(() => ({ FaceRecords: [{ Face: {} }] }));
+    await expect(new ColecaoRekognition(semId as any).indexar('c', JPEG, 'pessoa:1')).resolves.toBeNull();
+  });
+
+  it('apagarRostos: DeleteFaces em lotes de até 4096; lista vazia não chama; ResourceNotFoundException conta como sucesso', async () => {
+    const ids = Array.from({ length: 5000 }, (_, i) => `f-${i}`);
+    const c = clienteFalso(() => ({}));
+    await new ColecaoRekognition(c as any).apagarRostos('prestare-cond-4', ids);
+    expect(c.enviados.map((e) => e.nome)).toEqual(['DeleteFacesCommand', 'DeleteFacesCommand']);
+    expect(c.enviados[0].input.CollectionId).toBe('prestare-cond-4');
+    expect(c.enviados[0].input.FaceIds).toHaveLength(4096);
+    expect(c.enviados[1].input.FaceIds).toHaveLength(904);
+    expect([...c.enviados[0].input.FaceIds, ...c.enviados[1].input.FaceIds]).toEqual(ids);
+
+    const nada = clienteFalso(() => ({}));
+    await new ColecaoRekognition(nada as any).apagarRostos('c', []);
+    expect(nada.send).not.toHaveBeenCalled();
+
+    const sumiu = clienteFalso(() => Promise.reject(erro('ResourceNotFoundException')));
+    await expect(new ColecaoRekognition(sumiu as any).apagarRostos('c', ['f-1'])).resolves.toBeUndefined();
+
+    const negado = clienteFalso(() => Promise.reject(erro('AccessDeniedException')));
+    await expect(new ColecaoRekognition(negado as any).apagarRostos('c', ['f-1'])).rejects.toMatchObject({
+      name: 'AccessDeniedException',
+    });
+  });
+
+  it('apagarColecao: DeleteCollection; ResourceNotFoundException conta como sucesso', async () => {
+    const c = clienteFalso(() => ({ StatusCode: 200 }));
+    await new ColecaoRekognition(c as any).apagarColecao('prestare-cond-5');
+    expect(c.enviados).toEqual([{ nome: 'DeleteCollectionCommand', input: { CollectionId: 'prestare-cond-5' } }]);
+    const sumiu = clienteFalso(() => Promise.reject(erro('ResourceNotFoundException')));
+    await expect(new ColecaoRekognition(sumiu as any).apagarColecao('c')).resolves.toBeUndefined();
+    const fora = clienteFalso(() => Promise.reject(erro('InternalServerError')));
+    await expect(new ColecaoRekognition(fora as any).apagarColecao('c')).rejects.toMatchObject({ name: 'InternalServerError' });
+  });
+
+  it('listarRostos: ListFaces segue o NextToken; coleção inexistente → []', async () => {
+    const paginas: Record<string, any> = {
+      '': { Faces: [{ FaceId: 'a' }, { FaceId: 'b' }], NextToken: 't2' },
+      t2: { Faces: [{ FaceId: 'c' }, {}], NextToken: 't3' },
+      t3: { Faces: [{ FaceId: 'd' }] },
+    };
+    const c = clienteFalso((_n, input) => paginas[input.NextToken ?? '']);
+    await expect(new ColecaoRekognition(c as any).listarRostos('prestare-cond-6')).resolves.toEqual(['a', 'b', 'c', 'd']);
+    expect(c.enviados.map((e) => e.nome)).toEqual(['ListFacesCommand', 'ListFacesCommand', 'ListFacesCommand']);
+    expect(c.enviados[0].input).toEqual(expect.objectContaining({ CollectionId: 'prestare-cond-6' }));
+    expect(c.enviados[0].input.NextToken).toBeUndefined();
+    expect(c.enviados[1].input.NextToken).toBe('t2');
+    expect(c.enviados[2].input.NextToken).toBe('t3');
+
+    const sumiu = clienteFalso(() => Promise.reject(erro('ResourceNotFoundException')));
+    await expect(new ColecaoRekognition(sumiu as any).listarRostos('c')).resolves.toEqual([]);
+    const negado = clienteFalso(() => Promise.reject(erro('AccessDeniedException')));
+    await expect(new ColecaoRekognition(negado as any).listarRostos('c')).rejects.toMatchObject({ name: 'AccessDeniedException' });
+  });
+
+  it('cliente criado com opcoesClienteRekognition() (região sa-east-1 por padrão)', async () => {
+    delete process.env['REKOGNITION_REGIAO'];
+    construidos.length = 0;
+    const c = new ColecaoRekognition();
+    await c.listarRostos('prestare-cond-7');
+    await c.apagarColecao('prestare-cond-7');
+    // Um cliente só, criado sob demanda com as mesmas opções do detector (região, role, prazo, uma tentativa).
+    expect(construidos).toHaveLength(1);
+    expect(construidos[0]).toEqual(opcoesClienteRekognition());
+    expect(construidos[0]).toMatchObject({
+      region: 'sa-east-1',
+      maxAttempts: 1,
+      requestHandler: expect.objectContaining({ requestTimeout: PRAZO_REKOGNITION_MS }),
+    });
+  });
+});

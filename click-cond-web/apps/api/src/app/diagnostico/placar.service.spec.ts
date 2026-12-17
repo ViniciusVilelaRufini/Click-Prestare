@@ -230,6 +230,25 @@ describe('PlacarService', () => {
     expect(prisma.diagnostico_Execucoes.findMany.mock.calls[0][0].select.achados).toBeUndefined();
   });
 
+  it('estimativaUsd soma as imagens de indexar, buscar e comparar a US$ 0,001', async () => {
+    const { servico, fotos } = montar([linha({ resolveu: 1 })]);
+    fotos.usoPorDia.mockResolvedValueOnce([
+      { dia: '2026-12-17', origem: 'indexar', imagens: 200 },
+      { dia: '2026-12-17', origem: 'buscar', imagens: 300 },
+      { dia: '2026-12-17', origem: 'comparar', imagens: 50 },
+      { dia: '2026-12-17', origem: 'varredura', imagens: 100 },
+    ]);
+    const p = await servico.calcular(30);
+    expect(p.custo.estimativaUsd).toBe(0.65);
+    expect(p.custo.rekognition).toEqual(
+      expect.arrayContaining([
+        { dia: '2026-12-17', origem: 'indexar', imagens: 200 },
+        { dia: '2026-12-17', origem: 'buscar', imagens: 300 },
+        { dia: '2026-12-17', origem: 'comparar', imagens: 50 },
+      ]),
+    );
+  });
+
   it('passadas da varredura por motivo da parada (valores reais: fim, teto, tempo, teto_dia, desligada, erro)', async () => {
     const { servico } = montar([]);
     const p = await servico.calcular(7);

@@ -51,6 +51,11 @@ export const DICA_FOTO_NA_HORA: Record<MotivoRosto | 'boa' | 'nao_verificado', s
  */
 export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura' | 'salvar';
 export interface OpcoesAvaliacao { origem?: OrigemAvaliacao; idCondominio?: number }
+/**
+ * Entrega C (17/12): imagens mandadas à coleção de rostos (IndexFaces, SearchFacesByImage, CompareFaces), contadas
+ * no placar por origem. ListFaces, DeleteFaces e Create/DeleteCollection não são imagem e ficam fora.
+ */
+export type OrigemColecao = 'indexar' | 'buscar' | 'comparar';
 /** `hash`: sha256 dos bytes (chave do cache); `doCache`: veio do cache, sem chamar o Rekognition. */
 export type VereditoAvaliado = VereditoFoto & { hash?: string; doCache?: boolean };
 
@@ -61,22 +66,28 @@ function inteiroDoEnv(nome: string, padrao: number): number {
 
 /**
  * Tetos do Rekognition em imagens (R3; ~US$ 0,001 cada), lidos do env a cada uso:
- * global por dia (todas as origens), conferência na hora por condomínio por dia, varredura global por noite e
- * foto salva no cadastro por condomínio por dia.
+ * global por dia (todas as origens), conferência na hora por condomínio por dia, varredura global por noite,
+ * foto salva no cadastro por condomínio por dia e coleção de rostos (Entrega C) global por dia.
  */
 export const TETOS_REKOGNITION: {
   readonly dia: number;
   readonly naHoraPorCondominio: number;
   readonly varreduraDia: number;
   readonly salvarPorCondominio: number;
+  readonly colecaoDia: number;
 } = {
   get dia() { return inteiroDoEnv('REKOGNITION_TETO_DIA', 3000); },
   get naHoraPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_NA_HORA', 300); },
   get varreduraDia() { return inteiroDoEnv('REKOGNITION_TETO_VARREDURA', 1500); },
   get salvarPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_SALVAR', 300); },
+  get colecaoDia() { return inteiroDoEnv('REKOGNITION_TETO_COLECAO', 1000); },
 };
 
 const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura', 'salvar']);
+/** Origens da coleção de rostos (Entrega C). */
+const ORIGENS_COLECAO = new Set<string>(['indexar', 'buscar', 'comparar']);
+/** Origens que o placar mostra: as da avaliação e as da coleção. */
+const ORIGENS_USO = new Set<string>([...ORIGENS, ...ORIGENS_COLECAO]);
 const TEXTO_LIMITE = 'limite de conferências do dia atingido; tente amanhã';
 const DIA_MS = 86_400_000;
 /** As chaves de teto só valem no dia; 2 dias de folga para o fuso. */
@@ -105,6 +116,23 @@ export class FotoQualidadeService {
     @Optional() private readonly storage?: StorageService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
+  }
+
+  /**
+   * Bytes da foto (data URL ou arquivo do storage) em JPEG, para o Rekognition (Entrega C: coleção e comparação).
+   * Vazio, ilegível, grande demais ou que não é imagem → null. Nunca lança.
+   */
+  async lerJpeg(urlOuDataUrl: string): Promise<Buffer | null> {
+    try {
+      const valor = (urlOuDataUrl ?? '').trim();
+      if (!valor) return null;
+      const bruto = await this.bytesDe(valor);
+      if (!bruto || !bruto.length) return null;
+      return await this.paraJpeg(bruto);
+    } catch (e) {
+      this.logger.warn(`foto não lida: ${(e as Error)?.name ?? 'Error'}`);
+      return null;
+    }
   }
 
   private async bytesDe(valor: string): Promise<Buffer | null> {
@@ -257,6 +285,54 @@ export class FotoQualidadeService {
   }
 
   /**
+   * Coleção de rostos (Entrega C): reserva `imagens` no teto `colecao` do dia e, para cada uma, no global do dia.
+   * Tudo ou nada: se faltar espaço em qualquer um, devolve o que já reservou nesta chamada e responde false.
+   * Nunca lança (erro = false, sem chamar a Amazon).
+   */
+  async reservarColecao(imagens: number): Promise<boolean> {
+    const n = Math.floor(Number(imagens) || 0);
+    if (n <= 0) return true;
+    const dia = diaBrasilia();
+    const chaveColecao = `rekognition:teto:${dia}:colecao`;
+    const chaveGlobal = `rekognition:teto:${dia}`;
+    const feitas: string[] = [];
+    let ok = true;
+    try {
+      for (let i = 0; i < n && ok; i++) {
+        if (!(await this.estado.incrementarSeAbaixo(chaveColecao, TETOS_REKOGNITION.colecaoDia, TTL_TETO_MS))) {
+          ok = false;
+          break;
+        }
+        feitas.push(chaveColecao);
+        if (!(await this.estado.incrementarSeAbaixo(chaveGlobal, TETOS_REKOGNITION.dia, TTL_TETO_MS))) {
+          ok = false;
+          break;
+        }
+        feitas.push(chaveGlobal);
+      }
+    } catch (e) {
+      this.logger.warn(`teto da coleção ilegível: ${(e as Error)?.name ?? 'Error'}`);
+      ok = false;
+    }
+    if (ok) return true;
+    for (const chave of feitas) {
+      await this.estado
+        .decrementar(chave)
+        .catch((e: unknown) => this.logger.warn(`teto da coleção não devolvido: ${(e as Error)?.name ?? 'Error'}`));
+    }
+    return false;
+  }
+
+  /** Conta `imagens` mandadas à coleção (placar) em `rekognition:uso:<dia>:<origem>`. Falha não lança. */
+  async contarUso(origem: OrigemColecao, imagens: number): Promise<void> {
+    const n = Math.floor(Number(imagens) || 0);
+    if (n <= 0 || !ORIGENS_COLECAO.has(origem)) return;
+    await this.estado
+      .somar(`${PREFIXO_USO}${diaBrasilia()}:${origem}`, n, TTL_USO_MS)
+      .catch((e: unknown) => this.logger.warn(`uso do Rekognition não contado: ${(e as Error)?.message ?? e}`));
+  }
+
+  /**
    * Caixa do rosto guardada no cache para recortar a cópia que vai ao terminal (Entrega A). Só devolve com
    * `recortar = 1`, `caixa_lida = 1` e caixa presente. Só lê o cache: nunca chama o detector e nunca lança.
    */
@@ -278,18 +354,18 @@ export class FotoQualidadeService {
    * Imagens mandadas ao Rekognition por dia e origem nos últimos `dias` (contando hoje, dia de Brasília), para o
    * placar. Só leitura; erro vira lista vazia.
    */
-  async usoPorDia(dias: number): Promise<Array<{ dia: string; origem: OrigemAvaliacao; imagens: number }>> {
+  async usoPorDia(dias: number): Promise<Array<{ dia: string; origem: OrigemAvaliacao | OrigemColecao; imagens: number }>> {
     const n = Math.max(1, Math.min(100, Math.floor(Number(dias) || 1)));
     const hoje = hojeBrasilia();
     const desde = new Date(hoje.getTime() - (n - 1) * DIA_MS).toISOString().slice(0, 10);
     try {
       const linhas = await this.estado.listarPorPrefixo<number>(PREFIXO_USO);
-      const saida: Array<{ dia: string; origem: OrigemAvaliacao; imagens: number }> = [];
+      const saida: Array<{ dia: string; origem: OrigemAvaliacao | OrigemColecao; imagens: number }> = [];
       for (const l of linhas) {
         const m = /^rekognition:uso:(\d{4}-\d{2}-\d{2}):([a-z_]+)$/.exec(l.chave);
-        if (!m || !ORIGENS.has(m[2]) || m[1] < desde) continue;
+        if (!m || !ORIGENS_USO.has(m[2]) || m[1] < desde) continue;
         const imagens = Number(l.valor) || 0;
-        if (imagens > 0) saida.push({ dia: m[1], origem: m[2] as OrigemAvaliacao, imagens });
+        if (imagens > 0) saida.push({ dia: m[1], origem: m[2] as OrigemAvaliacao | OrigemColecao, imagens });
       }
       return saida.sort((a, b) => a.dia.localeCompare(b.dia) || a.origem.localeCompare(b.origem));
     } catch (e) {
