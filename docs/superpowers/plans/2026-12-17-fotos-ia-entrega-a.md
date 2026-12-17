@@ -375,10 +375,10 @@ describe('syncDepoisDeFotoNova', () => {
     await svc.syncDepoisDeFotoNova('morador', 5);
     expect(avaliarSpy.mock.invocationCallOrder[0]).toBeLessThan(syncMoradorSpy.mock.invocationCallOrder[0]);
   });
-  it('avaliação que nunca termina não segura o sync além de ESPERA_AVALIACAO_SYNC_MS (3000)', async () => {
+  it('avaliação que nunca termina não segura o sync além de ESPERA_AVALIACAO_SYNC_MS (3 s)', async () => {
     jest.useFakeTimers(); // avaliar → new Promise(() => {})
     const p = svc.syncDepoisDeFotoNova('prestador', 9);
-    await jest.advanceTimersByTimeAsync(ESPERA_AVALIACAO_SYNC_MS (3000));
+    await jest.advanceTimersByTimeAsync(ESPERA_AVALIACAO_SYNC_MS);
     await p;
     expect(syncPrestadorSpy).toHaveBeenCalledWith(9);
   });
