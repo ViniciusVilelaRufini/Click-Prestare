@@ -5,6 +5,8 @@
  */
 export const LADO_MAXIMO_IA = 2000;
 export const QUALIDADE_JPEG_IA = 85;
+/** Teto de pixels de entrada (mesmo da selfie do portão): barra bomba de descompressão. */
+export const LIMITE_PIXELS_IA = 24_000_000;
 
 type Sharp = typeof import('sharp');
 let sharpCarregado: Sharp | null | undefined;
@@ -25,7 +27,7 @@ export async function reduzirParaIa(bytes: Buffer): Promise<Buffer> {
   const sharp = await carregarSharp();
   if (!sharp) throw new Error('sharp indisponível');
   if (!bytes?.length) throw new Error('imagem vazia');
-  return sharp(bytes)
+  return sharp(bytes, { limitInputPixels: LIMITE_PIXELS_IA })
     .rotate()
     .resize({ width: LADO_MAXIMO_IA, height: LADO_MAXIMO_IA, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#ffffff' })

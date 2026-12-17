@@ -390,6 +390,18 @@ describe('LeituraDocumentoService.ler', () => {
     expect(ia.gerarComFerramentas).toHaveBeenCalledTimes(1);
   });
 
+  it('redução falha: loga só o nome do erro, sem imagem nem mensagem', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { svc } = montar();
+    const brokenImg =
+      'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('corpo quebrado')]).toString('base64');
+    await expect(svc.ler(1, operador, { imagem: brokenImg })).rejects.toBeInstanceOf(BadRequestException);
+    const msgs = warn.mock.calls.map((c) => String(c[0]));
+    expect(msgs).toContain('leitura de documento: redução falhou (Error)');
+    for (const m of msgs) expect(m).not.toContain('corpo');
+    warn.mockRestore();
+  });
+
   it('erro da IA: vazia; o log não contém a imagem nem o nome lido', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const ia = {

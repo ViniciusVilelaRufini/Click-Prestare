@@ -105,4 +105,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('aviso-ler-documento')), findsNothing);
   });
+
+  testWidgets('escolherFoto que lança mostra o aviso genérico e libera o botão', (tester) async {
+    await tester.pumpWidget(_app(LerDocumentoBotao(
+      escolherFoto: () async => throw Exception('câmera falhou'),
+      ler: (_) async => (leitura: _cheia, erro: null),
+      aoLer: (_) => fail('não devia chamar aoLer'),
+    )));
+    await tester.tap(find.byKey(const Key('btn-ler-documento')));
+    await tester.pumpAndSettle();
+    expect(find.text('Não deu para ler o documento. Preencha à mão.'), findsOneWidget);
+    expect(find.text('Ler documento'), findsOneWidget);
+  });
 }

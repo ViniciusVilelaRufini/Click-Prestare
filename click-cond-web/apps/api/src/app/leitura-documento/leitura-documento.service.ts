@@ -115,7 +115,8 @@ export class LeituraDocumentoService {
     let reduzida: Buffer;
     try {
       reduzida = await reduzirParaIa(bytes);
-    } catch {
+    } catch (e: any) {
+      this.logger.warn(`leitura de documento: redução falhou (${e?.name})`);
       throw new BadRequestException(MSG_NAO_ABRIU);
     }
 

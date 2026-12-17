@@ -1,3 +1,4 @@
+import 'package:click/controllers/controller_documento.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/utils/leitura_documento.dart';
 import 'package:flutter/material.dart';
@@ -46,6 +47,8 @@ class _LerDocumentoBotaoState extends State<LerDocumentoBotao> {
       } else {
         widget.aoLer(leitura);
       }
+    } catch (_) {
+      if (mounted) setState(() => _aviso = textoErroLeituraDocumento);
     } finally {
       _ocupado = false;
       if (mounted) setState(() => _lendo = false);

@@ -197,7 +197,7 @@ class _NewMoradorPageState extends State<NewMorador> {
   /// "Ler documento" só no cadastro de dependente, e do lado do morador só para o
   /// proprietário (a API recusa o inquilino; o mesmo vale no insertFamiliar).
   bool get _podeLerDocumento =>
-      widget.tipo == 'Membro' && (getUserType() != 'morador' || Singleton.instance.isProprietarioApto());
+      !kIsWeb && widget.tipo == 'Membro' && (getUserType() != 'morador' || Singleton.instance.isProprietarioApto());
 
   /// Foto do documento como data URL. Fica só nesta chamada: nunca vai para
   /// `imageFile` (que é a foto de rosto) e é descartada depois de ler.
@@ -206,6 +206,12 @@ class _NewMoradorPageState extends State<NewMorador> {
     final foto = await getPhoto(context);
     if (foto == null) return null;
     final dataUrl = convertToBase64(foto, 'image/jpeg');
+    // A foto do documento não fica no aparelho: apaga o temporário depois de converter.
+    if (!kIsWeb) {
+      try {
+        await io.File(foto.path).delete();
+      } catch (_) {}
+    }
     return dataUrl is String && dataUrl.isNotEmpty ? dataUrl : null;
   }
 
