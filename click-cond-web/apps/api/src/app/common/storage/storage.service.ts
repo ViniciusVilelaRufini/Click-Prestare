@@ -253,6 +253,11 @@ export class StorageService {
     return (key ? `${this.publicUrl}/${key}` : url) as T;
   }
 
+  /** URL canônica (`${publicUrl}/${chave}`, como a API grava) de uma chave do bucket; tira a barra inicial. */
+  urlPublicaDaChave(chave: string): string {
+    return `${this.publicUrl}/${chave.replace(/^\/+/, '')}`;
+  }
+
   /** true quando o valor é URL do NOSSO bucket (canônica, assinada ou outro host S3 dele). */
   ehArquivoDoBucket(valor: unknown): boolean {
     return this.keyDoBucket(valor) !== null;

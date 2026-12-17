@@ -17,6 +17,8 @@ import { autorDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { COTA_DOCUMENTO_CONDOMINIO_DIA, consumirCotaDiaria, limiteCota } from '../common/cota-ia';
 import { normalizarTipoVinculo } from '../common/tipo-vinculo.util';
+import { detectarMime } from '../chat-ia/anexo-ia';
+import { reduzirParaIa } from './reduzir-imagem';
 import {
   extrairLeituraDocumento,
   INSTRUCAO_DOCUMENTO,
@@ -42,6 +44,10 @@ const MSG_IMAGEM = 'Envie a foto do documento como imagem (jpeg, png ou webp).';
 const MSG_TAMANHO = 'A foto passa de 5 MB.';
 const MSG_PAPEL = 'Leitura de documento só no cadastro de dependente da sua unidade.';
 const MSG_INDISPONIVEL = 'Leitura de documento indisponível';
+const MSG_NAO_ABRIU = 'Não consegui abrir a foto do documento.';
+
+/** Formatos que a leitura aceita (pelos bytes; pdf e o resto ficam de fora). */
+const IMAGENS_ACEITAS = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 /** Prefixos de perfil de inferência entre regiões: com eles a requisição pode sair de sa-east-1. */
 const PERFIL_ENTRE_REGIOES = /^(global|us|us-gov|eu|apac|jp|au|ca|sa)\./i;
@@ -60,14 +66,10 @@ export function modeloDocumento(): string | null {
   return PERFIL_ENTRE_REGIOES.test(modelo) ? null : modelo;
 }
 
-/** Tipo da imagem pelos primeiros bytes (jpeg, png ou webp); null para o resto. */
-function tipoPelosBytes(b: Buffer): string | null {
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return 'image/png';
-  }
-  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
+/** Imagem jpeg, png ou webp pelos bytes (o mesmo detector do anexo do chat); null para pdf e o resto. */
+function imagemPelosBytes(b: Buffer): string | null {
+  const mime = detectarMime(b);
+  return mime && IMAGENS_ACEITAS.has(mime) ? mime : null;
 }
 
 /**
@@ -101,13 +103,21 @@ export class LeituraDocumentoService {
     const operador = isOperador(user);
     if (!operador) await this.exigirProprietario(idCondominio, user, body?.id_apartamento);
 
-    // 3. Imagem.
-    const { mimeType, data } = await this.imagemDoCorpo(idCondominio, body?.imagem, operador);
+    // 3. Imagem (bytes conferidos: jpeg, png ou webp).
+    const bytes = await this.imagemDoCorpo(idCondominio, body?.imagem, operador);
 
     // 4. Sem IA ou em contingência fora da AWS: o documento não sai; leitura vazia, sem cota.
     if (!this.ia?.isConfigured || this.ia.provedorAtual === 'gemini') return respostaDocumentoVazia();
     const modelo = modeloDocumento();
     if (!modelo) throw new ServiceUnavailableException(MSG_INDISPONIVEL);
+
+    // 4b. Cópia reduzida só em memória (a Converse aceita até 3,75 MB); não abriu: 400 sem cota.
+    let reduzida: Buffer;
+    try {
+      reduzida = await reduzirParaIa(bytes);
+    } catch {
+      throw new BadRequestException(MSG_NAO_ABRIU);
+    }
 
     // 5. Cota só antes de chamar o modelo; fora do try para o 429 não virar leitura vazia.
     await consumirCotaDiaria(this.estado, [
@@ -121,7 +131,12 @@ export class LeituraDocumentoService {
     let resposta = respostaDocumentoVazia();
     try {
       const r = await this.ia.gerarComFerramentas(
-        [{ role: 'user', parts: [{ text: PROMPT_DOCUMENTO }, { inlineData: { mimeType, data } }] }],
+        [
+          {
+            role: 'user',
+            parts: [{ text: PROMPT_DOCUMENTO }, { inlineData: { mimeType: 'image/jpeg', data: reduzida.toString('base64') } }],
+          },
+        ],
         [],
         INSTRUCAO_DOCUMENTO,
         { modelo, semThinking: true, maxTokens: 500, signal: AbortSignal.timeout(PRAZO_LEITURA_DOCUMENTO_MS) },
@@ -149,7 +164,8 @@ export class LeituraDocumentoService {
 
   /** true se `chave` é o foto_documento de algum cadastro deste condomínio (4 tabelas). */
   async fotoDocumentoDoCondominio(idCondominio: number, chave: string, valor: string = chave): Promise<boolean> {
-    const candidatos = [...new Set([this.storage.normalizarUrl(valor), chave])];
+    const semBarra = chave.replace(/^\/+/, '');
+    const candidatos = [...new Set([this.storage.normalizarUrl(valor), semBarra, this.storage.urlPublicaDaChave(semBarra)])];
     const where = { id_condominio: Number(idCondominio), foto_documento: { in: candidatos } };
     const p = this.prisma as any;
     for (const tabela of ['moradores', 'pessoas', 'visitantes', 'prestadores_servico']) {
@@ -173,12 +189,9 @@ export class LeituraDocumentoService {
   /**
    * (a) data URL jpeg/png/webp até 5 MB, para qualquer papel; (b) só operador: URL do bucket
    * (canônica ou assinada) ou chave crua que seja o foto_documento de um cadastro deste condomínio.
+   * Nos dois casos os bytes decidem o formato (o rótulo da data URL tem de bater com eles).
    */
-  private async imagemDoCorpo(
-    idCondominio: number,
-    imagem: unknown,
-    operador: boolean,
-  ): Promise<{ mimeType: string; data: string }> {
+  private async imagemDoCorpo(idCondominio: number, imagem: unknown, operador: boolean): Promise<Buffer> {
     if (typeof imagem !== 'string' || !imagem.trim()) throw new BadRequestException(MSG_IMAGEM);
     const valor = imagem.trim();
 
@@ -187,7 +200,11 @@ export class LeituraDocumentoService {
       if (!m) throw new BadRequestException(MSG_IMAGEM);
       const data = m[2].replace(/\s+/g, '');
       if (Math.floor((data.length * 3) / 4) > LIMITE_IMAGEM_DOCUMENTO) throw new BadRequestException(MSG_TAMANHO);
-      return { mimeType: m[1].toLowerCase().replace('image/jpg', 'image/jpeg'), data };
+      const bytes = Buffer.from(data, 'base64');
+      if (bytes.length > LIMITE_IMAGEM_DOCUMENTO) throw new BadRequestException(MSG_TAMANHO);
+      const rotulo = m[1].toLowerCase().replace('image/jpg', 'image/jpeg');
+      if (imagemPelosBytes(bytes) !== rotulo) throw new BadRequestException(MSG_IMAGEM);
+      return bytes;
     }
 
     if (!operador || valor.startsWith('data:')) throw new BadRequestException(MSG_IMAGEM);
@@ -196,9 +213,15 @@ export class LeituraDocumentoService {
       throw new BadRequestException(MSG_IMAGEM);
     }
     // null: não existe, passa do limite ou o storage está desligado — não dá para distinguir.
-    const bytes = await this.storage.lerArquivoBytes(valor, LIMITE_IMAGEM_DOCUMENTO);
-    const mimeType = bytes ? tipoPelosBytes(bytes) : null;
-    if (!bytes || !mimeType) throw new BadRequestException(MSG_IMAGEM);
-    return { mimeType, data: bytes.toString('base64') };
+    // Outro erro do S3 (acesso negado, rede): 400 em vez de 500, antes da cota.
+    let bytes: Buffer | null;
+    try {
+      bytes = await this.storage.lerArquivoBytes(valor, LIMITE_IMAGEM_DOCUMENTO);
+    } catch (e: any) {
+      this.logger.warn(`leitura de documento: S3 falhou (${e?.name ?? 'erro'})`);
+      throw new BadRequestException(MSG_NAO_ABRIU);
+    }
+    if (!bytes || !imagemPelosBytes(bytes)) throw new BadRequestException(MSG_IMAGEM);
+    return bytes;
   }
 }

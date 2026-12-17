@@ -82,4 +82,13 @@ describe('StorageService — chave crua do bucket', () => {
       expect(storage.client.send.mock.calls[0][0].input.Key).toBe(MINHA_KEY);
     });
   });
+
+  describe('urlPublicaDaChave', () => {
+    it('monta a forma canônica gravada pela API, com ou sem barra inicial na chave', () => {
+      const storage = criar();
+      expect(storage.urlPublicaDaChave(MINHA_KEY)).toBe(MINHA);
+      expect(storage.urlPublicaDaChave(`/${MINHA_KEY}`)).toBe(MINHA);
+      expect(storage.urlPublicaDaChave(`//${MINHA_KEY}`)).toBe(MINHA);
+    });
+  });
 });
