@@ -11,6 +11,15 @@ describe('fala-escutada', () => {
   it('CPF ditado em dois trechos juntados pela janela do voz (pontuação entre eles não quebra a sequência)', () => {
     expect(cpfNaFala('meu cpf é cinco dois nove nove oito dois. Dois quatro sete dois cinco')).toBe('52998224725');
   });
+  it('escuta 17/12: CPF ditado em grupos por extenso numa fala', () => {
+    expect(cpfNaFala('meu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco')).toBe('11144477735');
+    expect(cpfNaFala('quinhentos e vinte e nove, novecentos e oitenta e dois, duzentos e quarenta e sete, vinte e cinco')).toBe('52998224725');
+    // Grupos com dígito errado ou faltando: nada.
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e seis')).toBeNull();
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete')).toBeNull();
+    // Grupos em falas diferentes não se juntam aqui (a soma ao longo das falas é da escuta do porteiro).
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro\nsetecentos e setenta e sete, trinta e cinco')).toBeNull();
+  });
   it('dígito verificador errado, 10 dígitos, unidade e telefone: nada', () => {
     expect(cpfNaFala('cinco dois nove nove oito dois dois quatro sete dois seis')).toBeNull();
     expect(cpfNaFala('529 982 247 2')).toBeNull();

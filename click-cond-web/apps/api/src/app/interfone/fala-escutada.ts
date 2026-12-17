@@ -1,7 +1,7 @@
 import { cpfValido } from '../common/documento.util';
 import { DIGITO_FALADO } from './documento-falado';
 import { nomeProprio } from './nome-falado';
-import { textoSimples } from './unidade-falada';
+import { textoSimples, trocarNumerosPorExtenso } from './unidade-falada';
 import { EMPRESAS_ENTREGA, empresaDeEntregaNoTexto } from '../common/entrega-interfone';
 
 /** Sugestões tiradas da fala do visitante (a portaria confirma; nada é gravado sozinho). */
@@ -47,11 +47,32 @@ export function cpfNaFala(texto: string): string | null {
       else if (!SEPARADORES_CPF.has(t)) fechar();
     }
     fechar();
-    for (const seq of sequencias) {
+    // Escuta 17/12: o CPF ditado em grupos por extenso ("cento e onze, quatrocentos e...") só aparece depois
+    // de trocar os números por extenso por algarismos.
+    for (const seq of [...sequencias, ...sequenciasNumericas(fala)]) {
       if (seq.length === 11 && cpfValido(seq)) return seq;
     }
   }
   return null;
+}
+
+/**
+ * Sequências de algarismos de UMA fala depois de trocar os números por extenso ("cento e onze, quatrocentos e
+ * quarenta e quatro" → "111444"): pontuação, "ponto"/"traço"/"barra" e o "e" entre os grupos não quebram;
+ * qualquer outra palavra quebra.
+ */
+export function sequenciasNumericas(fala: string): string[] {
+  const sequencias: string[] = [];
+  let atual = '';
+  for (const t of trocarNumerosPorExtenso(fala).split(' ').filter(Boolean)) {
+    if (/^\d+$/.test(t)) atual += t;
+    else if (t !== 'e' && !SEPARADORES_CPF.has(t)) {
+      if (atual) sequencias.push(atual);
+      atual = '';
+    }
+  }
+  if (atual) sequencias.push(atual);
+  return sequencias;
 }
 
 const GATILHOS_NOME = [
