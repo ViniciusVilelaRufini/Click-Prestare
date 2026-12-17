@@ -32,7 +32,12 @@ export class IaClient {
   ) {}
 
   private get provedor(): BedrockClient | GeminiClient {
-    return (process.env['IA_PROVEDOR'] || 'bedrock').toLowerCase() === 'gemini' ? this.gemini : this.bedrock;
+    return this.provedorAtual === 'gemini' ? this.gemini : this.bedrock;
+  }
+
+  /** Provedor em uso agora (IA_PROVEDOR). Quem não pode sair da AWS (ex.: leitura de documento) confere antes. */
+  get provedorAtual(): 'bedrock' | 'gemini' {
+    return (process.env['IA_PROVEDOR'] || 'bedrock').toLowerCase() === 'gemini' ? 'gemini' : 'bedrock';
   }
 
   get isConfigured(): boolean {

@@ -1,5 +1,6 @@
 import { GeminiClient } from './gemini.client';
-import { BedrockClient, MODELO_PORTARIA, RecusaDoModeloError, daResposta, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
+import { BedrockClient, MODELO_PORTARIA, RecusaDoModeloError, daResposta, daRespostaConverse, paraConverse, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
+import { ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 
 describe('BedrockClient — tradução Gemini → Messages API', () => {
   it('schema com type em maiúsculas vira JSON Schema', () => {
@@ -222,5 +223,81 @@ describe('BedrockClient — gerarComFerramentas com opções (IA de suporte)', (
     const [corpo, opcoes] = create.mock.calls[0];
     expect(corpo).toMatchObject({ max_tokens: 1024, thinking: { type: 'disabled' } });
     expect(opcoes).toEqual({ signal: ac.signal, maxRetries: 0 });
+  });
+});
+
+describe('BedrockClient — Converse API com modelo por chamada (leitura de documento)', () => {
+  function montar(resposta: any = { output: { message: { role: 'assistant', content: [{ text: '{"tipo":' }, { text: '"RG"}' }] } }, stopReason: 'end_turn' }) {
+    const cliente = new BedrockClient();
+    const create = jest.fn();
+    const sendCurto = jest.fn(async (..._args: any[]) => resposta);
+    const sendNormal = jest.fn(async (..._args: any[]) => resposta);
+    (cliente as any).cliente = () => ({ messages: { create } });
+    (cliente as any).bedrockRuntime = () => ({ send: sendNormal });
+    (cliente as any).bedrockRuntimeCurto = () => ({ send: sendCurto });
+    return { cliente, create, sendCurto, sendNormal };
+  }
+  const conteudo = [{ role: 'user' as const, parts: [{ text: 'Leia.' }, { inlineData: { mimeType: 'image/jpeg', data: '/9j/AAAA' } }] }];
+
+  it('com opcoes.modelo: Converse no modelo pedido, imagem em bytes, sistema, teto e sinal; nada pela Messages API', async () => {
+    const { cliente, create, sendCurto, sendNormal } = montar();
+    const ac = new AbortController();
+    const r = await cliente.gerarComFerramentas(conteudo, [], 'sys', {
+      modelo: 'qwen.qwen3-vl-235b-a22b',
+      semThinking: true,
+      maxTokens: 500,
+      signal: ac.signal,
+    });
+    expect(r).toEqual({ texto: '{"tipo":"RG"}', chamadas: [], partesModelo: [] });
+    expect(create).not.toHaveBeenCalled();
+    expect(sendNormal).not.toHaveBeenCalled();
+    const [comando, opcoes] = sendCurto.mock.calls[0];
+    expect(comando).toBeInstanceOf(ConverseCommand);
+    const entrada = comando.input;
+    expect(entrada.modelId).toBe('qwen.qwen3-vl-235b-a22b');
+    expect(entrada.system).toEqual([{ text: 'sys' }]);
+    expect(entrada.inferenceConfig).toEqual({ maxTokens: 500, temperature: 0 });
+    expect(entrada.messages).toHaveLength(1);
+    expect(entrada.messages[0].role).toBe('user');
+    expect(entrada.messages[0].content[0]).toEqual({ text: 'Leia.' });
+    const imagem = entrada.messages[0].content[1].image;
+    expect(imagem.format).toBe('jpeg');
+    expect(Buffer.from(imagem.source.bytes)).toEqual(Buffer.from('/9j/AAAA', 'base64'));
+    expect(opcoes.abortSignal).toBe(ac.signal);
+  });
+
+  it('png e webp viram o formato certo; turno do modelo vira assistant; anexo não suportado vira texto', () => {
+    const entrada = paraConverse(
+      [
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBO' } }, { inlineData: { mimeType: 'image/webp', data: 'UklG' } }] },
+        { role: 'model', parts: [{ text: 'ok' }] },
+        { role: 'user', parts: [{ inlineData: { mimeType: 'application/zip', data: 'UEsD' } }, { text: '  ' }] },
+      ],
+      undefined,
+      'm',
+      {},
+    );
+    expect(entrada.system).toBeUndefined();
+    expect(entrada.messages.map((m: any) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(entrada.messages[0].content.map((b: any) => b.image.format)).toEqual(['png', 'webp']);
+    expect(entrada.messages[2].content).toEqual([{ text: '[Anexo em formato não suportado: application/zip]' }]);
+  });
+
+  it('sem sinal usa o cliente de sempre; ferramentas na Converse são recusadas', async () => {
+    const { cliente, sendCurto, sendNormal } = montar();
+    await cliente.gerarComFerramentas(conteudo, [], 'sys', { modelo: 'm' });
+    expect(sendNormal).toHaveBeenCalledTimes(1);
+    expect(sendCurto).not.toHaveBeenCalled();
+    expect(sendNormal.mock.calls[0][0].input.inferenceConfig.maxTokens).toBeGreaterThan(0);
+    await expect(
+      cliente.gerarComFerramentas(conteudo, [{ name: 'f', description: 'd' }], 'sys', { modelo: 'm' }),
+    ).rejects.toThrow();
+  });
+
+  it('resposta da Converse: só os blocos de texto (raciocínio fica de fora)', () => {
+    expect(
+      daRespostaConverse({ output: { message: { role: 'assistant', content: [{ reasoningContent: { reasoningText: { text: 'pensando' } } }, { text: ' {"a":1} ' }] } } } as any),
+    ).toEqual({ texto: '{"a":1}', chamadas: [], partesModelo: [] });
+    expect(daRespostaConverse({} as any).texto).toBe('');
   });
 });

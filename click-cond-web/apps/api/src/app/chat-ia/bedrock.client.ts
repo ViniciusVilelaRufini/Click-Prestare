@@ -6,7 +6,15 @@ import type {
   MessageParam,
   Tool,
 } from '@anthropic-ai/sdk/resources/messages';
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
+import {
+  BedrockRuntimeClient,
+  ConverseCommand,
+  InvokeModelCommand,
+  type ContentBlock as BlocoConverse,
+  type ConverseCommandInput,
+  type ConverseCommandOutput,
+  type ImageFormat,
+} from '@aws-sdk/client-bedrock-runtime';
 import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
 import { rastrearClienteAws } from '../common/xray';
 import type {
@@ -60,6 +68,14 @@ export const PRAZO_CHAMADA_CURTA_MS = 5000;
 const EMBED_CONCORRENCIA = 4;
 
 const IMAGENS = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+/** Teto da saída na Converse quando quem chama não diz (sem thinking: só a resposta). */
+const MAX_TOKENS_CONVERSE = 4096;
+const FORMATO_CONVERSE: Record<string, ImageFormat> = {
+  'image/jpeg': 'jpeg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+};
 
 /**
  * Converte o schema do formato do Gemini (OpenAPI, `type` em maiúsculas como
@@ -145,6 +161,52 @@ export function paraMensagens(contents: ConteudoGemini[]): MessageParam[] {
     if (blocos.length) mensagens.push({ role: 'user', content: blocos });
   }
   return mensagens;
+}
+
+function parteConverse(p: any): BlocoConverse | null {
+  if (typeof p?.text === 'string') return p.text.trim() ? { text: p.text } : null;
+  const dado = p?.inlineData;
+  if (dado?.data && dado?.mimeType) {
+    const formato = FORMATO_CONVERSE[dado.mimeType];
+    if (formato) return { image: { format: formato, source: { bytes: new Uint8Array(Buffer.from(dado.data, 'base64')) } } };
+    return { text: `[Anexo em formato não suportado: ${dado.mimeType}]` };
+  }
+  return null;
+}
+
+/**
+ * Turnos no formato do Gemini → pedido da Converse API (formato neutro de modelo do Bedrock), para
+ * modelo que não é da Anthropic (ex.: Qwen3-VL regional da leitura de documento). Só texto e
+ * imagem (bytes); sem ferramentas e sem thinking. Temperatura 0: é extração, não conversa.
+ */
+export function paraConverse(
+  contents: ConteudoGemini[],
+  instrucaoSistema: string | undefined,
+  modelo: string,
+  opcoes: OpcoesGeracaoIa,
+): ConverseCommandInput & { messages: NonNullable<ConverseCommandInput['messages']> } {
+  const messages = contents
+    .map((turno) => ({
+      role: turno.role === 'model' ? ('assistant' as const) : ('user' as const),
+      content: (turno.parts ?? []).map(parteConverse).filter((b): b is BlocoConverse => !!b),
+    }))
+    .filter((m) => m.content.length > 0);
+  return {
+    modelId: modelo,
+    messages,
+    ...(instrucaoSistema && { system: [{ text: instrucaoSistema }] }),
+    inferenceConfig: { maxTokens: opcoes.maxTokens ?? MAX_TOKENS_CONVERSE, temperature: 0 },
+  };
+}
+
+/** Resposta da Converse → formato do Gemini. Só os blocos de texto (raciocínio, se vier, fica de fora). */
+export function daRespostaConverse(r: Pick<ConverseCommandOutput, 'output' | 'stopReason'>): RespostaGemini {
+  const blocos = r?.output?.message?.content ?? [];
+  const texto = blocos
+    .map((b) => (typeof b?.text === 'string' ? b.text : ''))
+    .join('')
+    .trim();
+  return { texto, chamadas: [], partesModelo: [] };
 }
 
 /** O modelo recusou responder (`stop_reason: 'refusal'`) no caminho curto (`gerarCurto`). */
@@ -241,6 +303,7 @@ export class BedrockClient {
     instrucaoSistema?: string,
     opcoes?: OpcoesGeracaoIa,
   ): Promise<RespostaGemini> {
+    if (opcoes?.modelo) return this.gerarConverse(contents, ferramentas, instrucaoSistema, { ...opcoes, modelo: opcoes.modelo });
     const corpo: any = {
       model: MODELO,
       max_tokens: opcoes?.maxTokens ?? MAX_TOKENS,
@@ -258,6 +321,26 @@ export class BedrockClient {
       : await this.cliente().messages.create(corpo);
     if (r.stop_reason === 'max_tokens') this.logger.warn('resposta cortada por max_tokens');
     return daResposta(r.content, r.stop_reason);
+  }
+
+  /**
+   * Converse API num modelo escolhido pela chamada (`opcoes.modelo`), na mesma região e credencial
+   * do resto (BEDROCK_REGIAO, role da instância). Com sinal: cliente sem nova tentativa, abortado
+   * pelo sinal (quem chama define o prazo). Ferramentas não são suportadas aqui.
+   */
+  private async gerarConverse(
+    contents: ConteudoGemini[],
+    ferramentas: DeclaracaoFerramenta[],
+    instrucaoSistema: string | undefined,
+    opcoes: OpcoesGeracaoIa & { modelo: string },
+  ): Promise<RespostaGemini> {
+    if (ferramentas.length > 0) throw new Error('Converse com modelo por chamada não aceita ferramentas');
+    const comando = new ConverseCommand(paraConverse(contents, instrucaoSistema, opcoes.modelo, opcoes));
+    const r = opcoes.signal
+      ? await this.bedrockRuntimeCurto().send(comando, { abortSignal: opcoes.signal })
+      : await this.bedrockRuntime().send(comando);
+    if (r.stopReason === 'max_tokens') this.logger.warn('resposta da Converse cortada por max_tokens');
+    return daRespostaConverse(r);
   }
 
   /**

@@ -2,8 +2,8 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import type { EstadoCompartilhado } from './estado-compartilhado';
 
 /**
- * Cota diária das chamadas pagas à IA (chat do assistente e leitura de
- * etiqueta). O estado mora no EstadoCompartilhado, então vale entre as
+ * Cota diária das chamadas pagas à IA (chat do assistente, leitura de
+ * etiqueta e de documento). O estado mora no EstadoCompartilhado, então vale entre as
  * instâncias da API. O consumo é um incremento atômico condicional ao teto
  * (UPDATE só se o valor ainda for o lido, conferindo as linhas afetadas):
  * uma rajada simultânea não passa do limite. `verificarCotaDiaria` continua
@@ -16,6 +16,8 @@ export const COTA_CHAT_USUARIO_DIA = 60;
 export const COTA_CHAT_CONDOMINIO_DIA = 300;
 /** Leituras de etiqueta por condomínio por dia. Sobrescreve: ETIQUETA_IA_COTA_CONDOMINIO_DIA. */
 export const COTA_ETIQUETA_CONDOMINIO_DIA = 200;
+/** Leituras de documento por condomínio por dia. Sobrescreve: DOCUMENTO_IA_COTA_CONDOMINIO_DIA. */
+export const COTA_DOCUMENTO_CONDOMINIO_DIA = 200;
 
 export const MSG_COTA_IA = 'Limite diário do assistente atingido. Tente novamente amanhã.';
 

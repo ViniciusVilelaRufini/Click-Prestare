@@ -74,6 +74,11 @@ export interface OpcoesChamadaIa {
 export interface OpcoesGeracaoIa extends OpcoesChamadaIa {
   semThinking?: boolean;
   maxTokens?: number;
+  /**
+   * Só Bedrock: modelo desta chamada, pela Converse API (formato neutro, para modelo que não é
+   * da Anthropic, ex.: o de visão regional da leitura de documento). Sem ferramentas. O Gemini ignora.
+   */
+  modelo?: string;
 }
 
 /** Prazo de cada chamada com sinal (mesmo valor do caminho curto do Bedrock). */
