@@ -614,6 +614,7 @@ function correcaoPublica(idExecucao: string, c: CorrecaoOferecida): CorrecaoPubl
     // Guia de tela do síndico: o porteiro não tem a tela, então a correção é "só síndico" também.
     soSindico: !!c.soSindico || (c.autonomia === 'guia' && !!c.roteiroId && !!roteiroPorId(c.roteiroId)?.soSindico),
     ...(c.roteiroId ? { roteiroId: c.roteiroId } : {}),
+    ...(c.confirmacao ? { confirmacao: c.confirmacao } : {}),
     estado: 'oferecida',
   };
 }

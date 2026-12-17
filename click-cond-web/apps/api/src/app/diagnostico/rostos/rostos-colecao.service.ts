@@ -28,6 +28,11 @@ import {
 } from './colecao-rekognition';
 import { ladoAmazonLiberadoComAviso } from './ambiente-colecao';
 import { CadastroRosto, chavePar, lerCadastros, saoMesmaPessoa } from './vinculo-cadastros';
+import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
+import { PREFIXOS_VARREDURA_FOTOS, apagarFotosSemReferencia } from '../../common/storage/fotos-sem-referencia';
+import { usuarioTemVinculoEmOutroCondominio } from '../../common/vinculos-usuario.util';
+import type { QuemAge } from '../diagnostico.tipos';
 
 /** `fora` = condomínio inativo ou com a varredura desligada (ou tipo que nunca entra, como funcionário). */
 export type ResultadoColecao = 'indexada' | 'igual' | 'removida' | 'fora' | 'nao_verificada' | 'teto' | 'sem_rosto' | 'falhou';
@@ -102,6 +107,33 @@ class Semaforo {
 /** O que a memória de falha guarda para a foto. */
 type FalhaGuardada = 'sem_rosto' | 'falhou';
 
+/** 17/12 ("tirar a foto" do cadastro duplicado): textos de recusa. */
+export const TEXTO_AVISO_RESOLVIDO = 'Esse aviso já foi resolvido ou mudou; peça o diagnóstico de novo.';
+export const TEXTO_FOTO_MUDOU = 'A foto desse cadastro mudou depois do aviso; peça o diagnóstico de novo.';
+const TEXTO_SEM_CAMINHO = 'Não dá para tirar a foto desse cadastro por aqui; chame um atendente.';
+/**
+ * Quanto o "tirar a foto" espera o sync do facial (que tira o rosto dos terminais). Passou disso, a resposta sai
+ * como "algum facial não respondeu" e o sync segue sozinho (o pendente fica para o tickSyncRetry).
+ */
+export const PRAZO_TIRAR_DOS_FACIAIS_MS = 20_000;
+
+/** Tabela e módulo da auditoria de cada tipo de cadastro da coleção. */
+const CADASTRO_DO_TIPO: Record<TipoPessoaColecao, { tabela: string; modulo: string }> = {
+  morador: { tabela: 'moradores', modulo: 'moradores' },
+  pessoa: { tabela: 'pessoas', modulo: 'visitantes' },
+  prestador: { tabela: 'prestadores_servico', modulo: 'prestadores' },
+  visitante: { tabela: 'visitantes', modulo: 'visitantes' },
+};
+
+/**
+ * 17/12: tipos em que dá para tirar só a foto com segurança. O visitante da tabela antiga só sem a migração de
+ * Pessoas: com ela ligada, o `syncVisitante` lê o id como Visitas.id (outra pessoa) e não tiraria o rosto certo.
+ */
+export function podeTirarFoto(tipo: string, prisma?: unknown): boolean {
+  if (tipo === 'visitante') return !pessoasMigrationEnabled(prisma);
+  return tipo === 'morador' || tipo === 'pessoa' || tipo === 'prestador';
+}
+
 const TIPOS = new Set<string>(['morador', 'pessoa', 'prestador', 'visitante']);
 const nomeDoErro = (e: unknown): string => String((e as { name?: unknown })?.name || 'Error');
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -162,6 +194,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     private readonly terceiros: ConsentimentosTerceirosService,
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly facial?: FacialService,
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {
     this.memoria = new EstadoCompartilhado(prisma as any);
   }
@@ -880,6 +913,12 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       data: { estado: 'descartado', descartado_em: agora, atualizado_em: agora },
     });
     if (!r?.count) return { ok: false, texto: 'Esse aviso já tinha saído.' };
+    this.avisarOuvintes(idCondominio);
+    return { ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' };
+  }
+
+  /** Avisa quem escuta (o painel Saúde limpa o cache do condomínio). Erro do ouvinte é ignorado. */
+  private avisarOuvintes(idCondominio: number): void {
     for (const fn of this.ouvintesDescarte) {
       try {
         fn(idCondominio);
@@ -887,6 +926,132 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Coleção: ouvinte do descarte falhou (${nomeDoErro(e)}).`);
       }
     }
-    return { ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' };
+  }
+
+  /**
+   * 17/12 (decisão do dono): é a mesma pessoa com dois cadastros e o porteiro escolheu o cadastro errado. Tira SÓ a
+   * foto desse cadastro (o cadastro, as visitas e os eventos de acesso ficam) e o rosto dele sai dos faciais pelo
+   * caminho de sempre: o sync do tipo, que sem foto remove o rosto dos terminais (a Pessoa com PIN segue com o PIN).
+   *
+   * Revalida tudo na hora: o achado ainda existe, está aberto, é deste condomínio e do tipo duplicado; o cadastro é
+   * o `a` ou o `b` do par; e a foto dele ainda é a do aviso (a mesma `ref`). A foto sai por escrita condicional
+   * (só se ainda for a lida): uma foto nova gravada no meio nunca é apagada. Depois: o rosto sai da coleção (a
+   * remoção de sempre, que também apaga os avisos abertos da pessoa), este aviso sai, o painel Saúde é avisado, o
+   * arquivo sem referência sai do bucket e fica a auditoria do cadastro. Nenhuma chamada nova à Amazon além da
+   * remoção do rosto da coleção (a mesma que a conferência faria ao ver o cadastro sem foto).
+   */
+  async tirarFotoDoAchado(
+    idCondominio: number,
+    idAchado: number,
+    ponta: { tipo: TipoPessoaColecao; id: number },
+    quem?: QuemAge,
+  ): Promise<{ ok: boolean; texto: string }> {
+    const id = Number(idAchado);
+    const tipo = ponta?.tipo;
+    const idPessoa = Number(ponta?.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || !TIPOS.has(tipo) || !Number.isSafeInteger(idPessoa) || idPessoa <= 0) {
+      return { ok: false, texto: TEXTO_AVISO_RESOLVIDO };
+    }
+    if (!podeTirarFoto(tipo, this.prisma)) return { ok: false, texto: TEXTO_SEM_CAMINHO };
+
+    const achado: { a_tipo: string; a_id: number; b_tipo: string | null; b_id: number | null; ref_a: string; ref_b: string | null } | null =
+      await this.db.rostos_Achados.findFirst({
+        where: { id, id_condominio: idCondominio, tipo: 'duplicado', estado: 'aberto' },
+        select: { a_tipo: true, a_id: true, b_tipo: true, b_id: true, ref_a: true, ref_b: true },
+      });
+    const ehA = !!achado && achado.a_tipo === tipo && Number(achado.a_id) === idPessoa;
+    const ehB = !!achado && achado.b_tipo === tipo && Number(achado.b_id) === idPessoa;
+    if (!achado || (!ehA && !ehB)) return { ok: false, texto: TEXTO_AVISO_RESOLVIDO };
+    const refDoAviso = ehA ? achado.ref_a : achado.ref_b;
+
+    const { tabela, modulo } = CADASTRO_DO_TIPO[tipo];
+    const linha: { id: number; nome: string | null; foto_pessoa: string | null; id_user?: number | null } | null =
+      await this.db[tabela].findFirst({
+        where: { id: idPessoa, id_condominio: idCondominio },
+        select: { id: true, nome: true, foto_pessoa: true, ...(tipo === 'morador' ? { id_user: true } : {}) },
+      });
+    if (!linha) return { ok: false, texto: TEXTO_AVISO_RESOLVIDO };
+    const foto = linha.foto_pessoa;
+    if (!foto || refFoto(foto) !== refDoAviso) return { ok: false, texto: TEXTO_FOTO_MUDOU };
+    const gravou = await this.db[tabela].updateMany({
+      where: { id: idPessoa, id_condominio: idCondominio, foto_pessoa: foto },
+      data: { foto_pessoa: null },
+    });
+    if (!gravou?.count) return { ok: false, texto: TEXTO_FOTO_MUDOU };
+    const nome = String(linha.nome ?? '').trim() || 'a pessoa';
+    this.logger.log(`Coleção: foto de ${tipo} ${idPessoa} tirada pelo aviso ${id} do condomínio ${idCondominio} (${quem?.tipo ?? 'sem autor'}).`);
+
+    // Morador: a foto do cadastro também é a do perfil da conta (o console mostra a da conta quando o cadastro está
+    // sem foto). Sai da conta só a mesma URL, e só se a conta não é de outro condomínio nem outra linha daqui a usa.
+    if (tipo === 'morador' && Number(linha.id_user) > 0) await this.tirarFotoDaConta(Number(linha.id_user), idCondominio, foto);
+
+    // Coleção e aviso: o rosto sai agora (a conferência que o sync agenda já não acha nada para apagar).
+    try {
+      await this.remover(tipo, idPessoa, idCondominio);
+    } catch (e) {
+      this.logger.warn(`Coleção: ${tipo} ${idPessoa} não removido agora (${nomeDoErro(e)}); a conferência refaz.`);
+    }
+    await this.db.rostos_Achados
+      .deleteMany({ where: { id, id_condominio: idCondominio } })
+      .catch((e: unknown) => this.logger.warn(`Coleção: aviso ${id} não apagado (${nomeDoErro(e)}).`));
+    this.avisarOuvintes(idCondominio);
+
+    // O arquivo que nenhuma linha usa mais sai do bucket (nunca lança; o que falhar a varredura diária apaga).
+    await apagarFotosSemReferencia(this.prisma as any, this.storage, [foto], PREFIXOS_VARREDURA_FOTOS, this.logger);
+
+    // Faciais: o sync de sempre do tipo; sem foto, ele tira o rosto dos terminais.
+    const r = await comPrazo(() => this.sincronizarSemFoto(tipo, idPessoa), PRAZO_TIRAR_DOS_FACIAIS_MS);
+    const pendente = !r.ok || this.ficouPendente(r.valor);
+
+    await this.auditoria?.registrar({
+      id_condominio: idCondominio,
+      usuario_nome: quem?.nome || 'Portaria',
+      acao: 'UPDATE',
+      modulo,
+      entidade_id: idPessoa,
+      descricao: `Tirou a foto de "${nome}" pelo aviso de possível cadastro duplicado (o rosto sai dos faciais; o cadastro continua)`,
+      detalhes: {
+        achado: id, cadastro: { tipo, id: idPessoa }, pedida_por: quem?.tipo ?? null, faciais: pendente ? 'pendente' : 'ok',
+        changes: { foto_pessoa: { de: '(anterior)', para: null } },
+      },
+    });
+
+    return pendente
+      ? { ok: true, texto: `A foto de ${nome} saiu do cadastro. Algum facial não respondeu agora; o sistema tira o rosto de lá sozinho. O cadastro continua.` }
+      : { ok: true, texto: `Pronto: a foto de ${nome} saiu do cadastro e o rosto saiu dos faciais. O cadastro continua; para entrar pelo rosto de novo, tire uma foto nova.` };
+  }
+
+  /** Users.photo/profile_image com a mesma URL saem, como no "Remover foto" do console. Nunca lança. */
+  private async tirarFotoDaConta(idUser: number, idCondominio: number, foto: string): Promise<void> {
+    try {
+      if (await usuarioTemVinculoEmOutroCondominio(this.db, idUser, idCondominio)) return;
+      if (await this.db.moradores.count({ where: { id_user: idUser, foto_pessoa: foto } })) return;
+      await this.db.users.updateMany({ where: { id: idUser, photo: foto }, data: { photo: null } });
+      await this.db.users.updateMany({ where: { id: idUser, profile_image: foto }, data: { profile_image: null } });
+    } catch (e) {
+      this.logger.warn(`Coleção: foto da conta ${idUser} não tirada (${nomeDoErro(e)}).`);
+    }
+  }
+
+  /** O sync do tipo (o mesmo do cadastro). Sem `facial`, nada a fazer aqui (fica como pendente). */
+  private sincronizarSemFoto(tipo: TipoPessoaColecao, id: number): Promise<unknown> {
+    const f = this.facial;
+    if (!f) return Promise.reject(new Error('facial indisponível'));
+    switch (tipo) {
+      case 'morador':
+        return f.syncMorador(id);
+      case 'pessoa':
+        return f.syncPessoa(id);
+      case 'prestador':
+        return f.syncPrestadorServico(id);
+      case 'visitante':
+        return f.syncVisitante(id);
+    }
+  }
+
+  /** O sync não confirmou a remoção em todos os terminais (o tickSyncRetry termina). */
+  private ficouPendente(r: unknown): boolean {
+    const x = (r ?? {}) as { reason?: unknown; status?: unknown };
+    return x.reason === 'remocao_pendente' || x.reason === 'sync_em_andamento' || x.status === 'pending';
   }
 }

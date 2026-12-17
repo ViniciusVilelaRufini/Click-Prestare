@@ -140,6 +140,7 @@ function montar(o: Opcoes = {}) {
     ? {
       achadosValidos: resolveOuLanca(o.achados as any[] | Error),
       descartarAchado: jest.fn(async () => ({ ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' })),
+      tirarFotoDoAchado: jest.fn(async () => ({ ok: true, texto: 'Foto tirada.' })),
     }
     : undefined;
   const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications, colecao);
@@ -1109,7 +1110,8 @@ describe('FichaPessoa — rosto duplicado ou trocado (Entrega C)', () => {
     expect(v(r, 'rosto_duplicado')).toMatchObject({
       estado: 'alerta',
       texto: 'O rosto deste cadastro é 97% parecido com o de Carla Dias (visitante). Pode ser a mesma pessoa com dois cadastros ' +
-        'ou a foto errada num deles. Compare as duas fichas antes de mudar qualquer coisa; nada foi bloqueado nem juntado.',
+        'ou a foto errada num deles. Compare as duas fichas antes de mudar qualquer coisa; nada foi bloqueado nem juntado. ' +
+        'Para comparar: em Moradores, busque "Ana Souza"; em Visitantes, busque "Carla Dias".',
     });
     const [c] = descartar(r, 'descartar_duplicado');
     expect(c).toMatchObject({ titulo: 'Não é a mesma pessoa (tirar o aviso)', autonomia: 'confirmar' });
@@ -1215,5 +1217,77 @@ describe('FichaPessoa — rosto duplicado ou trocado (Entrega C)', () => {
     const { ficha } = montar({ achados: [duplicado(31, ana, comDoc)] });
     const r = await ficha.conferir(ctx, alvo);
     expect(JSON.stringify({ ...r, correcoes: r.correcoes.map(({ executar: _e, ...c }) => c) })).not.toContain('12345678900');
+  });
+
+  describe('17/12: "Tirar a foto de <nome>" quando é a mesma pessoa', () => {
+    const tirar = (r: ResultadoFicha) => r.correcoes.filter((c) => c.codigo.split(':')[0] === 'tirar_foto');
+    const semExecutar = (cs: ResultadoFicha['correcoes']) => cs.map(({ executar: _e, ...c }) => c);
+    const porteiro: QuemAge = { tipo: 'porteiro', id: 7, nome: 'Zé' };
+    afterEach(() => delete process.env['PESSOAS_MIGRATION_ENABLED']);
+
+    it('oferece uma correção "confirmar" (porteiro e síndico) para cada um dos dois cadastros, com o texto da confirmação', async () => {
+      const { ficha } = montar({ achados: [duplicado(31, ana, carla)] });
+      const r = await ficha.conferir(ctx, alvo);
+      expect(semExecutar(tirar(r))).toEqual([
+        {
+          codigo: 'tirar_foto:31:morador:812', titulo: 'Tirar a foto de Ana Souza — A-204', autonomia: 'confirmar',
+          confirmacao: 'A foto de Ana Souza sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.',
+        },
+        {
+          codigo: 'tirar_foto:31:pessoa:2000001', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar',
+          confirmacao: 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.',
+        },
+      ]);
+      // Tirar o aviso, as duas fotos e o atendente por último.
+      expect(codigos(r).slice(-4)).toEqual(['descartar_duplicado:31', 'tirar_foto:31:morador:812', 'tirar_foto:31:pessoa:2000001', 'escalar']);
+    });
+
+    it('executar chama tirarFotoDoAchado(idCondominio, achado, cadastro escolhido, quem clicou) e devolve o resultado', async () => {
+      const { ficha, colecao } = montar({ achados: [duplicado(31, ana, carla)] });
+      const r = await ficha.conferir({ ...ctx, quem: porteiro }, alvo);
+      const out = await tirar(r)[1].executar!(porteiro);
+      expect(colecao.tirarFotoDoAchado).toHaveBeenCalledWith(1, 31, { tipo: 'pessoa', id: 2000001 }, porteiro);
+      expect(out).toEqual({ ok: true, texto: 'Foto tirada.' });
+      await tirar(r)[0].executar!(porteiro);
+      expect(colecao.tirarFotoDoAchado).toHaveBeenLastCalledWith(1, 31, { tipo: 'morador', id: 812 }, porteiro);
+    });
+
+    it('o caminho das fichas no console segue o tipo: prestador (Pessoa) em Prestadores, funcionário em Funcionários', async () => {
+      const prestadorPessoa = cadastro('pessoa', 2000003, 'Davi Lima', { tipoTexto: 'prestador' });
+      const funcionario = cadastro('prestador', 40, 'Edu Melo', { tipoTexto: 'prestador' });
+      const { ficha } = montar({ achados: [duplicado(31, ana, prestadorPessoa), duplicado(32, funcionario, ana)] });
+      const r = await ficha.conferir(ctx, alvo);
+      const textos = r.verificacoes.filter((x) => x.codigo === 'rosto_duplicado').map((x) => x.texto);
+      expect(textos[0]).toContain('Para comparar: em Moradores, busque "Ana Souza"; em Prestadores, busque "Davi Lima".');
+      expect(textos[1]).toContain('Para comparar: em Moradores, busque "Ana Souza"; em Funcionários, busque "Edu Melo".');
+      expect(tirar(r).map((c) => c.codigo)).toEqual(['tirar_foto:31:morador:812', 'tirar_foto:31:pessoa:2000003', 'tirar_foto:32:prestador:40']);
+    });
+
+    it('visitante da tabela antiga com a migração de Pessoas ligada: sem "tirar a foto" para ele (o sync leria o id como visita)', async () => {
+      const legado = cadastro('visitante', 70, 'Carla Dias');
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      const ligada = await montar({ achados: [duplicado(31, ana, legado)] }).ficha.conferir(ctx, alvo);
+      expect(tirar(ligada).map((c) => c.codigo)).toEqual(['tirar_foto:31:morador:812']);
+      delete process.env['PESSOAS_MIGRATION_ENABLED'];
+      const desligada = await montar({ achados: [duplicado(31, ana, legado)] }).ficha.conferir(ctx, alvo);
+      expect(tirar(desligada).map((c) => c.codigo)).toEqual(['tirar_foto:31:morador:812', 'tirar_foto:31:visitante:70']);
+    });
+
+    it('trocado não oferece "tirar a foto" (só o duplicado)', async () => {
+      const { ficha } = montar({
+        pessoa: pessoaBase(),
+        achados: [{ id: 40, tipo: 'trocado', a: carla, b: null, semelhanca: 41.9, criadoEm: new Date('2026-12-15T03:00:00Z') }],
+      });
+      const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+      expect(tirar(r)).toEqual([]);
+    });
+
+    it('dois achados: um botão por cadastro (o do próprio alvo aparece uma vez só), com o achado no código', async () => {
+      const bia = cadastro('pessoa', 2000002, 'Bia Reis');
+      const { ficha } = montar({ achados: [duplicado(31, ana, carla), duplicado(35, bia, ana)] });
+      const r = await ficha.conferir(ctx, alvo);
+      expect(tirar(r).map((c) => c.codigo)).toEqual(['tirar_foto:31:morador:812', 'tirar_foto:31:pessoa:2000001', 'tirar_foto:35:pessoa:2000002']);
+      expect(new Set(tirar(r).map((c) => c.titulo)).size).toBe(3);
+    });
   });
 });

@@ -253,4 +253,32 @@ describe('SaudeService.resolver (R6)', () => {
     expect(await t.saude.resolver(3, { tipo: 'rosto_trocado', alvo: pessoa }, porteiro)).toMatchObject({ acao: 'chat' });
     expect(t.executar).toHaveBeenCalledWith('pessoa', expect.objectContaining({ origem: 'painel' }), pessoa);
   });
+
+  it('17/12: "Tirar a foto" no rosto_duplicado nunca é aplicada pelo painel; no chat o porteiro confirma, ela roda e vai à auditoria', async () => {
+    const alvo: Alvo = { tipo: 'morador', id: 7 };
+    const tirar = jest.fn(async () => ({ ok: true, texto: 'Pronto: a foto saiu.' }));
+    const confirmacao = 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.';
+    const m = montar([{ tipo: 'rosto_duplicado', titulo: 'D', total: 1, itens: [item('rosto_duplicado', alvo)] }], () => [
+      { codigo: 'descartar_duplicado:31', titulo: 'Não é a mesma pessoa (tirar o aviso)', autonomia: 'confirmar', executar: jest.fn() },
+      { codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar', confirmacao, executar: tirar },
+    ]);
+    const r = await m.saude.resolver(3, { tipo: 'rosto_duplicado', alvo }, porteiro);
+    expect(r.acao).toBe('chat');
+    expect(tirar).not.toHaveBeenCalled();
+    expect(m.corrigir).not.toHaveBeenCalled();
+
+    // O chat mostra a execução: a correção pública leva o texto da confirmação e não é "só síndico".
+    const ex = await m.diagnostico.executar('pessoa', { idCondominio: 3, quem: porteiro, idConversa: 9 }, alvo);
+    const c = ex.correcoes.find((x) => x.codigo === 'tirar_foto:31:pessoa:40')!;
+    expect(c).toMatchObject({ autonomia: 'confirmar', soSindico: false, confirmacao, estado: 'oferecida' });
+    // A IA não confirma por ninguém.
+    await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: { tipo: 'ia', id: null, nome: 'IA' } })).rejects.toThrow();
+    expect(tirar).not.toHaveBeenCalled();
+    // O porteiro (e o síndico) confirmam.
+    await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: porteiro })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
+    expect(tirar).toHaveBeenCalledWith(porteiro);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+      acao: 'SUPORTE_IA', usuario_nome: 'Carlos', detalhes: expect.objectContaining({ codigo: 'tirar_foto:31:pessoa:40', alvo }),
+    }));
+  });
 });

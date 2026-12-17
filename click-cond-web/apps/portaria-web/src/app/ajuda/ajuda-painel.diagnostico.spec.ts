@@ -8,6 +8,7 @@ import { RealtimeService } from '../shared/realtime.service';
 import { RealtimeStub } from '../interfone/interfone.testing';
 import { AjudaBotaoComponent } from './ajuda-botao.component';
 import { GuiaService } from './guia/guia.service';
+import { ConfirmService } from '../shared/confirm.service';
 
 const conversa = () => ({ id: 5, status: 'aberta', atendente_nome: null, ia_ativa: 1, pediu_atendente_em: null });
 const msg = (id: number, autor_tipo: string, texto: string, extra: object = {}) => ({
@@ -98,6 +99,33 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     http.match((x) => /mensagens\?depois/.test(x.url)).forEach((x) => x.flush([]));
     await assentar();
     expect(q('ajuda-correcao-resultado')!.textContent).toContain('✓ feito: Rosto reenviado.');
+  });
+
+  it('17/12: correção com texto de confirmação pede confirmação antes; recusada não aplica, aceita faz um POST', async () => {
+    const confirmacao = 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.';
+    await abrirPainel([msg(1, 'porteiro', 'x'), diag(2, [corr({ id: 'ex1.tirar_foto:31:pessoa:40', codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', confirmacao })])]);
+    const ask = jest.spyOn(TestBed.inject(ConfirmService), 'ask').mockResolvedValueOnce(false);
+    q<HTMLButtonElement>('ajuda-correcao')!.click();
+    await assentar();
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Tirar a foto de Carla Dias', message: confirmacao, variant: 'danger' }));
+    http.expectNone((r) => /correcoes/.test(r.url));
+    expect(q('ajuda-correcao')).not.toBeNull();
+
+    ask.mockResolvedValueOnce(true);
+    q<HTMLButtonElement>('ajuda-correcao')!.click();
+    await assentar();
+    req('POST', /conversas\/5\/correcoes\/ex1\.tirar_foto%3A31%3Apessoa%3A40$/).flush({ ok: true, texto: 'Pronto.', estado: 'aplicada' });
+    await assentar();
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('correção sem texto de confirmação não pede confirmação (como antes)', async () => {
+    await abrirPainel([msg(1, 'porteiro', 'x'), diag(2, [corr({})])]);
+    const ask = jest.spyOn(TestBed.inject(ConfirmService), 'ask');
+    q<HTMLButtonElement>('ajuda-correcao')!.click();
+    await assentar();
+    expect(ask).not.toHaveBeenCalled();
+    req('POST', /conversas\/5\/correcoes\/ex1\.reenviar$/).flush({ ok: true, texto: 'ok', estado: 'aplicada' });
   });
 
   it('guia: "Mostrar na tela" chama GuiaService.iniciar e fecha o painel', async () => {

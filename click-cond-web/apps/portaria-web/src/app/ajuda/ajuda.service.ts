@@ -47,6 +47,8 @@ export interface CorrecaoDiag {
   autonomia: 'sozinha' | 'confirmar' | 'guia' | 'escalar';
   soSindico: boolean;
   roteiroId?: string;
+  /** Só `confirmar`: texto da caixa de confirmação antes de aplicar (ação que não se desfaz, ex.: tirar a foto). */
+  confirmacao?: string;
   estado: 'oferecida' | 'aplicada' | 'falhou';
   texto?: string;
 }
@@ -170,6 +172,8 @@ export class AjudaService {
   private readonly coletor = inject(ColetorErros);
   private readonly guia = inject(GuiaService);
   private readonly confirmar = inject(ConfirmService);
+  /** Correções com a caixa de confirmação aberta (o segundo clique não abre outra). */
+  private readonly confirmando = new Set<string>();
 
   readonly aberto = signal(false);
   /** false quando a sessão não pode pedir ajuda (403): o botão some. */
@@ -350,6 +354,19 @@ export class AjudaService {
 
   /** Botão `confirmar` do diagnóstico: um POST por correção, resultado no lugar do botão. */
   async corrigir(c: CorrecaoDiag): Promise<void> {
+    if (!this.conversa() || !this.base || this.estadoCorrecoes()[c.id]) return;
+    // Correção com texto de confirmação (não se desfaz): pergunta antes; recusada, nada muda.
+    if (c.confirmacao) {
+      if (this.confirmando.has(c.id)) return;
+      this.confirmando.add(c.id);
+      let ok = false;
+      try {
+        ok = await this.confirmar.ask({ title: c.titulo, message: c.confirmacao, confirmLabel: 'Confirmar', variant: 'danger' });
+      } finally {
+        this.confirmando.delete(c.id);
+      }
+      if (!ok) return;
+    }
     const conv = this.conversa();
     const base = this.base;
     if (!conv || !base || this.estadoCorrecoes()[c.id]) return;

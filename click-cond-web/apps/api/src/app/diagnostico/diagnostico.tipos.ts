@@ -4,6 +4,8 @@ export type Autonomia = 'sozinha' | 'confirmar' | 'guia' | 'escalar';
 export interface CorrecaoOferecida {
   codigo: string; titulo: string; autonomia: Autonomia; soSindico?: boolean;
   roteiroId?: string;                       // autonomia 'guia'
+  /** Só `confirmar`: o texto da caixa de confirmação que o console mostra antes de aplicar (ação que não se desfaz). */
+  confirmacao?: string;
   executar?: (quem: QuemAge) => Promise<{ ok: boolean; texto: string }>; // 'sozinha' | 'confirmar'
 }
 export type TipoAlvo = 'morador' | 'visitante' | 'pessoa' | 'prestador' | 'aparelho' | 'portaria' | 'encomenda' | 'delivery' | 'porteiro' | 'unidade' | 'funcionario';
@@ -21,7 +23,7 @@ export interface ContextoFicha {
 /** `alvo`: quando a ficha diagnosticou outro tipo de cadastro que o pedido (ex.: visitante → pessoa), o alvo efetivo. */
 export interface ResultadoFicha { alvo?: Alvo; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoOferecida[] }
 export interface Ficha { id: 'pessoa' | 'aparelhos' | 'convite' | 'entrega' | 'login' | 'app' | 'interfone'; alvos: TipoAlvo[]; conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> }
-export interface CorrecaoPublica { id: string; codigo: string; titulo: string; autonomia: Autonomia; soSindico: boolean; roteiroId?: string; estado: 'oferecida' | 'aplicada' | 'falhou'; texto?: string }
+export interface CorrecaoPublica { id: string; codigo: string; titulo: string; autonomia: Autonomia; soSindico: boolean; roteiroId?: string; confirmacao?: string; estado: 'oferecida' | 'aplicada' | 'falhou'; texto?: string }
 export interface Execucao { id: string; ficha: string; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoPublica[]; duracaoMs: number }
 
 /** Código da verificação sem o id do aparelho: 'online:12' → 'online' (para agregar no placar). */
