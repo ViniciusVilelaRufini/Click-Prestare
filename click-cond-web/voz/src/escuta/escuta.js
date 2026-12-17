@@ -24,7 +24,7 @@ const TEMPORIZADOR_REAL = {
 
 export function criarEscuta({
   ari, api, abrirMidia, transcritor, registrarCanal,
-  tetoMs = 300_000, temporizador = TEMPORIZADOR_REAL, log = console, uuid = randomUUID,
+  tetoMs = 300_000, temporizador = TEMPORIZADOR_REAL, log = console, uuid = randomUUID, relogio = Date.now,
 }) {
   const id = uuid();
   const canalSnoop = `${PREFIXO_SNOOP}${id}`;
@@ -40,6 +40,9 @@ export function criarEscuta({
   let registrados = false;
   const criados = []; // canais pedidos (podem existir)
   const janela = [];
+  // Trechos em série (um POST por fala, na ordem das falas): o seguinte só sai quando o anterior terminou.
+  let fila = Promise.resolve();
+  let falas = 0; // id da fala: contador desta escuta (1, 2, 3...)
   const tag = () => `[escuta ${idChamada ?? id}]`;
 
   function prazo(fn, rotulo) {
@@ -83,6 +86,8 @@ export function criarEscuta({
       ativa = false;
       if (hTeto !== null) { temporizador.cancelar(hTeto); hTeto = null; }
       await limparRestos();
+      // O fim vai depois dos trechos já na fila (a API descarta trecho que chega depois do fim).
+      await tentar(() => fila, 'esperar os trechos pendentes');
       if (idChamada !== null) await tentar(() => api.escutaFim(idChamada, motivo), 'avisar a API do fim');
     })();
     return paradaPromessa;
@@ -100,9 +105,14 @@ export function criarEscuta({
     if (encerrada || typeof texto !== 'string' || !texto.trim()) return;
     janela.push(texto.trim());
     while (janela.length > JANELA_TRECHOS) janela.shift();
+    // Corte em fala inteira: sai a fala mais antiga até caber; só uma fala sozinha maior que a janela
+    // é cortada (fica o fim dela).
+    while (janela.length > 1 && janela.join(SEPARADOR_FALAS).length > JANELA_MAX_CARACTERES) janela.shift();
     const junto = janela.join(SEPARADOR_FALAS).slice(-JANELA_MAX_CARACTERES);
-    Promise.resolve()
-      .then(() => api.escutaTrecho(idChamada, junto))
+    falas += 1;
+    const fala = { id: falas, ts: relogio() };
+    fila = fila
+      .then(() => api.escutaTrecho(idChamada, junto, fala))
       .catch((e) => log.warn?.(`${tag()} trecho não chegou à API: ${e.message}`));
   }
 
