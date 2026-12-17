@@ -87,6 +87,11 @@ describe('auditoria-rotulos.util', () => {
       expect(rotuloModuloAuditoria(modulo)).toBe(rotulo);
     });
 
+    it('DOCUMENTO_LIDO e leitura_documento têm rótulo', () => {
+      expect(rotuloAcaoAuditoria('DOCUMENTO_LIDO')).toBe('Documento lido pela IA');
+      expect(rotuloModuloAuditoria('leitura_documento')).toBe('Leitura de documento');
+    });
+
     it('módulo desconhecido sai como veio', () => {
       expect(rotuloModuloAuditoria('modulo-novo')).toBe('modulo-novo');
     });

@@ -25,6 +25,7 @@ import { SuporteIaModule } from './suporte-ia/suporte-ia.module';
 import { DiagnosticoModule } from './diagnostico/diagnostico.module';
 import { ComunicadosModule } from './comunicados/comunicados.module';
 import { EncomendasModule } from './encomendas/encomendas.module';
+import { LeituraDocumentoModule } from './leitura-documento/leitura-documento.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AreasSociaisModule } from './areas-sociais/areas-sociais.module';
 import { AssembleiasModule } from './assembleias/assembleias.module';
@@ -86,6 +87,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     DiagnosticoModule,
     ComunicadosModule,
     EncomendasModule,
+    LeituraDocumentoModule,
     NotificationsModule,
     AreasSociaisModule,
     AssembleiasModule,

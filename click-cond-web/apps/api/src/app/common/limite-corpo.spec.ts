@@ -63,6 +63,11 @@ describe('faixaDoCorpo (P-06)', () => {
     expect(faixa(method, url, `Bearer ${new JwtService({ secret: 'outro' }).sign({ sub: 1 })}`)).toBe(LIMITE_PADRAO);
   });
 
+  it('leitura de documento com token válido cai na faixa de upload', () => {
+    expect(faixaDoCorpo(req('POST', '/api/condominios/12/documento/ler', `Bearer ${tokenValido}`), SEGREDO)).toBe(LIMITE_UPLOAD);
+    expect(faixa('POST', '/api/condominios/12/documento/ler')).toBe(LIMITE_PADRAO);
+  });
+
   it('token expirado não libera a faixa grande', () => {
     const expirado = jwt.sign({ sub: 1, exp: Math.floor(Date.now() / 1000) - 60 });
     expect(faixa('POST', '/api/condominios/1/moradores', `Bearer ${expirado}`)).toBe(LIMITE_PADRAO);

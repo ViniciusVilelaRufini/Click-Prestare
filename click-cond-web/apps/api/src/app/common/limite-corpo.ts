@@ -58,7 +58,7 @@ const ROTAS_UPLOAD = [
   // superfície mobile (mobile-auth) e controllers globais
   /^\/api\/(sindico|moradores|funcionarios|condominio|ocorrencias|encomendas|visitantes|prestadores|convites|documentos|assembleias|financeiro|areasSociais|areas-sociais|chat-ia|delivery)(\/|$)/,
   // REST da portaria-web, por condomínio
-  /^\/api\/condominios\/[^/]+\/(moradores|visitantes|prestadores|pessoas|encomendas|ocorrencias)(\/|$)/,
+  /^\/api\/condominios\/[^/]+\/(moradores|visitantes|prestadores|pessoas|encomendas|ocorrencias|documento)(\/|$)/,
 ];
 
 function bearer(req: any): string | null {
