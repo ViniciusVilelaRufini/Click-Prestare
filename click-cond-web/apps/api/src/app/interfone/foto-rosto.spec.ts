@@ -14,12 +14,14 @@ import {
   PRAZO_REKOGNITION_MS,
   POSE_MAX_GRAUS,
   avaliarRosto,
+  caixaDeFracao,
   caixaDoRecorte,
   conferirFoto,
   ehFotoDeRosto,
   opcoesClienteRekognition,
   regiaoRekognition,
   recortarRosto,
+  rostoParaRecorte,
 } from './foto-rosto';
 import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
 
@@ -394,5 +396,32 @@ describe('Rodada 1 — prazo do Rekognition, nome do erro, EXIF e bucket', () =>
     expect(ehFotoDeRosto('https://outro.host/interfone/rosto/1-x.jpg', storage)).toBe(false);
     expect(ehFotoDeRosto('https://nosso.s3/interfone/1-x.jpg', storage)).toBe(false);
     expect(ehFotoDeRosto('https://nosso.s3/visitantes/interfone/rosto/1-x.jpg', storage)).toBe(false);
+  });
+});
+
+describe('rostoParaRecorte', () => {
+  const f = (o: any = {}) => ({ Confidence: 99, BoundingBox: { Left: 0.4, Top: 0.3, Width: 0.2, Height: 0.25 }, Quality: { Brightness: 22 }, ...o });
+  it('sem rosto confiável → null', () => {
+    expect(rostoParaRecorte([])).toBeNull();
+    expect(rostoParaRecorte(null)).toBeNull();
+    expect(rostoParaRecorte([f({ Confidence: 50 })])).toBeNull();
+  });
+  it('dois rostos grandes → null', () => expect(rostoParaRecorte([f(), f({ BoundingBox: { Left: 0, Top: 0, Width: 0.2, Height: 0.2 } })])).toBeNull());
+  it('um rosto → frações e brilho', () => expect(rostoParaRecorte([f()])).toEqual({ esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.25, brilho: 22 }));
+  it('caixa saindo da imagem é cortada na borda', () => expect(rostoParaRecorte([f({ BoundingBox: { Left: -0.05, Top: 0.1, Width: 0.3, Height: 0.3 } })])).toMatchObject({ esq: 0, larg: 0.25 }));
+  it('rosto pequeno (veredito ruim) ainda dá caixa', () => expect(rostoParaRecorte([f({ BoundingBox: { Left: 0.45, Top: 0.4, Width: 0.05, Height: 0.06 } })])).not.toBeNull());
+  it('sem Quality → brilho null', () => expect(rostoParaRecorte([f({ Quality: undefined })])!.brilho).toBeNull());
+  it('pega o maior rosto quando o outro é pequeno demais para contar', () => {
+    const pequeno = f({ BoundingBox: { Left: 0.05, Top: 0.05, Width: 0.1, Height: 0.1 } });
+    expect(rostoParaRecorte([pequeno, f()])).toMatchObject({ esq: 0.4, larg: 0.2 });
+  });
+});
+
+describe('caixaDeFracao', () => {
+  it('frações → pixels arredondados', () => {
+    expect(caixaDeFracao({ esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.25, brilho: null }, 1000, 800)).toEqual({ x: 400, y: 240, largura: 200, altura: 200 });
+  });
+  it('mínimo de 1 px', () => {
+    expect(caixaDeFracao({ esq: 0, topo: 0, larg: 0.0001, alt: 0.0001, brilho: null }, 100, 100)).toMatchObject({ largura: 1, altura: 1 });
   });
 });

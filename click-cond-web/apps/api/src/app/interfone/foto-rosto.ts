@@ -141,6 +141,54 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
   };
 }
 
+/**
+ * Caixa do rosto guardada no cache `fotos_avaliacao` (Entrega A, 17/12): frações da imagem
+ * endireitada pelo EXIF, já limitadas a [0, 1] (só a parte visível), e o Quality.Brightness.
+ */
+export interface RostoParaRecorte {
+  esq: number;
+  topo: number;
+  larg: number;
+  alt: number;
+  brilho: number | null;
+}
+
+/** Fração com 6 casas (a coluna é FLOAT; evita 0,2000000000000001 de soma e subtração). */
+const fracao6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/**
+ * Caixa do rosto para o recorte da cópia que vai ao terminal. "Um rosto só" com os critérios do
+ * `avaliarRosto` (confiança ≥ CONFIANCA_MIN; mais de um rosto com área ≥ AREA_MIN_OUTRO_ROSTO →
+ * null). Pega o maior rosto e devolve a caixa mesmo com veredito ruim (pequeno, escuro, de lado):
+ * o recorte ajuda justamente essas fotos.
+ */
+export function rostoParaRecorte(faces: readonly RostoDetectado[] | null | undefined): RostoParaRecorte | null {
+  const confiaveis = (Array.isArray(faces) ? faces : [])
+    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
+    .map((f) => ({ f, c: caixaFracao(f) }))
+    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
+  if (!confiaveis.length) return null;
+  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return null;
+  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
+  // Parte visível: o que sai à esquerda/em cima (l, t negativos) e à direita/embaixo (> 1) é cortado.
+  const esq = fracao6(Math.min(1, Math.max(0, c.l)));
+  const topo = fracao6(Math.min(1, Math.max(0, c.t)));
+  const larg = Math.min(fracao6(c.w - Math.max(0, -c.l) - Math.max(0, c.l + c.w - 1)), fracao6(1 - esq));
+  const alt = Math.min(fracao6(c.h - Math.max(0, -c.t) - Math.max(0, c.t + c.h - 1)), fracao6(1 - topo));
+  if (!(larg > 0) || !(alt > 0)) return null;
+  return { esq, topo, larg, alt, brilho: num(f.Quality?.Brightness) };
+}
+
+/** Caixa em frações → pixels de uma imagem `largura` × `altura` (arredondados, lado mínimo 1). */
+export function caixaDeFracao(r: RostoParaRecorte, largura: number, altura: number): CaixaRosto {
+  return {
+    x: Math.round(r.esq * largura),
+    y: Math.round(r.topo * altura),
+    largura: Math.max(1, Math.round(r.larg * largura)),
+    altura: Math.max(1, Math.round(r.alt * altura)),
+  };
+}
+
 /** Região do recorte (para o sharp.extract): a caixa ampliada, limitada às bordas da imagem. */
 export function caixaDoRecorte(caixa: CaixaRosto, largura: number, altura: number): { left: number; top: number; width: number; height: number } {
   const w = Math.max(1, Math.min(largura, Math.round(caixa.largura * RECORTE_ESCALA_LARGURA)));
