@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { SaudeService, MAPA_ITEM, resolverCodigo, PainelSaude, GrupoSaude } from './saude.service';
 import { refFoto } from './envios.service';
 import { REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+import { lerConsultaSaude } from './saude.controller';
 
 const AGORA = new Date('2026-12-16T12:00:00.000Z');
 const MIN = 60_000;
@@ -654,5 +655,124 @@ describe('SaudeService.consultar (busca, tipo e paginação)', () => {
     await svc.consultar(1, { ...PADRAO, tipo: 'aguardando_aceite' });
     await svc.consultar(1, { ...PADRAO, busca: 'morador' });
     expect(prisma.moradores.findMany.mock.calls.length).toBe(n);
+  });
+});
+
+describe('SaudeService: rosto duplicado e trocado (Entrega C)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+  afterEach(() => jest.useRealTimers());
+
+  const cad = (tipo: string, id: number, nome: string, extra: any = {}) => ({
+    tipo, id, nome, nascimento: null, idUser: null, bloco: null, apartamento: null,
+    tipoTexto: tipo === 'morador' ? 'morador' : 'visitante', ...extra,
+  });
+  const ana = cad('morador', 1, 'Ana Souza', { bloco: 'A', apartamento: '106', idUser: 1001 });
+  const carla = cad('pessoa', 9, 'Carla Dias');
+  const bia = cad('prestador', 4, 'Bia Reis', { tipoTexto: 'prestador' });
+  const dup = (id: number, a: any, b: any, criadoEm = AGORA, semelhanca = 97.31) => ({ id, tipo: 'duplicado', a, b, semelhanca, criadoEm });
+  const troc = (id: number, a: any, criadoEm = AGORA, semelhanca = 41.5) => ({ id, tipo: 'trocado', a, b: null, semelhanca, criadoEm });
+  const colecaoCom = (achados: any[] | Error) => ({
+    achadosValidos: jest.fn(async () => {
+      if (achados instanceof Error) throw achados;
+      return achados;
+    }),
+    apagarColecao: jest.fn(async () => true),
+  });
+
+  it('achado duplicado válido vira item em rosto_duplicado com os dois nomes/unidades no título e no texto, acao "conversar"', async () => {
+    const colecao = colecaoCom([dup(7, ana, carla)]);
+    const { svc } = montar({}, estadoSuporte(), colecao);
+    const p = await svc.levantar(1);
+    expect(colecao.achadosValidos).toHaveBeenCalledWith(1);
+    const g = grupo(p, 'rosto_duplicado')!;
+    expect(g).toMatchObject({ titulo: 'Possível cadastro duplicado', total: 1 });
+    expect(g.itens[0]).toEqual({
+      chave: 'rosto_duplicado:morador:1',
+      tipo: 'rosto_duplicado',
+      titulo: 'Ana Souza — A-106',
+      texto: 'O rosto parece o de Carla Dias (visitante). Confira se é a mesma pessoa com dois cadastros.',
+      desde: AGORA.toISOString(),
+      alvo: { tipo: 'morador', id: 1 },
+      ficha: 'pessoa',
+      acao: 'conversar',
+    });
+    // O "b" morador leva nome e unidade.
+    const p2 = await montar({}, estadoSuporte(), colecaoCom([dup(8, carla, ana)])).svc.levantar(1);
+    expect(grupo(p2, 'rosto_duplicado')!.itens[0]).toMatchObject({
+      titulo: 'Carla Dias',
+      texto: 'O rosto parece o de Ana Souza — A-106 (morador). Confira se é a mesma pessoa com dois cadastros.',
+      alvo: { tipo: 'pessoa', id: 9 },
+    });
+  });
+
+  it('dois achados do mesmo a → um item, texto termina com " E mais 1."', async () => {
+    const antes = new Date(AGORA.getTime() - 3 * HORA);
+    const { svc } = montar({}, estadoSuporte(), colecaoCom([dup(7, ana, carla, AGORA), dup(9, ana, bia, antes), dup(10, carla, bia)]));
+    const p = await svc.levantar(1);
+    const g = grupo(p, 'rosto_duplicado')!;
+    expect(g.total).toBe(2);
+    const it = g.itens.find((i) => i.chave === 'rosto_duplicado:morador:1')!;
+    // O texto fala do mais antigo; desde = criadoEm do mais antigo.
+    expect(it.texto).toBe('O rosto parece o de Bia Reis (prestador). Confira se é a mesma pessoa com dois cadastros. E mais 1.');
+    expect(it.desde).toBe(antes.toISOString());
+  });
+
+  it('achado trocado vira item em rosto_trocado com o texto fixo', async () => {
+    const { svc } = montar({ moradores: [morador(5)] }, estadoSuporte(), colecaoCom([troc(3, carla), dup(7, ana, carla)]));
+    const p = await svc.levantar(1);
+    expect(grupo(p, 'rosto_trocado')).toMatchObject({ titulo: 'Foto do cadastro pode ser de outra pessoa', total: 1 });
+    expect(grupo(p, 'rosto_trocado')!.itens[0]).toMatchObject({
+      chave: 'rosto_trocado:pessoa:9',
+      titulo: 'Carla Dias',
+      texto: 'A foto do cadastro não parece a pessoa aprovada no interfone. Confira se a foto é dela.',
+      ficha: 'pessoa',
+      acao: 'conversar',
+    });
+    // Ordem: logo depois de foto_a_refazer, antes das pendências dos moradores.
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['rosto_duplicado', 'rosto_trocado', 'aguardando_aceite', 'sem_app']);
+    expect(MAPA_ITEM.rosto_duplicado).toEqual({ ficha: 'pessoa', codigo: 'rosto_duplicado', voltou: false });
+    expect(MAPA_ITEM.rosto_trocado).toEqual({ ficha: 'pessoa', codigo: 'rosto_trocado', voltou: false });
+  });
+
+  it('varredura desligada → nenhum dos dois grupos; colecao lançando → grupos naoVerificado', async () => {
+    const colecao = colecaoCom([dup(7, ana, carla), troc(3, carla)]);
+    const desligada = montar({ condominios: [{ id: 1, saude_varredura: 0 }] }, estadoSuporte(), colecao);
+    const p = await desligada.svc.levantar(1);
+    expect(grupo(p, 'rosto_duplicado')).toBeUndefined();
+    expect(grupo(p, 'rosto_trocado')).toBeUndefined();
+    expect(colecao.achadosValidos).not.toHaveBeenCalled();
+
+    const semColecao = await montar({}, estadoSuporte()).svc.levantar(1);
+    expect(semColecao.grupos.filter((g) => g.tipo.startsWith('rosto_d') || g.tipo === 'rosto_trocado')).toEqual([]);
+
+    const fora = await montar({}, estadoSuporte(), colecaoCom(new Error('banco'))).svc.levantar(1);
+    expect(grupo(fora, 'rosto_duplicado')).toMatchObject({ naoVerificado: true, total: 0 });
+    expect(grupo(fora, 'rosto_trocado')).toMatchObject({ naoVerificado: true, total: 0 });
+  });
+
+  it('busca "nome do b" acha o item duplicado (casaBusca no texto); consultar({ tipo: "rosto_duplicado" }) aceito pelo controller', async () => {
+    const { svc } = montar({ moradores: [morador(5)] }, estadoSuporte(), colecaoCom([dup(7, ana, carla), troc(3, bia)]));
+    const p = await svc.consultar(1, { busca: 'carla dias', limite: 50, desde: 0 });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['rosto_duplicado']);
+    expect(ids(p, 'rosto_duplicado')).toEqual([1]);
+
+    const q = lerConsultaSaude({ tipo: 'rosto_duplicado' })!;
+    expect(q).toMatchObject({ tipo: 'rosto_duplicado', limite: 50, desde: 0 });
+    expect(lerConsultaSaude({ tipo: 'rosto_trocado' })!.tipo).toBe('rosto_trocado');
+    const t = await svc.consultar(1, q);
+    expect(t.grupos.map((g) => g.tipo)).toEqual(['rosto_duplicado']);
+    expect(grupo(t, 'rosto_duplicado')!.total).toBe(1);
+  });
+
+  it('nunca vai CPF, documento nem semelhança no texto do painel', async () => {
+    // Mesmo que a coleção devolvesse o documento por engano, o painel só usa nome e unidade.
+    const comDoc = { ...carla, doc: '98765432100' };
+    const { svc } = montar({}, estadoSuporte(), colecaoCom([dup(7, { ...ana, doc: '12345678900' }, comDoc), troc(3, comDoc)]));
+    const p = await svc.levantar(1);
+    const json = JSON.stringify(p);
+    expect(grupo(p, 'rosto_duplicado')).toBeDefined();
+    for (const proibido of ['12345678900', '98765432100', '"doc"', '97.31', '97%', '41.5', '41%']) expect(json).not.toContain(proibido);
+    expect(json).not.toMatch(/\d+(?:[.,]\d+)?\s*%/);
   });
 });

@@ -235,4 +235,22 @@ describe('SaudeService.resolver (R6)', () => {
     await expect(m.saude.resolver(3, { tipo: 'sem_app', alvo: { tipo: 'morador', id: 1 } }, porteiro)).rejects.toBeInstanceOf(NotFoundException);
     expect(m.levantar).toHaveBeenCalledWith(3, { semCache: true, tipos: ['sem_app'], semCorte: true });
   });
+  it('Resolver de rosto_duplicado roda a ficha pessoa e responde { acao: "chat" }', async () => {
+    const alvo: Alvo = { tipo: 'morador', id: 7 };
+    const descartar = jest.fn(async () => ({ ok: true, texto: 'Aviso tirado.' }));
+    const m = montar([{ tipo: 'rosto_duplicado', titulo: 'D', total: 1, itens: [item('rosto_duplicado', alvo)] }], () => [
+      { codigo: 'descartar_duplicado:31', titulo: 'Não é a mesma pessoa (tirar o aviso)', autonomia: 'confirmar', executar: descartar },
+    ]);
+    expect(item('rosto_duplicado', alvo).acao).toBe('conversar');
+    const r = await m.saude.resolver(3, { tipo: 'rosto_duplicado', alvo }, porteiro);
+    expect(r).toEqual({ acao: 'chat', idExecucao: expect.stringMatching(/^[0-9a-f]{32}$/), rotulo: 'Rótulo morador 7' });
+    expect(m.executar).toHaveBeenCalledWith('pessoa', { idCondominio: 3, quem: porteiro, origem: 'painel' }, alvo);
+    expect(descartar).not.toHaveBeenCalled();
+    expect(m.corrigir).not.toHaveBeenCalled();
+
+    const pessoa: Alvo = { tipo: 'pessoa', id: 40 };
+    const t = montar([{ tipo: 'rosto_trocado', titulo: 'T', total: 1, itens: [item('rosto_trocado', pessoa)] }], () => []);
+    expect(await t.saude.resolver(3, { tipo: 'rosto_trocado', alvo: pessoa }, porteiro)).toMatchObject({ acao: 'chat' });
+    expect(t.executar).toHaveBeenCalledWith('pessoa', expect.objectContaining({ origem: 'painel' }), pessoa);
+  });
 });

@@ -10,7 +10,7 @@ import { ConsentimentosTerceirosService } from '../../consentimentos/consentimen
 import { ComparadorRekognition, ComparadorRostos, ehFotoDeRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
 import { FotoQualidadeService } from '../foto-qualidade.service';
 import { refFoto } from '../envios.service';
-import { comPrazo } from '../fichas/ficha-pessoa';
+import { comPrazo } from '../com-prazo';
 import { baseDoMorador } from '../base-morador';
 import {
   AchadoBusca,

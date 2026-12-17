@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FacialService, TipoFotoFacial } from '../../facial/facial.service';
 import { moradorSemUnidade } from '../../facial/morador-sem-unidade.util';
@@ -27,6 +27,8 @@ import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-q
 import { MotivoRosto } from '../../interfone/foto-rosto';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { EnviosService, quandoBrasilia, refFoto } from '../envios.service';
+import { comPrazo, Resultado } from '../com-prazo';
+import { AchadoValido, CadastroDoAchado, RostosColecaoService } from '../rostos/rostos-colecao.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, EstadoVerificacao, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
@@ -92,24 +94,8 @@ const P = {
   baixaConfianca: 8, naoIdentificado: 9,
 } as const;
 
-export type Resultado<T> = { ok: true; valor: T } | { ok: false; motivo: 'prazo' | 'erro' };
-
-/** Nunca lança: erro ou estouro do prazo viram `{ ok: false }`. */
-export async function comPrazo<T>(fn: () => Promise<T>, ms: number): Promise<Resultado<T>> {
-  let relogio: ReturnType<typeof setTimeout> | undefined;
-  const prazo = new Promise<'prazo'>((res) => {
-    relogio = setTimeout(() => res('prazo'), ms);
-  });
-  try {
-    const r = await Promise.race([Promise.resolve().then(fn), prazo]);
-    if (r === 'prazo') return { ok: false, motivo: 'prazo' };
-    return { ok: true, valor: r as T };
-  } catch {
-    return { ok: false, motivo: 'erro' };
-  } finally {
-    if (relogio) clearTimeout(relogio);
-  }
-}
+export { comPrazo } from '../com-prazo';
+export type { Resultado } from '../com-prazo';
 
 export const textoFalha = (r: { motivo: 'prazo' | 'erro' }, oQue: string) =>
   r.motivo === 'prazo' ? `Não consegui ${oQue}: demorou demais.` : `Não consegui ${oQue} agora.`;
@@ -129,6 +115,22 @@ const motivoDoNome = (nome: unknown): string | null => /\(([^()]+)\)\s*$/.exec(S
 
 export const verif = (codigo: string, titulo: string, estado: EstadoVerificacao, texto: string): Verificacao =>
   ({ codigo, titulo, estado, texto });
+
+/**
+ * Entrega C: "nome — unidade" no morador (bloco-apto, o formato do painel da Saúde) e só o nome nos outros. Nunca
+ * leva documento.
+ */
+export function rotuloDoCadastro(c: Pick<CadastroDoAchado, 'tipo' | 'nome' | 'bloco' | 'apartamento'>): string {
+  const nome = String(c?.nome ?? '').trim();
+  if (c?.tipo !== 'morador') return nome;
+  const b = String(c.bloco ?? '').trim();
+  const a = String(c.apartamento ?? '').trim();
+  const u = !a && !b ? '' : b ? `${b}-${a}` : a;
+  return u ? `${nome} — ${u}` : nome;
+}
+
+/** Semelhança do achado em % inteiro, para baixo (89,9 não vira "90%" no trocado). */
+const porcento = (x: number): number => Math.floor(Number(x) || 0);
 
 /** Por que a visita mais recente não vale agora (mesma ordem do `liberaEntrada`). Usada também pela ficha de PIN. */
 export function porQueVisitaNaoVale(v: any, ctx: ReturnType<typeof contextoVisita>): { texto: string; vencida: boolean } {
@@ -218,6 +220,8 @@ export class FichaPessoa implements Ficha {
     private readonly terceiros: ConsentimentosTerceirosService,
     private readonly envios: EnviosService,
     private readonly notifications: NotificationsService,
+    /** Entrega C: achados de rosto duplicado ou trocado. Sem ela a ficha fica como antes. */
+    @Optional() private readonly colecao?: RostosColecaoService,
   ) {}
 
   async conferir(ctx: ContextoFicha, alvo: Alvo): Promise<ResultadoFicha> {
@@ -233,6 +237,10 @@ export class FichaPessoa implements Ficha {
     // Independentes do cadastro: correm em paralelo desde já.
     const pEstado = comPrazo(() => this.suporte.estado(idCondominio), PRAZO_CONSULTA_MS);
     const pDesconhecidos = comPrazo(() => this.naoIdentificados(idCondominio), PRAZO_CONSULTA_MS);
+    // Entrega C: achados da coleção de rostos (com o prazo de sempre; estourou → nao_verificado).
+    const rostosDe = (a: Alvo) =>
+      this.colecao ? comPrazo(() => this.colecao!.achadosValidos(idCondominio, { tipo: a.tipo, id: a.id as number }), PRAZO_CONSULTA_MS) : null;
+    let pRostos = rostosDe(alvo);
 
     let perfil: Perfil | ResultadoFicha;
     if (alvo.tipo === 'morador') perfil = await this.perfilMorador(ctx, alvo.id);
@@ -246,10 +254,11 @@ export class FichaPessoa implements Ficha {
       if ('podeTerRosto' in alt) {
         perfil = alt;
         alvoEfetivo = { tipo: 'pessoa', id: alvo.id };
+        pRostos = rostosDe(alvoEfetivo);
       }
     }
     if (!('podeTerRosto' in perfil)) return perfil;
-    const r = await this.concluir(ctx, perfil, pEstado, pDesconhecidos);
+    const r = await this.concluir(ctx, perfil, pEstado, pDesconhecidos, pRostos, alvoEfetivo ?? alvo);
     return alvoEfetivo ? { ...r, alvo: alvoEfetivo } : r;
   }
 
@@ -782,6 +791,8 @@ export class FichaPessoa implements Ficha {
     pf: Perfil,
     pEstado: Promise<Resultado<Awaited<ReturnType<SuporteService['estado']>>>>,
     pDesconhecidos: Promise<Resultado<Array<{ timestamp: Date }>>>,
+    pRostos: Promise<Resultado<AchadoValido[]>> | null,
+    alvo: Alvo,
   ): Promise<ResultadoFicha> {
     const idCondominio = ctx.idCondominio;
     const { nome, podeTerRosto, achados } = pf;
@@ -947,6 +958,9 @@ export class FichaPessoa implements Ficha {
     }
     verificacoes.push(verif('tentativas', 'Tentativas', !rHist.ok ? 'nao_verificado' : alerta ? 'alerta' : 'ok', partes.join(' ')));
 
+    // rosto duplicado ou trocado (Entrega C): só aparece quando há achado válido (ou a leitura falhou)
+    const descartes = await this.rostosNaColecao(pRostos, alvo, idCondominio, verificacoes);
+
     // correções
     const correcoes: CorrecaoOferecida[] = [];
     const fotoServe = !!foto && foto.estado !== 'ruim' && foto.estado !== 'sem_foto';
@@ -975,6 +989,7 @@ export class FichaPessoa implements Ficha {
     if (foto && (foto.estado === 'ruim' || foto.estado === 'sem_foto')) {
       correcoes.push({ codigo: 'foto_no_balcao', titulo: 'Tirar a foto agora (passo a passo)', autonomia: 'guia', roteiroId: pf.roteiroFoto });
     }
+    correcoes.push(...descartes);
     correcoes.push(ESCALAR);
 
     return {
@@ -983,6 +998,58 @@ export class FichaPessoa implements Ficha {
       achados: achados.sort((a, b) => a.p - b.p).map((a) => a.t),
       correcoes,
     };
+  }
+
+  /**
+   * Entrega C: uma verificação `alerta` e uma correção "tirar o aviso" (`confirmar`) por achado válido do alvo. O
+   * código da correção leva o id do achado (`descartar_duplicado:<id>`): com dois achados os botões não se confundem,
+   * e a correção reconstruída depois só age no mesmo achado. Nunca bloqueia nem junta nada.
+   */
+  private async rostosNaColecao(
+    pRostos: Promise<Resultado<AchadoValido[]>> | null,
+    alvo: Alvo,
+    idCondominio: number,
+    verificacoes: Verificacao[],
+  ): Promise<CorrecaoOferecida[]> {
+    const colecao = this.colecao;
+    if (!pRostos || !colecao) return [];
+    const r = await pRostos;
+    if (!r.ok) {
+      verificacoes.push(verif('rosto_duplicado', 'Possível cadastro duplicado', 'nao_verificado',
+        textoFalha(r, 'conferir se o rosto aparece em outro cadastro')));
+      return [];
+    }
+    const eOAlvo = (c: CadastroDoAchado | null) => !!c && c.tipo === alvo.tipo && c.id === alvo.id;
+    const duplicados = r.valor
+      .filter((x) => x.tipo === 'duplicado' && x.b && (eOAlvo(x.a) || eOAlvo(x.b)))
+      .map((x) => ({ x, outro: (eOAlvo(x.a) ? x.b : x.a) as CadastroDoAchado }));
+    const trocados = r.valor.filter((x) => x.tipo === 'trocado' && eOAlvo(x.a));
+    const correcoes: CorrecaoOferecida[] = [];
+    for (const { x, outro } of duplicados) {
+      const quem = rotuloDoCadastro(outro);
+      verificacoes.push(verif('rosto_duplicado', 'Possível cadastro duplicado', 'alerta',
+        `O rosto deste cadastro é ${porcento(x.semelhanca)}% parecido com o de ${quem} (${outro.tipoTexto}). ` +
+          'Pode ser a mesma pessoa com dois cadastros ou a foto errada num deles. Compare as duas fichas antes de ' +
+          'mudar qualquer coisa; nada foi bloqueado nem juntado.'));
+      correcoes.push({
+        codigo: `descartar_duplicado:${x.id}`,
+        titulo: duplicados.length > 1 ? `Não é a mesma pessoa que ${quem} (tirar o aviso)` : 'Não é a mesma pessoa (tirar o aviso)',
+        autonomia: 'confirmar',
+        executar: () => colecao.descartarAchado(idCondominio, x.id),
+      });
+    }
+    for (const x of trocados) {
+      verificacoes.push(verif('rosto_trocado', 'Foto de outra pessoa', 'alerta',
+        `A foto do cadastro não bate com a foto aprovada no interfone (${porcento(x.semelhanca)}% parecida). ` +
+          'Pode ser a foto de outra pessoa no cadastro.'));
+      correcoes.push({
+        codigo: `descartar_trocado:${x.id}`,
+        titulo: 'A foto está certa (tirar o aviso)',
+        autonomia: 'confirmar',
+        executar: () => colecao.descartarAchado(idCondominio, x.id),
+      });
+    }
+    return correcoes;
   }
 
   /** Nome do condomínio para o título do push ("<Condomínio>: …"). */

@@ -97,6 +97,8 @@ export const TITULO_CORRECAO: Record<string, string> = {
   liberar_entrega: 'Atender a entrega no detalhe do delivery',
   reativar: 'Como reativar o porteiro',
   destravar_login: 'Destravar o login do porteiro',
+  descartar_duplicado: 'Não é a mesma pessoa (tirar o aviso)',
+  descartar_trocado: 'A foto está certa (tirar o aviso)',
 };
 
 const PAGINA = 2_000;

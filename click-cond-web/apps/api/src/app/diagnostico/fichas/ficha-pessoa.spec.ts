@@ -36,6 +36,8 @@ interface Opcoes {
   teto?: Record<string, Date>;
   /** ref da foto do último pedido foto_nova enviado (fotoPedida compara com a foto atual). */
   fotoPedidaRef?: string;
+  /** Entrega C: achados válidos do alvo (ausente = sem `colecao` injetado). */
+  achados?: any[] | Error;
 }
 
 const moradorBase = () => ({
@@ -134,8 +136,14 @@ function montar(o: Opcoes = {}) {
   };
   const suporte: any = { estado: jest.fn(async () => o.estado ?? estadoBase()) };
   const fotos: any = { avaliar: resolveOuLanca(o.veredito ?? { estado: 'boa' }) };
-  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications);
-  return { ficha, prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications, enviados };
+  const colecao: any = 'achados' in o
+    ? {
+      achadosValidos: resolveOuLanca(o.achados as any[] | Error),
+      descartarAchado: jest.fn(async () => ({ ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' })),
+    }
+    : undefined;
+  const ficha = new FichaPessoa(prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications, colecao);
+  return { ficha, prisma, facial, consentimentos, suporte, fotos, terceiros, envios, notifications, enviados, colecao };
 }
 
 const v = (r: ResultadoFicha, codigo: string) => r.verificacoes.find((x) => x.codigo === codigo)!;
@@ -1075,5 +1083,109 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
     expect(v(r, 'cadastro').estado).toBe('problema');
     expect(codigos(r)).toEqual(['escalar']);
+  });
+});
+
+describe('FichaPessoa — rosto duplicado ou trocado (Entrega C)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA }));
+  afterEach(() => jest.useRealTimers());
+
+  const cadastro = (tipo: string, id: number, nome: string, extra: any = {}) => ({
+    tipo, id, nome, nascimento: null, idUser: null, bloco: null, apartamento: null,
+    tipoTexto: tipo === 'morador' ? 'morador' : 'visitante', ...extra,
+  });
+  const ana = cadastro('morador', 812, 'Ana Souza', { bloco: 'A', apartamento: '204', idUser: 50 });
+  const carla = cadastro('pessoa', 2000001, 'Carla Dias');
+  const duplicado = (id: number, a: any, b: any, semelhanca = 97.81) =>
+    ({ id, tipo: 'duplicado', a, b, semelhanca, criadoEm: new Date('2026-12-15T03:00:00Z') });
+  const base = ['cadastro', 'idade', 'consentimento', 'foto', 'gravacao', 'aparelhos', 'tentativas'];
+  const descartar = (r: ResultadoFicha, base: string) => r.correcoes.filter((c) => c.codigo.split(':')[0] === base);
+
+  it('com achado duplicado: verificação rosto_duplicado em "alerta" com o outro nome e a semelhança, e correção descartar_duplicado "confirmar"', async () => {
+    const { ficha, colecao } = montar({ achados: [duplicado(31, ana, carla)] });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(colecao.achadosValidos).toHaveBeenCalledWith(1, { tipo: 'morador', id: 812 });
+    expect(v(r, 'rosto_duplicado')).toMatchObject({
+      estado: 'alerta',
+      texto: 'O rosto deste cadastro é 97% parecido com o de Carla Dias (visitante). Pode ser a mesma pessoa com dois cadastros ' +
+        'ou a foto errada num deles. Compare as duas fichas antes de mudar qualquer coisa; nada foi bloqueado nem juntado.',
+    });
+    const [c] = descartar(r, 'descartar_duplicado');
+    expect(c).toMatchObject({ titulo: 'Não é a mesma pessoa (tirar o aviso)', autonomia: 'confirmar' });
+    // O atendente continua por último.
+    expect(codigos(r)[codigos(r).length - 1]).toBe('escalar');
+  });
+
+  it('o alvo é o "b" do achado: o texto fala do "a" (morador com nome e unidade)', async () => {
+    const { ficha } = montar({ pessoa: pessoaBase(), achados: [duplicado(32, ana, carla, 99)] });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'rosto_duplicado').texto).toContain('99% parecido com o de Ana Souza — A-204 (morador).');
+  });
+
+  it('executar descartar_duplicado chama descartarAchado(idCondominio, id)', async () => {
+    const { ficha, colecao } = montar({ achados: [duplicado(31, ana, carla)] });
+    const r = await ficha.conferir(ctx, alvo);
+    const out = await descartar(r, 'descartar_duplicado')[0].executar!(ia);
+    expect(colecao.descartarAchado).toHaveBeenCalledWith(1, 31);
+    expect(out).toEqual({ ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' });
+  });
+
+  it('dois achados duplicados: uma verificação e uma correção por achado, com códigos diferentes', async () => {
+    const bia = cadastro('pessoa', 2000002, 'Bia Reis');
+    const { ficha, colecao } = montar({ achados: [duplicado(31, ana, carla), duplicado(35, bia, ana)] });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(r.verificacoes.filter((x) => x.codigo === 'rosto_duplicado').map((x) => x.texto)).toEqual([
+      expect.stringContaining('com o de Carla Dias (visitante)'),
+      expect.stringContaining('com o de Bia Reis (visitante)'),
+    ]);
+    const cs = descartar(r, 'descartar_duplicado');
+    expect(new Set(cs.map((c) => c.codigo)).size).toBe(2);
+    // Com mais de um, o botão diz de quem é.
+    expect(cs.map((c) => c.titulo)).toEqual([
+      'Não é a mesma pessoa que Carla Dias (tirar o aviso)',
+      'Não é a mesma pessoa que Bia Reis (tirar o aviso)',
+    ]);
+    await cs[1].executar!(ia);
+    expect(colecao.descartarAchado).toHaveBeenCalledWith(1, 35);
+  });
+
+  it('com achado trocado: verificação rosto_trocado em "alerta" e correção descartar_trocado "confirmar"', async () => {
+    const { ficha, colecao } = montar({
+      pessoa: pessoaBase(),
+      achados: [{ id: 40, tipo: 'trocado', a: carla, b: null, semelhanca: 41.9, criadoEm: new Date('2026-12-15T03:00:00Z') }],
+    });
+    const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+    expect(v(r, 'rosto_trocado')).toMatchObject({
+      estado: 'alerta',
+      texto: 'A foto do cadastro não bate com a foto aprovada no interfone (41% parecida). Pode ser a foto de outra pessoa no cadastro.',
+    });
+    const [c] = descartar(r, 'descartar_trocado');
+    expect(c).toMatchObject({ titulo: 'A foto está certa (tirar o aviso)', autonomia: 'confirmar' });
+    await c.executar!(ia);
+    expect(colecao.descartarAchado).toHaveBeenCalledWith(1, 40);
+  });
+
+  it('sem achado ou sem colecao: nenhuma verificação rosto_* (ficha igual à de hoje)', async () => {
+    for (const o of [{ achados: [] }, {}]) {
+      const { ficha } = montar(o);
+      const r = await ficha.conferir(ctx, alvo);
+      expect(r.verificacoes.map((x) => x.codigo)).toEqual(base);
+      expect(codigos(r)).toEqual(['escalar']);
+    }
+  });
+
+  it('achadosValidos lançando: rosto_duplicado "nao_verificado", sem correção de descartar', async () => {
+    const { ficha } = montar({ achados: new Error('banco fora') });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(v(r, 'rosto_duplicado').estado).toBe('nao_verificado');
+    expect(r.correcoes.some((c) => c.codigo.startsWith('descartar_'))).toBe(false);
+  });
+
+  it('o texto da ficha nunca leva o documento', async () => {
+    const comDoc = { ...carla, doc: '12345678900' };
+    const { ficha } = montar({ achados: [duplicado(31, ana, comDoc)] });
+    const r = await ficha.conferir(ctx, alvo);
+    expect(JSON.stringify({ ...r, correcoes: r.correcoes.map(({ executar: _e, ...c }) => c) })).not.toContain('12345678900');
   });
 });

@@ -8,12 +8,12 @@ import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { calcularIdade } from '../common/idade.util';
 import { Alvo, Ficha, QuemAge } from './diagnostico.tipos';
 import { DiagnosticoService } from './diagnostico.service';
-import { comPrazo } from './fichas/ficha-pessoa';
+import { comPrazo, rotuloDoCadastro } from './fichas/ficha-pessoa';
 import { refFoto } from './envios.service';
-import { RostosColecaoService } from './rostos/rostos-colecao.service';
+import { AchadoValido, RostosColecaoService } from './rostos/rostos-colecao.service';
 
 export type TipoItemSaude = 'foto_ruim' | 'foto_a_refazer' | 'rosto_erro' | 'rosto_pendente' | 'aguardando_aceite' | 'sem_app'
-  | 'agente_offline' | 'aparelho_offline' | 'relogio' | 'pin_erro' | 'encomenda_sem_aviso';
+  | 'agente_offline' | 'aparelho_offline' | 'relogio' | 'pin_erro' | 'encomenda_sem_aviso' | 'rosto_duplicado' | 'rosto_trocado';
 
 export interface ItemSaude {
   /** `${tipo}:${alvo.tipo}:${alvo.id ?? 0}` */
@@ -67,6 +67,9 @@ export const MAPA_ITEM: Record<TipoItemSaude, {
   relogio: { ficha: 'aparelhos', codigo: (a) => `relogio:${a.id}`, sozinha: (a) => `acertar_relogio:${a.id}` },
   pin_erro: { ficha: 'convite', codigo: 'pin_terminal', sozinha: 'regravar_pin' },
   encomenda_sem_aviso: { ficha: 'entrega', codigo: 'aviso' },
+  // Entrega C: aviso para conferir; o Resolver abre o chat (a ficha oferece "tirar o aviso" com confirmação).
+  rosto_duplicado: { ficha: 'pessoa', codigo: 'rosto_duplicado', voltou: false },
+  rosto_trocado: { ficha: 'pessoa', codigo: 'rosto_trocado', voltou: false },
 };
 
 /** Código do mapa para o alvo (função ou texto). */
@@ -85,11 +88,13 @@ export const TITULO_GRUPO: Record<TipoItemSaude, string> = {
   relogio: 'Relógio errado no aparelho',
   pin_erro: 'PIN com problema no facial',
   encomenda_sem_aviso: 'Encomendas sem aviso ao morador',
+  rosto_duplicado: 'Possível cadastro duplicado',
+  rosto_trocado: 'Foto do cadastro pode ser de outra pessoa',
 };
 
 const ORDEM: TipoItemSaude[] = [
   'agente_offline', 'aparelho_offline', 'relogio', 'rosto_erro', 'rosto_pendente', 'pin_erro', 'foto_ruim', 'foto_a_refazer',
-  'encomenda_sem_aviso', 'aguardando_aceite', 'sem_app',
+  'rosto_duplicado', 'rosto_trocado', 'encomenda_sem_aviso', 'aguardando_aceite', 'sem_app',
 ];
 
 const PRAZO_GRUPO_MS = 4_000;
@@ -357,6 +362,8 @@ export class SaudeService {
       juntar(['agente_offline', 'aparelho_offline', 'relogio'], () => this.aparelhos(idCondominio)),
       juntar(['pin_erro'], () => this.pins(idCondominio, agoraD)),
       juntar(['encomenda_sem_aviso'], () => this.encomendas(idCondominio, agoraD)),
+      // Entrega C: como o foto_ruim, só com a conferência noturna ligada (desligar apaga os achados).
+      ...(ligada && this.colecao ? [juntar(['rosto_duplicado', 'rosto_trocado'], () => this.rostosNaColecao(idCondominio))] : []),
     ]);
     grupos.sort((a, b) => ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo));
     const ult = await pUltima;
@@ -505,6 +512,42 @@ export class SaudeService {
     somar('prestador', prestadores, (x) => x.nome);
     somar('visitante', visitantes, (x) => x.nome);
     return { rosto_erro: erro, rosto_pendente: pendente };
+  }
+
+  // ---------------------------------------------------------------- rosto duplicado ou trocado (Entrega C)
+
+  /**
+   * Achados abertos que ainda valem (a coleção revalida vínculo, foto e "mesma pessoa" na leitura). Um item por `a`:
+   * o texto fala do achado mais antigo e conta os outros. Ao painel vai só nome e unidade: nunca documento nem a
+   * semelhança (ela fica na ficha).
+   */
+  private async rostosNaColecao(idCondominio: number): Promise<Partial<Record<TipoItemSaude, ItemSaude[]>>> {
+    const achados = await this.colecao!.achadosValidos(idCondominio);
+    const ordem = (x: AchadoValido) => new Date(x.criadoEm).getTime();
+    const porA = new Map<string, AchadoValido[]>();
+    const trocados = new Map<string, AchadoValido>();
+    for (const x of [...achados].sort((p, q) => ordem(p) - ordem(q) || p.id - q.id)) {
+      const chave = `${x.a.tipo}:${x.a.id}`;
+      if (x.tipo === 'duplicado' && x.b) {
+        if (!porA.has(chave)) porA.set(chave, []);
+        porA.get(chave)!.push(x);
+      } else if (x.tipo === 'trocado' && !trocados.has(chave)) {
+        trocados.set(chave, x);
+      }
+    }
+    const duplicado: ItemSaude[] = [];
+    for (const lista of porA.values()) {
+      const [primeiro] = lista;
+      const b = primeiro.b!;
+      const mais = lista.length > 1 ? ` E mais ${lista.length - 1}.` : '';
+      duplicado.push(item('rosto_duplicado', { tipo: primeiro.a.tipo, id: primeiro.a.id }, rotuloDoCadastro(primeiro.a),
+        `O rosto parece o de ${rotuloDoCadastro(b)} (${b.tipoTexto}). Confira se é a mesma pessoa com dois cadastros.${mais}`,
+        primeiro.criadoEm));
+    }
+    const trocado: ItemSaude[] = [...trocados.values()].map((x) =>
+      item('rosto_trocado', { tipo: x.a.tipo, id: x.a.id }, String(x.a.nome ?? '').trim(),
+        'A foto do cadastro não parece a pessoa aprovada no interfone. Confira se a foto é dela.', x.criadoEm));
+    return { rosto_duplicado: duplicado, rosto_trocado: trocado };
   }
 
   // ---------------------------------------------------------------- contas (aceite e app)
