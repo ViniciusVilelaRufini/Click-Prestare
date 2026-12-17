@@ -324,16 +324,23 @@
               </span>
               <input
                 [(ngModel)]="novo.nome"
+                (ngModelChange)="campoEditado('nome')"
                 [readonly]="!!novaVisitaPara()"
                 data-campo="nome"
                 data-guia="visita-nome"
                 [attr.aria-invalid]="erroCampo()?.campo === 'nome' ? 'true' : null"
-                [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : null"
+                [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : (camposLidos().has('nome') ? 'var(--signal-warning)' : null)"
                 placeholder="Ex: João da Silva"
                 class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition"
               />
               @if (erroCampo()?.campo === 'nome') {
                 <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="nome">{{ erroCampo()?.msg }}</span>
+              }
+              @if (camposLidos().has('nome')) {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="lido-doc-nome">{{ camposBaixa().has('nome') ? textoLidoDocBaixa : textoLidoDoc }}</span>
+              }
+              @if (camposDivergentes().has('nome')) {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="diverge-doc-nome">{{ textoDivergeDoc }}</span>
               }
             </label>
 
@@ -358,10 +365,11 @@
               } @else {
                 <input
                   [(ngModel)]="novo.doc_identificacao"
+                  (ngModelChange)="campoEditado('documento')"
                   data-campo="doc"
                   data-guia="visita-doc"
                   [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
-                  [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : null"
+                  [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : (camposLidos().has('documento') ? 'var(--signal-warning)' : null)"
                   appMask="cpfCnpj"
                   placeholder="000.000.000-00"
                   (blur)="verificarPessoaExistente()"
@@ -370,6 +378,12 @@
               }
               @if (erroCampo()?.campo === 'doc') {
                 <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="doc">{{ erroCampo()?.msg }}</span>
+              }
+              @if (camposLidos().has('documento')) {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="lido-doc-documento">{{ camposBaixa().has('documento') ? textoLidoDocBaixa : textoLidoDoc }}</span>
+              }
+              @if (camposDivergentes().has('documento')) {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="diverge-doc-documento">{{ textoDivergeDoc }}</span>
               }
             </label>
 
@@ -758,6 +772,11 @@
                     <input type="file" accept="image/*" class="hidden" (change)="onFileSelected($event, 'documento')" />
                   </label>
 
+                  <!-- Nova visita: o documento é o do cadastro (somente leitura), nada a ler. -->
+                  @if (!novaVisitaPara()) {
+                    <app-ler-documento [imagem]="fotoDocumentoBase64()" (lido)="aoLerDocumento($event)" />
+                  }
+
                   @if (fotoDocumentoBase64()) {
                     <button
                       type="button"
@@ -768,6 +787,9 @@
                     </button>
                   }
                 </div>
+                @if (resumoDocumento(); as resumo) {
+                  <p class="text-[11px] font-semibold" style="color: var(--signal-warning)" data-testid="resumo-ler-documento" role="status">{{ resumo }}</p>
+                }
               </div>
             </div>
           </div>

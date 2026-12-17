@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -20,10 +20,20 @@ import { fecharComEsc } from '../shared/fechar-com-esc';
 import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
+import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import {
+  aplicarLeituraDocumento,
+  resumoLeitura,
+  TEXTO_DIVERGE_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO_BAIXA,
+  type CampoForm,
+  type RespostaLeituraDocumento,
+} from '../shared/leitura-documento.util';
 @Component({
   selector: 'app-prestadores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe, FotoVereditoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe, FotoVereditoComponent, LerDocumentoComponent],
   templateUrl: './prestadores-page.component.html',
 })
 export class PrestadoresPageComponent implements OnInit {
@@ -34,6 +44,7 @@ export class PrestadoresPageComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private consentimentosApi = inject(ConsentimentosApi);
   private auth = inject(AuthService);
+  private cdr = inject(ChangeDetectorRef);
 
   readonly consentimentoBiometria = signal(false);
   /** So grava consentimento se o operador mexeu na caixa. */
@@ -86,6 +97,47 @@ export class PrestadoresPageComponent implements OnInit {
   // Imagens capturadas (Base64 ou URL)
   readonly fotoPessoaBase64 = signal<string | null>(null);
   readonly fotoDocumentoBase64 = signal<string | null>(null);
+
+  // Leitura do documento pela IA ("Ler documento"): o que veio do documento, com que confiança,
+  // e o que diverge do digitado. Cada campo sai do set quando é editado.
+  readonly camposLidos = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposBaixa = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposDivergentes = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly resumoDocumento = signal<string | null>(null);
+  readonly textoLidoDoc = TEXTO_LIDO_DOCUMENTO;
+  readonly textoLidoDocBaixa = TEXTO_LIDO_DOCUMENTO_BAIXA;
+  readonly textoDivergeDoc = TEXTO_DIVERGE_DOCUMENTO;
+
+  /** Funcionários não têm CPF nem nascimento no cadastro: só o nome vazio é preenchido. */
+  aoLerDocumento(r: RespostaLeituraDocumento): void {
+    const res = aplicarLeituraDocumento({ nome: this.novo.nome }, ['nome'], r);
+    if (res.valores.nome) this.novo.nome = res.valores.nome;
+    this.camposLidos.set(new Set(res.preenchidos));
+    this.camposBaixa.set(new Set(res.baixaConfianca));
+    this.camposDivergentes.set(new Set(res.divergentes));
+    this.resumoDocumento.set(resumoLeitura(res));
+    this.cdr.markForCheck();
+  }
+
+  /** O campo foi editado: deixa de ser "lido do documento". */
+  campoEditado(campo: CampoForm): void {
+    const tirar = (s: ReadonlySet<CampoForm>) => {
+      if (!s.has(campo)) return s;
+      const n = new Set(s);
+      n.delete(campo);
+      return n;
+    };
+    this.camposLidos.update(tirar);
+    this.camposBaixa.update(tirar);
+    this.camposDivergentes.update(tirar);
+  }
+
+  private limparLeituraDocumento(): void {
+    this.camposLidos.set(new Set());
+    this.camposBaixa.set(new Set());
+    this.camposDivergentes.set(new Set());
+    this.resumoDocumento.set(null);
+  }
 
   // Modal de visualização de foto ampliada
   readonly fotoAmpliadaUrl = signal<string | null>(null);
@@ -406,6 +458,7 @@ export class PrestadoresPageComponent implements OnInit {
     this.categoriasSelecionadas.set(new Set());
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.fecharCamera();
     this.error.set(null);
     this.showForm = true;
@@ -418,6 +471,7 @@ export class PrestadoresPageComponent implements OnInit {
     this.loginDesativado = !!p.loginPortariaProprio && !p.hasPortariaAccess;
     this.fotoPessoaBase64.set(p.foto_pessoa ?? null);
     this.fotoDocumentoBase64.set(p.foto_documento ?? null);
+    this.limparLeituraDocumento();
     this.novo = {
       nome: p.nome,
       telefone: p.telefone ?? '',
@@ -467,6 +521,7 @@ export class PrestadoresPageComponent implements OnInit {
     this.fecharCamera();
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.consentimentoBiometria.set(false);
     this.consentimentoTocado.set(false);
     this.showForm = false;

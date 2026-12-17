@@ -5,6 +5,16 @@ import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
+import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import {
+  aplicarLeituraDocumento,
+  resumoLeitura,
+  TEXTO_DIVERGE_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO_BAIXA,
+  type CampoForm,
+  type RespostaLeituraDocumento,
+} from '../shared/leitura-documento.util';
 import { CreateMorador, Morador, MoradoresApi, MoradorAtividade, SindicoOption } from './moradores.service';
 import { VeiculosApi, Veiculo, Tag, CreateVeiculo } from './veiculos.service';
 import { OriginalEdicaoMorador, ajusteMenorDeIdade, confirmacaoEnviarAcesso, payloadCadastroMorador, payloadEdicaoMorador } from './edicao-morador';
@@ -40,7 +50,7 @@ const FILTRO_SEM_NASCIMENTO = 'sem_nascimento';
 @Component({
   selector: 'app-moradores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, EnrollCaptureComponent, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, FotoVereditoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, EnrollCaptureComponent, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, FotoVereditoComponent, LerDocumentoComponent],
   templateUrl: './moradores-page.component.html',
 })
 export class MoradoresPageComponent implements OnInit {
@@ -174,6 +184,59 @@ export class MoradoresPageComponent implements OnInit {
   // Imagens capturadas (Base64 ou URL)
   readonly fotoPessoaBase64 = signal<string | null>(null);
   readonly fotoDocumentoBase64 = signal<string | null>(null);
+
+  // Leitura do documento pela IA ("Ler documento"): o que veio do documento, com que confiança,
+  // e o que diverge do digitado. Cada campo sai do set quando é editado.
+  readonly camposLidos = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposBaixa = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposDivergentes = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly resumoDocumento = signal<string | null>(null);
+  readonly textoLidoDoc = TEXTO_LIDO_DOCUMENTO;
+  readonly textoLidoDocBaixa = TEXTO_LIDO_DOCUMENTO_BAIXA;
+  readonly textoDivergeDoc = TEXTO_DIVERGE_DOCUMENTO;
+
+  /**
+   * Preenche só nome, CPF e nascimento vazios; o que já está no formulário fica e ganha o aviso
+   * de divergência. O nascimento passa pela mesma regra de menor da digitação.
+   */
+  aoLerDocumento(r: RespostaLeituraDocumento): void {
+    const res = aplicarLeituraDocumento(
+      { nome: this.novo.nome, documento: this.novo.documento, nascimento: this.dataNascimentoMasked },
+      ['nome', 'documento', 'nascimento'],
+      r,
+    );
+    if (res.valores.nome) this.novo.nome = res.valores.nome;
+    if (res.valores.documento) this.novo.documento = res.valores.documento;
+    if (res.valores.nascimento) {
+      this.dataNascimentoMasked = res.valores.nascimento;
+      this.onDataNascimentoMaskedChange(res.valores.nascimento);
+    }
+    this.camposLidos.set(new Set(res.preenchidos));
+    this.camposBaixa.set(new Set(res.baixaConfianca));
+    this.camposDivergentes.set(new Set(res.divergentes));
+    this.resumoDocumento.set(resumoLeitura(res));
+    this.cdr.markForCheck();
+  }
+
+  /** O campo foi editado: deixa de ser "lido do documento". */
+  campoEditado(campo: CampoForm): void {
+    const tirar = (s: ReadonlySet<CampoForm>) => {
+      if (!s.has(campo)) return s;
+      const n = new Set(s);
+      n.delete(campo);
+      return n;
+    };
+    this.camposLidos.update(tirar);
+    this.camposBaixa.update(tirar);
+    this.camposDivergentes.update(tirar);
+  }
+
+  private limparLeituraDocumento(): void {
+    this.camposLidos.set(new Set());
+    this.camposBaixa.set(new Set());
+    this.camposDivergentes.set(new Set());
+    this.resumoDocumento.set(null);
+  }
   // Modal de captura ao vivo pela câmera do facial
   readonly facialModalOpen = signal(false);
 
@@ -491,6 +554,7 @@ export class MoradoresPageComponent implements OnInit {
     this.editingId = null;
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.dataNascimentoMasked = '';
     this.novo = this.estadoInicial();
     this.biometriaAutorizadaEdicao = null;
@@ -530,6 +594,7 @@ export class MoradoresPageComponent implements OnInit {
     this.editingId = m.id;
     this.fotoPessoaBase64.set(m.foto_pessoa ?? m.photo ?? null);
     this.fotoDocumentoBase64.set(m.foto_documento ?? null);
+    this.limparLeituraDocumento();
     this.dataNascimentoMasked = this.formatarParaBr(m.data_nascimento);
     this.novo = {
       nome: m.nome,
@@ -678,6 +743,7 @@ export class MoradoresPageComponent implements OnInit {
     this.fecharCamera();
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.dataNascimentoMasked = '';
     this.showForm = false;
     this.editingId = null;

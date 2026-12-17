@@ -63,7 +63,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
         'ENTREGA', 'ONLINE', 'OFFLINE', 'FANTASMAS_REMOVIDOS', 'DISPOSITIVO_IP_CORRIGIDO',
         'DISPOSITIVO_MAC_ATUALIZADO', 'DEACTIVATE', 'REACTIVATE', 'EXECUTE', 'EXPORT', 'INTERFONE_ABRIR', 'INTERFONE_CONFIG',
         'INTERFONE_TRANSCRICAO_VER', 'INTERFONE_CADASTRO_RECUSADO', 'INTERFONE_FOTO_RECUSADA', 'INTERFONE_CONTATO_TROCOU',
-        'BIOMETRIA_SEM_DECLARACAO', 'CONFIG',
+        'BIOMETRIA_SEM_DECLARACAO', 'CONFIG', 'DOCUMENTO_LIDO',
       ]) {
         expect(c.getAcaoLabel(acao)).not.toBe(acao);
         expect(c.getAcaoColor(acao)).not.toBe(neutra);
@@ -77,6 +77,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
       expect(c.getAcaoLabel('INTERFONE_FOTO_RECUSADA')).toBe('Troca de rosto recusada (interfone)');
       expect(c.getAcaoLabel('INTERFONE_CONTATO_TROCOU')).toBe('Facial do interfone registrou de outro IP');
       expect(c.getAcaoLabel('BIOMETRIA_SEM_DECLARACAO')).toBe('Rosto retirado: sem declaração de consentimento');
+      expect(c.getAcaoLabel('DOCUMENTO_LIDO')).toBe('Documento lido pela IA');
     });
 
     it('todo módulo gravado pela API tem rótulo, ignorando caixa', () => {
@@ -84,6 +85,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
       for (const modulo of [
         'dispositivos', 'facial-health', 'visitas', 'pessoas', 'caminhos-acesso', 'condominios', 'crm',
         'crm-condominio', 'superlogica', 'veiculos', 'vagas', 'funcionarios', 'convites', 'delivery', 'users', 'interfone',
+        'leitura_documento',
       ]) {
         expect(c.getModuloLabel(modulo)).not.toBe(modulo);
       }

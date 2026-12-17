@@ -92,3 +92,11 @@ describe('resumoLeitura', () => {
     );
   });
 });
+
+describe('documento mascarado', () => {
+  it('compara só os dígitos que aparecem', () => {
+    const lido = r({ cpf: '52998224725' });
+    expect(aplicarLeituraDocumento({ documento: '***.***.*47-25' }, ['documento'], lido).divergentes).toEqual([]);
+    expect(aplicarLeituraDocumento({ documento: '***.***.*47-26' }, ['documento'], lido).divergentes).toEqual(['documento']);
+  });
+});

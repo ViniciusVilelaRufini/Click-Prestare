@@ -30,6 +30,11 @@ export interface ResultadoLeitura {
   baixaConfianca: CampoForm[];
 }
 
+/** Textos ao lado de cada campo (as telas mostram abaixo do campo). */
+export const TEXTO_LIDO_DOCUMENTO = 'lido do documento — confira';
+export const TEXTO_LIDO_DOCUMENTO_BAIXA = 'lido do documento — confira com atenção';
+export const TEXTO_DIVERGE_DOCUMENTO = 'o documento diz outro valor — confira';
+
 const ORDEM: readonly CampoForm[] = ['nome', 'documento', 'nascimento'];
 
 /** Campo do formulário → chave da leitura. */
@@ -94,7 +99,14 @@ function valorLido(campo: CampoForm, r: RespostaLeituraDocumento): string | null
 }
 
 function iguais(campo: CampoForm, atual: string, lido: string): boolean {
-  if (campo === 'documento') return digitos(atual) === digitos(lido);
+  if (campo === 'documento') {
+    // Documento mascarado da lista (`***.***.*47-25`): confere só o que aparece.
+    if (atual.includes('*')) {
+      const a = atual.trim();
+      return a.length === lido.length && [...a].every((ch, i) => ch === '*' || ch === lido[i]);
+    }
+    return digitos(atual) === digitos(lido);
+  }
   if (campo === 'nascimento') return dataComparavel(atual) === dataComparavel(lido);
   return nomeComparavel(atual) === nomeComparavel(lido);
 }

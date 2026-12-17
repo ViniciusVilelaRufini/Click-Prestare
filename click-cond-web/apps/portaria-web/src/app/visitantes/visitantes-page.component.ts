@@ -47,12 +47,22 @@ import {
 } from '../core/status-visitante.util';
 import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotulo-status-visita.util';
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
+import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import {
+  aplicarLeituraDocumento,
+  resumoLeitura,
+  TEXTO_DIVERGE_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO,
+  TEXTO_LIDO_DOCUMENTO_BAIXA,
+  type CampoForm,
+  type RespostaLeituraDocumento,
+} from '../shared/leitura-documento.util';
 import { avisoVisitaDeUmDia, ComDiasSemana, ehVisitaRecorrente } from './recorrencia-visita.util';
 
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent, FotoVereditoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent, FotoVereditoComponent, LerDocumentoComponent],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })
@@ -245,6 +255,54 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   // Imagens capturadas (Base64 ou URL)
   readonly fotoPessoaBase64 = signal<string | null>(null);
   readonly fotoDocumentoBase64 = signal<string | null>(null);
+
+  // Leitura do documento pela IA ("Ler documento"): o que veio do documento, com que confiança,
+  // e o que diverge do digitado. Cada campo sai do set quando o porteiro o edita.
+  readonly camposLidos = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposBaixa = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly camposDivergentes = signal<ReadonlySet<CampoForm>>(new Set());
+  readonly resumoDocumento = signal<string | null>(null);
+  readonly textoLidoDoc = TEXTO_LIDO_DOCUMENTO;
+  readonly textoLidoDocBaixa = TEXTO_LIDO_DOCUMENTO_BAIXA;
+  readonly textoDivergeDoc = TEXTO_DIVERGE_DOCUMENTO;
+
+  /** Preenche só nome e CPF vazios; o que o porteiro digitou fica e ganha o aviso de divergência. */
+  aoLerDocumento(r: RespostaLeituraDocumento): void {
+    const res = aplicarLeituraDocumento(
+      { nome: this.novo.nome, documento: this.novo.doc_identificacao },
+      ['nome', 'documento'],
+      r,
+    );
+    if (res.valores.nome) this.novo.nome = res.valores.nome;
+    if (res.valores.documento) this.novo.doc_identificacao = res.valores.documento;
+    this.camposLidos.set(new Set(res.preenchidos));
+    this.camposBaixa.set(new Set(res.baixaConfianca));
+    this.camposDivergentes.set(new Set(res.divergentes));
+    this.resumoDocumento.set(resumoLeitura(res));
+    // A mesma conferência do blur do campo: o card "já cadastrado" aparece se o CPF lido já existe.
+    if (res.valores.documento) this.verificarPessoaExistente();
+    this.cdr.markForCheck();
+  }
+
+  /** O porteiro editou o campo: ele deixa de ser "lido do documento". */
+  campoEditado(campo: CampoForm): void {
+    const tirar = (s: ReadonlySet<CampoForm>) => {
+      if (!s.has(campo)) return s;
+      const n = new Set(s);
+      n.delete(campo);
+      return n;
+    };
+    this.camposLidos.update(tirar);
+    this.camposBaixa.update(tirar);
+    this.camposDivergentes.update(tirar);
+  }
+
+  private limparLeituraDocumento(): void {
+    this.camposLidos.set(new Set());
+    this.camposBaixa.set(new Set());
+    this.camposDivergentes.set(new Set());
+    this.resumoDocumento.set(null);
+  }
   // Modal de captura ao vivo pela câmera do facial
   readonly facialModalOpen = signal(false);
 
@@ -1108,6 +1166,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.categoriasSelecionadas.set(new Set());
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.pessoaEncontrada.set(null);
     this.error.set(null);
     this.erroForm.set(null);
@@ -1142,6 +1201,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.categoriasSelecionadas.set(new Set(cats));
     this.fotoPessoaBase64.set(p.foto_pessoa ?? null);
     this.fotoDocumentoBase64.set(p.foto_documento ?? null);
+    this.limparLeituraDocumento();
     this.pessoaEncontrada.set(null);
     this.error.set(null);
     this.erroForm.set(null);
@@ -1231,6 +1291,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     };
     this.fotoPessoaBase64.set(v.foto_pessoa ?? null);
     this.fotoDocumentoBase64.set(v.foto_documento ?? null);
+    this.limparLeituraDocumento();
     this.error.set(null);
     this.erroForm.set(null);
     this.dicaRecorrente.set(null);
@@ -1261,6 +1322,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.novaVisitaPara.set(null);
     this.fotoPessoaBase64.set(null);
     this.fotoDocumentoBase64.set(null);
+    this.limparLeituraDocumento();
     this.pessoaEncontrada.set(null);
     this.consentimentoBiometria.set(false);
     this.consentimentoTocado.set(false);

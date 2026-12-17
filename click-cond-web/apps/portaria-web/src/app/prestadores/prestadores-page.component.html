@@ -98,7 +98,15 @@
         <label class="block">
           <span class="ps-label mb-1.5 block">Nome / Funcionário *</span>
           <input data-guia="funcionario-nome" [(ngModel)]="novo.nome" placeholder="Ex: João Encanador"
+            (ngModelChange)="campoEditado('nome')"
+            [style.border-color]="camposLidos().has('nome') ? 'var(--signal-warning)' : null"
             class="w-full px-3 py-2.5 text-sm rounded-lg bg-graphite border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-accent/60" />
+          @if (camposLidos().has('nome')) {
+            <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="lido-doc-nome">{{ camposBaixa().has('nome') ? textoLidoDocBaixa : textoLidoDoc }}</span>
+          }
+          @if (camposDivergentes().has('nome')) {
+            <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-warning)" data-testid="diverge-doc-nome">{{ textoDivergeDoc }}</span>
+          }
         </label>
         <label class="block">
           <span class="ps-label mb-1.5 block">Telefone</span>
@@ -332,7 +340,7 @@
               }
             </div>
             <div class="flex flex-col gap-2">
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" (click)="iniciarCamera('documento')"
                   class="ps-btn ps-btn-sec ps-btn-sm">
                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -348,7 +356,11 @@
                   Upload
                   <input type="file" accept="image/*" class="hidden" (change)="onFileSelectedImage($event, 'documento')" />
                 </label>
+                <app-ler-documento [imagem]="fotoDocumentoBase64()" (lido)="aoLerDocumento($event)" />
               </div>
+              @if (resumoDocumento(); as resumo) {
+                <p class="text-[11px] font-semibold" style="color: var(--signal-warning)" data-testid="resumo-ler-documento" role="status">{{ resumo }}</p>
+              }
               @if (fotoDocumentoBase64()) {
                 <button type="button" (click)="removerFotoDocumento()"
                   class="text-left text-[11px] text-[var(--signal-danger)] hover:underline">
