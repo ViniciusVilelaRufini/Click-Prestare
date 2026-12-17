@@ -388,6 +388,10 @@ model Condominios {
   saude_varredura            Int @default(1) @db.TinyInt
   saudeFotos                 Saude_Fotos[]
   saudeVarreduras            Saude_Varreduras[]
+  /// Entrega C (17/12): coleção de rostos do Rekognition e avisos de rosto duplicado/trocado.
+  /// prisma/sql/2026-12-17-rostos-colecao.sql
+  rostosColecao              Rostos_Colecao[]
+  rostosAchados              Rostos_Achados[]
 
   @@index([endereco], map: "fk_cond_endereco")
 }
@@ -3065,6 +3069,62 @@ model Saude_Varreduras {
 
   @@index([id_condominio, iniciada_em], map: "idx_saudevar_cond")
   @@map("saude_varreduras")
+}
+
+/// Entrega C (17/12): cada FaceId da coleção Rekognition `prestare-cond-<id>` (sa-east-1) ligado à pessoa, com a
+/// `ref` (sha256 do valor de foto_pessoa) da foto indexada. Funcionários nunca entram. Sem nome, sem foto.
+/// prisma/sql/2026-12-17-rostos-colecao.sql
+model Rostos_Colecao {
+  id                  Int         @id @default(autoincrement())
+  id_condominio       Int
+  /// 'morador' | 'pessoa' | 'prestador' | 'visitante'
+  pessoa_tipo         String      @db.VarChar(12)
+  pessoa_id           Int
+  /// FaceId do Rekognition (UUID)
+  face_id             String      @unique(map: "uq_rostocol_face") @db.Char(36)
+  /// refFoto do valor indexado (sha256 do valor de foto_pessoa)
+  ref                 String      @db.Char(64)
+  indexado_em         DateTime    @db.DateTime(3)
+  /// 1 = remoção na Amazon pendente (o tickPendentes refaz)
+  apagar              Int         @default(0) @db.TinyInt
+  /// último Interfone_Pedidos.id comparado com esta foto (aviso "trocado")
+  comparado_pedido_id Int?
+  condominio          Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_rostocol_cond")
+
+  @@index([pessoa_tipo, pessoa_id], map: "idx_rostocol_pessoa")
+  @@index([id_condominio, apagar], map: "idx_rostocol_cond")
+  @@map("rostos_colecao")
+}
+
+/// Entrega C (17/12): avisos de rosto "duplicado" (mesmo rosto em dois cadastros sem vínculo) e "trocado" (foto do
+/// cadastro não bate com a foto aprovada no interfone). Um item por par; só aviso, nada é bloqueado.
+/// prisma/sql/2026-12-17-rostos-colecao.sql
+model Rostos_Achados {
+  id            Int         @id @default(autoincrement())
+  id_condominio Int
+  /// 'duplicado' | 'trocado'
+  tipo          String      @db.VarChar(10)
+  /// chavePar: "<tipo>:<id>|<tipo>:<id>" em ordem lexicográfica
+  par           String      @db.VarChar(64)
+  /// quem foi conferido
+  a_tipo        String      @db.VarChar(12)
+  a_id          Int
+  /// o outro cadastro, ou 'pedido' + Interfone_Pedidos.id
+  b_tipo        String      @db.VarChar(12)
+  b_id          Int
+  semelhanca    Decimal     @db.Decimal(5, 2)
+  ref_a         String      @db.Char(64)
+  ref_b         String?     @db.Char(64)
+  /// 'aberto' | 'descartado'
+  estado        String      @default("aberto") @db.VarChar(10)
+  criado_em     DateTime    @db.DateTime(3)
+  atualizado_em DateTime    @db.DateTime(3)
+  descartado_em DateTime?   @db.DateTime(3)
+  condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_rostoach_cond")
+
+  @@unique([id_condominio, tipo, par], map: "uq_rostoach_par")
+  @@index([id_condominio, estado], map: "idx_rostoach_cond")
+  @@map("rostos_achados")
 }
 
 /// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,
