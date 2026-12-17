@@ -33,6 +33,10 @@ describe('Entrega A das fotos (schema.prisma e SQL)', () => {
 
   it('moradores.foto_sem_prova_vida CHAR(64) NULL', () => {
     expect(SQL).toMatch(/ADD COLUMN `foto_sem_prova_vida` CHAR\(64\) NULL/);
+    // No RDS (Linux) o nome da tabela diferencia maiúsculas: o model Moradores não tem @@map.
+    expect(SQL).toContain("TABLE_NAME = 'Moradores' AND COLUMN_NAME = 'foto_sem_prova_vida'");
+    expect(SQL).toContain('ALTER TABLE `Moradores` ADD COLUMN `foto_sem_prova_vida`');
+    expect(SQL).not.toMatch(/TABLE_NAME = 'moradores'|ALTER TABLE `moradores`/);
     expect(campo_model(bloco_model('Moradores'), 'foto_sem_prova_vida')).toBe('foto_sem_prova_vida String? @db.Char(64)');
   });
 
