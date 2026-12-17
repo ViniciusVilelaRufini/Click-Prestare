@@ -11,6 +11,9 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { API_BASE } from './api.config';
 import { AuthService } from '../auth/auth.service';
 import { fecharComEsc } from './fechar-com-esc';
+import { GuiaRostoComponent } from './rosto-guia/guia-rosto.component';
+import { confirmarUsoDaFoto } from './rosto-guia/confirmar-foto';
+import { DicaRosto } from './rosto-guia/dica-rosto';
 
 /**
  * Modal de captura pela CÂMERA do terminal facial, com preview ao vivo.
@@ -23,11 +26,16 @@ import { fecharComEsc } from './fechar-com-esc';
  *      montado pelo agente) — rápido, sem a nuvem. Captura via /snapshot local.
  *   2. NUVEM (fallback): se o localhost não responde (navegador em outro PC),
  *      cai para snapshots via API (mais lento). O preview avisa.
+ *
+ * Dicas ao vivo (app-guia-rosto): o <img> local pede CORS (`crossorigin`) para
+ * o detector poder ler os pixels. Se o agente recusar (agente antigo, bloqueio
+ * de rede privada), tenta a MESMA URL sem crossorigin e segue sem dica; só um
+ * erro sem CORS cai para a nuvem. Na nuvem, a fonte das dicas é a prévia.
  */
 @Component({
   selector: 'app-facial-capture',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, GuiaRostoComponent],
   template: `
     @if (open) {
       <div
@@ -46,13 +54,33 @@ import { fecharComEsc } from './fechar-com-esc';
             class="relative aspect-[3/4] overflow-hidden bg-black flex items-center justify-center"
           >
             @if (liveUrl()) {
-              <img
-                [src]="liveUrl()"
-                (error)="onLiveErro()"
-                class="w-full h-full object-cover"
-              />
+              @if (comCors()) {
+                <img
+                  #live
+                  [src]="liveUrl()"
+                  crossorigin="anonymous"
+                  (error)="onLiveErro()"
+                  class="w-full h-full object-cover"
+                />
+                <app-guia-rosto
+                  [fonte]="live"
+                  [ativo]="comCors()"
+                  (dicaMudou)="dicaAtual = $event"
+                />
+              } @else {
+                <img
+                  [src]="liveUrl()"
+                  (error)="onLiveErro()"
+                  class="w-full h-full object-cover"
+                />
+              }
             } @else if (previewUrl()) {
-              <img [src]="previewUrl()" class="w-full h-full object-cover" />
+              <img #prev [src]="previewUrl()" class="w-full h-full object-cover" />
+              <app-guia-rosto
+                [fonte]="prev"
+                [ativo]="true"
+                (dicaMudou)="dicaAtual = $event"
+              />
             } @else if (erro()) {
               <div class="text-rose-400 text-xs p-6 text-center">{{ erro() }}</div>
             } @else {
@@ -124,6 +152,10 @@ export class FacialCaptureComponent {
   readonly liveFalhou = signal(false);
   readonly erro = signal<string | null>(null);
   readonly capturando = signal(false);
+  /** O <img> local pede CORS (para as dicas). Cai para false no 1º erro. */
+  readonly comCors = signal(true);
+  /** Última dica do guia; null = sem detector ou sem dica (não pergunta). */
+  dicaAtual: DicaRosto | null = null;
 
   constructor() {
     // Camada acima de qualquer drawer: o Esc fecha a captura antes do formulário por baixo.
@@ -150,6 +182,8 @@ export class FacialCaptureComponent {
     this.liveFalhou.set(false);
     this.erro.set(null);
     this.capturando.set(false);
+    this.comCors.set(true);
+    this.dicaAtual = null;
   }
 
   private start() {
@@ -157,9 +191,18 @@ export class FacialCaptureComponent {
     this.liveUrl.set(`${this.localBase}/liveview?t=${Date.now()}`);
   }
 
-  /** O <img> local falhou: navegador fora do PC do agente → fallback nuvem. */
+  /**
+   * O <img> local falhou. 1º erro com CORS: pode ser só o agente recusando o
+   * crossorigin — tenta a mesma URL sem ele (preview segue, sem dica). Erro já
+   * sem CORS: navegador fora do PC do agente → fallback nuvem.
+   */
   onLiveErro() {
     if (this.liveFalhou()) return;
+    this.dicaAtual = null;
+    if (this.comCors()) {
+      this.comCors.set(false);
+      return;
+    }
     this.liveFalhou.set(true);
     this.liveUrl.set(null);
     this.tickNuvem();
@@ -186,6 +229,8 @@ export class FacialCaptureComponent {
   }
 
   async capturar() {
+    // Foto não-boa: pergunta. Recusou → fica no modal, sem capturar.
+    if (!confirmarUsoDaFoto(this.dicaAtual)) return;
     this.capturando.set(true);
     try {
       let dataUrl = '';
