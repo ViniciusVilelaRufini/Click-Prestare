@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneEscutaInternoController } from './interfone-escuta-interno.controller';
-import { escutaPermitida, InterfoneEscutaService, TRECHO_MAX } from './interfone-escuta.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { escutaPermitida, InterfoneEscutaService, PORTEIRO_ESTADO_TTL_MS, TRECHO_MAX } from './interfone-escuta.service';
 import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
 
 /**
@@ -324,6 +325,18 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
+  it('revisão 17/12 (regressão): janela de várias linhas — o nome não leva a fala seguinte e o CPF em grupos por extenso entra', async () => {
+    const { s, rt } = montar(doMorador());
+    await s.inicio(9);
+    await s.trecho(9, 'Meu nome é Vinícius\nQual é o sobrenome');
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Vinícius', cpf: null });
+    // A janela seguinte repete a 1ª fala: "Vinícius" fica confirmado (ouvido em dois trechos), como antes.
+    await s.trecho(9, 'Meu nome é Vinícius\nQual é o sobrenome\nbom dia');
+    await s.trecho(9, 'Qual é o sobrenome\nbom dia\nmeu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco');
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Vinícius', cpf: '11144477735' });
+    for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
+  });
+
   it('trechos: guarda o motivo e a entrega (empresa); entrega não volta atrás e a empresa só troca por outra', async () => {
     const { s, rt } = montar(doMorador());
     await s.inicio(9);
@@ -635,6 +648,303 @@ describe('sugestão ao porteiro com empresa e unidade (15/12, Delivery)', () => 
     expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(1, 3, 'interfone:sugestao', { id: 9, nome: 'Érica' });
     expect(rt.emitirPorteiro).toHaveBeenNthCalledWith(2, 3, 'interfone:sugestao', { id: 9, unidade: { id_apartamento: 13, rotulo: 'Bloco A · Apto 201' } });
     expect(prisma.apartamentos.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('InterfoneEscutaService — escuta do porteiro fala a fala (17/12)', () => {
+  /** Manda as falas como o serviço de voz: a cada fala final, as últimas 3, uma por linha. */
+  async function falar(s: InterfoneEscutaService, falas: string[], passoMs = 2_000) {
+    const janela: string[] = [];
+    let agora = 5_000_000;
+    s.agora = () => agora;
+    for (const f of falas) {
+      janela.push(f);
+      if (janela.length > 3) janela.shift();
+      agora += passoMs;
+      await s.trecho(9, janela.join('\n'));
+    }
+  }
+  const sugestoes = (rt: { emitirPorteiro: jest.Mock }) =>
+    rt.emitirPorteiro.mock.calls.filter((c) => c[1] === 'interfone:sugestao').map((c) => c[2]);
+  const nomes = (rt: { emitirPorteiro: jest.Mock }) => sugestoes(rt).filter((d) => d.nome).map((d) => d.nome);
+
+  it('só a fala nova conta: "Meu nome é Vinícius" e depois "Qual é o sobrenome" dá só "Vinícius"', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['Meu nome é Vinícius', 'Qual é o sobrenome']);
+    expect(nomes(rt)).toEqual(['Vinícius']);
+  });
+
+  it('nome sem gatilho: "Vinícius Rufini"', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['bom dia', 'Vinícius Rufini']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Vinícius Rufini' }]);
+  });
+
+  it('sobrenome em outra fala: "Vinícius" + "Rufini" e "Vinícius" + "Vilela Rufini"; a sugestão leva o nome completo', async () => {
+    const um = montar();
+    await um.s.inicio(9);
+    await falar(um.s, ['meu nome é Vinícius', 'Rufini']);
+    expect(nomes(um.rt)).toEqual(['Vinícius', 'Vinícius Rufini']);
+    const dois = montar();
+    await dois.s.inicio(9);
+    await falar(dois.s, ['me chamo Vinícius', 'Vilela Rufini']);
+    expect(nomes(dois.rt)).toEqual(['Vinícius', 'Vinícius Vilela Rufini']);
+  });
+
+  it('sobrenome depois de ~30 s não entra; gatilho troca o nome', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['meu nome é Vinícius', 'Rufini'], 31_000);
+    expect(nomes(rt)).toEqual(['Vinícius']);
+    await falar(s, ['meu nome é João Silva']);
+    expect(nomes(rt)).toEqual(['Vinícius', 'João Silva']);
+  });
+
+  it('CPF em grupos por extenso ao longo de três falas', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('CPF dígito a dígito em três falas', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['meu cpf é cinco dois nove', 'nove oito dois dois', 'quatro sete dois cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '52998224725' }]);
+  });
+
+  it('primeiro trecho com várias falas (as anteriores se perderam): lê todas, em ordem', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await s.trecho(9, 'Meu nome é Vinícius\nRufini\nsetecentos e setenta e sete');
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Vinícius Rufini' }]);
+    await s.trecho(9, 'Rufini\nsetecentos e setenta e sete\nRufini');
+    expect(sugestoes(rt)).toHaveLength(1);
+  });
+
+  it('o fim apaga o que a chamada ouviu: a escuta nova recomeça (nome solto volta a valer, dígitos zerados)', async () => {
+    const { s, rt } = montar();
+    await s.inicio(9);
+    await falar(s, ['Vinícius Rufini', 'cento e onze, quatrocentos e quarenta e quatro']);
+    await s.fim(9, 'porteiro');
+    await s.inicio(9);
+    rt.emitirPorteiro.mockClear();
+    await falar(s, ['Ana Souza', 'setecentos e setenta e sete', 'trinta e cinco']);
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Ana Souza' }]);
+  });
+
+  it('LGPD: nada do que foi ouvido (nome, sobrenome, dígitos) vai a log', async () => {
+    const espias = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+      jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+    );
+    try {
+      const { s } = montar();
+      await s.inicio(9);
+      await falar(s, ['meu nome é Vinícius', 'Rufini', 'cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('nome=true'))).toBe(true);
+      expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('cpf=true'))).toBe(true);
+      for (const l of linhas) expect(l).not.toMatch(/Vin[ií]cius|Rufini|111444|11144477735|cento|setecentos/i);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+});
+
+describe('InterfoneEscutaService — escuta do porteiro: janela, concorrência e fim (revisão 17/12)', () => {
+  const CPF_A = 'cento e onze, quatrocentos e quarenta e quatro';
+  const CPF_B = 'setecentos e setenta e sete';
+  const CPF_C = 'trinta e cinco';
+  /** O serviço com um EstadoCompartilhado (em memória) à vista do teste. */
+  function montarCom(ec = new EstadoCompartilhado(null)) {
+    const nucleo = { carregar: jest.fn(async (id: number) => (id === 9 ? base() : null)), estadoComp: ec };
+    const rt = { emitirPorteiro: jest.fn(), emitirPortaria: jest.fn(), emitToCondominio: jest.fn(), emitirCentral: jest.fn() };
+    const s = new InterfoneEscutaService(nucleo as any, rt as any);
+    s.reconferirErroMs = 0;
+    let agora = 7_000_000;
+    s.agora = () => (agora += 1_000);
+    return { s, rt, ec };
+  }
+  const sugestoes = (rt: { emitirPorteiro: jest.Mock }) =>
+    rt.emitirPorteiro.mock.calls.filter((c) => c[1] === 'interfone:sugestao').map((c) => c[2]);
+
+  it('reenvio do mesmo trecho não soma os dígitos de novo', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    await s.trecho(9, CPF_A);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('POST perdido: as falas novas da janela entram todas, em ordem', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    // O trecho com CPF_B se perdeu; o seguinte traz as duas falas novas.
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('trecho atrasado (contido no que já foi ouvido) é ignorado', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, `bom dia\n${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `bom dia\n${CPF_A}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('fora de ordem: a janela mais nova chega antes; a mais velha não reprocessa nada', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, `oi\nbom dia\n${CPF_A}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`); // chegou antes
+    await s.trecho(9, `bom dia\n${CPF_A}\n${CPF_B}`); // atrasado
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('primeiro trecho cria o estado com criarSeAusente; os seguintes trocam com substituirSe; TTL de 10 min', async () => {
+    const { s, ec } = montarCom();
+    const criar = jest.spyOn(ec, 'criarSeAusente');
+    const trocar = jest.spyOn(ec, 'substituirSe');
+    const definir = jest.spyOn(ec, 'definir');
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    expect(criar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), PORTEIRO_ESTADO_TTL_MS);
+    await s.trecho(9, 'meu nome é Vinícius\nRufini');
+    expect(trocar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), expect.anything(), PORTEIRO_ESTADO_TTL_MS);
+    expect(definir.mock.calls.filter((c: unknown[]) => String(c[0]).includes('porteiro'))).toHaveLength(0);
+    expect(PORTEIRO_ESTADO_TTL_MS).toBe(10 * 60_000);
+  });
+
+  it('conflito (outra instância gravou no meio): relê e reprocessa sobre o que a outra gravou', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    const outro = montarCom(ec);
+    const original = EstadoCompartilhado.prototype.substituirSe;
+    let primeira = true;
+    const trocar = jest.spyOn(ec, 'substituirSe').mockImplementation(async (...args: any[]) => {
+      if (primeira) {
+        primeira = false;
+        // A outra instância ouviu CPF_B e gravou antes desta.
+        await outro.s.trecho(9, `${CPF_A}\n${CPF_B}`);
+        return false;
+      }
+      return (original as any).apply(ec, args);
+    });
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(trocar.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+    expect(sugestoes(outro.rt)).toEqual([]);
+  });
+
+  it('m-2: o fim chegou enquanto o trecho gravava: apaga o estado e não emite', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'bom dia');
+    const original = EstadoCompartilhado.prototype.substituirSe;
+    jest.spyOn(ec, 'substituirSe').mockImplementation(async (...args: any[]) => {
+      const ok = await (original as any).apply(ec, args);
+      // O fim de outra instância chega logo depois desta gravar.
+      await ec.definir('interfone:escuta:fim:9', true, 60_000);
+      return ok;
+    });
+    await s.trecho(9, 'bom dia\nmeu nome é Ana Souza');
+    expect(sugestoes(rt)).toEqual([]);
+    expect(await ec.obter('interfone:escuta:porteiro:9')).toBeNull();
+  });
+
+  it('m-3: janela de 600+ caracteres: a 1ª linha (que pode vir cortada) não entra', async () => {
+    const longa = 'meu nome é Igor, ' + 'blá '.repeat(150);
+    const cortada = montarCom();
+    await cortada.s.inicio(9);
+    await cortada.s.trecho(9, `${longa}\nbom dia`);
+    expect(sugestoes(cortada.rt)).toEqual([]);
+    const curta = montarCom();
+    await curta.s.inicio(9);
+    await curta.s.trecho(9, 'meu nome é Igor, blá blá\nbom dia');
+    expect(sugestoes(curta.rt)).toEqual([{ id: 9, nome: 'Igor' }]);
+  });
+
+  it('estado num formato antigo (sem a janela) é trocado: a escuta segue', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await ec.definir('interfone:escuta:porteiro:9', { nome: 'Velho', nome_em: 0, sobrenome_aberto: false, cpf: null, digitos: [], digitos_em: 0 }, 60_000);
+    await s.trecho(9, 'meu nome é Ana Souza');
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Ana Souza' }]);
+    expect((await ec.obter<{ janela: string[] }>('interfone:escuta:porteiro:9'))?.valor.janela).toHaveLength(1);
+  });
+
+  it('conflito 3 vezes seguidas: desiste sem emitir e loga só metadados', async () => {
+    const espias = (['log', 'warn', 'error'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
+    try {
+      const { s, rt, ec } = montarCom();
+      await s.inicio(9);
+      await s.trecho(9, CPF_A);
+      const trocar = jest.spyOn(ec, 'substituirSe').mockResolvedValue(false);
+      await s.trecho(9, `${CPF_A}\nmeu nome é Ana Souza`);
+      expect(trocar).toHaveBeenCalledTimes(3);
+      expect(sugestoes(rt)).toEqual([]);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      expect(linhas.some((l) => l.includes('conflito'))).toBe(true);
+      for (const l of linhas) expect(l).not.toMatch(/Ana|Souza|cento|[0-9a-f]{12}/i);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+
+  it('os hashes das falas ficam só no estado e nunca vão a log', async () => {
+    const espias = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
+    try {
+      const { s, ec } = montarCom();
+      await s.inicio(9);
+      await s.trecho(9, `bom dia\n${CPF_A}`);
+      const guardado = (await ec.obter<{ janela: string[] }>('interfone:escuta:porteiro:9'))?.valor;
+      expect(guardado?.janela).toHaveLength(2);
+      for (const h of guardado?.janela ?? []) expect(h).toMatch(/^[0-9a-f]{16}$/);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      for (const h of guardado?.janela ?? []) for (const l of linhas) expect(l).not.toContain(h);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+
+  it('fim: remove o estado depois de lembrar o fim; erro ao remover não impede o fim', async () => {
+    const { s, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    const ordem: string[] = [];
+    jest.spyOn(ec, 'definir').mockImplementation(async (chave: string) => void ordem.push(`definir ${chave}`));
+    const remover = jest.spyOn(ec, 'remover').mockImplementation(async (chave: string) => {
+      ordem.push(`remover ${chave}`);
+      throw new Error('banco fora');
+    });
+    await expect(s.fim(9, 'porteiro')).resolves.toEqual({ ok: true });
+    expect(ordem).toContain('definir interfone:escuta:fim:9');
+    expect(ordem.lastIndexOf('remover interfone:escuta:porteiro:9')).toBeGreaterThan(ordem.indexOf('definir interfone:escuta:fim:9'));
+    remover.mockRestore();
+  });
+
+  it('fim: trecho que regravou o estado no meio do fim some com a remoção depois do lembrarFim', async () => {
+    const { s, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    const lembrar = jest.spyOn(ec, 'definir');
+    lembrar.mockImplementation(async function (chave: string, valor: unknown, ttl: number) {
+      // Um trecho de outra instância grava o estado entre a 1ª remoção e o lembrarFim.
+      await EstadoCompartilhado.prototype.criarSeAusente.call(ec, 'interfone:escuta:porteiro:9', { qualquer: 1 }, 60_000);
+      return EstadoCompartilhado.prototype.definir.call(ec, chave, valor, ttl);
+    });
+    await s.fim(9, 'porteiro');
+    lembrar.mockRestore();
+    expect(await ec.obter('interfone:escuta:porteiro:9')).toBeNull();
   });
 });
 

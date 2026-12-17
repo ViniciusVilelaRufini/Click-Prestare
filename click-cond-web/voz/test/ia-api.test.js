@@ -131,6 +131,7 @@ test('rotas da escuta: inicio, trecho e fim com x-voz-token; id inválido rejeit
   try {
     await api.escutaInicio(77);
     await api.escutaTrecho(77, 'x');
+    await api.escutaTrecho(77, 'y', { id: 3, ts: 1_700_000_000_123 });
     await api.escutaFim(77, 'tempo');
     await assert.rejects(api.escutaInicio('abc'), /id de chamada inválido/);
     await assert.rejects(api.escutaTrecho(0, 'x'), /id de chamada inválido/);
@@ -142,6 +143,7 @@ test('rotas da escuta: inicio, trecho e fim com x-voz-token; id inválido rejeit
   assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo]), [
     ['POST', `${base}/inicio`, {}],
     ['POST', `${base}/trecho`, { texto: 'x' }],
+    ['POST', `${base}/trecho`, { texto: 'y', id: 3, ts: 1_700_000_000_123 }],
     ['POST', `${base}/fim`, { motivo: 'tempo' }],
   ]);
   for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');

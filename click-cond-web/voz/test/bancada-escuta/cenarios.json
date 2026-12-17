@@ -1,0 +1,1114 @@
+{
+  "sobre": "Cenários da bancada da escuta do porteiro. pausa_ms = silêncio DEPOIS da fala. CPFs gerados (dígito verificador válido, só para teste). Regerar não é preciso: edite à mão.",
+  "cenarios": [
+    {
+      "id": "01-ana-souza",
+      "voz": "Camila",
+      "tags": [
+        "simples",
+        "gatilho",
+        "cpf-digitos",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Boa tarde.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu nome é Ana Souza.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu CPF é um três seis oito cinco seis zero dois cinco três cinco.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Ana Souza",
+        "cpf": "13685602535"
+      }
+    },
+    {
+      "id": "02-joao-pedro-da-silva",
+      "voz": "Thiago",
+      "tags": [
+        "composto",
+        "acento",
+        "gatilho",
+        "cpf-extenso"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é João Pedro da Silva.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seiscentos e noventa e um, cento e noventa e dois, cento e dois, trinta.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "João Pedro da Silva",
+        "cpf": "69119210230"
+      }
+    },
+    {
+      "id": "03-vinicius-rufini",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "acento",
+        "sobrenome-depois",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Vinícius.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Rufini.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "CPF seis dois nove dois nove oito nove oito seis zero sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Vinícius Rufini",
+        "cpf": "62929898607"
+      }
+    },
+    {
+      "id": "04-lucas-schmidt",
+      "voz": "Thiago",
+      "tags": [
+        "alemao",
+        "sobrenome-depois",
+        "cpf-grupos-falas"
+      ],
+      "falas": [
+        {
+          "texto": "Me chamo Lucas.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Schmidt.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Um nove um.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Três oito cinco.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Zero seis cinco.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Zero cinco.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Lucas Schmidt",
+        "cpf": "19138506505"
+      }
+    },
+    {
+      "id": "05-fernanda-bortolotto",
+      "voz": "Vitoria",
+      "tags": [
+        "italiano",
+        "solto",
+        "cpf-virgula",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Oi, boa noite.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Fernanda Bortolotto.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Um sete seis, quatro quatro dois, cinco zero um, quatro zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Fernanda Bortolotto",
+        "cpf": "17644250140"
+      }
+    },
+    {
+      "id": "06-maria-jose-oliveira",
+      "voz": "Camila",
+      "tags": [
+        "composto",
+        "acento",
+        "gatilho",
+        "cpf-extenso",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Sou a Maria José Oliveira, vim visitar o apartamento cinquenta e dois.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quatrocentos e setenta, duzentos e três, oitocentos e dezoito, quarenta e sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Maria José Oliveira",
+        "cpf": "47020381847"
+      }
+    },
+    {
+      "id": "07-thais-goncalves",
+      "voz": "Vitoria",
+      "tags": [
+        "acento",
+        "sobrenome-depois",
+        "cpf-numerais"
+      ],
+      "falas": [
+        {
+          "texto": "Aqui é a Thaís.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Gonçalves.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "685.911.665-07.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Thaís Gonçalves",
+        "cpf": "68591166507"
+      }
+    },
+    {
+      "id": "08-luis-antonio-conceicao",
+      "voz": "Thiago",
+      "tags": [
+        "composto",
+        "acento",
+        "gatilho",
+        "cpf-meia"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Luís Antônio Conceição.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu CPF é três nove quatro oito oito meia cinco oito oito quatro três.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Luís Antônio Conceição",
+        "cpf": "39488658843"
+      }
+    },
+    {
+      "id": "09-rafael-bianchi",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "gatilho",
+        "cpf-extenso-falas",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Bom dia, é entrega.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu nome é Rafael Bianchi.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Duzentos e setenta e sete.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Oitocentos e quarenta e um.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seiscentos e trinta e cinco.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Oitenta e quatro.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Rafael Bianchi",
+        "cpf": "27784163584"
+      }
+    },
+    {
+      "id": "10-mariana-hoffmann",
+      "voz": "Camila",
+      "tags": [
+        "alemao",
+        "repete",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Mariana.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Mariana Hoffmann.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Cinco sete três sete três um dois sete três nove oito.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Mariana Hoffmann",
+        "cpf": "57373127398"
+      }
+    },
+    {
+      "id": "11-paulo-henrique-weber",
+      "voz": "Thiago",
+      "tags": [
+        "composto",
+        "alemao",
+        "gatilho",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Me chamo Paulo Henrique Weber.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seis sete quatro dois um um seis seis seis oito oito.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Paulo Henrique Weber",
+        "cpf": "67421166688"
+      }
+    },
+    {
+      "id": "12-camila-zanetti",
+      "voz": "Vitoria",
+      "tags": [
+        "italiano",
+        "solto",
+        "sobrenome-depois",
+        "cpf-extenso",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Boa tarde, tudo bem?",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Camila.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Zanetti.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Trezentos e vinte e dois, quinhentos e cinquenta e três, oitocentos e nove, quarenta e três.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Camila Zanetti",
+        "cpf": "32255380943"
+      }
+    },
+    {
+      "id": "13-pedro-rossi",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "gatilho",
+        "sem-cpf",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "É entrega do iFood.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu nome é Pedro Rossi.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Pedro Rossi",
+        "cpf": null
+      }
+    },
+    {
+      "id": "14-simone-becker",
+      "voz": "Camila",
+      "tags": [
+        "alemao",
+        "gatilho",
+        "cpf-junto"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Simone Becker, meu CPF é seis quatro cinco quatro oito cinco seis três um três zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Simone Becker",
+        "cpf": "64548563130"
+      }
+    },
+    {
+      "id": "15-jose-carlos-dos-santos",
+      "voz": "Thiago",
+      "tags": [
+        "composto",
+        "acento",
+        "sobrenome-depois",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é José Carlos.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Dos Santos.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Três sete nove seis cinco dois quatro cinco nove um quatro.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "José Carlos dos Santos",
+        "cpf": "37965245914"
+      }
+    },
+    {
+      "id": "16-debora-kruger",
+      "voz": "Vitoria",
+      "tags": [
+        "alemao",
+        "acento",
+        "gatilho",
+        "cpf-numerais"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Débora Krüger.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "631.728.726-02.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Débora Krüger",
+        "cpf": "63172872602"
+      }
+    },
+    {
+      "id": "17-angela-pimentel",
+      "voz": "Camila",
+      "tags": [
+        "acento",
+        "gatilho",
+        "cpf-digitos-falas"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Ângela Pimentel.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Dois nove nove três quatro oito.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quatro dois quatro nove um.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Ângela Pimentel",
+        "cpf": "29934842491"
+      }
+    },
+    {
+      "id": "18-sergio-moretti",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "acento",
+        "sobrenome-depois",
+        "cpf-extenso",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Oi.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Sou o Sérgio.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Moretti.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quinhentos e sessenta, trezentos e noventa, novecentos e vinte e dois, sessenta e dois.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Sérgio Moretti",
+        "cpf": "56039092262"
+      }
+    },
+    {
+      "id": "19-natalia-schultz",
+      "voz": "Vitoria",
+      "tags": [
+        "alemao",
+        "acento",
+        "gatilho",
+        "cpf-digitos",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Boa noite, vim visitar a minha tia no bloco B.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu nome é Natália Schultz.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Cinco quatro sete cinco três cinco um um dois zero zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Natália Schultz",
+        "cpf": "54753511200"
+      }
+    },
+    {
+      "id": "20-henrique-vasconcelos",
+      "voz": "Thiago",
+      "tags": [
+        "simples",
+        "gatilho",
+        "cpf-virgula"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Henrique Vasconcelos.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "O CPF é cinco zero seis, nove nove sete, zero quatro sete, zero sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Henrique Vasconcelos",
+        "cpf": "50699704707"
+      }
+    },
+    {
+      "id": "21-larissa-cristina-nogueira",
+      "voz": "Camila",
+      "tags": [
+        "composto",
+        "solto",
+        "cpf-extenso"
+      ],
+      "falas": [
+        {
+          "texto": "Larissa Cristina Nogueira.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seiscentos e sessenta e cinco, novecentos e cinquenta e nove, oitocentos e oitenta e nove, oitenta e quatro.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Larissa Cristina Nogueira",
+        "cpf": "66595988984"
+      }
+    },
+    {
+      "id": "22-igor-tavares",
+      "voz": "Thiago",
+      "tags": [
+        "simples",
+        "solto",
+        "sobrenome-depois",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "É o Igor.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Tavares.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Oito três seis seis sete zero nove um um seis oito.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Igor Tavares",
+        "cpf": "83667091168"
+      }
+    },
+    {
+      "id": "23-patricia-galvao",
+      "voz": "Vitoria",
+      "tags": [
+        "acento",
+        "gatilho",
+        "cpf-meia",
+        "cpf-grupos-falas"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Patrícia Galvão.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Nove dois oito.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Nove quatro oito.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Zero três sete.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Oito oito.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Patrícia Galvão",
+        "cpf": "92894803788"
+      }
+    },
+    {
+      "id": "24-rodrigo-fontana",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "repete",
+        "cpf-digitos",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Bom dia.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu nome é Rodrigo.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Rodrigo Fontana.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quatro quatro oito três um oito quatro cinco sete um zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Rodrigo Fontana",
+        "cpf": "44831845710"
+      }
+    },
+    {
+      "id": "25-wellington-araujo",
+      "voz": "Thiago",
+      "tags": [
+        "acento",
+        "gatilho",
+        "cpf-numerais"
+      ],
+      "falas": [
+        {
+          "texto": "Me chamo Wellington Araújo.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "469.328.751-28.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Wellington Araújo",
+        "cpf": "46932875128"
+      }
+    },
+    {
+      "id": "26-aline-pereira",
+      "voz": "Camila",
+      "tags": [
+        "simples",
+        "solto",
+        "sobrenome-depois",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Aline.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Pereira.",
+          "pausa_ms": 3000
+        },
+        {
+          "texto": "Dois dois nove cinco três um oito sete sete sete quatro.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Aline Pereira",
+        "cpf": "22953187774"
+      }
+    },
+    {
+      "id": "27-fabio-bertolini",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "acento",
+        "gatilho",
+        "cpf-extenso"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Fábio Bertolini.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "CPF.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Seiscentos e onze, cento e quarenta e seis, duzentos e sessenta e nove, cinquenta e três.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Fábio Bertolini",
+        "cpf": "61114626953"
+      }
+    },
+    {
+      "id": "28-diego-albuquerque",
+      "voz": "Thiago",
+      "tags": [
+        "simples",
+        "gatilho",
+        "cpf-ponto-traco"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Diego Albuquerque.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Três sete cinco ponto um seis dois ponto quatro sete nove traço um zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Diego Albuquerque",
+        "cpf": "37516247910"
+      }
+    },
+    {
+      "id": "29-renata-costa",
+      "voz": "Vitoria",
+      "tags": [
+        "simples",
+        "solto",
+        "sem-cpf",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "É entrega da Shopee.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Renata Costa.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Renata Costa",
+        "cpf": null
+      }
+    },
+    {
+      "id": "30-marcio-rinaldi",
+      "voz": "Thiago",
+      "tags": [
+        "italiano",
+        "acento",
+        "sobrenome-depois",
+        "cpf-extenso-falas"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Márcio.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Rinaldi.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seiscentos e noventa.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quinhentos e quarenta e quatro.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seiscentos e setenta e seis.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Noventa.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Márcio Rinaldi",
+        "cpf": "69054467690"
+      }
+    },
+    {
+      "id": "31-isabela-wagner",
+      "voz": "Camila",
+      "tags": [
+        "alemao",
+        "gatilho",
+        "cpf-digitos",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Me chamo Isabela Wagner, vim deixar uma encomenda.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Nove três nove nove quatro seis dois três zero sete três.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Isabela Wagner",
+        "cpf": "93994623073"
+      }
+    },
+    {
+      "id": "32-caio-fagundes",
+      "voz": "Thiago",
+      "tags": [
+        "simples",
+        "solto",
+        "cpf-digitos",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Caio Fagundes.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Vim no apartamento cento e quatro.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Seis um sete dois zero três um nove oito oito zero.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Caio Fagundes",
+        "cpf": "61720319880"
+      }
+    },
+    {
+      "id": "33-bruna-lorenzetti",
+      "voz": "Vitoria",
+      "tags": [
+        "italiano",
+        "gatilho",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Bruna Lorenzetti.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Cinco quatro quatro dois seis três dois seis sete oito oito.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Isso.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Bruna Lorenzetti",
+        "cpf": "54426326788"
+      }
+    },
+    {
+      "id": "34-otavio-kowalski",
+      "voz": "Thiago",
+      "tags": [
+        "estrangeiro",
+        "acento",
+        "gatilho",
+        "cpf-extenso"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Otávio Kowalski.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Cento e oitenta e um, zero noventa e quatro, seiscentos e noventa e nove, noventa.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Otávio Kowalski",
+        "cpf": "18109469990"
+      }
+    },
+    {
+      "id": "35-leticia-brandao",
+      "voz": "Camila",
+      "tags": [
+        "acento",
+        "gatilho",
+        "cpf-virgula",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Oi, tudo bem? Meu nome é Letícia Brandão e eu vim visitar a Fernanda.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Oito sete um, oito cinco três, quatro dois dois, oito sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Letícia Brandão",
+        "cpf": "87185342287"
+      }
+    },
+    {
+      "id": "36-gustavo-ferraz-lombardi",
+      "voz": "Thiago",
+      "tags": [
+        "composto",
+        "italiano",
+        "sobrenome-depois",
+        "cpf-digitos"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Gustavo.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Ferraz Lombardi.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Nove seis zero seis seis um zero zero um dois dois.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Gustavo Ferraz Lombardi",
+        "cpf": "96066100122"
+      }
+    },
+    {
+      "id": "37-heloisa-schneider",
+      "voz": "Vitoria",
+      "tags": [
+        "alemao",
+        "acento",
+        "sobrenome-depois",
+        "cpf-numerais"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Heloísa.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Schneider.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "516.686.727-07.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Heloísa Schneider",
+        "cpf": "51668672707"
+      }
+    },
+    {
+      "id": "38-juliana-ferreira",
+      "voz": "Camila",
+      "tags": [
+        "simples",
+        "solto",
+        "repete",
+        "cpf-meia"
+      ],
+      "falas": [
+        {
+          "texto": "Juliana.",
+          "pausa_ms": 2000
+        },
+        {
+          "texto": "Juliana Ferreira.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Nove dois um cinco dois oito quatro três oito nove quatro.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Juliana Ferreira",
+        "cpf": "92152843894"
+      }
+    },
+    {
+      "id": "39-anderson-zimmermann",
+      "voz": "Thiago",
+      "tags": [
+        "alemao",
+        "gatilho",
+        "cpf-extenso",
+        "conversa"
+      ],
+      "falas": [
+        {
+          "texto": "Boa tarde, sou o Anderson Zimmermann.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Quatrocentos e noventa e nove, zero quarenta e oito, trezentos e seis, cinquenta e sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Anderson Zimmermann",
+        "cpf": "49904830657"
+      }
+    },
+    {
+      "id": "40-priscila-cavalcanti",
+      "voz": "Vitoria",
+      "tags": [
+        "italiano",
+        "gatilho",
+        "cpf-digitos-falas"
+      ],
+      "falas": [
+        {
+          "texto": "Meu nome é Priscila Cavalcanti.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Meu CPF é",
+          "pausa_ms": 1200
+        },
+        {
+          "texto": "Nove zero sete.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Zero quatro nove zero.",
+          "pausa_ms": 1500
+        },
+        {
+          "texto": "Três quatro zero sete.",
+          "pausa_ms": 1500
+        }
+      ],
+      "esperado": {
+        "nome": "Priscila Cavalcanti",
+        "cpf": "90704903407"
+      }
+    }
+  ]
+}

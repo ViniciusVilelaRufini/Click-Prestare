@@ -31,6 +31,16 @@ export function amostraParaUlaw(amostra) {
 }
 
 /**
+ * μ-law 8 kHz → PCM 8 kHz LE, amostra a amostra (sem reamostrar): o que a escuta manda ao Transcribe
+ * com VOZ_ESCUTA_TAXA=8000. São as mesmas amostras ímpares do paraPcm16k, sem as interpoladas.
+ */
+export function ulawParaPcm8k(ulaw) {
+  const saida = Buffer.alloc(ulaw.length * 2);
+  for (let i = 0; i < ulaw.length; i += 1) saida.writeInt16LE(ulawParaAmostra(ulaw[i]), i * 2);
+  return saida;
+}
+
+/**
  * Conversor com estado (interpolação e filtro atravessam os pacotes) entre μ-law 8 kHz e PCM 16 kHz
  * little-endian, que é o que o motor de voz recebe e devolve.
  */

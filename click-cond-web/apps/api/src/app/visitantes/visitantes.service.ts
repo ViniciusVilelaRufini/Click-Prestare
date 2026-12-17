@@ -18,7 +18,7 @@ import { ehDocumentoMascarado, erroDocumento, erroVisita, termosBuscaDocumento }
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
-import { origemDiasSemana } from './dias-semana-origem';
+import { diasDaVisitaDeHoje, diasHerdaveis, origemDiasSemana } from './dias-semana-origem';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -2179,6 +2179,14 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Valida tenant da pessoa de referência: sem isso, dá pra criar visita
     // copiando o id_condominio de um registro de outro condomínio.
     const ref = await this.assertPodeAcessarVisitante(idPessoaRef, payload);
+    // Mesma regra do caminho Pessoas/Visitas: herda só dias de visita recorrente, e a visita de um
+    // dia que começa hoje não nasce fora do dia de hoje (produção 17/12/2026).
+    const dias = this.diasDaNovaVisita(
+      idPessoaRef,
+      diasEscolhidos !== undefined ? diasEscolhidos : diasHerdaveis(ref),
+      parseLocalTimeToUTC(dto.data_hora_inicio),
+      parseLocalTimeToUTCNullable(dto.data_hora_termino),
+    );
     return this.create({
       nome: ref.nome,
       doc_identificacao: ref.doc_identificacao ?? undefined,
@@ -2190,11 +2198,27 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       id_condominio: ref.id_condominio,
       data_hora_inicio: dto.data_hora_inicio,
       data_hora_termino: dto.data_hora_termino,
-      dias_semana: diasEscolhidos !== undefined ? (diasEscolhidos ?? undefined) : (ref.dias_semana ?? undefined),
+      dias_semana: dias ?? undefined,
       categorias: ref.categorias ?? undefined,
       // Fotos copiadas aqui, pelo servidor, do registro já autorizado acima —
       // não vêm do cliente (a busca de reaproveitáveis pararia em 20 registros).
     }, payload, { arquivosDoServidor: true });
+  }
+
+  /**
+   * `dias_semana` final da "Nova visita". Defesa (produção 17/12/2026, Pessoa 2000043): visita de
+   * um dia só que começa hoje (Brasília) com dias que não incluem hoje nasceria fora do dia — o
+   * facial não envia o rosto e a pessoa fica 'revoked' sem log. Grava null (todos os dias) e avisa.
+   */
+  private diasDaNovaVisita(idPessoa: number, dias: string | null, inicio: Date, termino: Date | null): string | null {
+    const r = diasDaVisitaDeHoje(dias, inicio, termino);
+    if (r.descartados) {
+      this.logger.warn(
+        `Nova visita da pessoa ${idPessoa}: dias_semana "${r.descartados}" não incluem hoje (${diaSemanaBrasilia()}) ` +
+          `numa visita de um dia que começa hoje — gravada sem restrição de dia (null).`,
+      );
+    }
+    return r.dias;
   }
 
   /**
@@ -2242,12 +2266,22 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     // dias_semana/categorias não existem em `Pessoas` (são atributo de cada
     // `Visita`) — herda do registro mais recente que tiver, mesma regra de
-    // `listarPessoas`.
+    // `listarPessoas`. A janela vem junto: só herda dias de visita recorrente.
     const ultimaVisita = await this.prisma.visitas.findFirst({
       where: { id_pessoa: pessoa.id },
       orderBy: { created_at: 'desc' },
-      select: { dias_semana: true, categorias: true },
+      select: { dias_semana: true, categorias: true, data_hora_inicio: true, data_hora_termino: true, created_at: true },
     });
+    const inicio = parseLocalTimeToUTC(dto.data_hora_inicio);
+    const termino = parseLocalTimeToUTCNullable(dto.data_hora_termino);
+    const dias = this.diasDaNovaVisita(
+      pessoa.id,
+      // Dias marcados na gaveta valem; sem o campo (painel Liberar, cliente antigo), herda os da
+      // última visita só se ela era recorrente.
+      diasEscolhidos !== undefined ? diasEscolhidos : diasHerdaveis(ultimaVisita),
+      inicio,
+      termino,
+    );
 
     const pin = await this.gerarPinUnicoVisita(pessoa.id_condominio);
 
@@ -2265,12 +2299,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       },
       is_visitante: pessoa.tipo_pessoa === 'prestador' ? 0 : 1,
       is_prestador: pessoa.tipo_pessoa === 'prestador' ? 1 : 0,
-      data_hora_inicio: parseLocalTimeToUTC(dto.data_hora_inicio),
-      data_hora_termino: parseLocalTimeToUTCNullable(dto.data_hora_termino),
+      data_hora_inicio: inicio,
+      data_hora_termino: termino,
       codigo_acesso: pin,
       liberado: 1,
-      // Dias marcados na gaveta valem; sem o campo (cliente antigo), herda os da última visita.
-      dias_semana: diasEscolhidos !== undefined ? diasEscolhidos : (ultimaVisita?.dias_semana ?? null),
+      dias_semana: dias,
       categorias: ultimaVisita?.categorias ?? null,
     } as any);
 

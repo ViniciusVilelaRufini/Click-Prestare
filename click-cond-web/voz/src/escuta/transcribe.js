@@ -1,8 +1,12 @@
-// Transcritor da escuta: Amazon Transcribe Streaming (sa-east-1, pt-BR, PCM 16 kHz).
+// Transcritor da escuta: Amazon Transcribe Streaming (sa-east-1, pt-BR, PCM 16 kHz ou 8 kHz).
+// Taxa 8000: o μ-law do facial decodificado direto, sem a interpolação para 16 kHz (VOZ_ESCUTA_TAXA).
 // Só trechos FINAIS chegam a aoFinal. Nenhum texto transcrito vai ao log nem ao motivo de aoFim.
 import { TranscribeStreamingClient, StartStreamTranscriptionCommand } from '@aws-sdk/client-transcribe-streaming';
 
 export const BLOCO_BYTES = 3200; // 100 ms de PCM 16 kHz mono 16 bits
+export const TAXAS = Object.freeze([8000, 16000]);
+/** Bytes de 100 ms de PCM mono 16 bits na taxa dada. */
+export const blocoBytes = (taxa) => (taxa / 10) * 2;
 export const FILA_MAX_BLOCOS = 50; // ~5 s; acima disso o bloco mais antigo é descartado
 const ESPERA_FECHAR_MS = 2_000;
 
@@ -13,7 +17,13 @@ export function criarClienteTranscribe(regiao) {
 export function criarTranscritor({
   cliente, log = console, esperaFecharMs = ESPERA_FECHAR_MS,
   comando = (input) => new StartStreamTranscriptionCommand(input),
+  // taxa do PCM que chega em enviar(): 16000 (paraPcm16k) ou 8000 (ulawParaPcm8k)
+  taxa = 16000,
+  // nome do vocabulário personalizado (deploy/criar-vocabulario-escuta.sh); vazio = sem vocabulário
+  vocabulario = null,
 }) {
+  if (!TAXAS.includes(taxa)) throw new Error(`taxa do transcritor inválida: ${taxa} (use ${TAXAS.join(' ou ')})`);
+  const bloco = blocoBytes(taxa);
   function abrir({ aoFinal, aoFim }) {
     const fila = [];
     let resto = Buffer.alloc(0);
@@ -49,7 +59,9 @@ export function criarTranscritor({
     async function ler() {
       try {
         const resp = await cliente.send(comando({
-          LanguageCode: 'pt-BR', MediaEncoding: 'pcm', MediaSampleRateHertz: 16000, AudioStream: audio(),
+          LanguageCode: 'pt-BR', MediaEncoding: 'pcm', MediaSampleRateHertz: taxa,
+          ...(vocabulario ? { VocabularyName: vocabulario } : {}),
+          AudioStream: audio(),
         }), { abortSignal: aborto.signal });
         for await (const ev of resp.TranscriptResultStream) {
           if (terminou) break;
@@ -74,9 +86,9 @@ export function criarTranscritor({
       enviar(pcm) {
         if (fechado || terminou) return;
         resto = resto.length ? Buffer.concat([resto, pcm]) : Buffer.from(pcm);
-        while (resto.length >= BLOCO_BYTES) {
-          fila.push(resto.subarray(0, BLOCO_BYTES));
-          resto = resto.subarray(BLOCO_BYTES);
+        while (resto.length >= bloco) {
+          fila.push(resto.subarray(0, bloco));
+          resto = resto.subarray(bloco);
           if (fila.length > FILA_MAX_BLOCOS) { fila.shift(); descartados++; }
         }
         acordarGerador();
@@ -92,5 +104,5 @@ export function criarTranscritor({
       },
     };
   }
-  return { abrir };
+  return { abrir, taxa };
 }

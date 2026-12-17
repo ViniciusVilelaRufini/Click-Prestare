@@ -11,6 +11,15 @@ describe('fala-escutada', () => {
   it('CPF ditado em dois trechos juntados pela janela do voz (pontuação entre eles não quebra a sequência)', () => {
     expect(cpfNaFala('meu cpf é cinco dois nove nove oito dois. Dois quatro sete dois cinco')).toBe('52998224725');
   });
+  it('escuta 17/12: CPF ditado em grupos por extenso numa fala', () => {
+    expect(cpfNaFala('meu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco')).toBe('11144477735');
+    expect(cpfNaFala('quinhentos e vinte e nove, novecentos e oitenta e dois, duzentos e quarenta e sete, vinte e cinco')).toBe('52998224725');
+    // Grupos com dígito errado ou faltando: nada.
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e seis')).toBeNull();
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete')).toBeNull();
+    // Grupos em falas diferentes não se juntam aqui (a soma ao longo das falas é da escuta do porteiro).
+    expect(cpfNaFala('cento e onze, quatrocentos e quarenta e quatro\nsetecentos e setenta e sete, trinta e cinco')).toBeNull();
+  });
   it('dígito verificador errado, 10 dígitos, unidade e telefone: nada', () => {
     expect(cpfNaFala('cinco dois nove nove oito dois dois quatro sete dois seis')).toBeNull();
     expect(cpfNaFala('529 982 247 2')).toBeNull();
@@ -22,6 +31,39 @@ describe('fala-escutada', () => {
     expect(nomeNaFala('sou o carlos eduardo do 106')).toBe('Carlos Eduardo');
     expect(nomeNaFala('aqui é a maria')).toBe('Maria');
     expect(nomeNaFala('me chamo joão pedro e vim entregar')).toBe('João Pedro');
+  });
+  it('escuta 17/12: o nome nunca atravessa a quebra de linha (cada linha é uma fala)', () => {
+    expect(nomeNaFala('Meu nome é Vinícius\nQual é o sobrenome')).toBe('Vinícius');
+    expect(nomeNaFala('Meu nome é Vinícius\nBro Felipe')).toBe('Vinícius');
+    expect(nomeNaFala('Meu nome é Vinícius\r\nRufini')).toBe('Vinícius');
+    expect(nomeNaFala('bom dia\nme chamo ana paula')).toBe('Ana Paula');
+    expect(sugestoesDaFala('Meu nome é Vinícius\nQual é o sobrenome')).toEqual({ nome: 'Vinícius' });
+  });
+  it('revisão final 17/12 (m-6): papel ou "é o" sem prenome não encerram a busca; o gatilho seguinte vale', () => {
+    expect(nomeNaFala('É o entregador, o nome é Carlos')).toBe('Carlos');
+    expect(nomeNaFala('sou o entregador, meu nome é Ana Souza')).toBe('Ana Souza');
+    expect(nomeNaFala('é o Fulano, me chamo Pedro')).toBe('Pedro');
+    expect(nomeNaFala('sou entregador do ifood')).toBeNull();
+  });
+  it('revisão 17/12: gatilhos "é o/a" (no começo da fala), "pode chamar de" e "o nome é"', () => {
+    expect(nomeNaFala('É o Vinícius')).toBe('Vinícius');
+    expect(nomeNaFala('É o Igor.')).toBe('Igor');
+    expect(nomeNaFala('é a Thaís Souza')).toBe('Thaís Souza');
+    expect(nomeNaFala('pode me chamar de Vini')).toBe('Vini');
+    expect(nomeNaFala('pode chamar de Conceição')).toBe('Conceição');
+    expect(nomeNaFala('o nome é Luiz Henrique')).toBe('Luiz Henrique');
+    // "é o" no meio da fala, número, entrega ou parente não são nome.
+    for (const f of ['o apartamento é o 106', 'É o 106', 'é a entrega do ifood', 'é o primo dele', 'é o pessoal da obra', 'é o seguinte', 'é o pai do Marcos', 'o nome dele é Marcos', 'é o apartamento 106', 'é o Fulano', 'é a Fulana de Tal']) {
+      expect({ f, nome: nomeNaFala(f) }).toEqual({ f, nome: null });
+    }
+  });
+  it('revisão 17/12 (morador): janela de várias linhas — o nome não atravessa a linha e o CPF ditado em grupos sai da fala dele', () => {
+    expect(sugestoesDaFala('bom dia\nmeu nome é Ana Clara\nmeu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco')).toMatchObject({
+      nome: 'Ana Clara',
+      cpf: '11144477735',
+    });
+    // O CPF dito em duas falas não se junta no caminho do morador (cada linha é uma fala).
+    expect(sugestoesDaFala('meu cpf é cento e onze, quatrocentos e quarenta e quatro\nsetecentos e setenta e sete, trinta e cinco').cpf).toBeUndefined();
   });
   it('sem gatilho ou com papel no lugar do nome: nada', () => {
     expect(nomeNaFala('vim entregar um pacote')).toBeNull();

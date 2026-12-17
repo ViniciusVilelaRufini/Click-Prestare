@@ -105,7 +105,13 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
 
     // Escuta do porteiro: o texto vai só no corpo (nunca no caminho nem em log).
     escutaInicio: (id) => porId(id, 'escuta', 'POST', 'inicio', {}),
-    escutaTrecho: (id, texto) => porId(id, 'escuta', 'POST', 'trecho', { texto }),
+    // `fala` = { id, ts }: o número da fala na escuta (1, 2...) e quando ela ficou final (ms). Opcionais
+    // para a API (corpo sem DTO de classe: o ValidationPipe não corta campo a mais).
+    escutaTrecho: (id, texto, fala) => porId(id, 'escuta', 'POST', 'trecho', {
+      texto,
+      ...(Number.isSafeInteger(fala?.id) ? { id: fala.id } : {}),
+      ...(Number.isFinite(fala?.ts) ? { ts: fala.ts } : {}),
+    }),
     escutaFim: (id, motivo) => porId(id, 'escuta', 'POST', 'fim', { motivo }),
   };
 }

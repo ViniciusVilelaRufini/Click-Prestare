@@ -1,7 +1,8 @@
 import { cpfValido } from '../common/documento.util';
+import { PRENOMES } from './dados/nomes-brasil.dados';
 import { DIGITO_FALADO } from './documento-falado';
 import { nomeProprio } from './nome-falado';
-import { textoSimples } from './unidade-falada';
+import { textoSimples, trocarNumerosPorExtenso } from './unidade-falada';
 import { EMPRESAS_ENTREGA, empresaDeEntregaNoTexto } from '../common/entrega-interfone';
 
 /** Sugestões tiradas da fala do visitante (a portaria confirma; nada é gravado sozinho). */
@@ -47,19 +48,46 @@ export function cpfNaFala(texto: string): string | null {
       else if (!SEPARADORES_CPF.has(t)) fechar();
     }
     fechar();
-    for (const seq of sequencias) {
+    // Escuta 17/12: o CPF ditado em grupos por extenso ("cento e onze, quatrocentos e...") só aparece depois
+    // de trocar os números por extenso por algarismos.
+    for (const seq of [...sequencias, ...sequenciasNumericas(fala)]) {
       if (seq.length === 11 && cpfValido(seq)) return seq;
     }
   }
   return null;
 }
 
+/**
+ * Sequências de algarismos de UMA fala depois de trocar os números por extenso ("cento e onze, quatrocentos e
+ * quarenta e quatro" → "111444"): pontuação, "ponto"/"traço"/"barra" e o "e" entre os grupos não quebram;
+ * qualquer outra palavra quebra.
+ */
+export function sequenciasNumericas(fala: string): string[] {
+  const sequencias: string[] = [];
+  let atual = '';
+  for (const t of trocarNumerosPorExtenso(fala).split(' ').filter(Boolean)) {
+    if (/^\d+$/.test(t)) atual += t;
+    else if (t !== 'e' && !SEPARADORES_CPF.has(t)) {
+      if (atual) sequencias.push(atual);
+      atual = '';
+    }
+  }
+  if (atual) sequencias.push(atual);
+  return sequencias;
+}
+
+/** "é o João": gatilho fraco, só no começo da fala e só com prenome conhecido (IBGE). */
+const GATILHO_E_O = /^\s*é (?:o|a)\s+/iu;
 const GATILHOS_NOME = [
   /\bmeu nome (?:e|é)\s+/iu,
   /\bme chamo\s+/iu,
   /\bsou (?:o|a)\s+/iu,
   /\baqui (?:e|é) (?:o|a)\s+/iu,
   /\bsou\s+/iu,
+  // Revisão 17/12: "é o João" (só no começo da fala: "o apartamento é o 106" não), "pode me chamar de", "o nome é".
+  GATILHO_E_O,
+  /\bpode (?:me )?chamar de\s+/iu,
+  /\bo nome (?:e|é)\s+/iu,
 ];
 const PARADA_NOME = new Set(
   'e vim vou to tô estou quero preciso pra para do apartamento apto bloco meu minha cpf rg'.split(' '),
@@ -81,13 +109,37 @@ const NAO_NOME = new Set(
   ('entregador entregadora prestador prestadora visita visitante eu morador moradora amigo amiga parente ' +
     'tecnico tecnica motoboy ifood uber correio correios um uma o a da de do das dos vizinho vizinha ' +
     'funcionario funcionaria filho filha irmao irma novo nova ' +
+    // Revisão 17/12 ("é o primo dele", "é a entrega", "é o pessoal da obra", "é o seguinte").
+    'primo prima tio tia sobrinho sobrinha neto neta pai mae avo marido esposa mulher namorado namorada cunhado ' +
+    'cunhada sogro sogra pessoal gente rapaz moco moca senhor senhora seguinte mesmo entrega encomenda pacote ' +
+    'delivery pedido ' +
     PROFISSOES).split(' '),
 );
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-/** Nome dito depois de um gatilho ("meu nome é", "me chamo", "sou o/a"...), em nome próprio; senão null. */
+/**
+ * Palavra (min\u00fascula, sem acento) que encerra ou desqualifica um nome dito com gatilho: papel, profiss\u00e3o,
+ * artigo, verbo de chegada ("vim", "vou"), unidade, documento. A escuta do porteiro (17/12) usa a mesma
+ * lista para a fala solta sem gatilho.
+ */
+export function palavraForaDoNome(p: string): boolean {
+  return NAO_NOME.has(p) || PARADA_NOME.has(p);
+}
+
+/**
+ * Nome dito depois de um gatilho ("meu nome é", "me chamo", "sou o/a"...), em nome próprio; senão null.
+ * Escuta 17/12: cada linha do trecho é uma fala e o nome nunca atravessa a quebra ("Meu nome é Vinícius\nQual
+ * é o sobrenome" virava "Vinícius Qual"). Vale a primeira fala com nome.
+ */
 export function nomeNaFala(texto: string): string | null {
-  const t = String(texto ?? '');
+  for (const fala of falasDoTrecho(texto)) {
+    const nome = nomeNumaFala(fala);
+    if (nome) return nome;
+  }
+  return null;
+}
+
+function nomeNumaFala(t: string): string | null {
   for (const gatilho of GATILHOS_NOME) {
     const m = gatilho.exec(t);
     if (!m) continue;
@@ -102,7 +154,11 @@ export function nomeNaFala(texto: string): string | null {
       if (pontuado || palavras.length >= 4) break;
     }
     if (!palavras.length) continue;
-    if (NAO_NOME.has(semAcento(palavras[0].toLocaleLowerCase('pt-BR')))) return null;
+    // Revisão final 17/12 (m-6): papel no lugar do nome não encerra a busca; o gatilho seguinte ainda vale
+    // ("É o entregador, o nome é Carlos").
+    if (NAO_NOME.has(semAcento(palavras[0].toLocaleLowerCase('pt-BR')))) continue;
+    // Bancada 17/12: o "é o/a" é gatilho fraco — só com um prenome conhecido logo depois ("É o Igor.").
+    if (gatilho === GATILHO_E_O && !PRENOMES.has(textoSimples(palavras[0]))) continue;
     return nomeProprio(palavras.join(' '));
   }
   return null;

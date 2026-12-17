@@ -13,7 +13,7 @@ function temporizadorFalso() {
   };
 }
 
-function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000 } = {}) {
+function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000, relogio } = {}) {
   const ops = [];
   const logs = [];
   const ari = {
@@ -27,7 +27,7 @@ function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, teto
   };
   const api = {
     escutaInicio: async (id) => { ops.push(['escutaInicio', id]); if (apiErro) throw apiErro; return { ok: apiOk }; },
-    escutaTrecho: async (id, t) => { ops.push(['escutaTrecho', id, t]); },
+    escutaTrecho: async (id, t, extra) => { ops.push(['escutaTrecho', id, t, extra]); await gancho.escutaTrecho?.(t, extra); ops.push(['trecho ok']); },
     escutaFim: async (id, m) => { ops.push(['escutaFim', id, m]); },
   };
   const midia = {
@@ -45,7 +45,7 @@ function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, teto
   const temporizador = temporizadorFalso();
   const log = {};
   for (const n of ['info', 'warn', 'error', 'debug', 'log']) log[n] = (...a) => logs.push(a);
-  const escuta = criarEscuta({ ari, api, abrirMidia, transcritor, registrarCanal, tetoMs, temporizador, log, uuid: () => 'u1' });
+  const escuta = criarEscuta({ ari, api, abrirMidia, transcritor, registrarCanal, tetoMs, temporizador, log, uuid: () => 'u1', ...(relogio ? { relogio } : {}) });
   return { escuta, ops, logs, midia, sessao, cb, temporizador, registrados };
 }
 const nomes = (ops) => ops.map((o) => o[0]);
@@ -119,11 +119,56 @@ test('áudio da mídia vai ao transcritor; trecho final sai com a janela dos 3 �
   cb.aoFinal('quatro');
   await espera();
   assert.equal(trechos().at(-1), ['dois quatro sete dois cinco', 'três', 'quatro'].join(String.fromCharCode(10)));
+  // uma fala sozinha maior que a janela: fica o fim dela (a API recusa trecho acima do teto)
   cb.aoFinal('x'.repeat(JANELA_MAX_CARACTERES + 50));
   await espera();
   const t = trechos().at(-1);
   assert.equal(t.length, JANELA_MAX_CARACTERES);
   assert.ok(t.endsWith('x'));
+});
+
+test('janela de 600 caracteres cortada em fala inteira: nunca começa no meio de uma fala', async () => {
+  const { escuta, ops, cb } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  const a = `a${'1'.repeat(248)}`; const b = `b${'2'.repeat(248)}`; const c = `c${'3'.repeat(248)}`;
+  cb.aoFinal(a); cb.aoFinal(b); cb.aoFinal(c);
+  await espera(); await espera(); await espera();
+  const ultimo = ops.filter((o) => o[0] === 'escutaTrecho').at(-1)[2];
+  assert.equal(ultimo, [b, c].join(String.fromCharCode(10)));
+  assert.ok(ultimo.length <= JANELA_MAX_CARACTERES);
+});
+
+test('trechos em série, um por fala, em ordem, com id da fala (contador da escuta) e ts em ms', async () => {
+  const liberar = [];
+  const emCurso = { n: 0, max: 0 };
+  const gancho = {
+    escutaTrecho: () => new Promise((r) => { emCurso.n++; emCurso.max = Math.max(emCurso.max, emCurso.n); liberar.push(() => { emCurso.n--; r(); }); }),
+  };
+  let agora = 1_700_000_000_000;
+  const { escuta, ops, cb } = montar({ gancho, relogio: () => agora });
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  cb.aoFinal('um'); agora += 1500; cb.aoFinal('dois'); agora += 1500; cb.aoFinal('três');
+  await espera();
+  const trechos = () => ops.filter((o) => o[0] === 'escutaTrecho');
+  assert.equal(trechos().length, 1, 'o segundo só sai quando o primeiro termina');
+  while (liberar.length || trechos().length < 3) { liberar.shift()?.(); await espera(); await espera(); }
+  assert.equal(emCurso.max, 1);
+  assert.deepEqual(trechos().map((o) => o[3]), [
+    { id: 1, ts: 1_700_000_000_000 }, { id: 2, ts: 1_700_000_001_500 }, { id: 3, ts: 1_700_000_003_000 },
+  ]);
+  assert.deepEqual(trechos().map((o) => o[2].split(String.fromCharCode(10)).at(-1)), ['um', 'dois', 'três']);
+});
+
+test('trecho que falha não trava a fila; o fim só é avisado depois dos trechos em curso', async () => {
+  let n = 0;
+  const gancho = { escutaTrecho: async () => { n++; if (n === 1) throw new Error('503'); await new Promise((r) => setTimeout(r, 30)); } };
+  const { escuta, ops, cb, logs } = montar({ gancho });
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  cb.aoFinal('um'); cb.aoFinal('dois');
+  await escuta.parar('porteiro');
+  const ordem = ops.filter((o) => o[0] === 'escutaTrecho' || o[0] === 'escutaFim' || o[0] === 'trecho ok').map((o) => o[0]);
+  assert.deepEqual(ordem, ['escutaTrecho', 'escutaTrecho', 'trecho ok', 'escutaFim']);
+  assert.ok(logs.some((l) => String(l[0]).includes('trecho não chegou')));
 });
 
 test('teto de tempo: aos tetoMs para com motivo "tempo" e avisa a API uma vez', async () => {
