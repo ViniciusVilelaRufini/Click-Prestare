@@ -324,6 +324,18 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
+  it('revisão 17/12 (regressão): janela de várias linhas — o nome não leva a fala seguinte e o CPF em grupos por extenso entra', async () => {
+    const { s, rt } = montar(doMorador());
+    await s.inicio(9);
+    await s.trecho(9, 'Meu nome é Vinícius\nQual é o sobrenome');
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Vinícius', cpf: null });
+    // A janela seguinte repete a 1ª fala: "Vinícius" fica confirmado (ouvido em dois trechos), como antes.
+    await s.trecho(9, 'Meu nome é Vinícius\nQual é o sobrenome\nbom dia');
+    await s.trecho(9, 'Qual é o sobrenome\nbom dia\nmeu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco');
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Vinícius', cpf: '11144477735' });
+    for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
+  });
+
   it('trechos: guarda o motivo e a entrega (empresa); entrega não volta atrás e a empresa só troca por outra', async () => {
     const { s, rt } = montar(doMorador());
     await s.inicio(9);
@@ -676,14 +688,14 @@ describe('InterfoneEscutaService — escuta do porteiro fala a fala (17/12)', ()
     expect(nomes(um.rt)).toEqual(['Vinícius', 'Vinícius Rufini']);
     const dois = montar();
     await dois.s.inicio(9);
-    await falar(dois.s, ['Vinícius', 'Vilela Rufini']);
+    await falar(dois.s, ['me chamo Vinícius', 'Vilela Rufini']);
     expect(nomes(dois.rt)).toEqual(['Vinícius', 'Vinícius Vilela Rufini']);
   });
 
   it('sobrenome depois de ~30 s não entra; gatilho troca o nome', async () => {
     const { s, rt } = montar();
     await s.inicio(9);
-    await falar(s, ['Vinícius', 'Rufini'], 31_000);
+    await falar(s, ['meu nome é Vinícius', 'Rufini'], 31_000);
     expect(nomes(rt)).toEqual(['Vinícius']);
     await falar(s, ['meu nome é João Silva']);
     expect(nomes(rt)).toEqual(['Vinícius', 'João Silva']);
@@ -730,7 +742,7 @@ describe('InterfoneEscutaService — escuta do porteiro fala a fala (17/12)', ()
     try {
       const { s } = montar();
       await s.inicio(9);
-      await falar(s, ['Vinícius', 'Rufini', 'cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
+      await falar(s, ['meu nome é Vinícius', 'Rufini', 'cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);
       const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
       expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('nome=true'))).toBe(true);
       expect(linhas.some((l) => l.includes('escuta porteiro') && l.includes('cpf=true'))).toBe(true);

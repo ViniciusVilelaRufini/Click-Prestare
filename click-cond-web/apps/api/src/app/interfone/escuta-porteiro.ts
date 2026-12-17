@@ -28,14 +28,22 @@ export interface EstadoEscutaPorteiro {
   digitos: string[];
   /** Quando chegou a última fala com dígitos (ms). */
   digitos_em: number;
+  /**
+   * Revisão 17/12: a fala anterior perguntou "pra quem?" (o porteiro, que vaza no microfone do facial); a
+   * resposta é o morador visitado, não o nome do visitante.
+   */
+  responde_quem?: boolean;
 }
 
 /** O sobrenome dito numa fala solta só entra até isto depois do nome. */
 export const SOBRENOME_JANELA_MS = 30_000;
 /** Dígitos do CPF só se juntam com a fala anterior até isto depois dela. */
 export const CPF_JANELA_MS = 15_000;
-/** Teto de palavras: nome sem gatilho, sobrenome solto e nome depois de juntar o sobrenome. */
+/** Teto de palavras: nome sem gatilho (de 2 a 4), sobrenome solto e nome depois de juntar o sobrenome. */
+const NOME_SOLTO_MIN = 2;
 const NOME_SOLTO_MAX = 4;
+/** Revisão 17/12: a fala que repete o nome acrescenta no máximo isto de palavras. */
+const REPETICAO_NOVAS_MAX = 3;
 const SOBRENOME_MAX = 3;
 const NOME_TOTAL_MAX = 6;
 /** Com isto de palavras (fora as partículas), o nome deixa de aceitar sobrenome solto. */
@@ -64,9 +72,23 @@ const CONVERSA = new Set(
     'sou foi era tem ter deixar deixa buscar busca levar leva ver visitar ligar liga chama chamar atende atender ' +
     'alguem ninguem nada coisa voce voces ele ela eles elas nos teu tua dele dela agora ja hoje amanha ontem depois ' +
     'antes mais menos muito pouco so tambem mesmo tchau fui desculpa desculpe perdao licenca com sem por pro na no ' +
-    'nas em ao aos bro mano cara velho parceiro chefe patrao tio tia'
+    'nas em ao aos bro mano cara velho parceiro chefe patrao tio tia pra ' +
+    // Revisão 17/12: confirmações e falas do porteiro que vazam no microfone do facial.
+    'perfeito liberado liberei liberando anotado anotei certinho correto confere exatamente show bola pronto ' +
+    'positivo tranquilo aguarde momentinho confirmando prazer rapaz brigadao entendi combinado completo ' +
+    // ... e marcas e empresas de entrega.
+    'ifood magalu natura correios'
   ).split(' '),
 );
+
+/**
+ * Revisão 17/12: prenomes do IBGE que, na 1ª palavra de uma fala sem gatilho, quase sempre são outra coisa
+ * ("Jesus amado", "Glória a Deus", "Santos Dumont", "Luz do dia").
+ */
+const NAO_COMECA_NOME = new Set('jesus gloria serio santos sol luz paz esperanca angel deus'.split(' '));
+const FRASES_FORA_DO_NOME = ['maria santissima'];
+/** No fim do nome, depois do sobrenome: "José da Silva Filho". */
+const SUFIXOS_DO_NOME = new Set('filho filha neto neta junior sobrinho segundo'.split(' '));
 
 const LETRAS_DO_NOME = /^\p{L}+(?:['’-]\p{L}+)*$/u;
 const PONTUACAO_NAS_PONTAS = /^[.,;:!?…"“”'()]+|[.,;:!?…"“”'()]+$/gu;
@@ -90,7 +112,10 @@ function palavrasSoDeNome(fala: string, max: number, particulaNoComeco = false):
       if (i === palavras.length - 1 || (i === 0 && !particulaNoComeco)) return null;
       continue;
     }
+    if (i > 0 && i === palavras.length - 1 && SUFIXOS_DO_NOME.has(b) && deNome >= 2) continue;
     if (b.length < 2 || palavraForaDoNome(b) || CONVERSA.has(b)) return null;
+    // Revisão 17/12: "seis", "meia", "dez" são número por extenso, nunca nome.
+    if (trocarNumerosPorExtenso(p) !== textoSimples(p)) return null;
     deNome++;
   }
   return deNome ? palavras : null;
@@ -100,31 +125,45 @@ function palavrasSoDeNome(fala: string, max: number, particulaNoComeco = false):
 const chaves = (nome: string) => textoSimples(nome).split(' ').filter((p) => p && !PARTICULAS.has(p));
 
 /**
- * Fala solta que é um nome (sem gatilho): 1 a 4 palavras de nome próprio e a primeira um prenome conhecido
- * (IBGE), para que "Bro Felipe" ou "Pode abrir" não virem nome. Em nome próprio; senão null.
+ * Fala solta que é um nome (sem gatilho): 2 a 4 palavras de nome próprio e a primeira um prenome conhecido
+ * (IBGE), fora de NAO_COMECA_NOME, para que "Bro Felipe" ou "Pode abrir" não virem nome. Revisão 17/12: uma
+ * palavra só nunca vira nome ("pra quem?" → "Marcos" é o morador). Em nome próprio; senão null.
  */
 export function nomeSemGatilho(fala: string): string | null {
   const palavras = palavrasSoDeNome(fala, NOME_SOLTO_MAX);
-  if (!palavras || !PRENOMES.has(textoSimples(palavras[0]))) return null;
+  if (!palavras || palavras.length < NOME_SOLTO_MIN) return null;
+  const primeira = textoSimples(palavras[0]);
+  if (!PRENOMES.has(primeira) || NAO_COMECA_NOME.has(primeira)) return null;
+  const simples = textoSimples(palavras.join(' '));
+  if (FRASES_FORA_DO_NOME.some((f) => simples.startsWith(f))) return null;
   return nomeProprio(palavras.join(' '));
 }
 
 /**
- * O nome com o sobrenome dito na fala solta: "Rufini" ou "Vilela Rufini" se juntam a "Vinícius"; a fala que
- * repete o nome e acrescenta ("Vinícius Rufini") o completa. Fala que repete palavra do nome sem acrescentar no
- * fim, que não é nome ou longa demais: null.
+ * O nome com o sobrenome dito na fala solta: "Rufini" ou "Vilela Rufini" se juntam a "Vinícius" (com `aberto`);
+ * a fala que repete o nome e acrescenta até 3 palavras ("Vinícius Rufini") o completa (com `naJanela`, os ~30 s
+ * do sobrenome). Fala que repete palavra do nome sem acrescentar no fim, que não é nome ou longa demais: null.
  */
-function comSobrenome(nome: string, fala: string, aberto: boolean): string | null {
-  const palavras = palavrasSoDeNome(fala, NOME_SOLTO_MAX, true);
+function comSobrenome(nome: string, fala: string, aberto: boolean, naJanela: boolean): string | null {
+  if (!naJanela) return null;
+  const palavras = palavrasSoDeNome(fala, NOME_TOTAL_MAX, true);
   if (!palavras) return null;
   const atual = chaves(nome);
   const ditas = chaves(palavras.join(' '));
   const repete = atual.every((p, i) => ditas[i] === p);
-  if (repete) return ditas.length > atual.length && !PARTICULAS.has(baixaSemAcento(palavras[0])) ? nomeProprio(palavras.join(' ')) : null;
+  if (repete) {
+    const novas = ditas.length - atual.length;
+    return novas > 0 && novas <= REPETICAO_NOVAS_MAX && !PARTICULAS.has(baixaSemAcento(palavras[0])) ? nomeProprio(palavras.join(' ')) : null;
+  }
   if (!aberto || palavras.length > SOBRENOME_MAX || ditas.some((p) => atual.includes(p))) return null;
   const junto = `${nome} ${palavras.join(' ')}`;
   return junto.split(' ').length <= NOME_TOTAL_MAX ? nomeProprio(junto) : null;
 }
+
+/** A pergunta do porteiro pelo morador visitado ("pra quem?", "quem você vai visitar?"). */
+const PERGUNTA_QUEM = /(?:^| )quem(?: |$)/;
+/** Gatilho que vale mesmo logo depois de "pra quem?". */
+const GATILHO_FORTE = /(?:^| )(?:meu nome e|me chamo|o nome e)(?: |$)/;
 
 /** Palavras que dizem que o número da fala não é CPF. */
 const NAO_E_CPF = new Set(
@@ -194,14 +233,20 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
     e.nome_em = agora;
     e.sobrenome_aberto = aberto && chaves(nome).length < NOME_FECHA_COM;
   };
-  const comGatilho = nomeNaFala(texto);
+  // Revisão 17/12: depois de "pra quem?", só o gatilho forte ("meu nome é", "me chamo") vale.
+  const respondeQuem = !!e.responde_quem;
+  e.responde_quem = PERGUNTA_QUEM.test(textoSimples(texto));
+  const comGatilho = respondeQuem && !GATILHO_FORTE.test(textoSimples(texto)) ? null : nomeNaFala(texto);
   if (comGatilho) trocarNome(comGatilho, chaves(comGatilho).length === 1);
-  else if (!e.nome) {
+  else if (respondeQuem) {
+    // a resposta é o morador visitado
+  } else if (!e.nome) {
     const solto = nomeSemGatilho(texto);
     if (solto) trocarNome(solto, chaves(solto).length === 1);
   } else {
-    const aberto = e.sobrenome_aberto && agora - e.nome_em <= SOBRENOME_JANELA_MS;
-    const completo = comSobrenome(e.nome, texto, aberto);
+    const naJanela = agora - e.nome_em <= SOBRENOME_JANELA_MS;
+    const aberto = e.sobrenome_aberto && naJanela;
+    const completo = comSobrenome(e.nome, texto, aberto, naJanela);
     if (completo) trocarNome(completo, aberto);
   }
 

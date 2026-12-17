@@ -18,10 +18,16 @@ function ouvir(falas: (string | [string, number])[], estado: EstadoEscutaPorteir
 }
 
 describe('escuta do porteiro — nome sem gatilho (17/12)', () => {
-  it('fala curta só de nome próprio vira o nome quando a chamada ainda não tem nome', () => {
+  it('fala de 2 a 4 palavras só de nome próprio, começando por prenome, vira o nome quando a chamada ainda não tem nome', () => {
     expect(ouvir(['Vinícius Rufini']).emitidos).toEqual([{ nome: 'Vinícius Rufini' }]);
     expect(ouvir(['maria da silva.']).emitidos).toEqual([{ nome: 'Maria da Silva' }]);
-    expect(ouvir(['Ana']).emitidos).toEqual([{ nome: 'Ana' }]);
+    expect(ouvir(['José da Silva Filho']).emitidos).toEqual([{ nome: 'José da Silva Filho' }]);
+  });
+
+  it('revisão 17/12: uma palavra só, sem gatilho, nunca vira nome ("pra quem?" → "Marcos")', () => {
+    expect(ouvir(['Ana']).emitidos).toEqual([{}]);
+    expect(ouvir(['pra quem?', 'Marcos']).estado.nome).toBeNull();
+    expect(nomeSemGatilho('Marcos')).toBeNull();
   });
 
   it('o que não é nome fica de fora', () => {
@@ -29,13 +35,17 @@ describe('escuta do porteiro — nome sem gatilho (17/12)', () => {
       'sim', 'não', 'oi', 'Bom dia', 'boa tarde', 'Obrigado.', 'tá bom', 'pode abrir', 'Qual é o sobrenome?', '106', 'entrega',
       'visita', 'é entrega', 'sou visita', 'iFood', 'Correios', 'um minuto', 'Bro Felipe', 'Dona', 'apartamento', 'tudo bem',
       'Vinícius e Maria', 'Ana Maria da Silva Souza', 'Vinícius 2', 'cento e seis', 'sou eu', 'aqui', 'é o pedreiro',
+      // Revisão 17/12: exclusões da 1ª palavra, confirmações do porteiro, marcas de entrega e números por extenso.
+      'Jesus Cristo', 'Glória a Deus', 'Glória Maria', 'Sério mesmo', 'Santos Dumont', 'Luz Divina', 'Esperança Viva', 'Angel Souza',
+      'Maria Santíssima', 'Sol Nascente', 'Perfeito Marcos', 'Liberado Ana', 'Prazer Marcos', 'Beleza Marcos', 'Valeu Marcos',
+      'Ana Seis', 'Marcos Meia', 'Ana iFood', 'Marcos Rappi', 'Pedro Uber', 'Carla Natura', 'Ana Magalu', 'Ana Shopee',
     ]) {
       expect({ f, nome: nomeSemGatilho(f) }).toEqual({ f, nome: null });
     }
   });
 
   it('com nome já sugerido, outra fala solta de nome não troca (só com gatilho)', () => {
-    const { emitidos, estado } = ouvir(['meu nome é Vinícius Rufini', 'Maria']);
+    const { emitidos, estado } = ouvir(['meu nome é Vinícius Rufini', 'Maria Souza']);
     expect(emitidos).toEqual([{ nome: 'Vinícius Rufini' }, {}]);
     expect(estado.nome).toBe('Vinícius Rufini');
   });
@@ -48,39 +58,65 @@ describe('escuta do porteiro — nome sem gatilho (17/12)', () => {
 });
 
 describe('escuta do porteiro — sobrenome em outra fala (17/12)', () => {
-  it('"Vinícius" e depois "Rufini" dá "Vinícius Rufini"', () => {
-    expect(ouvir(['Vinícius', 'Rufini']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);
+  it('"meu nome é Vinícius" e depois "Rufini" dá "Vinícius Rufini"', () => {
     expect(ouvir(['meu nome é Vinícius', 'Rufini.']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);
   });
 
   it('"Vinícius" e depois "Vilela Rufini" dá "Vinícius Vilela Rufini"; "dos Santos" também entra', () => {
-    expect(ouvir(['Vinícius', 'Vilela Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
+    expect(ouvir(['me chamo Vinícius', 'Vilela Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
     expect(ouvir(['me chamo joão', 'dos santos']).estado.nome).toBe('João dos Santos');
   });
 
   it('sobrenome em duas falas seguidas ("Vilela", "Rufini") enquanto o nome tem menos de 3 palavras', () => {
-    expect(ouvir(['Vinícius', 'Vilela', 'Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
+    expect(ouvir(['meu nome é Vinícius', 'Vilela', 'Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
     // Com 3 palavras o nome fecha: o nome de quem ele visita não entra.
-    expect(ouvir(['Vinícius', 'Vilela Rufini', 'Maria']).estado.nome).toBe('Vinícius Vilela Rufini');
+    expect(ouvir(['meu nome é Vinícius', 'Vilela Rufini', 'Maria']).estado.nome).toBe('Vinícius Vilela Rufini');
   });
 
-  it('a fala que repete o nome e acrescenta o sobrenome ("Vinícius Rufini") completa o nome', () => {
-    expect(ouvir(['Vinícius', 'Vinícius Rufini']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);
+  it('a fala que repete o nome e acrescenta o sobrenome ("Vinícius Rufini") completa o nome dentro de ~30 s', () => {
+    expect(ouvir(['meu nome é Vinícius', 'Vinícius Rufini']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);
     expect(ouvir(['meu nome é Vinícius Vilela', 'Vinícius Vilela Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
+    expect(ouvir(['meu nome é João Pedro', 'João Pedro dos Santos']).estado.nome).toBe('João Pedro dos Santos');
+  });
+
+  it('revisão 17/12: a repetição só vale na janela de ~30 s e com no máximo 3 palavras novas', () => {
+    const t0 = 1_000_000;
+    expect(ouvir([['meu nome é Vinícius', t0], ['Vinícius Rufini', t0 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('Vinícius');
+    expect(ouvir([['meu nome é João Pedro', t0], ['João Pedro dos Santos', t0 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('João Pedro');
+    expect(ouvir(['meu nome é Ana', 'Ana Maria Souza Lima Costa']).estado.nome).toBe('Ana');
   });
 
   it('com gatilho, a fala nova substitui o nome', () => {
-    const { emitidos } = ouvir(['Vinícius', 'meu nome é João Silva']);
+    const { emitidos } = ouvir(['meu nome é Vinícius', 'meu nome é João Silva']);
     expect(emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'João Silva' }]);
   });
 
   it('não anexa: depois de ~30 s, fala que repete o nome, palavra que não é nome, nem a nome de 2 palavras dito com gatilho', () => {
-    expect(ouvir(['Vinícius', ['Rufini', 1_000_000 + 1_000 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('Vinícius');
-    expect(ouvir(['Vinícius', 'Vinícius']).emitidos).toEqual([{ nome: 'Vinícius' }, {}]);
-    expect(ouvir(['Vinícius', 'obrigado']).estado.nome).toBe('Vinícius');
-    expect(ouvir(['Vinícius', 'Rufini Vinícius']).estado.nome).toBe('Vinícius');
-    expect(ouvir(['Vinícius', 'Ana Maria Souza Lima']).estado.nome).toBe('Vinícius');
+    expect(ouvir(['meu nome é Vinícius', ['Rufini', 1_000_000 + 1_000 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('Vinícius');
+    expect(ouvir(['meu nome é Vinícius', 'Vinícius']).emitidos).toEqual([{ nome: 'Vinícius' }, {}]);
+    expect(ouvir(['meu nome é Vinícius', 'obrigado']).estado.nome).toBe('Vinícius');
+    expect(ouvir(['meu nome é Vinícius', 'Rufini Vinícius']).estado.nome).toBe('Vinícius');
+    expect(ouvir(['meu nome é Vinícius', 'Ana Maria Souza Lima']).estado.nome).toBe('Vinícius');
     expect(ouvir(['meu nome é Vinícius Vilela', 'Rufini']).estado.nome).toBe('Vinícius Vilela');
+  });
+
+  it('revisão 17/12: número por extenso, confirmação do porteiro e marca de entrega não viram sobrenome', () => {
+    for (const f of [
+      'seis', 'meia', 'cento e seis', 'perfeito', 'liberado', 'liberei', 'liberando', 'anotado', 'anotei', 'certinho', 'correto', 'confere',
+      'exatamente', 'show', 'show de bola', 'pronto', 'positivo', 'tranquilo', 'aguarde', 'momentinho', 'confirmando', 'prazer', 'rapaz',
+      'brigadão', 'beleza', 'valeu', 'ok', 'entendi', 'combinado', 'sobrenome', 'nome completo', 'iFood', 'Rappi', 'Magalu', 'Natura',
+      'Mercado Livre', 'Shopee', 'Amazon', 'Correios', 'Loggi', 'Uber', '99',
+    ]) {
+      expect({ f, nome: ouvir(['meu nome é Vinícius', f]).estado.nome }).toEqual({ f, nome: 'Vinícius' });
+    }
+  });
+
+  it('revisão 17/12: a resposta a "pra quem?" é o morador, não o sobrenome nem o nome', () => {
+    expect(ouvir(['meu nome é Vinícius', 'pra quem?', 'Marcos']).estado.nome).toBe('Vinícius');
+    expect(ouvir(['pra quem?', 'É o Marcos']).estado.nome).toBeNull();
+    expect(ouvir(['pra quem?', 'Marcos Souza']).estado.nome).toBeNull();
+    // A fala seguinte volta a valer.
+    expect(ouvir(['pra quem?', 'Marcos', 'meu nome é Ana']).estado.nome).toBe('Ana');
   });
 });
 
