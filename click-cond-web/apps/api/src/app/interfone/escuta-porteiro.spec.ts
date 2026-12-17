@@ -80,6 +80,23 @@ describe('escuta do porteiro — prenome solto pendente (bancada 17/12)', () => 
   });
 });
 
+describe('escuta do porteiro — repetição com o prenome mal ouvido (bancada 17/12)', () => {
+  it('"Mariana" + "Mayana Hoffmann" (prenome parecido, até 30 s) vira "Mariana Hoffmann"', () => {
+    expect(ouvir(['Meu nome é Mariana.', 'Mayana Hoffmann.']).emitidos).toEqual([{ nome: 'Mariana' }, { nome: 'Mariana Hoffmann' }]);
+    expect(ouvir(['meu nome é Thaís', 'Taís Mendes']).estado.nome).toBe('Thaís Mendes');
+    expect(ouvir(['meu nome é Gabriela', 'Gabi Souza']).estado.nome).toBe('Gabriela Souza');
+    expect(ouvir(['meu nome é Mariana Souza', 'Mayana Hoffmann']).estado.nome).toBe('Mariana Hoffmann');
+  });
+
+  it('prenome idêntico: a fala nova inteira; prenome diferente ou depois de 30 s: a regra não vale', () => {
+    expect(ouvir(['Rodrigo.', 'Rodrigo Fontana.']).estado.nome).toBe('Rodrigo Fontana');
+    expect(ouvir(['meu nome é Rodrigo', 'Rodrigo Fontana']).estado.nome).toBe('Rodrigo Fontana');
+    expect(ouvir([['Meu nome é Mariana.', 1_000_000], ['Mayana Hoffmann.', 1_000_000 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('Mariana');
+    expect(ouvir(['meu nome é Ana Clara', 'Marcos Vinícius']).estado.nome).toBe('Ana Clara');
+    expect(ouvir(['meu nome é Mariana', 'Mayana Hoffmann Souza Lima Costa']).estado.nome).toBe('Mariana');
+  });
+});
+
 describe('escuta do porteiro — sobrenome em outra fala (17/12)', () => {
   it('"meu nome é Vinícius" e depois "Rufini" dá "Vinícius Rufini"', () => {
     expect(ouvir(['meu nome é Vinícius', 'Rufini.']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);

@@ -195,6 +195,37 @@ function comSobrenome(nome: string, fala: string, aberto: boolean, naJanela: boo
   return junto.split(' ').length <= NOME_COM_SOBRENOME_MAX ? nomeProprio(junto) : null;
 }
 
+/** Distância de edição (Levenshtein) entre duas palavras curtas. */
+function distancia(a: string, b: string): number {
+  let antes = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const linha = [i];
+    for (let j = 1; j <= b.length; j++) {
+      linha[j] = Math.min(antes[j] + 1, linha[j - 1] + 1, antes[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    antes = linha;
+  }
+  return antes[b.length];
+}
+
+/** Prenome parecido (sem acento): distância de edição até 2 ou o mesmo começo de 3 letras. */
+const prenomeParecido = (a: string, b: string) => distancia(a, b) <= 2 || (a.length >= 3 && b.length >= 3 && a.slice(0, 3) === b.slice(0, 3));
+
+/**
+ * Bancada 17/12: a fala de 2 a 4 palavras que repete o nome com o prenome mal ouvido ("Mariana" + "Mayana
+ * Hoffmann") substitui o nome: o prenome já ouvido mais o resto da fala nova ("Mariana Hoffmann"). Prenome
+ * idêntico fica para a repetição exata. Senão null.
+ */
+function repeticaoComPrenomeParecido(nome: string, fala: string): string | null {
+  const palavras = palavrasSoDeNome(fala, NOME_SOLTO_MAX);
+  if (!palavras || palavras.length < NOME_SOLTO_MIN) return null;
+  const primeiroDoNome = nome.split(' ')[0];
+  const ouvido = textoSimples(primeiroDoNome);
+  const dito = textoSimples(palavras[0]);
+  if (!ouvido || dito === ouvido || !prenomeParecido(ouvido, dito)) return null;
+  return nomeProprio(`${primeiroDoNome} ${palavras.slice(1).join(' ')}`);
+}
+
 /** Prenome solto de 1 palavra (vai a pendente), em nome próprio; senão null. */
 function prenomeSolto(fala: string): string | null {
   const palavras = palavrasSoDeNome(fala, 1);
@@ -323,7 +354,7 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   } else {
     const naJanela = agora - e.nome_em <= SOBRENOME_JANELA_MS;
     const aberto = e.sobrenome_aberto && naJanela;
-    const completo = comSobrenome(e.nome, texto, aberto, naJanela);
+    const completo = (naJanela ? repeticaoComPrenomeParecido(e.nome, texto) : null) ?? comSobrenome(e.nome, texto, aberto, naJanela);
     if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
   }
 
