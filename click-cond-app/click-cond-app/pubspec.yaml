@@ -64,6 +64,8 @@ dependencies:
   flutter_callkit_incoming: ^3.1.6
   sip_ua: ^1.1.0
   flutter_webrtc: ^1.7.0
+  camera: 0.12.0+2
+  google_mlkit_face_detection: 0.14.0
 dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_native_splash: ^2.4.0

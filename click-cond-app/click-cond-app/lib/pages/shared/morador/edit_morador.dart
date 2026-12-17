@@ -9,6 +9,7 @@ import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/utils/contato_edicao.dart';
 import 'package:click/utils/foto_cadastro_morador.dart';
@@ -52,6 +53,9 @@ class _EditMoradorPageState extends State<EditMorador> {
 
   dynamic imageFile;
   var changed = false;
+
+  /// Resultado da prova de vida da última foto escolhida nesta tela.
+  bool _provaDeVidaFeita = false;
   var myId = -1;
 
   /// E-mail como veio do servidor: trocar por outro exige a senha atual.
@@ -129,6 +133,10 @@ class _EditMoradorPageState extends State<EditMorador> {
         ),
         extra1: txtExtra1.text, extra2: txtExtra2.text,
         extra3: txtExtra3.text, extra4: txtExtra4.text, photo: base64,
+        // Só quando a foto mudou: editar o telefone não mexe na marca.
+        provaVida: imageFile != null && changed
+            ? (_provaDeVidaFeita ? 'feita' : 'sem_prova')
+            : null,
       );
       var res = await updateMoradorApi(morador, senhaAtual: senhaAtual);
       if (!mounted) return;
@@ -146,9 +154,12 @@ class _EditMoradorPageState extends State<EditMorador> {
   }
 
   Future<void> _selectPhoto() async {
-    var res = await getPhoto(context);
+    // Selfie do titular: câmera própria com prova de vida. Galeria ou câmera
+    // indisponível vão marcadas "sem prova de vida" (só aparece na ficha).
+    final res = await getFotoRosto(context, titular: true);
     if (res == null) return; // cancelou: mantém a foto atual
-    imageFile = res;
+    imageFile = res.arquivo;
+    _provaDeVidaFeita = res.provaDeVidaFeita;
     changed = true;
     setState(() {});
   }

@@ -9,6 +9,7 @@ import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/widgets/alerts/modal_cupertino.dart';
 import 'package:click/widgets/animations/validation_alert_wrapper.dart';
@@ -210,9 +211,9 @@ class _NewMoradorPageState extends State<NewMorador> {
     }
 
     // Captura a foto exclusivamente no app do responsável
-    var res = await getPhoto(context);
+    final res = await getFotoRosto(context);
     if (res != null) {
-      imageFile = res;
+      imageFile = res.arquivo;
       imageChanged = true;
       if (mounted) setState(() {});
     }
@@ -674,15 +675,19 @@ class MoradorModel {
   String? extra1, extra2, extra3, extra4, photo;
   bool? sendCredentials;
 
+  /// 'feita' ou 'sem_prova': só na selfie do titular, quando a foto muda.
+  String? provaVida;
+
   MoradorModel({this.id, this.nome, this.documento, this.data_nascimento,
       this.email, this.telefone, this.tipo, this.id_apto,
       this.extra1, this.extra2, this.extra3, this.extra4, this.photo,
-      this.sendCredentials});
+      this.sendCredentials, this.provaVida});
 
   Map toJson() => {
         'id': id, 'nome': nome, 'email': email, 'data_nascimento': data_nascimento,
         'documento': documento, 'telefone': telefone, 'tipo': tipo, 'id_apto': id_apto,
         'extra1': extra1, 'extra2': extra2, 'extra3': extra3, 'extra4': extra4, 'photo': photo,
         'sendCredentials': sendCredentials,
+        if (provaVida != null) 'prova_vida': provaVida,
       };
 }
