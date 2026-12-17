@@ -79,6 +79,8 @@ export function sequenciasNumericas(fala: string): string[] {
 /** "é o João": gatilho fraco, só no começo da fala e só com prenome conhecido (IBGE). */
 const GATILHO_E_O = /^\s*é (?:o|a)\s+/iu;
 const GATILHOS_NOME = [
+  // Teste do dono 17/12: "Meu nome completo é Vinícius Vilela Rufini".
+  /\b(?:meu )?nome completo (?:e|é)\s+/iu,
   /\bmeu nome (?:e|é)\s+/iu,
   /\bme chamo\s+/iu,
   /\bsou (?:o|a)\s+/iu,

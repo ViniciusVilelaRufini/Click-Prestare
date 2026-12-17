@@ -322,6 +322,62 @@ function somarDigitos(e: EstadoEscutaPorteiro, novos: { digitos: string; recomec
   return cpf;
 }
 
+/** Teste do dono 17/12: o sobrenome dito com gatilho ("meu sobrenome é...") entra até isto depois do nome. */
+export const SOBRENOME_GATILHO_JANELA_MS = 120_000;
+/**
+ * "Meu sobrenome é", "o meu sobrenome é", "o sobrenome é", "sobrenome é" no começo da fala. A pergunta do porteiro
+ * que vaza no microfone ("qual é o seu sobrenome?", "e o sobrenome dele") não casa.
+ */
+const GATILHO_SOBRENOME = /^(?:o\s+)?(?:meu\s+)?sobrenome\s+(?:é|e|eh)\s+/iu;
+/** Palavra que, logo depois do gatilho, diz que não vem sobrenome ("o sobrenome é com dois L"). */
+const NAO_COMECA_SOBRENOME = new Set('com sem igual tipo assim que qual esse este isso aquele mesmo outro'.split(' '));
+
+/** A fala até a primeira vírgula ou ponto (sem a pontuação), ou null se não houver corte no meio. */
+function primeiraParte(fala: string): string | null {
+  const i = fala.search(/[,;.!?]/);
+  const parte = i > 0 ? fala.slice(0, i).trim() : '';
+  return parte && parte !== fala.trim() ? parte : null;
+}
+
+/** Sobrenome dito com gatilho ("Meu sobrenome é Vilela Rufini."): as palavras de nome logo depois; senão null. */
+function sobrenomeComGatilho(fala: string): string | null {
+  const m = GATILHO_SOBRENOME.exec(fala.trim());
+  if (!m || /\?\s*$/.test(fala)) return null;
+  const resto = fala.trim().slice(m[0].length);
+  const parte = primeiraParte(resto) ?? resto;
+  const palavras = palavrasSoDeNome(parte, SOBRENOME_MAX + 1, true);
+  if (!palavras || NAO_COMECA_SOBRENOME.has(baixaSemAcento(palavras[0]))) return null;
+  return palavras.join(' ');
+}
+
+/**
+ * O nome com o sobrenome dito com gatilho. O sobrenome que repete o fim do nome não duplica ("Vinícius Vilela" +
+ * "Vilela Rufini" → "Vinícius Vilela Rufini"); o que começa pelo prenome é o nome inteiro. Longo demais: null.
+ */
+function nomeComSobrenomeDito(nome: string, sobrenome: string): string | null {
+  const novas = chaves(sobrenome);
+  if (!novas.length) return null;
+  if (novas[0] === chaves(nome)[0]) return nomeProprio(sobrenome);
+  const fica = nome.split(' ');
+  while (fica.length > 1) {
+    const ultima = baixaSemAcento(fica[fica.length - 1]);
+    if (!novas.includes(textoSimples(ultima)) && !PARTICULAS.has(ultima)) break;
+    fica.pop();
+  }
+  const junto = `${fica.join(' ')} ${sobrenome}`;
+  return junto.split(' ').length <= NOME_TOTAL_MAX ? nomeProprio(junto) : null;
+}
+
+/**
+ * Teste do dono 17/12: a resposta a "qual o sobrenome?" vem com "É" na frente ("É Vilela Rufini.") ou repetida
+ * ("Vilela Rufini, Vilela Rufini."). Formas da fala para tentar como sobrenome solto, a original primeiro.
+ */
+function formasDaFala(fala: string): string[] {
+  const semE = fala.replace(/^\s*(?:é|eh)[\s,]+/iu, '');
+  const formas = [fala, semE, primeiraParte(semE) ?? ''];
+  return [...new Set(formas.map((f) => f.trim()).filter(Boolean))];
+}
+
 /**
  * Ouve uma fala nova do visitante. Devolve o estado novo da chamada e, só quando mudaram, o nome completo e o CPF
  * para sugerir ao porteiro.
@@ -346,11 +402,17 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   const pendente = e.pendente && agora - (e.pendente_em ?? 0) <= SOBRENOME_JANELA_MS ? e.pendente : null;
   e.pendente = null;
   e.pendente_em = 0;
+  const sobrenomeDito = comGatilho ? null : sobrenomeComGatilho(texto);
   if (comGatilho) trocarNome(comGatilho, ditoAceitaSobrenome(comGatilho));
-  else if (respondeQuem) {
+  else if (sobrenomeDito) {
+    // Teste do dono 17/12: "Meu sobrenome é Vilela Rufini" completa o nome (até 2 min) ou o prenome pendente.
+    const base = e.nome && agora - e.nome_em <= SOBRENOME_GATILHO_JANELA_MS ? e.nome : pendente;
+    const completo = base ? nomeComSobrenomeDito(base, sobrenomeDito) : null;
+    if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
+  } else if (respondeQuem) {
     // a resposta é o morador visitado
   } else if (!e.nome) {
-    const completo = pendente ? pendenteComSobrenome(pendente, texto) : null;
+    const completo = pendente ? formasDaFala(texto).map((f) => pendenteComSobrenome(pendente, f)).find(Boolean) ?? null : null;
     const solto = completo ? null : nomeSemGatilho(texto);
     if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
     else if (solto) trocarNome(solto, ditoAceitaSobrenome(solto));
@@ -364,7 +426,12 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   } else {
     const naJanela = agora - e.nome_em <= SOBRENOME_JANELA_MS;
     const aberto = e.sobrenome_aberto && naJanela;
-    const completo = (naJanela ? repeticaoComPrenomeParecido(e.nome, texto) : null) ?? comSobrenome(e.nome, texto, aberto, naJanela);
+    const nome = e.nome;
+    let completo: string | null = null;
+    for (const forma of formasDaFala(texto)) {
+      completo = (naJanela ? repeticaoComPrenomeParecido(nome, forma) : null) ?? comSobrenome(nome, forma, aberto, naJanela);
+      if (completo) break;
+    }
     if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
   }
 
