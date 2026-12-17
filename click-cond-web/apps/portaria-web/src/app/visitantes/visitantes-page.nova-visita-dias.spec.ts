@@ -84,6 +84,38 @@ describe('Visitantes — Nova visita: dias da semana e documento reaproveitado',
     expect(service.novaVisitaPessoa).toHaveBeenCalledWith(7, expect.objectContaining({ dias_semana: '' }));
   });
 
+  // Produção 17/12/2026 (quinta): Pessoa 2000043, visita 1000128 de um dia só na quarta
+  // (13:37:48 UTC → 02:59:59 UTC = 10:37 → 23:59:59 de Brasília, dias_semana='qua').
+  // A nova visita de quinta não pode herdar o 'qua': ficaria fora do dia e o facial a revoga.
+  describe('visita de um dia que vai até 23:59 de Brasília (visita 1000128)', () => {
+    const pessoa2000043 = {
+      ...caio,
+      id: 1000128,
+      id_pessoa: 2000043,
+      dias_semana: 'qua',
+      dias_semana_inicio: '2026-12-16T13:37:48.000Z',
+      dias_semana_termino: '2026-12-17T02:59:59.000Z',
+      data_hora_inicio: '2026-12-16T13:37:48.000Z',
+      data_hora_termino: '2026-12-17T02:59:59.000Z',
+    } as unknown as Pessoa;
+
+    it('abre sem dias marcados e salva com dias_semana vazio (todos os dias)', () => {
+      const { tela } = build();
+      tela.abrirNovaVisita(pessoa2000043);
+      expect(tela.diasSemanaSelecionados()).toEqual([]);
+      tela.novo.id_apartamento = 101;
+      tela.salvar();
+      expect(service.novaVisitaPessoa).toHaveBeenCalledWith(2000043, expect.objectContaining({ dias_semana: '' }));
+    });
+
+    it('API antiga (sem dias_semana_inicio/termino): mesma coisa pela janela da visita principal', () => {
+      const { tela } = build();
+      const { dias_semana_inicio: _i, dias_semana_termino: _t, ...semOrigem } = pessoa2000043 as any;
+      tela.abrirNovaVisita(semOrigem as Pessoa);
+      expect(tela.diasSemanaSelecionados()).toEqual([]);
+    });
+  });
+
   it('salvar a nova visita não manda nome nem documento (o CPF da pessoa não muda)', () => {
     const { tela } = build();
     tela.abrirNovaVisita(caio);
