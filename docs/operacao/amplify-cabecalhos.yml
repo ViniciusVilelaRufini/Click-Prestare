@@ -24,10 +24,12 @@ customHeaders:
         value: camera=(self), microphone=(), geolocation=(), payment=()
       # Report-Only sem 'unsafe-eval': nem a landing (pagina.js, sem Babel) nem o
       # console Angular (AOT) usam eval, então qualquer relato aqui é sinal de
-      # problema. Antes de trocar para Content-Security-Policy (aplicada), ver a
+      # problema. 'wasm-unsafe-eval' só libera compilar WebAssembly: o detector
+      # de rosto do console (MediaPipe em /mediapipe/wasm/) precisa dele.
+      # Antes de trocar para Content-Security-Policy (aplicada), ver a
       # proposta "CSP aplicada" no fim do arquivo.
       - key: Content-Security-Policy-Report-Only
-        value: "default-src 'self' https: data: blob: 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        value: "default-src 'self' https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 
   # ---- Texto e XML com charset: llms.txt e robots.txt têm acentos ----
   - pattern: '*.txt'
@@ -38,6 +40,11 @@ customHeaders:
     headers:
       - key: Content-Type
         value: application/xml; charset=utf-8
+  # ---- WASM do detector de rosto: com o MIME certo o navegador compila em streaming ----
+  - pattern: '/mediapipe/wasm/*.wasm'
+    headers:
+      - key: Content-Type
+        value: application/wasm
 
   # ---- Cache longo e imutável: só arquivos cujo nome muda quando o conteúdo muda ----
   # Pacotes do Angular gerados com outputHashing "all" (main-HASH.js, chunk-HASH.js...).
@@ -301,7 +308,7 @@ customHeaders:
 # console do navegador e sem testar o consentimento e as tags de conversão):
 #   pattern '/sobre/*', '/sindico/*', '/precos/*', '/quem-somos/*' e as três
 #   páginas de funcionalidade, com:
-#   default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com
+#   default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.googletagmanager.com
 #   https://bzrcdn.openai.com; connect-src 'self' https://api.prestarecondominios.com.br
 #   https://*.google.com https://*.google-analytics.com https://*.doubleclick.net
 #   https://*.openai.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline';

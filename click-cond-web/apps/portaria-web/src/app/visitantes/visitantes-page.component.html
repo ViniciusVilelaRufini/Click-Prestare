@@ -2683,11 +2683,17 @@
           class="relative aspect-video bg-black flex items-center justify-center"
         >
           <video
-            id="webcam-preview"
+            #webcamVideo id="webcam-preview"
             class="w-full h-full object-cover"
             autoplay
             playsinline
           ></video>
+        <!-- Dicas ao vivo só na foto de rosto (Entrega A). -->
+        <app-guia-rosto
+          [fonte]="webcamVideo"
+          [ativo]="activeCamera() === 'pessoa'"
+          (dicaMudou)="dicaWebcam = $event"
+        />
           <div
             class="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3"
           >

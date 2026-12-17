@@ -26,6 +26,11 @@ import { NetworkStatusService } from '../core/network-status.service';
 import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 
 import { compressImage } from '../shared/image-compress.util';
+import { GuiaRostoComponent } from '../shared/rosto-guia/guia-rosto.component';
+import { confirmarUsoDaFoto } from '../shared/rosto-guia/confirmar-foto';
+import { aceitarFotoDeUpload } from '../shared/rosto-guia/aceitar-foto-upload';
+import { DETECTOR_ROSTO, dicaDaImagem } from '../shared/rosto-guia/detector-rosto';
+import { DicaRosto } from '../shared/rosto-guia/dica-rosto';
 import { MaskDocPipe } from '../shared/mask-doc.pipe';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { ArrastavelDirective } from '../shared/arrastavel.directive';
@@ -40,7 +45,7 @@ const FILTRO_SEM_NASCIMENTO = 'sem_nascimento';
 @Component({
   selector: 'app-moradores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, EnrollCaptureComponent, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, FotoVereditoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, EnrollCaptureComponent, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, FotoVereditoComponent, GuiaRostoComponent],
   templateUrl: './moradores-page.component.html',
 })
 export class MoradoresPageComponent implements OnInit {
@@ -169,6 +174,10 @@ export class MoradoresPageComponent implements OnInit {
 
   // Câmera ativa para foto de pessoa ou de documento
   readonly activeCamera = signal<'pessoa' | 'documento' | null>(null);
+  /** Última dica do guia na webcam (só foto de rosto); null = sem detector. */
+  dicaWebcam: DicaRosto | null = null;
+  private readonly carregarDetector = inject(DETECTOR_ROSTO);
+  private readonly analisarFoto = (d: string) => dicaDaImagem(d, this.carregarDetector);
   videoStream: MediaStream | null = null;
 
   // Imagens capturadas (Base64 ou URL)
@@ -804,9 +813,12 @@ export class MoradoresPageComponent implements OnInit {
       this.videoStream = null;
     }
     this.activeCamera.set(null);
+    this.dicaWebcam = null;
   }
 
   capturarFoto() {
+    // Foto de rosto não-boa: pergunta. Recusou → câmera segue aberta, sem capturar.
+    if (this.activeCamera() === 'pessoa' && !confirmarUsoDaFoto(this.dicaWebcam)) return;
     const videoElement = document.getElementById('webcam-preview') as HTMLVideoElement;
     if (!videoElement) return;
 
@@ -836,32 +848,31 @@ export class MoradoresPageComponent implements OnInit {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    compressImage(file)
-      .then((compressedBase64) => {
-        if (tipo === 'pessoa') {
-          this.fotoPessoaBase64.set(compressedBase64);
-          this.novo.foto_pessoa = compressedBase64;
-        } else if (tipo === 'documento') {
-          this.fotoDocumentoBase64.set(compressedBase64);
-          this.novo.foto_documento = compressedBase64;
-        }
-      })
-      .catch((err) => {
+    compressImage(file).then(
+      (compressedBase64) => this.usarFotoEscolhida(event, tipo, compressedBase64),
+      (err) => {
         console.error('Erro ao comprimir imagem:', err);
         // Fallback para o comportamento padrão sem compressão
         const reader = new FileReader();
-        reader.onload = (e: any) => {
-          const dataUrl = e.target.result as string;
-          if (tipo === 'pessoa') {
-            this.fotoPessoaBase64.set(dataUrl);
-            this.novo.foto_pessoa = dataUrl;
-          } else if (tipo === 'documento') {
-            this.fotoDocumentoBase64.set(dataUrl);
-            this.novo.foto_documento = dataUrl;
-          }
-        };
+        reader.onload = (e: any) => void this.usarFotoEscolhida(event, tipo, e.target.result as string);
         reader.readAsDataURL(file);
-      });
+      },
+    );
+  }
+
+  /** Foto de rosto passa pela conferência do detector; recusou → limpa o input e não usa. */
+  private async usarFotoEscolhida(event: any, tipo: 'pessoa' | 'documento', dataUrl: string) {
+    if (tipo === 'pessoa' && !(await aceitarFotoDeUpload(dataUrl, this.analisarFoto))) {
+      if (event?.target) event.target.value = '';
+      return;
+    }
+    if (tipo === 'pessoa') {
+      this.fotoPessoaBase64.set(dataUrl);
+      this.novo.foto_pessoa = dataUrl;
+    } else if (tipo === 'documento') {
+      this.fotoDocumentoBase64.set(dataUrl);
+      this.novo.foto_documento = dataUrl;
+    }
   }
 
   abrirAmpliarFoto(url: string, titulo: string) {

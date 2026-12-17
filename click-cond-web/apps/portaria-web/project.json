@@ -19,6 +19,11 @@
           {
             "glob": "**/*",
             "input": "apps/portaria-web/public"
+          },
+          {
+            "glob": "vision_wasm_internal.*",
+            "input": "node_modules/@mediapipe/tasks-vision/wasm",
+            "output": "mediapipe/wasm"
           }
         ],
         "styles": [
