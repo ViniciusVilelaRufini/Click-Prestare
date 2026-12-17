@@ -948,11 +948,6 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * `gravados`: fotos que a pessoa já tem (ou o que o servidor deixaria
-   * herdar). URL do bucket fora disso é recusada — a API assina toda URL do
-   * bucket que devolve (StorageService.exigirArquivoDoRegistro).
-   */
-  /**
    * Entrega A: a foto do pedido é nova (avaliar antes do sync)? Upload agora (data URL) é; URL que já é foto de um
    * cadastro (reaproveitada) não é. Erro ao consultar conta como nova (no pior caso, uma avaliação a mais).
    */
@@ -968,6 +963,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * `gravados`: fotos que a pessoa já tem (ou o que o servidor deixaria
+   * herdar). URL do bucket fora disso é recusada — a API assina toda URL do
+   * bucket que devolve (StorageService.exigirArquivoDoRegistro).
+   */
   private async resolveFoto(value: string | undefined | null, gravados: Gravados): Promise<string | null> {
     // Vazio (null/undefined/"") vira null — "" contaria como "tem foto".
     if (!value) return null;

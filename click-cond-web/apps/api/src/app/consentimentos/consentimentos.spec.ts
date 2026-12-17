@@ -297,11 +297,17 @@ describe('ConsentimentosService.registrar envia o rosto na hora', () => {
       consentimentos: { createMany: jest.fn().mockResolvedValue({ count: 2 }) },
       moradores: {
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-        findMany: jest.fn().mockResolvedValue([{ id: 101 }, { id: 102 }]),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 101, face_sync_status: 'synced' },
+          { id: 102, face_sync_status: 'synced' },
+        ]),
       },
     };
-    const facial: any = { syncMorador: jest.fn(syncImpl ?? (async () => ({ ok: true }))) };
-    return { svc: new ConsentimentosService(prisma, facial), facial };
+    const facial: any = {
+      syncMorador: jest.fn(syncImpl ?? (async () => ({ ok: true }))),
+      syncDepoisDeFotoNova: jest.fn(async () => ({ ok: true })),
+    };
+    return { svc: new ConsentimentosService(prisma, facial), facial, prisma };
   }
   const flush = () => new Promise((r) => setImmediate(r));
 
@@ -311,6 +317,20 @@ describe('ConsentimentosService.registrar envia o rosto na hora', () => {
     await flush();
     expect(facial.syncMorador).toHaveBeenCalledWith(101);
     expect(facial.syncMorador).toHaveBeenCalledWith(102);
+  });
+
+  it('aceite com morador pending usa syncDepoisDeFotoNova (avalia antes); synced mantem syncMorador', async () => {
+    const { svc, facial, prisma } = build();
+    prisma.moradores.findMany.mockResolvedValue([
+      { id: 101, face_sync_status: 'pending' },
+      { id: 102, face_sync_status: 'synced' },
+    ]);
+    await svc.registrar(USER, { privacidade: true, biometria: true });
+    await flush();
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 101);
+    expect(facial.syncMorador).not.toHaveBeenCalledWith(101);
+    expect(facial.syncMorador).toHaveBeenCalledWith(102);
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalledWith('morador', 102);
   });
 
   it('nao espera o envio terminar', async () => {

@@ -240,11 +240,14 @@ export class ConsentimentosService {
     try {
       const moradores = await this.prisma.moradores.findMany({
         where: { id_user: idUser },
-        select: { id: true },
+        select: { id: true, face_sync_status: true },
       });
       for (const m of moradores) {
         try {
-          await this.facial.syncMorador(m.id);
+          // Cadastrado antes do aceite (foto sem avaliação, `sem_base`): avalia a foto e envia recortada.
+          // Já `synced` (re-aceite por política nova): reenvio simples, sem virar avaliação em massa.
+          if (m.face_sync_status !== 'synced') await this.facial.syncDepoisDeFotoNova('morador', m.id);
+          else await this.facial.syncMorador(m.id);
         } catch (e: any) {
           this.logger.warn(`Envio do rosto do morador ${m.id} após o aceite falhou: ${e?.message ?? e}`);
         }

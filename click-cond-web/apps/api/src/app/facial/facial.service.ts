@@ -705,8 +705,8 @@ export type TipoFotoFacial = 'morador' | 'visitante' | 'pessoa' | 'prestador';
 /**
  * Teto da espera pela avaliação da foto nova antes do sync (decisão do controlador, 17/12: 3 s, não 8 s — o
  * visitante liberado no portão não pode esperar). Estourado, este sync manda o rosto sem recorte, mas a avaliação
- * continua em segundo plano e grava `recortar` no cache: o próximo sync (retry, virada do dia, reconcile) já manda
- * a foto recortada.
+ * continua em segundo plano e grava `recortar` no cache. Morador `synced` não é reenviado por retry, virada do dia
+ * nem reconcile: a foto fica sem recorte até a próxima troca de foto ou o Resolver da Saúde.
  */
 export const ESPERA_AVALIACAO_SYNC_MS = 3000;
 
