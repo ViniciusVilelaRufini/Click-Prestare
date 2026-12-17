@@ -100,6 +100,30 @@ const FOTO_PEDIDA_JANELA_MS = 30 * 24 * 60 * MIN;
 const DESVIO_RELOGIO_MAX_S = 60;
 /** Listas grandes (aguardando aceite, sem app): o total e os primeiros. */
 const MAX_ITENS = 50;
+/** Busca do painel: de 2 a 60 letras (menos que 2 é ignorada). */
+export const BUSCA_MIN = 2;
+export const BUSCA_MAX = 60;
+/** Paginação dentro do grupo (`tipo` + `desde`). */
+export const LIMITE_PADRAO = 50;
+export const LIMITE_MAX = 100;
+export const TIPOS_ITEM_SAUDE: ReadonlySet<string> = new Set<string>(Object.keys(MAPA_ITEM));
+
+export interface ConsultaSaude { tipo?: TipoItemSaude; busca?: string; limite: number; desde: number }
+
+/** Palavras de unidade que o porteiro digita ou não ("bloco a 106" = "A-106"). */
+const PALAVRAS_UNIDADE = /\b(bloco|bl|apto|apartamento|ap)\b/g;
+const semAcento = (t: string): string => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Só letras e números, sem acento e em minúscula ("Bloco A-106" → "blocoa106"). */
+export const normalizarBusca = (t: string): string => semAcento(t).replace(/[^a-z0-9]/g, '');
+const normalizarSemUnidade = (t: string): string => normalizarBusca(semAcento(t).replace(PALAVRAS_UNIDADE, ' '));
+
+/** O texto procurado casa com algum destes campos (com e sem as palavras "bloco"/"apto"). */
+export function casaBusca(busca: string, campos: string[]): boolean {
+  const q = normalizarBusca(busca);
+  const qSem = normalizarSemUnidade(busca);
+  if (!q) return false;
+  return campos.some((c) => normalizarBusca(c).includes(q) || (!!qSem && normalizarSemUnidade(c).includes(qSem)));
+}
 
 type PessoaTipo = 'morador' | 'pessoa' | 'prestador' | 'visitante';
 
@@ -249,14 +273,46 @@ export class SaudeService {
     return { acao: 'chat', idExecucao: execucao.id, rotulo: execucao.rotulo || it.titulo };
   }
 
+  /**
+   * GET do painel com a query opcional. Sem `tipo` nem `busca` (de 2 letras ou mais), a resposta é a de sempre (os 50
+   * primeiros de cada grupo). Com eles, sai do mesmo painel guardado (60 s), sem o corte: `tipo` deixa só esse grupo,
+   * `busca` deixa só os itens cujo título ou texto casam (e os grupos com algum), e `desde`/`limite` paginam cada grupo.
+   * `total` é sempre o total depois do filtro.
+   */
+  async consultar(idCondominio: number, q: ConsultaSaude): Promise<PainelSaude> {
+    const busca = String(q.busca ?? '').trim().slice(0, BUSCA_MAX);
+    const comBusca = busca.length >= BUSCA_MIN;
+    if (!q.tipo && !comBusca) return this.levantar(idCondominio);
+    const painel = await this.levantar(idCondominio, { semCorte: true });
+    const desde = Math.max(0, Math.floor(q.desde) || 0);
+    const limite = Math.min(LIMITE_MAX, Math.max(1, Math.floor(q.limite) || LIMITE_PADRAO));
+    const grupos: GrupoSaude[] = [];
+    for (const g of painel.grupos) {
+      if (q.tipo && g.tipo !== q.tipo) continue;
+      if (!comBusca) {
+        grupos.push({ ...g, itens: g.itens.slice(desde, desde + limite) });
+        continue;
+      }
+      if (g.naoVerificado) continue;
+      const achados = g.itens.filter((i) => casaBusca(busca, [i.titulo, i.texto]));
+      if (!achados.length) continue;
+      grupos.push({ tipo: g.tipo, titulo: g.titulo, total: achados.length, itens: achados.slice(desde, desde + limite) });
+    }
+    return { ...painel, grupos };
+  }
+
   async levantar(idCondominio: number, opcoes: { semCache?: boolean; tipos?: TipoItemSaude[]; semCorte?: boolean } = {}): Promise<PainelSaude> {
     const agora = Date.now();
     const filtro = opcoes.tipos?.length ? new Set(opcoes.tipos) : null;
+    // O cache guarda o painel inteiro (sem o corte dos 50): a busca e a paginação saem dele.
+    const entregar = (p: PainelSaude): PainelSaude => {
+      const grupos = filtro ? p.grupos.filter((g) => filtro.has(g.tipo)) : p.grupos;
+      if (opcoes.semCorte) return grupos === p.grupos ? p : { ...p, grupos };
+      return { ...p, grupos: grupos.map((g) => (g.itens.length > MAX_ITENS ? { ...g, itens: g.itens.slice(0, MAX_ITENS) } : g)) };
+    };
     if (!opcoes.semCache) {
       const c = this.cache.get(idCondominio);
-      if (c && agora - c.em < CACHE_MS) {
-        return filtro ? { ...c.painel, grupos: c.painel.grupos.filter((g) => filtro.has(g.tipo)) } : c.painel;
-      }
+      if (c && agora - c.em < CACHE_MS) return entregar(c.painel);
     }
 
     const quer = (t: TipoItemSaude) => !filtro || filtro.has(t);
@@ -273,7 +329,7 @@ export class SaudeService {
       for (const t of ativos) {
         const itens = r.valor[t] ?? [];
         if (!itens.length) continue;
-        grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: itens.length, itens: opcoes.semCorte ? itens : itens.slice(0, MAX_ITENS) });
+        grupos.push({ tipo: t, titulo: TITULO_GRUPO[t], total: itens.length, itens });
       }
     };
 
@@ -300,7 +356,7 @@ export class SaudeService {
       grupos,
     };
     if (!filtro) this.cache.set(idCondominio, { em: agora, painel });
-    return painel;
+    return entregar(painel);
   }
 
   async resumo(idCondominio: number): Promise<ResumoGrupoSaude[]> {

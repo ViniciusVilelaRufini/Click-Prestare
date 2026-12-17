@@ -529,3 +529,87 @@ describe('SaudeService: interruptor da varredura (R16)', () => {
     await expect(svc.lerVarredura(1)).resolves.toEqual({ ligada: false, ultimaVarreduraEm: '2026-12-15T04:05:00.000Z' });
   });
 });
+
+describe('SaudeService.consultar (busca, tipo e paginação)', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+  beforeEach(() => jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+  afterEach(() => jest.useRealTimers());
+
+  const PADRAO = { limite: 50, desde: 0 };
+
+  it('sem tipo e sem busca: igual ao levantar (os 50 primeiros)', async () => {
+    const muitos = Array.from({ length: 70 }, (_, i) => morador(i + 1));
+    const { svc } = montar({ moradores: muitos });
+    const antigo = await svc.levantar(1);
+    const novo = await svc.consultar(1, PADRAO);
+    expect(novo).toEqual(antigo);
+    expect(grupo(novo, 'aguardando_aceite')!.itens).toHaveLength(50);
+  });
+
+  it('busca por nome: sem maiúsculas nem acentos; só os grupos com item que casa; total filtrado', async () => {
+    const { svc } = montar({
+      moradores: [
+        morador(1, { nome: 'José Antônio', face_sync_status: 'error' }),
+        morador(2, { nome: 'Maria Souza' }),
+        morador(3, { nome: 'Joséfina Lima' }),
+      ],
+    });
+    const p = await svc.consultar(1, { ...PADRAO, busca: 'JOSE' });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['rosto_erro', 'aguardando_aceite', 'sem_app']);
+    expect(ids(p, 'rosto_erro')).toEqual([1]);
+    expect(ids(p, 'aguardando_aceite')).toEqual([1, 3]);
+    expect(grupo(p, 'aguardando_aceite')!.total).toBe(2);
+  });
+
+  it.each(['a106', 'A-106', 'bloco a 106', 'Bloco A-106', ' a 106 '])('busca por unidade (%p) casa com o bloco A, apto 106', async (busca) => {
+    const { svc } = montar({ moradores: [morador(6), morador(7), morador(16, { bloco: 'B' })] });
+    const p = await svc.consultar(1, { ...PADRAO, busca });
+    expect(ids(p, 'aguardando_aceite')).toEqual([6]);
+    expect(grupo(p, 'aguardando_aceite')!.total).toBe(1);
+  });
+
+  it('busca casa também pelo texto do item', async () => {
+    const { svc } = montar({ moradores: [morador(1, { face_sync_status: 'error' }), morador(2)] });
+    const p = await svc.consultar(1, { ...PADRAO, busca: 'não aceitou o rosto' });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['rosto_erro']);
+  });
+
+  it('busca com menos de 2 letras é ignorada (resposta antiga)', async () => {
+    const { svc } = montar({ moradores: [morador(1), morador(2)] });
+    const p = await svc.consultar(1, { ...PADRAO, busca: ' x ' });
+    expect(ids(p, 'aguardando_aceite')).toEqual([1, 2]);
+  });
+
+  it('busca sem resultado: nenhum grupo (e grupo não lido não entra)', async () => {
+    const { svc } = montar({ moradores: [morador(1)] });
+    const p = await svc.consultar(1, { ...PADRAO, busca: 'ninguem' });
+    expect(p.grupos).toEqual([]);
+  });
+
+  it('tipo: só esse grupo, com a lista completa paginada por limite e desde', async () => {
+    const muitos = Array.from({ length: 70 }, (_, i) => morador(i + 1));
+    const { svc } = montar({ moradores: muitos });
+    const p = await svc.consultar(1, { tipo: 'aguardando_aceite', limite: 10, desde: 50 });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['aguardando_aceite']);
+    expect(grupo(p, 'aguardando_aceite')!.total).toBe(70);
+    expect(ids(p, 'aguardando_aceite')).toEqual(Array.from({ length: 10 }, (_, i) => 51 + i));
+    const fim = await svc.consultar(1, { tipo: 'aguardando_aceite', limite: 50, desde: 60 });
+    expect(ids(fim, 'aguardando_aceite')).toHaveLength(10);
+  });
+
+  it('tipo + busca: filtra dentro do grupo', async () => {
+    const { svc } = montar({ moradores: [morador(1, { nome: 'Ana' }), morador(2, { nome: 'Ana Paula' }), morador(3, { nome: 'Bia' })] });
+    const p = await svc.consultar(1, { ...PADRAO, tipo: 'sem_app', busca: 'ana' });
+    expect(p.grupos.map((g) => g.tipo)).toEqual(['sem_app']);
+    expect(ids(p, 'sem_app')).toEqual([1, 2]);
+  });
+
+  it('tipo e busca usam o cache do painel (não consulta o banco de novo)', async () => {
+    const { svc, prisma } = montar({ moradores: [morador(1)] });
+    await svc.consultar(1, PADRAO);
+    const n = prisma.moradores.findMany.mock.calls.length;
+    await svc.consultar(1, { ...PADRAO, tipo: 'aguardando_aceite' });
+    await svc.consultar(1, { ...PADRAO, busca: 'morador' });
+    expect(prisma.moradores.findMany.mock.calls.length).toBe(n);
+  });
+});

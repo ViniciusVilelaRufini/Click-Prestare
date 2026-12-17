@@ -1,11 +1,14 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
 import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
-import { MAPA_ITEM, PainelSaude, RespostaResolver, ResumoGrupoSaude, SaudeService, TipoItemSaude } from './saude.service';
+import {
+  BUSCA_MAX, BUSCA_MIN, ConsultaSaude, LIMITE_MAX, LIMITE_PADRAO, MAPA_ITEM, PainelSaude, RespostaResolver, ResumoGrupoSaude, SaudeService,
+  TIPOS_ITEM_SAUDE, TipoItemSaude,
+} from './saude.service';
 import { QuemAge, TipoAlvo } from './diagnostico.tipos';
 
 /** Porteiro do console ou síndico deste condomínio (a regra do "Pedir ajuda"); morador, CRM e outro condomínio → 403. */
@@ -31,6 +34,35 @@ export function quemDoPainel(idCondominio: number, user: JwtPayload): QuemAge {
   return { tipo: 'sindico', id, nome: nome('Síndico') };
 }
 
+/** Inteiro da query limitado à faixa; o que não é número vira o padrão. */
+function inteiroNaFaixa(bruto: unknown, padrao: number, min: number, max: number): number {
+  const n = typeof bruto === 'string' && bruto.trim() ? Number(bruto) : NaN;
+  if (!Number.isFinite(n)) return padrao;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+/**
+ * Query opcional do GET do painel. `null` = sem `tipo` nem `busca` (de 2 letras ou mais): a resposta de sempre.
+ * `tipo` desconhecido ou parâmetro repetido → 400; `limite` (1–100, padrão 50) e `desde` (≥ 0) são limitados à faixa.
+ */
+export function lerConsultaSaude(q: Record<string, unknown> | undefined): ConsultaSaude | null {
+  const tipoBruto = q?.['tipo'];
+  const buscaBruta = q?.['busca'];
+  if (tipoBruto !== undefined && typeof tipoBruto !== 'string') throw new BadRequestException('tipo inválido.');
+  if (buscaBruta !== undefined && typeof buscaBruta !== 'string') throw new BadRequestException('busca inválida.');
+  const tipo = tipoBruto ? tipoBruto : undefined;
+  if (tipo !== undefined && !TIPOS_ITEM_SAUDE.has(tipo)) throw new BadRequestException('tipo inválido.');
+  const busca = (buscaBruta ?? '').trim().slice(0, BUSCA_MAX);
+  const comBusca = busca.length >= BUSCA_MIN;
+  if (!tipo && !comBusca) return null;
+  return {
+    tipo: tipo as TipoItemSaude | undefined,
+    busca: comBusca ? busca : undefined,
+    limite: inteiroNaFaixa(q?.['limite'], LIMITE_PADRAO, 1, LIMITE_MAX),
+    desde: inteiroNaFaixa(q?.['desde'], 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
 const TIPOS_ALVO: ReadonlySet<string> = new Set<TipoAlvo>([
   'morador', 'visitante', 'pessoa', 'prestador', 'aparelho', 'portaria', 'encomenda', 'delivery', 'porteiro', 'unidade', 'funcionario',
 ]);
@@ -43,9 +75,15 @@ export class SaudeController {
   @Get()
   @SkipAudit()
   @Throttle({ medium: { limit: 60, ttl: 60_000 } })
-  async painel(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload): Promise<PainelSaude> {
+  async painel(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @ReqUser() user: JwtPayload,
+    @Query() query?: Record<string, unknown>,
+  ): Promise<PainelSaude> {
     assertPortariaOuSindico(idCondominio, user);
-    return this.saude.levantar(idCondominio);
+    // Sem query a resposta é a de sempre (há consoles abertos com a versão antiga).
+    const consulta = lerConsultaSaude(query);
+    return consulta ? this.saude.consultar(idCondominio, consulta) : this.saude.levantar(idCondominio);
   }
 
   @Get('resumo')

@@ -12,6 +12,7 @@ const crm: any = { sub: 1, role: 'crm_admin', nome: 'Op' };
 function montar() {
   const saude: any = {
     levantar: jest.fn(async () => ({ geradoEm: 'x', ultimaVarreduraEm: null, grupos: [] })),
+    consultar: jest.fn(async () => ({ geradoEm: 'x', ultimaVarreduraEm: null, grupos: [{ tipo: 'sem_app' }] })),
     resumo: jest.fn(async () => []),
     lerVarredura: jest.fn(async () => ({ ligada: true, ultimaVarreduraEm: null })),
     definirVarredura: jest.fn(async (_id: number, ligada: boolean) => ({ ligada })),
@@ -48,6 +49,60 @@ describe('SaudeController (GET condominios/:id/saude e /resumo)', () => {
       const chaves = Reflect.getMetadataKeys(fn);
       expect(chaves.filter((k) => String(k).startsWith('THROTTLER:LIMIT')).map((k) => Reflect.getMetadata(k, fn))).toContain(60);
     }
+  });
+
+  describe('query opcional (tipo, busca, limite, desde)', () => {
+    it('sem query (ou query vazia): a chamada antiga, sem consultar', async () => {
+      const { ctrl, saude } = montar();
+      await ctrl.painel(3, porteiro);
+      await ctrl.painel(3, porteiro, {});
+      await ctrl.painel(3, porteiro, { busca: ' a ', limite: '10', desde: '5' });
+      await ctrl.painel(3, porteiro, { tipo: '', busca: '' });
+      expect(saude.levantar).toHaveBeenCalledTimes(4);
+      for (const c of saude.levantar.mock.calls) expect(c).toEqual([3]);
+      expect(saude.consultar).not.toHaveBeenCalled();
+    });
+
+    it('tipo válido → consultar com os padrões (limite 50, desde 0)', async () => {
+      const { ctrl, saude } = montar();
+      await expect(ctrl.painel(3, sindico, { tipo: 'sem_app' })).resolves.toMatchObject({ grupos: [{ tipo: 'sem_app' }] });
+      expect(saude.consultar).toHaveBeenCalledWith(3, { tipo: 'sem_app', busca: undefined, limite: 50, desde: 0 });
+    });
+
+    it('busca de 2 letras ou mais vai aparada; acima de 60 é cortada', async () => {
+      const { ctrl, saude } = montar();
+      await ctrl.painel(3, porteiro, { busca: '  a106 ' });
+      expect(saude.consultar).toHaveBeenLastCalledWith(3, { tipo: undefined, busca: 'a106', limite: 50, desde: 0 });
+      await ctrl.painel(3, porteiro, { busca: 'x'.repeat(80) });
+      expect(saude.consultar.mock.calls[1][1].busca).toBe('x'.repeat(60));
+    });
+
+    it.each([
+      [{ limite: '500', desde: '20' }, 100, 20],
+      [{ limite: '0', desde: '-5' }, 1, 0],
+      [{ limite: 'abc', desde: 'xyz' }, 50, 0],
+      [{ limite: '10.7', desde: '3.2' }, 10, 3],
+    ])('números fora da faixa são limitados (%p)', async (q, limite, desde) => {
+      const { ctrl, saude } = montar();
+      await ctrl.painel(3, porteiro, { tipo: 'aguardando_aceite', ...q });
+      expect(saude.consultar).toHaveBeenCalledWith(3, expect.objectContaining({ limite, desde }));
+    });
+
+    it.each([{ tipo: 'xyz' }, { tipo: ['sem_app', 'relogio'] }, { tipo: 'constructor' }, { busca: ['ana', 'bia'] }])(
+      'tipo ou busca inválidos (%p) → 400', async (q) => {
+        const { ctrl, saude } = montar();
+        await expect(ctrl.painel(3, porteiro, q as any)).rejects.toBeInstanceOf(BadRequestException);
+        expect(saude.consultar).not.toHaveBeenCalled();
+        expect(saude.levantar).not.toHaveBeenCalled();
+      },
+    );
+
+    it('com query continua só para portaria e síndico', async () => {
+      const { ctrl, saude } = montar();
+      await expect(ctrl.painel(3, morador, { busca: 'ana' })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(ctrl.painel(4, porteiro, { tipo: 'sem_app' })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(saude.consultar).not.toHaveBeenCalled();
+    });
   });
 
   it('registrado no DiagnosticoModule (controller e serviço)', () => {
