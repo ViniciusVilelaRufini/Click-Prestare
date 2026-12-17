@@ -1,0 +1,15 @@
+# SDD ledger — plan: C:/w/fotos-ia/docs/superpowers/plans/2026-12-17-fotos-ia-entrega-a.md
+Spec: C:/w/fotos-ia/docs/superpowers/specs/2026-12-16-fotos-ia-design.md
+- Ruling: espera da avaliação antes do sync = 3 s (ESPERA_AVALIACAO_SYNC_MS), não 8 s — visitante liberado no portão não pode esperar — custo se errado: primeira gravação sai sem recorte quando o Rekognition passa de 3 s (Resolver/próxima troca recorta).
+- Ruling: execução em 3 trilhas paralelas em worktrees separados (dono pediu mais subagentes): API T1-5,T9 em C:/w/fotos-ia; console T6-8 em C:/w/fotos-ia-console; app T10-11 em C:/w/fotos-ia-app. Integração por merge no final, depois T12.
+- T1-3: 1a8ddd9..3dfab13 (DONE_WITH_CONCERNS: recorteDoCache precisa dos mesmos bytes brutos de bytesDe). Revisão T1-3 + T4,5,9 em paralelo.
+- Revisão T1-3: T1 ok, T3 ok; T2 Important: (1) duplicação do critério de rosto principal entre avaliarRosto e rostoParaRecorte → helper rostoPrincipal; (2) recorte sem piso de tamanho.
+- Ruling: piso do recorte — pular o extract quando a região recortada (em pixels da imagem endireitada) ficar abaixo de 240×300; a foto segue inteira (clareada se for o caso) — custo se errado: rosto pequeno vai sem recorte (como hoje). Minors T1 (teste confere TABLE_NAME 'Moradores'), T2 (teste EXIF assimétrico, caso grande sem recorte), T3 (devolver veredito do cache quando o teto/Rekognition falha com salvar) entram na mesma onda, depois de T4,5,9.
+- T4,5,9: 993c2e2..cb845c9 (DONE_WITH_CONCERNS: avaliação paralela por registro em atualizarPessoa; regravar da ficha sem teto de 3 s; avalia com FACIAL_DISABLED).
+- Revisão T4,5,9: T4 ok, T9 ok, T5 Important: creates com URL reaproveitada viram foto nova. Ruling: regravar_rosto fora do Resolver (chat/ficha) também grava recortar — aceito: é ação deliberada sobre uma pessoa, não em massa. Ruling: detalhe "sem prova de vida" também com foto nao_verificado — aceito.
+- Onda API (T1-5,9): helper rostoPrincipal; piso 240x300; testes T1/T2; cache devolve veredito com salvar quando teto/Rekognition falha; FACIAL_DISABLED pula avaliação; comentário 703; teste URL http; creates reaproveitados; avaliação única no atualizarPessoa; regravar com comPrazo(PRAZO_FOTO_MS); asserções negativas syncDepoisDeFotoNova; títulos.
+- Onda API: 43f9fbc..069a639 (13 correções; suíte 11486 verde).
+- Re-revisão onda API: 13/13 ADDRESSED + 2 desvios aceitos. Minors p/ revisão final: JSDoc de resolveFoto, demais registros esperam o sync inteiro, env "undefined" no spec, teste do prazo no salvar.
+- Task 1-5,9: complete (review clean após onda).
+- T6-8: complete (re-revisão ok). Merge console+app em feat/fotos-ia.
+- Revisão final A: pronto para publicar. Onda final: Important 1 (enviarRostosAposAceite usa syncDepoisDeFotoNova só quando face_sync_status !== 'synced'), Minor 1 (JSDoc resolveFoto), Minor 6 (comentário ESPERA). Important 2: ios-compila (push feat/fotos-ia). Important 3: webcam com rosto real na conferência em produção. Important 4: aplicar amplify-cabecalhos (conferir diff com produção antes). Minors 2,3,4,5,7,8,9 ficam (ruling: baixo impacto, falha segura).

@@ -1,0 +1,1327 @@
+# Review package: 1a8ddd91..3dfab131
+
+## Commits
+3dfab131 feat(fotos-ia): cache guarda a caixa do rosto; origem salvar com teto próprio
+ac9a89ec feat(facial): recorte no rosto e luz corrigida na cópia da foto que vai ao terminal
+d4206d97 feat(fotos-ia): colunas da caixa do rosto no cache e da selfie sem prova de vida
+
+## Files changed
+ .../src/app/diagnostico/diagnostico.module.spec.ts |  38 ++++++
+ .../api/src/app/diagnostico/diagnostico.module.ts  |  10 +-
+ .../src/app/diagnostico/foto-qualidade.module.ts   |  10 ++
+ .../app/diagnostico/foto-qualidade.service.spec.ts | 127 +++++++++++++++++++++
+ .../src/app/diagnostico/foto-qualidade.service.ts  | 101 +++++++++++++---
+ .../app/diagnostico/foto-qualidade.teto.spec.ts    |  43 +++++++
+ .../src/app/diagnostico/fotos-ia.schema.spec.ts    |  45 ++++++++
+ .../api/src/app/facial/foto-terminal.util.spec.ts  |  92 ++++++++++++++-
+ .../apps/api/src/app/facial/foto-terminal.util.ts  |  70 ++++++++++--
+ .../apps/api/src/app/interfone/foto-rosto.spec.ts  |  29 +++++
+ .../apps/api/src/app/interfone/foto-rosto.ts       |  48 ++++++++
+ .../crm/tabs/crm-diagnostico-ia.component.spec.ts  |   8 ++
+ .../app/crm/tabs/crm-diagnostico-ia.component.ts   |   3 +-
+ click-cond-web/prisma/schema.prisma                |  14 +++
+ .../prisma/sql/2026-12-17-fotos-ia-entrega-a.sql   |  67 +++++++++++
+ 15 files changed, 676 insertions(+), 29 deletions(-)
+
+## Diff
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.spec.ts
+index f45e94ba..fc3debbe 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.spec.ts
+@@ -29,20 +29,22 @@ import { ResponsaveisService } from '../plantao/responsaveis.service';
+ import { MailService } from '../common/mail/mail.service';
+ import { EncomendasModule } from '../encomendas/encomendas.module';
+ import { EncomendasService } from '../encomendas/encomendas.service';
+ import { AuthModule } from '../auth/auth.module';
+ import { AuthService } from '../auth/auth.service';
+ import { AgentBridgeService } from '../facial/agent-bridge.service';
+ import { AgentVersionService } from '../facial/agent-version.service';
+ import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
+ import { OcorrenciasService } from '../ocorrencias/ocorrencias.service';
+ import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
++import { FotoQualidadeModule } from './foto-qualidade.module';
++import { FotoQualidadeService } from './foto-qualidade.service';
+ 
+ @Global()
+ @Module({
+   providers: [
+     { provide: PrismaService, useValue: {} },
+     { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
+     { provide: ConsentimentosService, useValue: { autorizouBiometria: async () => true } },
+     { provide: ConsentimentosTerceirosService, useValue: { autorizouBiometria: async () => true } },
+     { provide: NotificationsService, useValue: { testarAparelhosDoUsuario: jest.fn(), enviarParaUsuario: jest.fn() } },
+     { provide: MailService, useValue: { sendAvisoSuporte: jest.fn() } },
+@@ -119,10 +121,46 @@ it('o DiagnosticoModule resolve as dependências e registra as fichas', async ()
+   expect((ficha as any).suporte).toBe(m.get(SuporteService, { strict: false }));
+   expect((ficha as any).terceiros).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
+   // Entrega 3: o serviço de envios a pessoas sai exportado para as fichas e a IA.
+   expect(m.get(EnviosService)).toBeInstanceOf(EnviosService);
+   // Entrega 4 (R7/R15): o chamado automático chega ao diagnóstico pelo ouvinte do facial, registrado no init.
+   const chamados: any = m.get(ChamadosDiagnosticoService);
+   expect(chamados.ocorrencias).toBe(m.get(OcorrenciasService, { strict: false }));
+   expect((m.get(FacialService, { strict: false }) as any).aoChamadoAutomatico).toHaveBeenCalledTimes(1);
+   await m.close();
+ });
++
++it('FotoQualidadeService vem do FotoQualidadeModule e continua exportado pelo DiagnosticoModule', async () => {
++  const imports = Reflect.getMetadata('imports', DiagnosticoModule) as unknown[];
++  const providers = Reflect.getMetadata('providers', DiagnosticoModule) as unknown[];
++  const exports = Reflect.getMetadata('exports', DiagnosticoModule) as unknown[];
++  expect(imports).toContain(FotoQualidadeModule);
++  expect(exports).toContain(FotoQualidadeModule);
++  expect(providers).not.toContain(FotoQualidadeService);
++  expect(exports).not.toContain(FotoQualidadeService);
++  expect(Reflect.getMetadata('providers', FotoQualidadeModule)).toEqual([FotoQualidadeService]);
++  expect(Reflect.getMetadata('exports', FotoQualidadeModule)).toEqual([FotoQualidadeService]);
++
++  // Quem importa o DiagnosticoModule continua recebendo o serviço (a mesma instância do módulo novo).
++  const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
++    .overrideModule(FacialModule)
++    .useModule(FakeFacial)
++    .overrideModule(SuporteModule)
++    .useModule(FakeSuporte)
++    .overrideModule(EncomendasModule)
++    .useModule(FakeEncomendas)
++    .overrideModule(AuthModule)
++    .useModule(FakeAuth)
++    .overrideModule(MoradoresModule)
++    .useModule(FakeMoradores)
++    .overrideModule(InterfoneModule)
++    .useModule(FakeInterfone)
++    .overrideModule(PlantaoModule)
++    .useModule(FakePlantao)
++    .overrideModule(OcorrenciasModule)
++    .useModule(FakeOcorrencias)
++    .compile();
++  const svc = m.get(FotoQualidadeService, { strict: false });
++  expect(svc).toBeInstanceOf(FotoQualidadeService);
++  expect(m.select(FotoQualidadeModule).get(FotoQualidadeService)).toBe(svc);
++  await m.close();
++});
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.ts b/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.ts
+index a00d74ff..29479f29 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/diagnostico.module.ts
+@@ -1,13 +1,13 @@
+ import { Module, OnModuleInit } from '@nestjs/common';
+ import { DiagnosticoService } from './diagnostico.service';
+-import { FotoQualidadeService } from './foto-qualidade.service';
++import { FotoQualidadeModule } from './foto-qualidade.module';
+ import { FotoNaHoraController } from './foto-na-hora.controller';
+ import { SaudeService } from './saude.service';
+ import { SaudeController } from './saude.controller';
+ import { SaudeVarreduraService } from './saude-varredura.service';
+ import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
+ import { PlacarService } from './placar.service';
+ import { CrmDiagnosticoController } from './crm-diagnostico.controller';
+ import { BuscaAlvoService } from './busca-alvo.service';
+ import { EnviosService } from './envios.service';
+ import { FichaPessoa } from './fichas/ficha-pessoa';
+@@ -23,26 +23,28 @@ import { FacialModule } from '../facial/facial.module';
+ import { SuporteModule } from '../suporte/suporte.module';
+ import { MoradoresModule } from '../moradores/moradores.module';
+ import { InterfoneModule } from '../interfone/interfone.module';
+ import { PlantaoModule } from '../plantao/plantao.module';
+ import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
+ 
+ /**
+  * Motor das fichas de diagnóstico. PrismaModule, AuditoriaModule, StorageModule, ConsentimentosModule,
+  * NotificationsModule e MailModule são globais. FacialModule, SuporteModule, MoradoresModule, InterfoneModule e
+  * PlantaoModule (R11) não importam este: sem ciclo. OcorrenciasModule (R15 da Entrega 4) não importa nada.
++ * FotoQualidadeModule (Entrega A das fotos) é importado e reexportado: quem importava o FotoQualidadeService
++ * daqui continua recebendo.
+  */
+ @Module({
+-  imports: [FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
++  imports: [FotoQualidadeModule, FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
+   controllers: [FotoNaHoraController, SaudeController, CrmDiagnosticoController],
+-  providers: [DiagnosticoService, FotoQualidadeService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
+-  exports: [DiagnosticoService, FotoQualidadeService, SaudeService, BuscaAlvoService, EnviosService],
++  providers: [DiagnosticoService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
++  exports: [FotoQualidadeModule, DiagnosticoService, SaudeService, BuscaAlvoService, EnviosService],
+ })
+ export class DiagnosticoModule implements OnModuleInit {
+   constructor(
+     private readonly diagnostico: DiagnosticoService,
+     private readonly fichaPessoa: FichaPessoa,
+     private readonly fichaAparelhos: FichaAparelhos,
+     private readonly fichaConvite: FichaConvite,
+     private readonly fichaEntrega: FichaEntrega,
+     private readonly fichaLogin: FichaLogin,
+     private readonly fichaApp: FichaApp,
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.module.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.module.ts
+new file mode 100644
+index 00000000..ee71c048
+--- /dev/null
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.module.ts
+@@ -0,0 +1,10 @@
++import { Module } from '@nestjs/common';
++import { FotoQualidadeService } from './foto-qualidade.service';
++
++/**
++ * Avaliação da foto do cadastro (Rekognition + cache `fotos_avaliacao`) num módulo próprio (Entrega A, 17/12):
++ * o facial e os pontos que salvam foto usam o serviço sem importar o DiagnosticoModule inteiro (que importa o
++ * FacialModule). PrismaModule e StorageModule são globais. O DiagnosticoModule importa e reexporta este.
++ */
++@Module({ providers: [FotoQualidadeService], exports: [FotoQualidadeService] })
++export class FotoQualidadeModule {}
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
+index f0dfaa57..b907c2cb 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
+@@ -3,20 +3,21 @@ import { FotoQualidadeService, TEXTO_MOTIVO_FOTO } from './foto-qualidade.servic
+ let sharp: any;
+ async function jpegReal(): Promise<Buffer> {
+   sharp ??= ((m: any) => m.default ?? m)(await import('sharp'));
+   return sharp({ create: { width: 200, height: 200, channels: 3, background: '#888' } }).jpeg().toBuffer();
+ }
+ 
+ function montar(opts: { cache?: any; bytes?: Buffer | null; detectar?: jest.Mock } = {}) {
+   const tabela = {
+     findUnique: jest.fn(async () => opts.cache ?? null),
+     upsert: jest.fn(async () => ({})),
++    update: jest.fn(async () => ({})),
+   };
+   const prisma: any = { fotos_Avaliacao: tabela };
+   const storage: any = { lerArquivoBytes: jest.fn(async () => (opts.bytes === undefined ? Buffer.from([0xff, 0xd8, 0xff, 1]) : opts.bytes)) };
+   const svc = new FotoQualidadeService(prisma, storage);
+   const detectar = opts.detectar ?? jest.fn(async () => []);
+   svc.detector = { detectar };
+   return { svc, tabela, storage, detectar };
+ }
+ 
+ describe('FotoQualidadeService', () => {
+@@ -66,11 +67,137 @@ describe('FotoQualidadeService', () => {
+     const enviado: Buffer = detectar.mock.calls[0][0];
+     expect(enviado[0]).toBe(0xff);
+     expect(enviado[1]).toBe(0xd8);
+   });
+ 
+   it('arquivo ilegível → nao_verificado; texto do motivo existe', async () => {
+     const { svc } = montar({ bytes: null });
+     expect((await svc.avaliar('k')).estado).toBe('nao_verificado');
+     expect(TEXTO_MOTIVO_FOTO.de_lado).toBe('o rosto está de lado');
+   });
++
++  // Entrega A (17/12): a avaliação guarda a caixa do rosto; a origem `salvar` marca o recorte.
++  const FACE_BOA = { Confidence: 99, BoundingBox: { Left: 0.3, Top: 0.2, Width: 0.4, Height: 0.5 }, Pose: { Yaw: 0, Pitch: 0 }, Quality: { Brightness: 60, Sharpness: 40 } };
++
++  it('salvar com cache novo (caixa_lida 1): marca recortar sem chamar o detector', async () => {
++    const { svc, tabela, detectar } = montar({ cache: { ok: 1, motivo: null, caixa_lida: 1, rosto_larg: 0.2 } });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: true });
++    expect(detectar).not.toHaveBeenCalled();
++    expect(tabela.update).toHaveBeenCalledWith({ where: { hash: expect.any(String) }, data: { recortar: 1 } });
++    expect(tabela.upsert).not.toHaveBeenCalled();
++  });
++
++  it('salvar com cache novo ruim: devolve o motivo do cache e marca recortar', async () => {
++    const { svc, tabela, detectar } = montar({ cache: { ok: 0, motivo: 'escuro', caixa_lida: 1, rosto_larg: 0.2 } });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'ruim', motivo: 'escuro', doCache: true });
++    expect(detectar).not.toHaveBeenCalled();
++    expect(tabela.update).toHaveBeenCalledWith({ where: { hash: expect.any(String) }, data: { recortar: 1 } });
++  });
++
++  it('salvar com cache novo: falha ao marcar não muda o veredito', async () => {
++    const { svc, tabela } = montar({ cache: { ok: 1, motivo: null, caixa_lida: 1, rosto_larg: 0.2 } });
++    tabela.update.mockRejectedValueOnce(new Error('banco'));
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: true });
++  });
++
++  it('salvar com cache antigo (sem caixa_lida): chama o detector e grava caixa + recortar', async () => {
++    const { svc, tabela, detectar } = montar({ cache: { ok: 1, motivo: null }, bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: false });
++    expect(detectar).toHaveBeenCalledTimes(1);
++    expect(tabela.upsert).toHaveBeenCalledWith(
++      expect.objectContaining({
++        create: expect.objectContaining({ caixa_lida: 1, recortar: 1, rosto_esq: 0.3, rosto_topo: 0.2, rosto_larg: 0.4, rosto_alt: 0.5, brilho: 60 }),
++        update: expect.objectContaining({ caixa_lida: 1, recortar: 1, rosto_esq: 0.3, rosto_larg: 0.4, brilho: 60 }),
++      }),
++    );
++  });
++
++  it('salvar com cache antigo de caixa_lida 0: também é miss', async () => {
++    const { svc, detectar } = montar({ cache: { ok: 0, motivo: 'de_lado', caixa_lida: 0 }, bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: false });
++    expect(detectar).toHaveBeenCalledTimes(1);
++  });
++
++  it('varredura grava a caixa mas nunca recortar', async () => {
++    const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
++    await svc.avaliar('k', { origem: 'varredura', idCondominio: 3 });
++    const arg: any = (tabela.upsert.mock.calls[0] as any[])[0];
++    expect(arg.create).toMatchObject({ caixa_lida: 1, rosto_esq: 0.3, rosto_larg: 0.4, brilho: 60 });
++    expect(arg.create.recortar ?? 0).toBe(0);
++    expect('recortar' in arg.update).toBe(false);
++    expect(arg.update).toMatchObject({ caixa_lida: 1, rosto_esq: 0.3 });
++    expect(tabela.update).not.toHaveBeenCalled();
++  });
++
++  it.each(['ficha', 'na_hora'] as const)('%s grava a caixa sem recortar', async (origem) => {
++    const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
++    await svc.avaliar('k', { origem, idCondominio: 3 });
++    const arg: any = (tabela.upsert.mock.calls[0] as any[])[0];
++    expect(arg.create.recortar ?? 0).toBe(0);
++    expect('recortar' in arg.update).toBe(false);
++  });
++
++  it('ficha com cache antigo continua usando o cache (sem detector)', async () => {
++    const { svc, detectar, tabela } = montar({ cache: { ok: 1, motivo: null } });
++    expect(await svc.avaliar('k', { origem: 'ficha' })).toMatchObject({ estado: 'boa', doCache: true });
++    expect(detectar).not.toHaveBeenCalled();
++    expect(tabela.update).not.toHaveBeenCalled();
++    expect(tabela.upsert).not.toHaveBeenCalled();
++  });
++
++  it('foto ruim com um rosto (rosto_pequeno) também guarda a caixa', async () => {
++    const pequeno = { ...FACE_BOA, BoundingBox: { Left: 0.45, Top: 0.4, Width: 0.05, Height: 0.06 }, Quality: { Brightness: 25, Sharpness: 40 } };
++    const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [pequeno]) });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'ruim', motivo: 'rosto_pequeno' });
++    expect(tabela.upsert).toHaveBeenCalledWith(
++      expect.objectContaining({ create: expect.objectContaining({ ok: 0, motivo: 'rosto_pequeno', caixa_lida: 1, rosto_esq: 0.45, rosto_larg: 0.05, brilho: 25 }) }),
++    );
++  });
++
++  it('sem rosto → caixa_lida 1 e rosto_* null', async () => {
++    const { svc, tabela } = montar({ bytes: await jpegReal() });
++    await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 });
++    expect(tabela.upsert).toHaveBeenCalledWith(
++      expect.objectContaining({
++        create: expect.objectContaining({ ok: 0, motivo: 'sem_rosto', caixa_lida: 1, recortar: 1, rosto_esq: null, rosto_topo: null, rosto_larg: null, rosto_alt: null, brilho: null }),
++      }),
++    );
++  });
++
++  describe('recorteDoCache', () => {
++    const bytes = Buffer.from([0xff, 0xd8, 0xff, 9, 9]);
++    const linha = { ok: 1, motivo: null, caixa_lida: 1, recortar: 1, rosto_esq: 0.3, rosto_topo: 0.2, rosto_larg: 0.4, rosto_alt: 0.5, brilho: 60 };
++
++    it('recortar 1 + caixa → RostoParaRecorte, pelo sha256 dos bytes; detector nunca chamado', async () => {
++      const { svc, tabela, detectar } = montar({ cache: linha });
++      expect(await svc.recorteDoCache(bytes)).toEqual({ esq: 0.3, topo: 0.2, larg: 0.4, alt: 0.5, brilho: 60 });
++      const { createHash } = await import('crypto');
++      expect(tabela.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { hash: createHash('sha256').update(bytes).digest('hex') } }));
++      expect(detectar).not.toHaveBeenCalled();
++    });
++
++    it('brilho nulo continua valendo (só não clareia)', async () => {
++      const { svc } = montar({ cache: { ...linha, brilho: null } });
++      expect(await svc.recorteDoCache(bytes)).toMatchObject({ brilho: null, larg: 0.4 });
++    });
++
++    it.each([
++      ['recortar 0', { ...linha, recortar: 0 }],
++      ['caixa_lida 0', { ...linha, caixa_lida: 0 }],
++      ['caixa nula', { ...linha, rosto_esq: null, rosto_topo: null, rosto_larg: null, rosto_alt: null }],
++      ['sem linha', null],
++    ])('%s → null', async (_n, cache) => {
++      const { svc, detectar } = montar({ cache });
++      expect(await svc.recorteDoCache(bytes)).toBeNull();
++      expect(detectar).not.toHaveBeenCalled();
++    });
++
++    it('findUnique lançando ou bytes vazios → null, sem lançar', async () => {
++      const { svc, tabela, detectar } = montar();
++      tabela.findUnique.mockRejectedValueOnce(new Error('banco'));
++      await expect(svc.recorteDoCache(bytes)).resolves.toBeNull();
++      await expect(svc.recorteDoCache(Buffer.alloc(0))).resolves.toBeNull();
++      await expect(svc.recorteDoCache(null as any)).resolves.toBeNull();
++      expect(detectar).not.toHaveBeenCalled();
++    });
++  });
+ });
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
+index 4a51eea3..1c7cca67 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
+@@ -1,17 +1,26 @@
+ import { Injectable, Logger, Optional } from '@nestjs/common';
+ import { createHash } from 'crypto';
+ import { PrismaService } from '../prisma/prisma.service';
+ import { StorageService } from '../common/storage/storage.service';
+ import { EstadoCompartilhado } from '../common/estado-compartilhado';
+ import { hojeBrasilia } from '../common/hora-brasilia.util';
+-import { conferirFoto, DetectorRekognition, DetectorRostos, MotivoRosto, PRAZO_REKOGNITION_MS } from '../interfone/foto-rosto';
++import {
++  conferirFoto,
++  DetectorRekognition,
++  DetectorRostos,
++  MotivoRosto,
++  PRAZO_REKOGNITION_MS,
++  RostoDetectado,
++  RostoParaRecorte,
++  rostoParaRecorte,
++} from '../interfone/foto-rosto';
+ 
+ export type VereditoFoto =
+   | { estado: 'boa' }
+   | { estado: 'ruim'; motivo: MotivoRosto }
+   | { estado: 'sem_foto' }
+   | { estado: 'nao_verificado'; motivo: string };
+ 
+ /** O que a IA pode dizer sobre o motivo (nunca a imagem). */
+ export const TEXTO_MOTIVO_FOTO: Record<MotivoRosto, string> = {
+   sem_rosto: 'não aparece um rosto na foto',
+@@ -29,42 +38,52 @@ export const DICA_FOTO_NA_HORA: Record<MotivoRosto | 'boa' | 'nao_verificado', s
+   mais_de_um: 'Aparece mais de uma pessoa: deixe só a pessoa na foto e tire de novo.',
+   rosto_pequeno: 'O rosto está pequeno: peça para chegar mais perto da câmera e tire de novo.',
+   fora_do_centro: 'O rosto está cortado ou fora do centro: centralize e tire de novo.',
+   de_lado: 'Rosto de lado: peça para olhar para a câmera e tire de novo.',
+   escuro: 'A foto está escura: melhore a luz e tire de novo.',
+   borrado: 'A foto está borrada: peça para ficar parado e tire de novo.',
+   boa: 'Foto boa para o reconhecimento facial.',
+   nao_verificado: 'Não deu para conferir a foto agora; pode salvar assim mesmo.',
+ };
+ 
+-/** Quem pediu a avaliação: a ficha (porteiro/IA), a conferência na hora do console ou a varredura noturna. */
+-export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura';
++/**
++ * Quem pediu a avaliação: a ficha (porteiro/IA), a conferência na hora do console, a varredura noturna ou a foto
++ * nova salva no cadastro (Entrega A: só esta marca `recortar` no cache).
++ */
++export type OrigemAvaliacao = 'ficha' | 'na_hora' | 'varredura' | 'salvar';
+ export interface OpcoesAvaliacao { origem?: OrigemAvaliacao; idCondominio?: number }
+ /** `hash`: sha256 dos bytes (chave do cache); `doCache`: veio do cache, sem chamar o Rekognition. */
+ export type VereditoAvaliado = VereditoFoto & { hash?: string; doCache?: boolean };
+ 
+ function inteiroDoEnv(nome: string, padrao: number): number {
+   const n = Number((process.env[nome] ?? '').trim());
+   return Number.isInteger(n) && n >= 0 && (process.env[nome] ?? '').trim() !== '' ? n : padrao;
+ }
+ 
+ /**
+  * Tetos do Rekognition em imagens (R3; ~US$ 0,001 cada), lidos do env a cada uso:
+- * global por dia (todas as origens), conferência na hora por condomínio por dia e varredura global por noite.
++ * global por dia (todas as origens), conferência na hora por condomínio por dia, varredura global por noite e
++ * foto salva no cadastro por condomínio por dia.
+  */
+-export const TETOS_REKOGNITION: { readonly dia: number; readonly naHoraPorCondominio: number; readonly varreduraDia: number } = {
++export const TETOS_REKOGNITION: {
++  readonly dia: number;
++  readonly naHoraPorCondominio: number;
++  readonly varreduraDia: number;
++  readonly salvarPorCondominio: number;
++} = {
+   get dia() { return inteiroDoEnv('REKOGNITION_TETO_DIA', 3000); },
+   get naHoraPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_NA_HORA', 300); },
+   get varreduraDia() { return inteiroDoEnv('REKOGNITION_TETO_VARREDURA', 1500); },
++  get salvarPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_SALVAR', 300); },
+ };
+ 
+-const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura']);
++const ORIGENS = new Set<string>(['ficha', 'na_hora', 'varredura', 'salvar']);
+ const TEXTO_LIMITE = 'limite de conferências do dia atingido; tente amanhã';
+ const DIA_MS = 86_400_000;
+ /** As chaves de teto só valem no dia; 2 dias de folga para o fuso. */
+ const TTL_TETO_MS = 2 * DIA_MS;
+ /** Contadores de uso para o placar. */
+ const TTL_USO_MS = 100 * DIA_MS;
+ const PREFIXO_USO = 'rekognition:uso:';
+ 
+ /** Dia de Brasília (AAAA-MM-DD) do instante. */
+ const diaBrasilia = (d: Date = new Date()): string => hojeBrasilia(d).toISOString().slice(0, 10);
+@@ -101,50 +120,67 @@ export class FotoQualidadeService {
+     const jpeg = b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+     if (jpeg) return b;
+     const mod: any = await import('sharp');
+     const sharp = mod.default ?? mod;
+     return sharp(b).rotate().jpeg({ quality: 92 }).toBuffer();
+   }
+ 
+   /**
+    * Cache por hash dos bytes → (só no cache miss) tetos do dia → Rekognition. O teto é contado antes de chamar;
+    * estourado vira `nao_verificado`, nunca "foto boa". Sem opções = origem 'ficha' (só obedece ao teto global).
++   *
++   * Entrega A (17/12): a avaliação grava no cache a caixa do rosto (`rostoParaRecorte`, mesmo com veredito ruim),
++   * o brilho e `caixa_lida = 1`. A origem `salvar` também marca `recortar = 1`; com cache já lido pelo código novo
++   * (`caixa_lida = 1`) ela só marca, sem detector; com linha antiga (sem caixa) conta como miss.
+    */
+   async avaliar(urlOuDataUrl: string | null | undefined, opcoes: OpcoesAvaliacao = {}): Promise<VereditoAvaliado> {
+     const valor = (urlOuDataUrl ?? '').trim();
+     if (!valor) return { estado: 'sem_foto' };
+     const origem: OrigemAvaliacao = opcoes.origem && ORIGENS.has(opcoes.origem) ? opcoes.origem : 'ficha';
+     try {
+       const bruto = await this.bytesDe(valor);
+       if (!bruto || !bruto.length) return { estado: 'nao_verificado', motivo: 'não consegui abrir a foto' };
+       const hash = createHash('sha256').update(bruto).digest('hex');
+ 
+       const cache = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } }).catch(() => null);
+-      if (cache) {
+-        if (cache.ok === 1) return { estado: 'boa', hash, doCache: true };
+-        if (cache.motivo && MOTIVOS.has(cache.motivo)) {
+-          return { estado: 'ruim', motivo: cache.motivo as MotivoRosto, hash, doCache: true };
++      const doCache: VereditoAvaliado | null = !cache
++        ? null
++        : cache.ok === 1
++          ? { estado: 'boa', hash, doCache: true }
++          : cache.motivo && MOTIVOS.has(cache.motivo)
++            ? { estado: 'ruim', motivo: cache.motivo as MotivoRosto, hash, doCache: true }
++            : null;
++      if (doCache) {
++        if (origem !== 'salvar') return doCache;
++        if (cache?.caixa_lida === 1) {
++          await this.prisma.fotos_Avaliacao
++            .update({ where: { hash }, data: { recortar: 1 } })
++            .catch((e: unknown) => this.logger.warn(`recorte da foto não marcado: ${(e as Error)?.message ?? e}`));
++          return doCache;
+         }
++        // Linha antiga (sem a caixa do rosto): a foto salva precisa da caixa; segue como miss.
+       }
+ 
+       const dia = diaBrasilia();
+       if (!(await this.reservarTeto(dia, origem, opcoes.idCondominio))) {
+         return { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
+       }
+ 
+       const jpeg = await this.paraJpeg(bruto);
+       const real = this.detector ?? (this.detector = new DetectorRekognition());
+       let chamou = false;
++      let faces: RostoDetectado[] | null = null;
+       const detector: DetectorRostos = {
+-        detectar: (img) => {
++        detectar: async (img) => {
+           chamou = true;
+-          return real.detectar(img);
++          faces = await real.detectar(img);
++          return faces;
+         },
+       };
+       let relogio: ReturnType<typeof setTimeout> | undefined;
+       const prazo = new Promise<never>((_, rej) => {
+         relogio = setTimeout(() => rej(new Error('prazo')), PRAZO_REKOGNITION_MS);
+       });
+       let r;
+       try {
+         r = await Promise.race([conferirFoto(jpeg, detector), prazo]);
+       } finally {
+@@ -152,60 +188,93 @@ export class FotoQualidadeService {
+         // Chamada feita (com ou sem sucesso) = custo: conta para o placar. Falha ao contar não muda o veredito.
+         if (chamou) {
+           await this.estado
+             .somar(`${PREFIXO_USO}${dia}:${origem}`, 1, TTL_USO_MS)
+             .catch((e: unknown) => this.logger.warn(`uso do Rekognition não contado: ${(e as Error)?.message ?? e}`));
+         }
+       }
+       if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
+ 
+       const motivo = r.ok ? null : r.motivo;
++      const rosto = rostoParaRecorte(faces);
++      // Caixa do rosto (frações da imagem endireitada) e brilho; nulos = não há um rosto só.
++      const caixa = {
++        rosto_esq: rosto?.esq ?? null,
++        rosto_topo: rosto?.topo ?? null,
++        rosto_larg: rosto?.larg ?? null,
++        rosto_alt: rosto?.alt ?? null,
++        brilho: rosto?.brilho ?? null,
++        caixa_lida: 1,
++      };
++      // Só a foto salva marca o recorte; as outras origens nem tocam na marca (não desfazem a de quem salvou).
++      const marca = origem === 'salvar' ? { recortar: 1 } : {};
+       await this.prisma.fotos_Avaliacao
+         .upsert({
+           where: { hash },
+-          create: { hash, ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date() },
+-          update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date() },
++          create: { hash, ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
++          update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
+         })
+         .catch((e: unknown) => this.logger.warn(`cache da foto não gravado: ${(e as Error)?.message ?? e}`));
+       return r.ok
+         ? { estado: 'boa', hash, doCache: false }
+         : { estado: 'ruim', motivo: r.motivo as MotivoRosto, hash, doCache: false };
+     } catch (e) {
+       this.logger.warn(`avaliação da foto falhou: ${(e as Error)?.name ?? 'Error'}`);
+       return { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
+     }
+   }
+ 
+   /**
+-   * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora por condomínio; varredura global da
+-   * noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
++   * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora e foto salva por condomínio; varredura
++   * global da noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
+    */
+   private async reservarTeto(dia: string, origem: OrigemAvaliacao, idCondominio?: number): Promise<boolean> {
+     let chaveOrigem: string | null = null;
+     let limiteOrigem = 0;
+     if (origem === 'na_hora') {
+       chaveOrigem = `rekognition:teto:${dia}:na_hora:${Number(idCondominio) || 0}`;
+       limiteOrigem = TETOS_REKOGNITION.naHoraPorCondominio;
+     } else if (origem === 'varredura') {
+       chaveOrigem = `rekognition:teto:${dia}:varredura`;
+       limiteOrigem = TETOS_REKOGNITION.varreduraDia;
++    } else if (origem === 'salvar') {
++      chaveOrigem = `rekognition:teto:${dia}:salvar:${Number(idCondominio) || 0}`;
++      limiteOrigem = TETOS_REKOGNITION.salvarPorCondominio;
+     }
+     if (chaveOrigem && !(await this.estado.incrementarSeAbaixo(chaveOrigem, limiteOrigem, TTL_TETO_MS))) return false;
+     if (await this.estado.incrementarSeAbaixo(`rekognition:teto:${dia}`, TETOS_REKOGNITION.dia, TTL_TETO_MS)) return true;
+     if (chaveOrigem) {
+       await this.estado
+         .decrementar(chaveOrigem)
+         .catch((e: unknown) => this.logger.warn(`teto da origem não devolvido: ${(e as Error)?.message ?? e}`));
+     }
+     return false;
+   }
+ 
++  /**
++   * Caixa do rosto guardada no cache para recortar a cópia que vai ao terminal (Entrega A). Só devolve com
++   * `recortar = 1`, `caixa_lida = 1` e caixa presente. Só lê o cache: nunca chama o detector e nunca lança.
++   */
++  async recorteDoCache(bytes: Buffer): Promise<RostoParaRecorte | null> {
++    try {
++      if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
++      const hash = createHash('sha256').update(bytes).digest('hex');
++      const c = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } });
++      if (!c || c.recortar !== 1 || c.caixa_lida !== 1 || c.rosto_larg == null) return null;
++      if (c.rosto_esq == null || c.rosto_topo == null || c.rosto_alt == null) return null;
++      return { esq: c.rosto_esq, topo: c.rosto_topo, larg: c.rosto_larg, alt: c.rosto_alt, brilho: c.brilho ?? null };
++    } catch (e) {
++      this.logger.warn(`caixa do rosto ilegível no cache: ${(e as Error)?.message ?? e}`);
++      return null;
++    }
++  }
++
+   /**
+    * Imagens mandadas ao Rekognition por dia e origem nos últimos `dias` (contando hoje, dia de Brasília), para o
+    * placar. Só leitura; erro vira lista vazia.
+    */
+   async usoPorDia(dias: number): Promise<Array<{ dia: string; origem: OrigemAvaliacao; imagens: number }>> {
+     const n = Math.max(1, Math.min(100, Math.floor(Number(dias) || 1)));
+     const hoje = hojeBrasilia();
+     const desde = new Date(hoje.getTime() - (n - 1) * DIA_MS).toISOString().slice(0, 10);
+     try {
+       const linhas = await this.estado.listarPorPrefixo<number>(PREFIXO_USO);
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.teto.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.teto.spec.ts
+index dc47ddce..2243e24e 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.teto.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.teto.spec.ts
+@@ -55,20 +55,21 @@ async function montar(opts: { cache?: any; detectar?: jest.Mock; estado?: Return
+ const LIMITE = 'limite de conferências do dia atingido; tente amanhã';
+ 
+ describe('FotoQualidadeService: teto e contagem do Rekognition', () => {
+   beforeAll(() => Logger.overrideLogger(false));
+   beforeEach(() => jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+   afterEach(() => {
+     jest.useRealTimers();
+     delete process.env['REKOGNITION_TETO_DIA'];
+     delete process.env['REKOGNITION_TETO_NA_HORA'];
+     delete process.env['REKOGNITION_TETO_VARREDURA'];
++    delete process.env['REKOGNITION_TETO_SALVAR'];
+   });
+ 
+   it('tetos padrão e lidos do env', () => {
+     expect(TETOS_REKOGNITION).toMatchObject({ dia: 3000, naHoraPorCondominio: 300, varreduraDia: 1500 });
+     process.env['REKOGNITION_TETO_DIA'] = '10';
+     process.env['REKOGNITION_TETO_NA_HORA'] = '2';
+     process.env['REKOGNITION_TETO_VARREDURA'] = 'lixo';
+     expect(TETOS_REKOGNITION.dia).toBe(10);
+     expect(TETOS_REKOGNITION.naHoraPorCondominio).toBe(2);
+     expect(TETOS_REKOGNITION.varreduraDia).toBe(1500);
+@@ -166,17 +167,59 @@ describe('FotoQualidadeService: teto e contagem do Rekognition', () => {
+       'rekognition:teto:2026-12-16': 126,
+     });
+     const { svc } = await montar({ estado });
+     await expect(svc.usoPorDia(7)).resolves.toEqual([
+       { dia: '2026-12-15', origem: 'ficha', imagens: 2 },
+       { dia: '2026-12-16', origem: 'na_hora', imagens: 4 },
+       { dia: '2026-12-16', origem: 'varredura', imagens: 120 },
+     ]);
+   });
+ 
++  // Entrega A (17/12): a origem `salvar` tem teto próprio por condomínio e conta no global.
++  it('salvar conta no teto do condomínio e no global', async () => {
++    const { svc, estado } = await montar();
++    await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 });
++    expect(estado.incrementarSeAbaixo.mock.calls.map((c: any[]) => [c[0], c[1]])).toEqual([
++      [`rekognition:teto:${DIA}:salvar:7`, 300],
++      [`rekognition:teto:${DIA}`, 3000],
++    ]);
++    expect(estado.valores.get(`rekognition:uso:${DIA}:salvar`)).toBe(1);
++  });
++
++  it('teto salvar estourado → nao_verificado sem chamar o detector', async () => {
++    const estado = estadoFalso({ [`rekognition:teto:${DIA}:salvar:7`]: 300 });
++    const { svc, detectar } = await montar({ estado });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'nao_verificado', motivo: LIMITE });
++    expect(detectar).not.toHaveBeenCalled();
++    expect(estado.valores.get(`rekognition:teto:${DIA}`)).toBeUndefined();
++    // Outro condomínio segue com a cota própria.
++    expect((await svc.avaliar('k', { origem: 'salvar', idCondominio: 8 })).estado).toBe('ruim');
++  });
++
++  it('teto global estourado devolve a cota do salvar', async () => {
++    const estado = estadoFalso({ [`rekognition:teto:${DIA}`]: 3000 });
++    const { svc } = await montar({ estado });
++    expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'nao_verificado', motivo: LIMITE });
++    expect(estado.valores.get(`rekognition:teto:${DIA}:salvar:7`)).toBe(0);
++  });
++
++  it('REKOGNITION_TETO_SALVAR=5 → salvarPorCondominio 5; vazio → 300', () => {
++    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(300);
++    process.env['REKOGNITION_TETO_SALVAR'] = '5';
++    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(5);
++    process.env['REKOGNITION_TETO_SALVAR'] = '';
++    expect(TETOS_REKOGNITION.salvarPorCondominio).toBe(300);
++  });
++
++  it('usoPorDia aceita a origem salvar', async () => {
++    const estado = estadoFalso({ 'rekognition:uso:2026-12-16:salvar': 11 });
++    const { svc } = await montar({ estado });
++    await expect(svc.usoPorDia(7)).resolves.toEqual([{ dia: '2026-12-16', origem: 'salvar', imagens: 11 }]);
++  });
++
+   it('DICA_FOTO_NA_HORA tem texto para todo motivo, boa e nao_verificado', () => {
+     for (const m of Object.keys(TEXTO_MOTIVO_FOTO)) expect((DICA_FOTO_NA_HORA as any)[m]).toMatch(/\.$/);
+     expect(DICA_FOTO_NA_HORA.boa).toBe('Foto boa para o reconhecimento facial.');
+     expect(DICA_FOTO_NA_HORA.nao_verificado).toBe('Não deu para conferir a foto agora; pode salvar assim mesmo.');
+     expect(DICA_FOTO_NA_HORA.de_lado).toBe('Rosto de lado: peça para olhar para a câmera e tire de novo.');
+   });
+ });
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts
+new file mode 100644
+index 00000000..cbd9d204
+--- /dev/null
++++ b/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts
+@@ -0,0 +1,45 @@
++import * as fs from 'fs';
++import * as path from 'path';
++
++/** Raiz do repo click-cond-web (a partir de apps/api/src/app/diagnostico). */
++const RAIZ = path.resolve(__dirname, '../../../../..');
++const SCHEMA = fs.readFileSync(path.join(RAIZ, 'prisma/schema.prisma'), 'utf8');
++const SQL = fs.readFileSync(path.join(RAIZ, 'prisma/sql/2026-12-17-fotos-ia-entrega-a.sql'), 'utf8');
++
++/** Bloco `model <nome> { ... }` do schema.prisma. */
++function bloco_model(nome: string): string {
++  const m = SCHEMA.match(new RegExp(`model ${nome} \\{([\\s\\S]*?)\\n\\}`));
++  if (!m) throw new Error(`model ${nome} não encontrado no schema.prisma`);
++  return m[1];
++}
++
++/** Linha de campo do model: `  nome   Tipo ...` (o nome é a primeira palavra). */
++function campo_model(bloco: string, nome: string): string {
++  const linha = bloco.split('\n').find((l) => new RegExp(`^\\s+${nome}\\s+\\S`).test(l));
++  if (!linha) throw new Error(`campo ${nome} ausente no model`);
++  return linha.trim().replace(/\s+/g, ' ');
++}
++
++describe('Entrega A das fotos (schema.prisma e SQL)', () => {
++  it.each(['rosto_esq', 'rosto_topo', 'rosto_larg', 'rosto_alt', 'brilho'])('fotos_avaliacao.%s FLOAT NULL no SQL e Float? no model', (c) => {
++    expect(SQL).toMatch(new RegExp(`ADD COLUMN \`${c}\` FLOAT NULL`));
++    expect(campo_model(bloco_model('Fotos_Avaliacao'), c)).toBe(`${c} Float? @db.Float`);
++  });
++
++  it.each(['caixa_lida', 'recortar'])('fotos_avaliacao.%s TINYINT NOT NULL DEFAULT 0', (c) => {
++    expect(SQL).toMatch(new RegExp(`ADD COLUMN \`${c}\` TINYINT NOT NULL DEFAULT 0`));
++    expect(campo_model(bloco_model('Fotos_Avaliacao'), c)).toBe(`${c} Int @default(0) @db.TinyInt`);
++  });
++
++  it('moradores.foto_sem_prova_vida CHAR(64) NULL', () => {
++    expect(SQL).toMatch(/ADD COLUMN `foto_sem_prova_vida` CHAR\(64\) NULL/);
++    expect(campo_model(bloco_model('Moradores'), 'foto_sem_prova_vida')).toBe('foto_sem_prova_vida String? @db.Char(64)');
++  });
++
++  it('idempotente e sem apagar nada', () => {
++    expect((SQL.match(/ADD COLUMN/g) ?? []).length).toBe(8);
++    expect((SQL.match(/PREPARE stmt FROM @sql/g) ?? []).length).toBe(8); // cada ADD dentro do IF do information_schema
++    expect(SQL).toContain('SET SESSION lock_wait_timeout = 10;');
++    expect(SQL).not.toMatch(/\b(DROP|DELETE|TRUNCATE|UPDATE)\b/i);
++  });
++});
+diff --git a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
+index d664a4c3..94b9e7a6 100644
+--- a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
++++ b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
+@@ -1,12 +1,12 @@
+ import sharp from 'sharp';
+-import { LIMITE_FOTO_TERMINAL, normalizarFotoParaTerminal } from './foto-terminal.util';
++import { LIMITE_FOTO_TERMINAL, LIMITE_RECORTE_TERMINAL, RECORTE_PULA_SE_COBRE, normalizarFotoParaTerminal } from './foto-terminal.util';
+ 
+ /**
+  * Faciais Intelbras/Dahua recusam com "Bad Request" foto acima de ~600x1200
+  * ou ~100 KB. A foto real que falhou em produção era JPEG 900x1600 / 121 KB,
+  * e nada no caminho (portaria-web, API, agente) reduzia a imagem: todo
+  * cadastro com foto de câmera ficava pendente para sempre.
+  */
+ async function jpegComRuido(largura: number, altura: number): Promise<Buffer> {
+   const pixels = Buffer.alloc(largura * altura * 3);
+   for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 2654435761) >>> 24;
+@@ -38,20 +38,110 @@ describe('normalizarFotoParaTerminal', () => {
+   it('foto que já cabe no terminal segue intacta', async () => {
+     const pequena = (await sharp({ create: { width: 400, height: 600, channels: 3, background: '#777' } }).jpeg().toBuffer()).toString('base64');
+     await expect(normalizarFotoParaTerminal(pequena)).resolves.toBe(pequena);
+   });
+ 
+   it('conteúdo que não é imagem volta sem alteração (não derruba a sincronização)', async () => {
+     await expect(normalizarFotoParaTerminal('nao-e-imagem')).resolves.toBe('nao-e-imagem');
+   });
+ });
+ 
++describe('normalizarFotoParaTerminal com a caixa do rosto (Entrega A)', () => {
++  const media = async (b: Buffer) => {
++    const st = await sharp(b).stats();
++    return (st.channels[0].mean + st.channels[1].mean + st.channels[2].mean) / 3;
++  };
++  const b64 = (b: Buffer) => b.toString('base64');
++  const deB64 = (s: string) => Buffer.from(s, 'base64');
++
++  it('constantes: limite do recorte 600x800 e pula se cobre 90%', () => {
++    expect(LIMITE_RECORTE_TERMINAL).toEqual({ largura: 600, altura: 800 });
++    expect(RECORTE_PULA_SE_COBRE).toBe(0.9);
++  });
++
++  it('sem rosto (undefined ou null): igual ao de hoje', async () => {
++    const pequena = b64(await sharp({ create: { width: 400, height: 600, channels: 3, background: '#777' } }).jpeg().toBuffer());
++    await expect(normalizarFotoParaTerminal(pequena, null)).resolves.toBe(pequena);
++    await expect(normalizarFotoParaTerminal(pequena, undefined)).resolves.toBe(pequena);
++  });
++
++  it('com rosto: recorta e cabe em 600x800 e 95 KB', async () => {
++    const original = await jpegComRuido(1200, 1600);
++    const rosto = { esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.2, brilho: 60 };
++    const saida = await normalizarFotoParaTerminal(b64(original), rosto);
++    const meta = await sharp(deB64(saida)).metadata();
++    expect(meta.format).toBe('jpeg');
++    expect(meta.width).toBeLessThanOrEqual(600);
++    expect(meta.height).toBeLessThanOrEqual(800);
++    expect(meta.width! / meta.height!).toBeCloseTo(528 / 832, 1);
++    expect(deB64(saida).length).toBeLessThanOrEqual(95 * 1024);
++  });
++
++  it('EXIF orientação 6: a caixa vale na imagem endireitada', async () => {
++    // Endireitada 1200x1600: metade de cima branca, a de baixo preta.
++    const w = 1200;
++    const h = 1600;
++    const raw = Buffer.alloc(w * h * 3, 0);
++    raw.fill(255, 0, w * (h / 2) * 3);
++    const endireitada = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
++    // Bruta 1600x1200 com orientação 6 (o visor gira 90° no sentido horário).
++    const bruta = await sharp(endireitada).rotate(270).jpeg({ quality: 90 }).withMetadata({ orientation: 6 }).toBuffer();
++    const mb = await sharp(bruta).metadata();
++    expect([mb.width, mb.height, mb.orientation]).toEqual([1600, 1200, 6]);
++    // Conferência da montagem: endireitada pelo sharp, o alto é branco.
++    const conf = await sharp(bruta).rotate().extract({ left: 0, top: 0, width: 1200, height: 100 }).toBuffer();
++    expect(await media(conf)).toBeGreaterThan(200);
++
++    const rosto = { esq: 0.4, topo: 0.05, larg: 0.2, alt: 0.15, brilho: 60 };
++    const saida = deB64(await normalizarFotoParaTerminal(b64(bruta), rosto));
++    const meta = await sharp(saida).metadata();
++    expect(meta.height!).toBeGreaterThan(meta.width!); // retrato
++    expect(await media(saida)).toBeGreaterThan(200); // pegou a parte de cima, branca
++  });
++
++  it('foto do interfone (rosto já ocupa o quadro) que cabe volta intacta', async () => {
++    const jpeg = await sharp({ create: { width: 500, height: 600, channels: 3, background: '#7a6e64' } }).jpeg().toBuffer();
++    expect(jpeg.length).toBeLessThanOrEqual(95 * 1024);
++    const rosto = { esq: 0.27, topo: 0.25, larg: 0.46, alt: 0.4, brilho: 60 };
++    await expect(normalizarFotoParaTerminal(b64(jpeg), rosto)).resolves.toBe(b64(jpeg));
++  });
++
++  it('foto escura: clareia (média sobe), sem passar dos limites', async () => {
++    const escura = await sharp({ create: { width: 1000, height: 1400, channels: 3, background: { r: 48, g: 48, b: 48 } } }).jpeg({ quality: 95 }).toBuffer();
++    const rosto = { esq: 0.35, topo: 0.25, larg: 0.3, alt: 0.25, brilho: 20 };
++    const saida = deB64(await normalizarFotoParaTerminal(b64(escura), rosto));
++    const meta = await sharp(saida).metadata();
++    expect(meta.width).toBeLessThanOrEqual(600);
++    expect(meta.height).toBeLessThanOrEqual(800);
++    expect(saida.length).toBeLessThanOrEqual(95 * 1024);
++    expect(await media(saida)).toBeGreaterThan((await media(escura)) * 1.2);
++  });
++
++  it('foto escura que o recorte cobre inteira: ainda clareia (sem extract)', async () => {
++    const escura = await sharp({ create: { width: 500, height: 600, channels: 3, background: { r: 48, g: 48, b: 48 } } }).jpeg({ quality: 95 }).toBuffer();
++    const rosto = { esq: 0.27, topo: 0.25, larg: 0.46, alt: 0.4, brilho: 20 };
++    const saida = deB64(await normalizarFotoParaTerminal(b64(escura), rosto));
++    const meta = await sharp(saida).metadata();
++    expect([meta.width, meta.height]).toEqual([500, 600]);
++    expect(await media(saida)).toBeGreaterThan((await media(escura)) * 1.2);
++  });
++
++  it('rosto inválido (NaN, larg 0) ou imagem que o sharp não abre → como hoje, nunca lança', async () => {
++    const original = await jpegComRuido(900, 1600);
++    const hoje = await normalizarFotoParaTerminal(b64(original));
++    await expect(normalizarFotoParaTerminal(b64(original), { esq: NaN, topo: 0.3, larg: 0.2, alt: 0.2, brilho: 60 })).resolves.toBe(hoje);
++    await expect(normalizarFotoParaTerminal(b64(original), { esq: 0.4, topo: 0.3, larg: 0, alt: 0.2, brilho: 60 })).resolves.toBe(hoje);
++    const rosto = { esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.2, brilho: 20 };
++    await expect(normalizarFotoParaTerminal('nao-e-imagem', rosto)).resolves.toBe('nao-e-imagem');
++  });
++});
++
+ describe('FacialService.fetchPhotoAsBase64 — toda foto enviada ao terminal passa pela normalização', () => {
+   it('data URL de foto grande sai reduzida', async () => {
+     const { FacialService } = await import('./facial.service');
+     const grande = await jpegComRuido(900, 1600);
+     const svc = Object.create(FacialService.prototype);
+     const saida = Buffer.from(await svc.fetchPhotoAsBase64(`data:image/jpeg;base64,${grande.toString('base64')}`), 'base64');
+     const meta = await sharp(saida).metadata();
+     expect(meta.width!).toBeLessThanOrEqual(LIMITE_FOTO_TERMINAL.largura);
+     expect(saida.length).toBeLessThanOrEqual(LIMITE_FOTO_TERMINAL.bytes);
+   });
+diff --git a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
+index 55109c3b..db6a208e 100644
+--- a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
++++ b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
+@@ -1,11 +1,12 @@
+ import { Logger } from '@nestjs/common';
++import { LADO_MAX_RECORTE, RostoParaRecorte, caixaDeFracao, caixaDoRecorte, fatorClarear } from '../interfone/foto-rosto';
+ 
+ /**
+  * Limites de foto dos terminais faciais Intelbras/Dahua: acima disso o
+  * AccessFace.cgi responde "Bad Request" e o rosto nunca é cadastrado.
+  * Margem de ~5 KB abaixo dos 100 KB do fabricante.
+  */
+ export const LIMITE_FOTO_TERMINAL = { largura: 600, altura: 1200, bytes: 95 * 1024 };
+ 
+ const logger = new Logger('FotoTerminal');
+ 
+@@ -19,54 +20,109 @@ async function carregarSharp(): Promise<Sharp | null> {
+     sharpCarregado = (mod.default ?? mod) as Sharp;
+   } catch (err) {
+     // Sem a lib (pacote de deploy desatualizado): segue com a foto original,
+     // que é exatamente o comportamento anterior — não piora nada.
+     logger.warn(`sharp indisponível; fotos vão sem redimensionar: ${(err as Error)?.message ?? err}`);
+     sharpCarregado = null;
+   }
+   return sharpCarregado;
+ }
+ 
++/** Qualidades JPEG tentadas, em ordem, até a foto caber em LIMITE_FOTO_TERMINAL.bytes. */
++const QUALIDADES_JPEG = [85, 75, 65, 55, 45, 35];
++
++/**
++ * Cópia recortada no rosto (Entrega A, 17/12): até 600 × 800 (o lado maior do recorte do
++ * interfone), dentro do LIMITE_FOTO_TERMINAL.
++ */
++export const LIMITE_RECORTE_TERMINAL = { largura: 600, altura: LADO_MAX_RECORTE };
++/** Recorte que cobre ao menos esta fração da largura e da altura é pulado (foto já recortada, ex.: do interfone). */
++export const RECORTE_PULA_SE_COBRE = 0.9;
++
++/** Caixa utilizável: quatro números finitos, dentro de [0, 1], com largura e altura > 0. */
++function rostoValido(r: RostoParaRecorte | null | undefined): r is RostoParaRecorte {
++  if (!r) return false;
++  const dentro = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
++  return dentro(r.esq) && dentro(r.topo) && dentro(r.larg) && dentro(r.alt) && r.larg > 0 && r.alt > 0;
++}
++
++/** JPEG na maior qualidade da lista que cabe no limite de bytes (ou a menor, se nenhuma couber). */
++async function jpegNoLimite(img: import('sharp').Sharp, original: Buffer): Promise<Buffer> {
++  let saida: Buffer = original;
++  for (const quality of QUALIDADES_JPEG) {
++    saida = await img.clone().jpeg({ quality, mozjpeg: true }).toBuffer();
++    if (saida.length <= LIMITE_FOTO_TERMINAL.bytes) break;
++  }
++  return saida;
++}
++
+ /**
+  * Deixa a foto (base64, sem prefixo data:) dentro do que o terminal aceita:
+  * JPEG, até 600x1200 mantendo a proporção, e abaixo do limite de bytes.
+  * Foto que já cabe volta intacta; conteúdo que não é imagem volta como veio.
++ *
++ * Com `rosto` (caixa do cache `fotos_avaliacao`, frações da imagem endireitada pelo EXIF), a cópia
++ * sai recortada no rosto (`caixaDoRecorte`, até 600 × 800) e, se escura, clareada de leve
++ * (`fatorClarear`). Recorte que cobre ≥ 90 % da largura e da altura é pulado (foto já recortada).
++ * Qualquer erro, ou caixa inválida, cai no caminho sem rosto. Nunca lança.
+  */
+-export async function normalizarFotoParaTerminal(base64: string): Promise<string> {
++export async function normalizarFotoParaTerminal(base64: string, rosto?: RostoParaRecorte | null): Promise<string> {
+   const sharp = await carregarSharp();
+   if (!sharp || !base64) return base64;
+ 
+   const original = Buffer.from(base64, 'base64');
+   let meta;
+   try {
+     meta = await sharp(original).metadata();
+   } catch {
+     return base64;
+   }
+ 
++  if (rostoValido(rosto)) {
++    try {
++      const giraLados = (meta.orientation ?? 1) >= 5;
++      const largura = (giraLados ? meta.height : meta.width) ?? 0;
++      const altura = (giraLados ? meta.width : meta.height) ?? 0;
++      if (largura > 0 && altura > 0) {
++        const regiao = caixaDoRecorte(caixaDeFracao(rosto, largura, altura), largura, altura);
++        const pula = regiao.width >= RECORTE_PULA_SE_COBRE * largura && regiao.height >= RECORTE_PULA_SE_COBRE * altura;
++        const fator = fatorClarear(rosto.brilho);
++        if (!pula || fator !== 1) {
++          let img = sharp(original).rotate();
++          if (!pula) img = img.extract(regiao);
++          if (fator > 1) img = img.modulate({ brightness: fator });
++          img = img.resize({
++            width: LIMITE_RECORTE_TERMINAL.largura,
++            height: LIMITE_RECORTE_TERMINAL.altura,
++            fit: 'inside',
++            withoutEnlargement: true,
++          });
++          return (await jpegNoLimite(img, original)).toString('base64');
++        }
++      }
++    } catch (err) {
++      logger.warn(`Falha ao recortar a foto para o terminal; segue sem recorte: ${(err as Error)?.message ?? err}`);
++    }
++  }
++
+   const cabe =
+     meta.format === 'jpeg' &&
+     (meta.width ?? 0) <= LIMITE_FOTO_TERMINAL.largura &&
+     (meta.height ?? 0) <= LIMITE_FOTO_TERMINAL.altura &&
+     original.length <= LIMITE_FOTO_TERMINAL.bytes;
+   if (cabe) return base64;
+ 
+   try {
+     const redimensionada = sharp(original)
+       .rotate() // respeita a orientação EXIF da câmera do celular
+       .resize({
+         width: LIMITE_FOTO_TERMINAL.largura,
+         height: LIMITE_FOTO_TERMINAL.altura,
+         fit: 'inside',
+         withoutEnlargement: true,
+       });
+-    let saida: Buffer = original;
+-    for (const quality of [85, 75, 65, 55, 45, 35]) {
+-      saida = await redimensionada.clone().jpeg({ quality, mozjpeg: true }).toBuffer();
+-      if (saida.length <= LIMITE_FOTO_TERMINAL.bytes) break;
+-    }
+-    return saida.toString('base64');
++    return (await jpegNoLimite(redimensionada, original)).toString('base64');
+   } catch (err) {
+     logger.warn(`Falha ao redimensionar foto para o terminal: ${(err as Error)?.message ?? err}`);
+     return base64;
+   }
+ }
+diff --git a/click-cond-web/apps/api/src/app/interfone/foto-rosto.spec.ts b/click-cond-web/apps/api/src/app/interfone/foto-rosto.spec.ts
+index 333a688d..8790ca94 100644
+--- a/click-cond-web/apps/api/src/app/interfone/foto-rosto.spec.ts
++++ b/click-cond-web/apps/api/src/app/interfone/foto-rosto.spec.ts
+@@ -7,26 +7,28 @@ import {
+   CONFIANCA_MIN,
+   ComparadorRekognition,
+   DetectorRekognition,
+   SEMELHANCA_MIN_MESMA_PESSOA,
+   LADO_MAX_RECORTE,
+   LARGURA_MIN_ROSTO,
+   NITIDEZ_MIN,
+   PRAZO_REKOGNITION_MS,
+   POSE_MAX_GRAUS,
+   avaliarRosto,
++  caixaDeFracao,
+   caixaDoRecorte,
+   conferirFoto,
+   ehFotoDeRosto,
+   opcoesClienteRekognition,
+   regiaoRekognition,
+   recortarRosto,
++  rostoParaRecorte,
+ } from './foto-rosto';
+ import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
+ 
+ /** Rosto bom: de frente, no centro, 30% da largura, claro e nítido. */
+ function rosto(o: Record<string, any> = {}) {
+   return {
+     Confidence: 99.5,
+     BoundingBox: { Left: 0.35, Top: 0.3, Width: 0.3, Height: 0.35, ...(o['BoundingBox'] ?? {}) },
+     Pose: { Yaw: 3, Pitch: -2, Roll: 1, ...(o['Pose'] ?? {}) },
+     Quality: { Brightness: 70, Sharpness: 80, ...(o['Quality'] ?? {}) },
+@@ -389,10 +391,37 @@ describe('Rodada 1 — prazo do Rekognition, nome do erro, EXIF e bucket', () =>
+ 
+   it('ehFotoDeRosto com o storage: só a chave do NOSSO bucket na pasta interfone/rosto', () => {
+     const storage = { chaveDoArquivo: (u: unknown) => (typeof u === 'string' && u.startsWith('https://nosso.s3/') ? u.slice('https://nosso.s3/'.length).split('?')[0] : null) };
+     expect(ehFotoDeRosto('https://nosso.s3/interfone/rosto/1-x.jpg', storage)).toBe(true);
+     expect(ehFotoDeRosto('https://nosso.s3/interfone/rosto/1-x.jpg?X-Amz=1', storage)).toBe(true);
+     expect(ehFotoDeRosto('https://outro.host/interfone/rosto/1-x.jpg', storage)).toBe(false);
+     expect(ehFotoDeRosto('https://nosso.s3/interfone/1-x.jpg', storage)).toBe(false);
+     expect(ehFotoDeRosto('https://nosso.s3/visitantes/interfone/rosto/1-x.jpg', storage)).toBe(false);
+   });
+ });
++
++describe('rostoParaRecorte', () => {
++  const f = (o: any = {}) => ({ Confidence: 99, BoundingBox: { Left: 0.4, Top: 0.3, Width: 0.2, Height: 0.25 }, Quality: { Brightness: 22 }, ...o });
++  it('sem rosto confiável → null', () => {
++    expect(rostoParaRecorte([])).toBeNull();
++    expect(rostoParaRecorte(null)).toBeNull();
++    expect(rostoParaRecorte([f({ Confidence: 50 })])).toBeNull();
++  });
++  it('dois rostos grandes → null', () => expect(rostoParaRecorte([f(), f({ BoundingBox: { Left: 0, Top: 0, Width: 0.2, Height: 0.2 } })])).toBeNull());
++  it('um rosto → frações e brilho', () => expect(rostoParaRecorte([f()])).toEqual({ esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.25, brilho: 22 }));
++  it('caixa saindo da imagem é cortada na borda', () => expect(rostoParaRecorte([f({ BoundingBox: { Left: -0.05, Top: 0.1, Width: 0.3, Height: 0.3 } })])).toMatchObject({ esq: 0, larg: 0.25 }));
++  it('rosto pequeno (veredito ruim) ainda dá caixa', () => expect(rostoParaRecorte([f({ BoundingBox: { Left: 0.45, Top: 0.4, Width: 0.05, Height: 0.06 } })])).not.toBeNull());
++  it('sem Quality → brilho null', () => expect(rostoParaRecorte([f({ Quality: undefined })])!.brilho).toBeNull());
++  it('pega o maior rosto quando o outro é pequeno demais para contar', () => {
++    const pequeno = f({ BoundingBox: { Left: 0.05, Top: 0.05, Width: 0.1, Height: 0.1 } });
++    expect(rostoParaRecorte([pequeno, f()])).toMatchObject({ esq: 0.4, larg: 0.2 });
++  });
++});
++
++describe('caixaDeFracao', () => {
++  it('frações → pixels arredondados', () => {
++    expect(caixaDeFracao({ esq: 0.4, topo: 0.3, larg: 0.2, alt: 0.25, brilho: null }, 1000, 800)).toEqual({ x: 400, y: 240, largura: 200, altura: 200 });
++  });
++  it('mínimo de 1 px', () => {
++    expect(caixaDeFracao({ esq: 0, topo: 0, larg: 0.0001, alt: 0.0001, brilho: null }, 100, 100)).toMatchObject({ largura: 1, altura: 1 });
++  });
++});
+diff --git a/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts b/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
+index 150de152..97cf4657 100644
+--- a/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
++++ b/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
+@@ -134,20 +134,68 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
+     caixa: {
+       x: Math.round(l * largura),
+       y: Math.round(t * altura),
+       largura: Math.max(1, Math.round((r - l) * largura)),
+       altura: Math.max(1, Math.round((b - t) * altura)),
+     },
+     brilho,
+   };
+ }
+ 
++/**
++ * Caixa do rosto guardada no cache `fotos_avaliacao` (Entrega A, 17/12): frações da imagem
++ * endireitada pelo EXIF, já limitadas a [0, 1] (só a parte visível), e o Quality.Brightness.
++ */
++export interface RostoParaRecorte {
++  esq: number;
++  topo: number;
++  larg: number;
++  alt: number;
++  brilho: number | null;
++}
++
++/** Fração com 6 casas (a coluna é FLOAT; evita 0,2000000000000001 de soma e subtração). */
++const fracao6 = (v: number) => Math.round(v * 1e6) / 1e6;
++
++/**
++ * Caixa do rosto para o recorte da cópia que vai ao terminal. "Um rosto só" com os critérios do
++ * `avaliarRosto` (confiança ≥ CONFIANCA_MIN; mais de um rosto com área ≥ AREA_MIN_OUTRO_ROSTO →
++ * null). Pega o maior rosto e devolve a caixa mesmo com veredito ruim (pequeno, escuro, de lado):
++ * o recorte ajuda justamente essas fotos.
++ */
++export function rostoParaRecorte(faces: readonly RostoDetectado[] | null | undefined): RostoParaRecorte | null {
++  const confiaveis = (Array.isArray(faces) ? faces : [])
++    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
++    .map((f) => ({ f, c: caixaFracao(f) }))
++    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
++  if (!confiaveis.length) return null;
++  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return null;
++  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
++  // Parte visível: o que sai à esquerda/em cima (l, t negativos) e à direita/embaixo (> 1) é cortado.
++  const esq = fracao6(Math.min(1, Math.max(0, c.l)));
++  const topo = fracao6(Math.min(1, Math.max(0, c.t)));
++  const larg = Math.min(fracao6(c.w - Math.max(0, -c.l) - Math.max(0, c.l + c.w - 1)), fracao6(1 - esq));
++  const alt = Math.min(fracao6(c.h - Math.max(0, -c.t) - Math.max(0, c.t + c.h - 1)), fracao6(1 - topo));
++  if (!(larg > 0) || !(alt > 0)) return null;
++  return { esq, topo, larg, alt, brilho: num(f.Quality?.Brightness) };
++}
++
++/** Caixa em frações → pixels de uma imagem `largura` × `altura` (arredondados, lado mínimo 1). */
++export function caixaDeFracao(r: RostoParaRecorte, largura: number, altura: number): CaixaRosto {
++  return {
++    x: Math.round(r.esq * largura),
++    y: Math.round(r.topo * altura),
++    largura: Math.max(1, Math.round(r.larg * largura)),
++    altura: Math.max(1, Math.round(r.alt * altura)),
++  };
++}
++
+ /** Região do recorte (para o sharp.extract): a caixa ampliada, limitada às bordas da imagem. */
+ export function caixaDoRecorte(caixa: CaixaRosto, largura: number, altura: number): { left: number; top: number; width: number; height: number } {
+   const w = Math.max(1, Math.min(largura, Math.round(caixa.largura * RECORTE_ESCALA_LARGURA)));
+   const h = Math.max(1, Math.min(altura, Math.round(caixa.altura * RECORTE_ESCALA_ALTURA)));
+   const cx = caixa.x + caixa.largura / 2;
+   const cy = caixa.y + caixa.altura / 2 + caixa.altura * RECORTE_DESLOCAMENTO_Y;
+   const limitar = (v: number, max: number) => Math.max(0, Math.min(max, v));
+   return {
+     left: limitar(Math.round(cx - w / 2), largura - w),
+     top: limitar(Math.round(cy - h / 2), altura - h),
+diff --git a/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.spec.ts b/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.spec.ts
+index b8ea418b..1657a696 100644
+--- a/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.spec.ts
++++ b/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.spec.ts
+@@ -112,11 +112,19 @@ describe('CrmDiagnosticoIaComponent', () => {
+   });
+ 
+   it('erro mostra aviso e permite tentar de novo', () => {
+     const placar = jest.fn().mockReturnValueOnce(throwError(() => new Error('x'))).mockReturnValue(of(PLACAR));
+     const { fixture, q } = render(placar);
+     expect(q('[data-erro]').textContent).toContain('Não foi possível');
+     q<HTMLButtonElement>('[data-erro] button').click();
+     fixture.detectChanges();
+     expect(q('[data-ficha="aparelhos"]')).toBeTruthy();
+   });
++
++  it('origem salvar aparece como "Foto salva" no custo do Rekognition', () => {
++    const custo = { ...PLACAR.custo, rekognition: [...(PLACAR.custo.rekognition ?? []), { dia: '2026-12-15', origem: 'salvar', imagens: 42 }] };
++    const { q } = render(jest.fn(() => of({ ...PLACAR, custo })));
++    const tabela = q('[data-custo]').textContent ?? '';
++    expect(tabela).toContain('Foto salva');
++    expect(q('[data-dia="2026-12-15"]').textContent).toContain('42');
++  });
+ });
+diff --git a/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.ts b/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.ts
+index 447cd281..167715da 100644
+--- a/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.ts
++++ b/click-cond-web/apps/crm-web/src/app/crm/tabs/crm-diagnostico-ia.component.ts
+@@ -14,33 +14,34 @@ export const ROTULO_FICHA: Record<string, string> = {
+   login: 'Login do porteiro',
+   app: 'App do morador',
+   interfone: 'Interfone',
+ };
+ 
+ /** Origem das imagens enviadas ao reconhecimento (OrigemAvaliacao da API). */
+ export const ROTULO_ORIGEM_IMAGEM: Record<string, string> = {
+   ficha: 'Diagnóstico (chat)',
+   na_hora: 'Foto na hora',
+   varredura: 'Varredura noturna',
++  salvar: 'Foto salva',
+ };
+ 
+ export const ROTULO_PARADA: Record<ParadaVarredura, string> = {
+   fim: 'terminou',
+   teto: 'teto da passada',
+   tempo: 'tempo esgotado',
+   teto_dia: 'teto do dia',
+   desligada: 'desligada pelo síndico',
+   erro: 'erro',
+ };
+ 
+ const PARADAS: ParadaVarredura[] = ['fim', 'teto', 'tempo', 'teto_dia', 'desligada', 'erro'];
+-const ORIGENS_IMAGEM = ['ficha', 'na_hora', 'varredura'];
++const ORIGENS_IMAGEM = ['ficha', 'na_hora', 'varredura', 'salvar'];
+ 
+ export function taxaPct(t: number | null | undefined): string {
+   return t == null ? '—' : `${Math.round(t * 100)}%`;
+ }
+ 
+ export function pctDecimal(v: number): string {
+   return `${v.toFixed(1).replace('.', ',')}%`;
+ }
+ 
+ export const FRASE_SO_NUMEROS = 'Só números. Mudar roteiro, prompt ou regra é decisão da Prestare.';
+diff --git a/click-cond-web/prisma/schema.prisma b/click-cond-web/prisma/schema.prisma
+index 990afbdc..1aa41e50 100644
+--- a/click-cond-web/prisma/schema.prisma
++++ b/click-cond-web/prisma/schema.prisma
+@@ -482,20 +482,22 @@ model Moradores {
+   extra3           String?      @db.VarChar(255)
+   extra4           String?      @db.VarChar(255)
+   foto_pessoa      String?      @db.LongText
+   foto_documento   String?      @db.LongText
+   face_id          String?      @db.VarChar(100)
+   face_enrolled_at DateTime?    @db.DateTime(0)
+   face_sync_status String?      @db.VarChar(20)
+   face_sync_error  String?      @db.VarChar(500)
+   tag_rfid         String?      @db.VarChar(50)
+   qrcode_acesso    String?      @db.VarChar(100)
++  // refFoto(foto_pessoa) da selfie do titular tirada sem prova de vida (Entrega A, 17/12): só a ficha mostra.
++  foto_sem_prova_vida String?   @db.Char(64)
+   // id do contato deste morador na Superlógica. Preenchido quando o Clique o
+   // envia ao ERP; serve de trava de idempotência para não duplicar contato na
+   // unidade a cada reedição.
+   id_superlogica_con Int?
+   created_at       DateTime     @default(now()) @db.DateTime(0)
+   updated_at       DateTime     @default(now()) @updatedAt @db.DateTime(0)
+   condominio       Condominios? @relation(fields: [id_condominio], references: [id], map: "fk_mor_cond")
+   user             Users        @relation(fields: [id_user], references: [id], onDelete: Cascade, map: "fk_mor_user")
+   veiculos         Veiculos[]
+   vagas_titular    Vagas[]      @relation("VagaTitular")
+@@ -3068,13 +3070,25 @@ model Saude_Varreduras {
+ /// Diagnóstico (16/12): cache da avaliação de foto por hash (sha256 dos bytes). Guarda só o hash e o resultado,
+ /// nunca a foto. prisma/sql/2026-12-16-diagnostico.sql
+ model Fotos_Avaliacao {
+   /// sha256 dos bytes da foto (hex, 64 caracteres)
+   hash        String   @id @db.Char(64)
+   /// 1 = foto aprovada; 0 = reprovada
+   ok          Int      @db.TinyInt
+   /// motivo curto da reprovação (quando ok = 0)
+   motivo      String?  @db.VarChar(20)
+   avaliada_em DateTime @db.DateTime(3)
++  /// Caixa do rosto (Entrega A, 17/12): frações da imagem endireitada pelo EXIF (parte visível).
++  /// Nulas com caixa_lida = 1: a foto não tem um rosto só.
++  rosto_esq   Float?   @db.Float
++  rosto_topo  Float?   @db.Float
++  rosto_larg  Float?   @db.Float
++  rosto_alt   Float?   @db.Float
++  /// Quality.Brightness do rosto (0–100)
++  brilho      Float?   @db.Float
++  /// 1 = linha escrita pelo código que lê a caixa (0 = linha antiga, sem caixa)
++  caixa_lida  Int      @default(0) @db.TinyInt
++  /// 1 = a cópia que vai ao terminal sai recortada (só a origem `salvar` e o Resolver da Saúde marcam)
++  recortar    Int      @default(0) @db.TinyInt
+ 
+   @@map("fotos_avaliacao")
+ }
+diff --git a/click-cond-web/prisma/sql/2026-12-17-fotos-ia-entrega-a.sql b/click-cond-web/prisma/sql/2026-12-17-fotos-ia-entrega-a.sql
+new file mode 100644
+index 00000000..9a5eb846
+--- /dev/null
++++ b/click-cond-web/prisma/sql/2026-12-17-fotos-ia-entrega-a.sql
+@@ -0,0 +1,67 @@
++-- 17/12 (fotos de rosto melhores, Entrega A): recorte no rosto e luz corrigida na cópia que vai ao terminal.
++-- fotos_avaliacao (cache da avaliação por sha256 dos bytes) passa a guardar a caixa do rosto e o brilho:
++--   rosto_esq, rosto_topo, rosto_larg, rosto_alt: frações da imagem endireitada pelo EXIF (parte visível da caixa);
++--   brilho: Quality.Brightness do rosto;
++--   caixa_lida = 1: linha escrita pelo código novo (caixa nula = não há um rosto só);
++--   recortar = 1: a cópia que vai ao terminal sai recortada (só a origem `salvar` e o Resolver da Saúde marcam).
++-- Moradores.foto_sem_prova_vida: refFoto(foto_pessoa) da selfie do titular tirada sem prova de vida (só a ficha mostra).
++-- Colunas novas nulas ou com padrão 0: nada muda no que já existe. Nada é apagado. Idempotente. MySQL 8.4.
++-- Rodar numa única sessão (usa @sql).
++--
++-- APLICAR ANTES DO DEPLOY do código novo.
++
++SET SESSION lock_wait_timeout = 10;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'rosto_esq') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `rosto_esq` FLOAT NULL',
++  'SELECT ''rosto_esq: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'rosto_topo') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `rosto_topo` FLOAT NULL',
++  'SELECT ''rosto_topo: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'rosto_larg') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `rosto_larg` FLOAT NULL',
++  'SELECT ''rosto_larg: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'rosto_alt') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `rosto_alt` FLOAT NULL',
++  'SELECT ''rosto_alt: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'brilho') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `brilho` FLOAT NULL',
++  'SELECT ''brilho: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'caixa_lida') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `caixa_lida` TINYINT NOT NULL DEFAULT 0',
++  'SELECT ''caixa_lida: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'fotos_avaliacao' AND COLUMN_NAME = 'recortar') = 0,
++  'ALTER TABLE `fotos_avaliacao` ADD COLUMN `recortar` TINYINT NOT NULL DEFAULT 0',
++  'SELECT ''recortar: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND TABLE_NAME = 'Moradores' AND COLUMN_NAME = 'foto_sem_prova_vida') = 0,
++  'ALTER TABLE `Moradores` ADD COLUMN `foto_sem_prova_vida` CHAR(64) NULL',
++  'SELECT ''foto_sem_prova_vida: ja existe'' AS passo');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++-- Conferência: as 8 colunas novas (7 em fotos_avaliacao e 1 em Moradores).
++SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
++  AND ((TABLE_NAME = 'fotos_avaliacao'
++        AND COLUMN_NAME IN ('rosto_esq', 'rosto_topo', 'rosto_larg', 'rosto_alt', 'brilho', 'caixa_lida', 'recortar'))
++    OR (TABLE_NAME = 'Moradores' AND COLUMN_NAME = 'foto_sem_prova_vida'));
