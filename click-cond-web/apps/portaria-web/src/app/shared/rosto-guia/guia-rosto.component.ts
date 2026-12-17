@@ -32,7 +32,7 @@ export const INTERVALO_GUIA_MS = 200;
         [class.border-amber-400]="d !== 'boa'"
         [attr.data-guia-rosto]="d"
       ></div>
-      <div class="absolute inset-x-0 bottom-3 flex justify-center px-3">
+      <div class="absolute inset-x-0 top-10 flex justify-center px-3">
         <span
           class="rounded-full px-3 py-1 text-xs font-semibold shadow"
           [class.bg-emerald-500]="d === 'boa'"
