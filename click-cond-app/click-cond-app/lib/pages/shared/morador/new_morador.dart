@@ -2,8 +2,11 @@ import 'package:click/utils/rotulo_tipo_morador.dart';
 import 'package:click/utils/log.dart';
 import 'dart:io' as io;
 
+import 'package:click/controllers/controller_documento.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/controllers/controller_moradores.dart';
+import 'package:click/pages/singleton.dart';
+import 'package:click/utils/leitura_documento.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
@@ -15,6 +18,7 @@ import 'package:click/widgets/animations/validation_alert_wrapper.dart';
 import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_input.dart';
 import 'package:click/widgets/app/app_scaffold.dart';
+import 'package:click/widgets/ler_documento_botao.dart';
 import 'package:click/widgets/modals/termo_consentimento_menor_modal.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -31,10 +35,14 @@ class NewMorador extends StatefulWidget {
     required this.bloco,
     required this.tipo,
     required this.id_apto,
+    this.escolherFotoDocumento,
   });
   final bool isEdit;
   final dynamic obj;
   final String apto, bloco, tipo, id_apto;
+
+  /// Troca a câmera/galeria do "Ler documento" (teste). Devolve a data URL ou null.
+  final Future<String?> Function()? escolherFotoDocumento;
 
   @override
   _NewMoradorPageState createState() => _NewMoradorPageState();
@@ -72,6 +80,12 @@ class _NewMoradorPageState extends State<NewMorador> {
   String? _erroDocumento;
   String? _erroDN;
   String? _erroEmail;
+
+  // Leitura do documento do dependente: campos preenchidos/divergentes e o resumo.
+  Set<String> _docPreenchidos = {};
+  Set<String> _docDivergentes = {};
+  Set<String> _docBaixa = {};
+  String? _resumoDocumento;
 
   @override
   void dispose() {
@@ -178,6 +192,74 @@ class _NewMoradorPageState extends State<NewMorador> {
         _sendCredentials = false;
       }
     });
+  }
+
+  /// "Ler documento" só no cadastro de dependente, e do lado do morador só para o
+  /// proprietário (a API recusa o inquilino; o mesmo vale no insertFamiliar).
+  bool get _podeLerDocumento =>
+      widget.tipo == 'Membro' && (getUserType() != 'morador' || Singleton.instance.isProprietarioApto());
+
+  /// Foto do documento como data URL. Fica só nesta chamada: nunca vai para
+  /// `imageFile` (que é a foto de rosto) e é descartada depois de ler.
+  Future<String?> _escolherFotoDocumento() async {
+    if (widget.escolherFotoDocumento != null) return widget.escolherFotoDocumento!();
+    final foto = await getPhoto(context);
+    if (foto == null) return null;
+    final dataUrl = convertToBase64(foto, 'image/jpeg');
+    return dataUrl is String && dataUrl.isNotEmpty ? dataUrl : null;
+  }
+
+  void _aoLerDocumento(LeituraDocumento leitura) {
+    final p = aplicarLeituraDocumento(
+      nomeAtual: txtNome.text,
+      documentoAtual: txtDocumento.text,
+      nascimentoAtual: txtDN.text,
+      leitura: leitura,
+    );
+    if (p.nome != null) txtNome.text = p.nome!;
+    if (p.documento != null) txtDocumento.text = p.documento!;
+    if (p.nascimento != null) _onDataNascimentoChanged(p.nascimento!);
+    setState(() {
+      if (p.nome != null) _erroNome = null;
+      if (p.documento != null) _erroDocumento = null;
+      _docPreenchidos = p.preenchidos;
+      _docDivergentes = p.divergentes;
+      _docBaixa = p.baixaConfianca;
+      _resumoDocumento = resumoLeituraDocumento(p);
+    });
+  }
+
+  /// Campo editado à mão: o destaque da leitura sai dele.
+  void _campoDocumentoEditado(String campo) {
+    if (!_docPreenchidos.contains(campo) && !_docDivergentes.contains(campo)) return;
+    setState(() {
+      _docPreenchidos = {..._docPreenchidos}..remove(campo);
+      _docDivergentes = {..._docDivergentes}..remove(campo);
+      _docBaixa = {..._docBaixa}..remove(campo);
+    });
+  }
+
+  /// Linha de destaque abaixo do campo: lido (confira) ou divergente.
+  Widget _destaqueDocumento(String campo) {
+    final String? texto;
+    final Key key;
+    if (_docPreenchidos.contains(campo)) {
+      texto = _docBaixa.contains(campo) ? textoLidoDocumentoBaixa : textoLidoDocumento;
+      key = Key('lido-doc-$campo');
+    } else if (_docDivergentes.contains(campo)) {
+      texto = textoDivergeDocumento;
+      key = Key('diverge-doc-$campo');
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, left: 4),
+      child: Text(
+        texto,
+        key: key,
+        style: AppTypography.caption(context).copyWith(color: Colors.amber.shade800),
+      ),
+    );
   }
 
   Future<void> _handleFotoBiometria() async {
@@ -443,6 +525,23 @@ class _NewMoradorPageState extends State<NewMorador> {
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   _section(getText('funcionario_infos_pessoais')),
+                  if (_podeLerDocumento) ...[
+                    LerDocumentoBotao(
+                      escolherFoto: _escolherFotoDocumento,
+                      ler: (dataUrl) => apiLerDocumento(imagemDataUrl: dataUrl, idApto: widget.id_apto),
+                      aoLer: _aoLerDocumento,
+                    ),
+                    if (_resumoDocumento != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          _resumoDocumento!,
+                          key: const Key('resumo-ler-documento'),
+                          style: AppTypography.caption(context),
+                        ),
+                      ),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
                   AppInput(
                     fieldKey: _keyNome,
                     label: _isMenor ? 'Nome Completo do Menor' : getText('user_nome_completo'),
@@ -454,8 +553,10 @@ class _NewMoradorPageState extends State<NewMorador> {
                       if (_erroNome != null) {
                         setState(() => _erroNome = null);
                       }
+                      _campoDocumentoEditado('nome');
                     },
                   ),
+                  _destaqueDocumento('nome'),
                   const SizedBox(height: AppSpacing.md),
                   AppInput(
                     fieldKey: _keyDocumento,
@@ -470,8 +571,10 @@ class _NewMoradorPageState extends State<NewMorador> {
                       if (_erroDocumento != null) {
                         setState(() => _erroDocumento = null);
                       }
+                      _campoDocumentoEditado('documento');
                     },
                   ),
+                  _destaqueDocumento('documento'),
                   const SizedBox(height: AppSpacing.md),
                   AppInput(
                     fieldKey: _keyDN,
@@ -483,7 +586,10 @@ class _NewMoradorPageState extends State<NewMorador> {
                     onTap: () => showCupertinoModalPopup(
                       context: context,
                       builder: (_) => ModalCupertino(
-                        onPressed: (text) => _onDataNascimentoChanged(text),
+                        onPressed: (text) {
+                          _campoDocumentoEditado('nascimento');
+                          _onDataNascimentoChanged(text);
+                        },
                         initialDate: null,
                         // Data de nascimento não pode ser no futuro (fim de hoje:
                         // folga para o initialDateTime = agora do seletor).
@@ -492,6 +598,7 @@ class _NewMoradorPageState extends State<NewMorador> {
                       ),
                     ),
                   ),
+                  _destaqueDocumento('nascimento'),
                   const SizedBox(height: AppSpacing.md),
                   SwitchListTile(
                     title: Row(
