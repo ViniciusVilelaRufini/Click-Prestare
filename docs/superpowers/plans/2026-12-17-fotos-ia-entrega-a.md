@@ -343,7 +343,7 @@ git commit -m "feat(fotos-ia): cache guarda a caixa do rosto; origem salvar com 
     - **pessoa:** `temFotoDeRosto(p)` (foto de registro não conta), `bloqueado !== 1` e a declaração.
     - **prestador** (`Prestadores_servico`): foto e a declaração `('prestador', doc null)`.
   - `async syncDepoisDeFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown>`:
-    - espera `avaliarFotoAoSalvar`, com teto de `PRAZO_REKOGNITION_MS + 2000` ms (corrida com relógio);
+    - espera `avaliarFotoAoSalvar`, com teto de `ESPERA_AVALIACAO_SYNC_MS (3000)` ms (corrida com relógio);
     - depois chama `syncMorador`, `syncVisitante`, `syncPessoa` ou `syncPrestadorServico(id)`;
     - quem chama usa sem `await`, como o `fireFacialSync` de hoje.
   - `fetchPhotoAsBase64(foto)`: depois de `fetchPhotoBrutaAsBase64`, chama `rosto = await this.fotoQualidade?.recorteDoCache(Buffer.from(bruta, 'base64')).catch(() => null) ?? null` e então `normalizarFotoParaTerminal(bruta, rosto)`. **Nunca** chama `avaliar`.
@@ -375,10 +375,10 @@ describe('syncDepoisDeFotoNova', () => {
     await svc.syncDepoisDeFotoNova('morador', 5);
     expect(avaliarSpy.mock.invocationCallOrder[0]).toBeLessThan(syncMoradorSpy.mock.invocationCallOrder[0]);
   });
-  it('avaliação que nunca termina não segura o sync além de PRAZO_REKOGNITION_MS + 2000', async () => {
+  it('avaliação que nunca termina não segura o sync além de ESPERA_AVALIACAO_SYNC_MS (3000)', async () => {
     jest.useFakeTimers(); // avaliar → new Promise(() => {})
     const p = svc.syncDepoisDeFotoNova('prestador', 9);
-    await jest.advanceTimersByTimeAsync(PRAZO_REKOGNITION_MS + 2000);
+    await jest.advanceTimersByTimeAsync(ESPERA_AVALIACAO_SYNC_MS (3000));
     await p;
     expect(syncPrestadorSpy).toHaveBeenCalledWith(9);
   });
@@ -1071,7 +1071,7 @@ O placar do CRM foi incluído porque o spec pede que o custo apareça. Ele entra
 
 **Decisões do Claude neste plano** (o "como", delegado):
 - **Marca `recortar` no cache.** É o que separa foto nova de rosto já gravado, porque a varredura e a ficha também passam a guardar a caixa.
-- **Avaliação ao salvar antes do sync.** A cadeia em segundo plano do salvamento espera a avaliação, com teto de 8 s, e só então dispara o sync. O sync e o envio ao terminal não chamam nem esperam o Rekognition. Sem isso, a primeira gravação sairia sem recorte.
+- **Avaliação ao salvar antes do sync.** A cadeia em segundo plano do salvamento espera a avaliação, com teto de 3 s (`ESPERA_AVALIACAO_SYNC_MS = 3000`, exportada de facial.service.ts; ruling do controlador: visitante liberado no portão não pode esperar 8 s), e só então dispara o sync. O sync e o envio ao terminal não chamam nem esperam o Rekognition. Sem isso, a primeira gravação sairia sem recorte.
 - **`FotoQualidadeModule` próprio,** para o `FacialModule` usar o serviço sem ciclo com o `DiagnosticoModule`.
 - **Marca da selfie como `refFoto`.** Fica sem resíduo quando a foto é trocada por outra via.
 - **Câmera frontal com botão de virar** nos cadastros de terceiros.
