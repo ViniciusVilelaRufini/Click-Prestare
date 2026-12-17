@@ -57,6 +57,29 @@ describe('escuta do porteiro — nome sem gatilho (17/12)', () => {
   });
 });
 
+describe('escuta do porteiro — prenome solto pendente (bancada 17/12)', () => {
+  it('prenome de 1 palavra fica pendente sem emitir; o sobrenome na fala seguinte (até 30 s) completa', () => {
+    expect(ouvir(['Camila.', 'Zanetti.']).emitidos).toEqual([{}, { nome: 'Camila Zanetti' }]);
+    expect(ouvir(['Aline.', 'Pereira.']).emitidos).toEqual([{}, { nome: 'Aline Pereira' }]);
+    expect(ouvir(['Aline', 'dos Santos']).estado.nome).toBe('Aline dos Santos');
+    expect(ouvir(['Camila', 'Vilela Rufini']).estado.nome).toBe('Camila Vilela Rufini');
+  });
+
+  it('não vira nome: dois prenomes, fala que não é sobrenome, depois de 30 s, depois de "pra quem?"', () => {
+    expect(ouvir(['Marcos', 'Vinícius']).estado.nome).toBeNull();
+    expect(ouvir(['Marcos', 'é entrega']).estado.nome).toBeNull();
+    expect(ouvir([['Marcos', 1_000_000], ['Zanetti', 1_000_000 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBeNull();
+    expect(ouvir(['pra quem?', 'Marcos', 'Zanetti']).estado.nome).toBeNull();
+    expect(ouvir(['Marcos', 'bom dia', 'Zanetti']).estado.nome).toBeNull();
+    expect(ouvir(['Marcos', 'seis']).estado.nome).toBeNull();
+  });
+
+  it('o pendente não atrapalha: nome de 2 palavras ou gatilho na fala seguinte valem como antes', () => {
+    expect(ouvir(['Marcos', 'Ana Souza']).estado.nome).toBe('Ana Souza');
+    expect(ouvir(['Marcos', 'meu nome é Thaís']).estado.nome).toBe('Thaís');
+  });
+});
+
 describe('escuta do porteiro — sobrenome em outra fala (17/12)', () => {
   it('"meu nome é Vinícius" e depois "Rufini" dá "Vinícius Rufini"', () => {
     expect(ouvir(['meu nome é Vinícius', 'Rufini.']).emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'Vinícius Rufini' }]);

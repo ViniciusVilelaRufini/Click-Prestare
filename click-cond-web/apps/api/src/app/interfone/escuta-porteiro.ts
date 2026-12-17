@@ -34,6 +34,13 @@ export interface EstadoEscutaPorteiro {
    * resposta é o morador visitado, não o nome do visitante.
    */
   responde_quem?: boolean;
+  /**
+   * Bancada 17/12: prenome dito sozinho ("Camila."), sem gatilho e sem nome na chamada. Não é emitido; vira
+   * nome só se a fala seguinte, em até 30 s, for o sobrenome ("Zanetti.").
+   */
+  pendente?: string | null;
+  /** Quando o prenome pendente foi ouvido (ms). */
+  pendente_em?: number;
 }
 
 /** O sobrenome dito numa fala solta só entra até isto depois do nome. */
@@ -96,6 +103,22 @@ const CONVERSA = new Set(
  */
 const NAO_COMECA_NOME = new Set('jesus gloria serio santos sol luz paz esperanca angel deus'.split(' '));
 const FRASES_FORA_DO_NOME = ['maria santissima'];
+/**
+ * Bancada 17/12: sobrenomes muito comuns que também estão em PRENOMES (o IBGE tem "Pereira" e "Silva" como
+ * prenome). Os dois conjuntos do dicionário se cruzam demais ("vinicius" e "marcos" estão nos dois), então o
+ * sobrenome depois de um prenome pendente vale quando a 1ª palavra NÃO é prenome ou está nesta lista.
+ */
+const SOBRENOMES_COMUNS = new Set(
+  (
+    'silva santos oliveira souza sousa rodrigues ferreira alves pereira lima gomes costa ribeiro martins carvalho ' +
+    'almeida lopes soares fernandes vieira barbosa rocha dias nascimento andrade moreira nunes marques machado ' +
+    'mendes freitas cardoso ramos goncalves santana teixeira araujo pinto campos correia moura cavalcante monteiro ' +
+    'batista castro borges melo reis azevedo nogueira cunha miranda duarte farias barros medeiros xavier ' +
+    'vasconcelos siqueira guimaraes coelho pires fonseca brito prado matos rezende queiroz magalhaes sampaio ' +
+    'peixoto bezerra leite tavares assis'
+  ).split(' '),
+);
+
 /** No fim do nome, depois do sobrenome: "José da Silva Filho". */
 const SUFIXOS_DO_NOME = new Set('filho filha neto neta junior sobrinho segundo'.split(' '));
 
@@ -170,6 +193,28 @@ function comSobrenome(nome: string, fala: string, aberto: boolean, naJanela: boo
   if (atual.length >= 2 && ditas.length !== 1) return null;
   const junto = `${nome} ${palavras.join(' ')}`;
   return junto.split(' ').length <= NOME_COM_SOBRENOME_MAX ? nomeProprio(junto) : null;
+}
+
+/** Prenome solto de 1 palavra (vai a pendente), em nome próprio; senão null. */
+function prenomeSolto(fala: string): string | null {
+  const palavras = palavrasSoDeNome(fala, 1);
+  if (!palavras) return null;
+  const p = textoSimples(palavras[0]);
+  return PRENOMES.has(p) && !NAO_COMECA_NOME.has(p) ? nomeProprio(palavras[0]) : null;
+}
+
+/**
+ * O prenome pendente com o sobrenome da fala seguinte (1 a 3 palavras de nome, partícula no começo vale), quando
+ * a 1ª palavra (fora a partícula) não é prenome ou é sobrenome muito comum: "Camila" + "Zanetti", "Aline" +
+ * "Pereira"; "Marcos" + "Vinícius" não. Senão null.
+ */
+function pendenteComSobrenome(prenome: string, fala: string): string | null {
+  const palavras = palavrasSoDeNome(fala, SOBRENOME_MAX, true);
+  if (!palavras) return null;
+  const primeira = chaves(palavras.join(' '))[0];
+  if (!primeira || primeira === chaves(prenome)[0]) return null;
+  if (PRENOMES.has(primeira) && !SOBRENOMES_COMUNS.has(primeira)) return null;
+  return nomeProprio(`${prenome} ${palavras.join(' ')}`);
 }
 
 /** O nome dito (gatilho ou fala solta) aceita sobrenome solto quando tem até 3 palavras ("Maria de Fátima"). */
@@ -256,12 +301,25 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   const respondeQuem = !!e.responde_quem;
   e.responde_quem = PERGUNTA_QUEM.test(textoSimples(texto));
   const comGatilho = respondeQuem && !GATILHO_FORTE.test(textoSimples(texto)) ? null : nomeNaFala(texto);
+  // O prenome pendente vale só para a fala seguinte, em até 30 s.
+  const pendente = e.pendente && agora - (e.pendente_em ?? 0) <= SOBRENOME_JANELA_MS ? e.pendente : null;
+  e.pendente = null;
+  e.pendente_em = 0;
   if (comGatilho) trocarNome(comGatilho, ditoAceitaSobrenome(comGatilho));
   else if (respondeQuem) {
     // a resposta é o morador visitado
   } else if (!e.nome) {
-    const solto = nomeSemGatilho(texto);
-    if (solto) trocarNome(solto, ditoAceitaSobrenome(solto));
+    const completo = pendente ? pendenteComSobrenome(pendente, texto) : null;
+    const solto = completo ? null : nomeSemGatilho(texto);
+    if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
+    else if (solto) trocarNome(solto, ditoAceitaSobrenome(solto));
+    else {
+      const prenome = prenomeSolto(texto);
+      if (prenome) {
+        e.pendente = prenome;
+        e.pendente_em = agora;
+      }
+    }
   } else {
     const naJanela = agora - e.nome_em <= SOBRENOME_JANELA_MS;
     const aberto = e.sobrenome_aberto && naJanela;
