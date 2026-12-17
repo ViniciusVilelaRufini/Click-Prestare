@@ -5,6 +5,7 @@ import 'package:click/controllers/controller_condominio.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/controllers/controller_sindico.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/utils/contato_edicao.dart';
 import 'package:easy_mask/easy_mask.dart';
@@ -100,9 +101,11 @@ class _EditSindicoPageState extends State<EditSindico> {
   }
 
   Future<void> _selectPhoto() async {
-    var res = await getPhoto(context);
+    // Selfie do síndico com a câmera própria e a prova de vida; a foto do
+    // síndico não vai ao facial, então o resultado da prova não é enviado.
+    final res = await getFotoRosto(context, titular: true);
     if (res != null) {
-      imageFile = res;
+      imageFile = res.arquivo;
       changed = true;
       setState(() {});
     }

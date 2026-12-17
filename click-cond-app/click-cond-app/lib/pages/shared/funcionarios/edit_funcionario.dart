@@ -10,6 +10,7 @@ import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/utils/contato_edicao.dart';
 import 'package:easy_mask/easy_mask.dart';
@@ -131,9 +132,9 @@ class _EditFuncionarioPageState extends State<EditFuncionario> {
   }
 
   Future<void> _selectPhoto() async {
-    var res = await getPhoto(context);
+    final res = await getFotoRosto(context);
     if (res == null) return; // cancelou: mantém a foto atual
-    imageFile = res;
+    imageFile = res.arquivo;
     changed = true;
     setState(() {});
   }

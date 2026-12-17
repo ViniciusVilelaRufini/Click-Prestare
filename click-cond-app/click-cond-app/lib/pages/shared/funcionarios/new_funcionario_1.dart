@@ -6,6 +6,7 @@ import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_input.dart';
@@ -95,9 +96,9 @@ class _NewFuncionario1PageState extends State<NewFuncionario1> {
   }
 
   Future<void> _selectPhoto() async {
-    var res = await getPhoto(context);
+    final res = await getFotoRosto(context);
     if (res != null) {
-      imageFile = res;
+      imageFile = res.arquivo;
       imageChanged = true;
       setState(() {});
     }

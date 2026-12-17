@@ -319,7 +319,17 @@ validateFieldIsEmpty(String campo, String message) {
 }
 
 getPhoto(BuildContext context) async {
-  final exit = await showDialog<String>(
+  final exit = await escolherOrigemFoto(context);
+  // Fechar a janela (voltar ou tocar fora) não escolhe nada — antes caía na
+  // galeria. Quem chama já trata null, que é o mesmo de cancelar a galeria.
+  if (exit != "camera" && exit != "galeria") return null;
+  return await pickImage(
+      exit == "camera" ? ImageSource.camera : ImageSource.gallery);
+}
+
+/// Janela "Adicionar foto": devolve 'camera', 'galeria' ou null (fechou).
+Future<String?> escolherOrigemFoto(BuildContext context) {
+  return showDialog<String>(
     context: context,
     builder: (c) => Dialog(
       shape: RoundedRectangleBorder(
@@ -420,11 +430,6 @@ getPhoto(BuildContext context) async {
       ),
     ),
   );
-  // Fechar a janela (voltar ou tocar fora) não escolhe nada — antes caía na
-  // galeria. Quem chama já trata null, que é o mesmo de cancelar a galeria.
-  if (exit != "camera" && exit != "galeria") return null;
-  return await pickImage(
-      exit == "camera" ? ImageSource.camera : ImageSource.gallery);
 }
 
 pickImage(ImageSource type) async {
