@@ -147,3 +147,23 @@ test('conta blocos descartados e loga só o número, uma vez', async () => {
   assert.equal(l.length, 1);
   assert.match(l[0], /5 bloco/);
 });
+
+test('taxa 8000: abre com MediaSampleRateHertz 8000 e blocos de 1600 B (100 ms a 8 kHz)', async () => {
+  const { f, sessao } = montar({ taxa: 8000 });
+  for (let i = 0; i < 10; i++) sessao.enviar(Buffer.alloc(320)); // 20 ms a 8 kHz cada
+  await tick(); await tick();
+  assert.equal(f.input.MediaSampleRateHertz, 8000);
+  assert.equal(f.blocos.length, 2);
+  assert.ok(f.blocos.every((b) => b.length === 1600));
+});
+
+test('taxa fora de 8000/16000 é recusada na criação', () => {
+  assert.throws(() => criarTranscritor({ cliente: {}, taxa: 44100 }), /taxa/);
+});
+
+test('vocabulário: VocabularyName só quando definido', async () => {
+  const com = montar({ vocabulario: 'prestare-escuta-ptbr' }); await tick();
+  assert.equal(com.f.input.VocabularyName, 'prestare-escuta-ptbr');
+  const sem = montar(); await tick();
+  assert.equal('VocabularyName' in sem.f.input, false);
+});

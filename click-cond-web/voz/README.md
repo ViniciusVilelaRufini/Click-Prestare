@@ -390,9 +390,11 @@ formulário manual funciona com a escuta desligada, recusada ou caída.
 | `VOZ_ESCUTA_MAX` | `5` (escutas ao mesmo tempo) |
 | `VOZ_ESCUTA_MAX_S` | `300` (duração máxima de cada escuta, em segundos) |
 | `VOZ_ESCUTA_REGIAO` | `sa-east-1` (região do Transcribe) |
+| `VOZ_ESCUTA_TAXA` | `16000` (μ-law interpolado); `8000` manda o μ-law decodificado sem reamostrar. Só trocar depois da bancada (`test/bancada-escuta`, `--taxa 8000`) |
+| `VOZ_ESCUTA_VOCABULARIO` | vazio = sem; nome do vocabulário personalizado do Transcribe (`deploy/criar-vocabulario-escuta.sh`, ex.: `prestare-escuta-ptbr`) |
 
-O `instalar.sh` lê as quatro (lista da seção 1b); ausente = padrão. No boot o
-journal mostra `[escuta] ligada: até N escutas, teto S s, região R` ou
+O `instalar.sh` lê as seis (lista da seção 1b); ausente = padrão. No boot o
+journal mostra `[escuta] ligada: até N escutas, teto S s, região R, T Hz, vocabulário V` ou
 `[escuta] desligada (VOZ_ESCUTA_ATIVA)`. A API tem a própria trava (só
 condomínio com a portaria virtual ligada).
 
