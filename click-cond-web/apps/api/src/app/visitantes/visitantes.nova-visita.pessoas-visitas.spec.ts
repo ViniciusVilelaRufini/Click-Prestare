@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { VisitantesService } from './visitantes.service';
 import { PessoasService } from '../pessoas/pessoas.service';
 import { VisitasService } from '../visitas/visitas.service';
@@ -294,7 +295,11 @@ describe('VisitantesService.novaVisitaParaPessoa — Pessoas/Visitas (Lote B, Cr
         face_id: null,
       });
       // Visita anterior recorrente (seg,ter,qua): é o que a nova herdava sempre.
-      h.visitas.push({ id: 900, id_pessoa: 5, id_condominio: 1, dias_semana: 'seg,ter,qua', categorias: null });
+      // A janela dela passa de 24 h (só visita recorrente tem dias herdáveis — produção 17/12).
+      h.visitas.push({
+        id: 900, id_pessoa: 5, id_condominio: 1, dias_semana: 'seg,ter,qua', categorias: null,
+        data_hora_inicio: new Date('2026-11-01T11:00:00.000Z'), data_hora_termino: new Date('2026-12-31T21:00:00.000Z'),
+      });
       return h;
     }
     const payload = { sub: 1, nome: 'Porteiro', id_condominio: 1 } as any;
@@ -339,6 +344,85 @@ describe('VisitantesService.novaVisitaParaPessoa — Pessoas/Visitas (Lote B, Cr
       for (const [arg] of prisma.pessoas.update.mock.calls) {
         expect(arg.data.doc_identificacao).toBeUndefined();
       }
+    });
+  });
+
+  // Produção 17/12/2026 (quinta): a Pessoa 2000043 teve na quarta a visita 1000128, de um dia só
+  // (10:37 → 23:59:59 de Brasília) com dias_semana='qua'. A nova visita de quinta (13:36 → 17:36)
+  // nasceu com 'qua': fora do dia, o facial não enviou o rosto e a pessoa ficou 'revoked'.
+  describe('nova visita de hoje não herda o dia de uma visita de um dia só (produção 17/12)', () => {
+    const AGORA = new Date('2026-12-17T16:36:00.000Z'); // quinta 13:36 em Brasília
+    const payload = { sub: 1, nome: 'Porteiro', id_condominio: 1 } as any;
+    const hoje4h = { id_apartamento: 101, data_hora_inicio: '2026-12-17T13:36', data_hora_termino: '2026-12-17T17:36' };
+    const trintaDias = { id_apartamento: 101, data_hora_inicio: '2026-12-17T13:36', data_hora_termino: '2027-01-16T17:36' };
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      jest.useFakeTimers({ now: AGORA, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask'] });
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+      warn.mockRestore();
+    });
+
+    function comVisita1000128() {
+      const h = buildHarness();
+      h.pessoas.push({
+        id: 2000043, id_condominio: 1, nome: 'Pessoa 2000043', doc_identificacao: null,
+        foto_pessoa: 'visitantes/rosto.jpg', foto_documento: null, tipo_pessoa: 'visitante', face_id: null,
+      });
+      h.visitas.push({
+        id: 1000128, id_pessoa: 2000043, id_condominio: 1, dias_semana: 'qua', categorias: null,
+        data_hora_inicio: new Date('2026-12-16T13:37:48.000Z'),
+        data_hora_termino: new Date('2026-12-17T02:59:59.000Z'),
+        created_at: new Date('2026-12-16T13:37:48.000Z'),
+      });
+      return h;
+    }
+    const gravada = (visitas: any[], r: any) => visitas.find((v) => v.id === r.id);
+    /** Avisos desta defesa (outros warns do harness, como o do facial, não contam). */
+    const avisos = () => warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('dias_semana'));
+
+    it('sem o campo (painel Liberar, entrada com janela nova): não herda o "qua" da visita de um dia', async () => {
+      const { service, visitas } = comVisita1000128();
+      const r: any = await service.novaVisitaParaPessoa(2000043, hoje4h, payload);
+      expect(gravada(visitas, r).dias_semana).toBeNull();
+    });
+
+    it('"qua" enviado explicitamente numa visita de hoje (quinta) de um dia só: grava null e avisa no log', async () => {
+      const { service, visitas } = comVisita1000128();
+      const r: any = await service.novaVisitaParaPessoa(2000043, { ...hoje4h, dias_semana: 'qua' } as any, payload);
+      expect(gravada(visitas, r).dias_semana).toBeNull();
+      const aviso = avisos().find((m) => m.includes('2000043'));
+      expect(aviso).toBeDefined();
+      expect(aviso).toContain('qua');
+    });
+
+    it('dias que incluem hoje numa visita de um dia ficam como vieram, sem aviso', async () => {
+      const { service, visitas } = comVisita1000128();
+      const r: any = await service.novaVisitaParaPessoa(2000043, { ...hoje4h, dias_semana: 'qua,qui' } as any, payload);
+      expect(gravada(visitas, r).dias_semana).toBe('qua,qui');
+      expect(avisos().some((m) => m.includes('2000043'))).toBe(false);
+    });
+
+    it('recorrência de verdade (janela de 30 dias) com "qua" não muda', async () => {
+      const { service, visitas } = comVisita1000128();
+      const r: any = await service.novaVisitaParaPessoa(2000043, { ...trintaDias, dias_semana: 'qua' } as any, payload);
+      expect(gravada(visitas, r).dias_semana).toBe('qua');
+    });
+
+    it('sem o campo, herda os dias quando a última visita era recorrente (janela > 24 h)', async () => {
+      const { service, visitas } = comVisita1000128();
+      visitas.push({
+        id: 1000127, id_pessoa: 2000043, id_condominio: 1, dias_semana: 'seg,ter,qua', categorias: null,
+        data_hora_inicio: new Date('2026-12-01T11:00:00.000Z'),
+        data_hora_termino: new Date('2026-12-31T21:00:00.000Z'),
+        created_at: new Date('2026-12-16T14:00:00.000Z'),
+      });
+      const r: any = await service.novaVisitaParaPessoa(2000043, trintaDias, payload);
+      expect(gravada(visitas, r).dias_semana).toBe('seg,ter,qua');
     });
   });
 
