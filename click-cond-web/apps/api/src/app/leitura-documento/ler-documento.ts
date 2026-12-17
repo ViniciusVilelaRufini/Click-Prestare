@@ -181,7 +181,8 @@ export function extrairLeituraDocumento(texto: string, hoje: Date = new Date()):
   l.orgao_emissor = normalizarOrgaoLido(obj['orgao_emissor']);
 
   const algumCampo = CAMPOS.some((c) => l[c] !== null);
-  l.tipo = algumCampo ? normalizarTipoLido(obj['tipo']) : null;
+  // Algum campo lido sem tipo legível: o documento existe, só não se sabe qual — 'outro'.
+  l.tipo = algumCampo ? (normalizarTipoLido(obj['tipo']) ?? 'outro') : null;
 
   const duvidas = new Set(
     (Array.isArray(obj['duvidas']) ? obj['duvidas'] : [])

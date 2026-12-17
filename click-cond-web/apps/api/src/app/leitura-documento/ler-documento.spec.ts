@@ -26,6 +26,12 @@ describe('extrairLeituraDocumento', () => {
     expect(r.leitura).toMatchObject({ tipo: 'outro', rg: '12.345.678-9', orgao_emissor: 'SSP/SP' });
   });
 
+  it('campo lido com tipo ausente, nulo ou ilegível: tipo vira outro', () => {
+    expect(extrairLeituraDocumento('{"nome":"Ana Souza"}', HOJE).leitura.tipo).toBe('outro');
+    expect(extrairLeituraDocumento('{"tipo":null,"cpf":"52998224725"}', HOJE).leitura.tipo).toBe('outro');
+    expect(extrairLeituraDocumento('{"tipo":"N/A","rg":"12.345.678-9"}', HOJE).leitura.tipo).toBe('outro');
+  });
+
   it('rg sem dígito, longo demais ou com caractere estranho vira null; órgão com dígito ou longo vira null', () => {
     const r = extrairLeituraDocumento(
       '{"nome":"Ana Souza","rg":"ABC","orgao_emissor":"SSP1"}',
