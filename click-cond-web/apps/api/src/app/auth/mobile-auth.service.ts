@@ -5518,9 +5518,10 @@ export class MobileAuthService {
         // Foto trocada pelo app (Perfil > Editar): o `tickSyncRetry` só refaz os pendentes, então quem já
         // estava `synced` ficava com o rosto antigo no facial. O sync confere consentimento e idade sozinho.
         // Sem await, como o `fireFacialSync` do MoradoresService. A mesma URL reenviada não dispara nada.
-        if (photoUrl !== null && photoUrl !== atual.foto_pessoa) {
+        // Entrega A: foto nova é avaliada (caixa do rosto no cache, para o recorte do terminal) antes do sync.
+        if (photoUrl && photoUrl !== atual.foto_pessoa) {
           void Promise.resolve()
-            .then(() => this.facial.syncMorador(idMorador))
+            .then(() => this.facial.syncDepoisDeFotoNova('morador', idMorador))
             .catch((err: any) => this.logger.warn(`Sync facial do morador ${idMorador} (foto pelo app) falhou: ${err?.message ?? err}`));
         }
 

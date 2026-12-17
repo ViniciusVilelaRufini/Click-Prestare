@@ -45,7 +45,7 @@ describe('MoradoresService - Validação de Menor de 18 Anos', () => {
       exigirArquivoDoRegistro: jest.fn(async () => undefined),
       uploadDataUrl: jest.fn().mockResolvedValue('https://storage/foto.jpg'),
     };
-    const facialMock: any = { syncMorador: jest.fn().mockResolvedValue({}) };
+    const facialMock: any = { syncMorador: jest.fn().mockResolvedValue({}), syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn() };
     const auditoriaMock: any = { registrar: jest.fn().mockResolvedValue({}) };
     const superlogicaMock: any = { enviarMorador: jest.fn().mockResolvedValue({ enviado: false }) };
 
@@ -285,7 +285,7 @@ describe('MoradoresService.update - fecha o mesmo buraco de maioridade que exist
       exigirArquivoDoRegistro: jest.fn(async () => undefined),
       uploadDataUrl: jest.fn().mockResolvedValue('https://storage/foto.jpg'),
     };
-    const facialMock: any = { syncMorador: jest.fn().mockResolvedValue({}) };
+    const facialMock: any = { syncMorador: jest.fn().mockResolvedValue({}), syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn() };
     const auditoriaMock: any = { registrar: jest.fn().mockResolvedValue({}) };
     const superlogicaMock: any = { enviarMorador: jest.fn().mockResolvedValue({ enviado: false }) };
 

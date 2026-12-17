@@ -71,6 +71,12 @@ describe('Consentimento declarado no próprio cadastro (Pessoas/Visitas)', () =>
     const visitasService = new VisitasService(prisma, pessoasService);
     const facial: any = {
       syncVisitante: jest.fn().mockResolvedValue({}),
+      // Entrega A: foto nova vai pela avaliação antes do sync — a declaração tem de estar gravada antes dela.
+      syncDepoisDeFotoNova: jest.fn(async () => {
+        ordem.push('sync');
+        return {};
+      }),
+      avaliarFotoAoSalvar: jest.fn(),
       syncPessoa: jest.fn(async () => {
         ordem.push('sync');
         return {};

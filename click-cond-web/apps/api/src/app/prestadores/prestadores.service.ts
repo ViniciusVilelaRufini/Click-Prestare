@@ -92,9 +92,15 @@ export class PrestadoresService {
   }
 
   /** Empurra (ou remove) o rosto do prestador nos terminais faciais, sem bloquear a resposta. */
-  private fireFacialSync(idPrestador: number) {
-    this.facial
-      .syncPrestadorServico(idPrestador)
+  /**
+   * `fotoNova` (Entrega A): este pedido gravou uma foto_pessoa não vazia e diferente da anterior — a foto é
+   * avaliada (caixa do rosto no cache, para o recorte do terminal) antes do sync, com teto de espera.
+   */
+  private fireFacialSync(idPrestador: number, fotoNova = false) {
+    (fotoNova
+      ? this.facial.syncDepoisDeFotoNova('prestador', idPrestador)
+      : this.facial.syncPrestadorServico(idPrestador)
+    )
       .catch((err) =>
         this.logger.warn(
           `Sync facial prestador ${idPrestador} falhou: ${err?.message ?? err}`,
@@ -803,7 +809,8 @@ export class PrestadoresService {
       }
     }
 
-    this.fireFacialSync(criado.id);
+    // Foto nova: o pedido trouxe uma foto e ela não é a que o cadastro existente já tinha.
+    this.fireFacialSync(criado.id, !!fotoPes && fotoPes !== (existing?.foto_pessoa ?? null));
     return semPermissoesSalvas(criado);
   }
 
@@ -1055,7 +1062,7 @@ export class PrestadoresService {
       // Troca de e-mail sem a flag: o login do prestador acompanhou na transação acima. Sem isto ele ficava com o
       // e-mail antigo, fora do alcance de re-credenciar, revogar e remover.
 
-      this.fireFacialSync(atualizado.id);
+      this.fireFacialSync(atualizado.id, !!fotoPes && fotoPes !== (atual.foto_pessoa ?? null));
       // C10 (12/12): a foto trocada ficava no bucket para sempre. Depois do commit, a antiga sai se nada
       // mais a referencia (nunca lança; o que falhar a varredura diária de órfãos apaga).
       await apagarFotosSemReferencia(

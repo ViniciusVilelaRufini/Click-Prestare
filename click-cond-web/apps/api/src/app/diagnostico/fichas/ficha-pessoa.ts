@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { FacialService } from '../../facial/facial.service';
+import { FacialService, TipoFotoFacial } from '../../facial/facial.service';
 import { moradorSemUnidade } from '../../facial/morador-sem-unidade.util';
 import {
   contextoVisita,
@@ -171,6 +171,8 @@ interface Perfil {
   extras: CorrecaoOferecida[];
   /** Sync do tipo; null = não dá para regravar por aqui. */
   sincronizar: (() => Promise<any>) | null;
+  /** Tipo do alvo para a avaliação da foto antes de regravar (Entrega A: libera o recorte da foto atual). */
+  tipoFoto: TipoFotoFacial;
   historico: () => Promise<EventoAcesso[]>;
   /** Morador comum não é gravado nos faciais de área com reserva: ficam fora da conta. */
   excluiAreasComReserva: boolean;
@@ -460,6 +462,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ROTEIRO.fotoMorador,
       extras,
       sincronizar: () => this.facial.syncMorador(m.id),
+      tipoFoto: 'morador',
       historico: async () => {
         const lista: any[] = await this.facial.listAcessosPessoa('morador', m.id, LIMITE_HISTORICO);
         return lista.filter((a) => a.id_condominio === idCondominio);
@@ -566,6 +569,7 @@ export class FichaPessoa implements Ficha {
       extras,
       // Com a migração de Pessoas ligada, syncVisitante lê o id como Visitas.id: outra pessoa. Não regravar.
       sincronizar: pessoasMigrationEnabled(this.prisma) ? null : () => this.facial.syncVisitante(v.id),
+      tipoFoto: 'visitante',
       historico: () => this.historicoPorColuna(idCondominio, 'id_visitante', v.id),
       excluiAreasComReserva: false,
     };
@@ -659,6 +663,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ehPrestador ? ROTEIRO.fotoPrestador : ROTEIRO.fotoVisitante,
       extras,
       sincronizar: () => this.facial.syncPessoa(p.id),
+      tipoFoto: 'pessoa',
       historico: () => this.historicoPorColuna(idCondominio, 'id_pessoa_ref', p.id),
       excluiAreasComReserva: false,
     };
@@ -754,6 +759,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ROTEIRO.fotoFuncionario,
       extras,
       sincronizar: () => this.facial.syncPrestadorServico(s.id),
+      tipoFoto: 'prestador',
       historico: () => this.historicoPorColuna(idCondominio, 'id_prestador', s.id),
       excluiAreasComReserva: false,
     };
@@ -947,7 +953,7 @@ export class FichaPessoa implements Ficha {
         codigo: 'regravar_rosto',
         titulo: 'Regravar o rosto no facial',
         autonomia: 'sozinha',
-        executar: (quem: QuemAge) => this.regravar(pf.id, nome, sincronizar, quem),
+        executar: (quem: QuemAge) => this.regravar(pf.tipoFoto, pf.id, nome, sincronizar, quem),
       });
     }
     correcoes.push(...pf.extras);
@@ -1025,12 +1031,16 @@ export class FichaPessoa implements Ficha {
   }
 
   private async regravar(
+    tipo: TipoFotoFacial,
     id: number,
     nome: string,
     sincronizar: () => Promise<any>,
     quem: QuemAge,
   ): Promise<{ ok: boolean; texto: string }> {
     this.logger.log(`Regravando rosto (${id}) a pedido de ${quem.tipo}`);
+    // Entrega A: avalia a foto atual antes (origem `salvar`, grava a caixa do rosto e `recortar = 1` no cache),
+    // para o rosto regravado ir recortado. Nunca lança; sem base ou falha, regrava como antes.
+    await this.facial.avaliarFotoAoSalvar(tipo, id);
     const r: any = await sincronizar();
     // Concluído pelas regras do sync: a pessoa não deve ter rosto agora e ele saiu (ou não havia).
     if (r?.ok && (r?.removed || r?.syncState === 'revoked')) {

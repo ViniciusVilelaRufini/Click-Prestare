@@ -129,7 +129,7 @@ describe('visitantes — arquivos recebidos do cliente', () => {
         },
         users: { findMany: jest.fn(async () => []), findUnique: jest.fn(async () => ({ id: 2, name: 'Morador A' })) },
       };
-      const facial: any = { syncVisitante: jest.fn().mockResolvedValue({}) };
+      const facial: any = { syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn(), syncVisitante: jest.fn().mockResolvedValue({}) };
       const service = new VisitantesService(
         prisma, notifications, storageReal(), facial, { registrar: jest.fn() } as any, tenant, {} as any, undefined as any,
       );
@@ -314,7 +314,7 @@ describe('visitantes — arquivos recebidos do cliente', () => {
       };
       const pessoasService = new PessoasService(prisma);
       const visitasService = new VisitasService(prisma, pessoasService);
-      const facial: any = { syncVisitante: jest.fn().mockResolvedValue({}), syncPessoa: jest.fn().mockResolvedValue({}) };
+      const facial: any = { syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn(), syncVisitante: jest.fn().mockResolvedValue({}), syncPessoa: jest.fn().mockResolvedValue({}) };
       const service = new VisitantesService(
         prisma, notifications, storageReal(), facial, { registrar: jest.fn() } as any, tenant, {} as any, visitasService,
       );

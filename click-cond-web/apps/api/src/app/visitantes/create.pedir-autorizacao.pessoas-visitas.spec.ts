@@ -87,7 +87,8 @@ describe('create (Pessoas/Visitas) — Cadastrar e pedir autorização', () => {
     expect(dados.liberado).toBe(1);
     expect(dados.codigo_acesso).toBe('123456');
     expect(notifications.sendPushNotification).toHaveBeenCalled();
-    expect(s.fireFacialSyncPessoa).toHaveBeenCalledWith(2000300);
+    // Entrega A: com foto no cadastro, a foto vai pela avaliação antes do sync.
+    expect(s.fireFacialSyncPessoa).toHaveBeenCalledWith(2000300, true);
     expect(s.solicitarAutorizacaoViaPessoasVisitas).not.toHaveBeenCalled();
   });
 
@@ -96,7 +97,7 @@ describe('create (Pessoas/Visitas) — Cadastrar e pedir autorização', () => {
   it('sem foto: o PIN sozinho dispara o sync do facial (credencial no terminal)', async () => {
     const { svc, s } = montar();
     await svc.create({ ...dto, foto_pessoa: undefined } as any, porteiro);
-    expect(s.fireFacialSyncPessoa).toHaveBeenCalledWith(2000300);
+    expect(s.fireFacialSyncPessoa).toHaveBeenCalledWith(2000300, false);
   });
 
   it('sem foto e pedindo autorização: nada vai ao facial (sem PIN)', async () => {

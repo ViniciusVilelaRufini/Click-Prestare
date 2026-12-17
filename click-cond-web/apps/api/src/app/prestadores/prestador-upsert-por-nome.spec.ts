@@ -36,7 +36,7 @@ describe('PrestadoresService.create — upsert por nome respeita o dono', () => 
       },
     };
     const storage: any = { isDataUrl: (v: string) => v.startsWith('data:'), uploadDataUrl: jest.fn(async () => 'https://s3/atacante.jpg') };
-    const facial: any = { syncPrestadorServico: jest.fn(async () => undefined) };
+    const facial: any = { syncPrestadorServico: jest.fn(async () => undefined), syncDepoisDeFotoNova: jest.fn(async () => undefined), avaliarFotoAoSalvar: jest.fn() };
     const tenant: any = {
       assertCondominio: jest.fn(async () => undefined),
       assertPermissaoFuncionario: jest.fn(async () => undefined),

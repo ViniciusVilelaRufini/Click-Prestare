@@ -737,9 +737,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private fireFacialSync(idVisitante: number) {
-    this.facial
-      .syncVisitante(idVisitante)
+  /**
+   * `fotoNova` (Entrega A): este pedido gravou uma foto_pessoa não vazia e diferente da anterior — a foto é
+   * avaliada (caixa do rosto no cache, para o recorte do terminal) antes do sync, com teto de espera.
+   */
+  private fireFacialSync(idVisitante: number, fotoNova = false) {
+    (fotoNova ? this.facial.syncDepoisDeFotoNova('visitante', idVisitante) : this.facial.syncVisitante(idVisitante))
       .catch((err) => this.logger.warn(`Sync facial visitante ${idVisitante} falhou: ${err?.message ?? err}`));
   }
 
@@ -2660,7 +2663,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     if (campoFacialMudou) {
       for (const r of records) {
-        this.fireFacialSync(r.id);
+        this.fireFacialSync(r.id, !!fotoPes && fotoPes !== (r.foto_pessoa ?? null));
       }
     }
 
@@ -2734,6 +2737,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       : this.fotosReaproveitaveisLegado(dto, aptosDoChamador);
     let fotoDoc = await this.resolveFoto(dto.foto_documento, reaproveitaveis);
     let fotoPes = await this.resolveFoto(dto.foto_pessoa, reaproveitaveis);
+    // Entrega A: a foto que ESTE pedido trouxe (a herdada de um cadastro anterior, abaixo, não é foto nova).
+    const fotoDoPedido = fotoPes;
 
     // Se o usuário está liberando nova visita para um visitante existente e corrigiu o nome/dados,
     // atualiza o histórico anterior desse visitante para evitar duplicidade de "Vinicius dd" e "Vinicius Vilela".
@@ -2869,7 +2874,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
       // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
       if (fotoPes) {
-        this.fireFacialSync(updated.id);
+        this.fireFacialSync(updated.id, !!fotoDoPedido && fotoDoPedido !== (existingActive.foto_pessoa ?? null));
       }
 
       // `reaproveitado`: a tela avisa que NAO foi criado um cadastro novo (o agendamento anterior foi religado).
@@ -2947,7 +2952,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // `sem_facial` corta isso para a foto vinda do convite por link, cujo
     // consentimento não cobre biometria. Ver o DTO.
     if (fotoPes && dto.sem_facial !== true) {
-      this.fireFacialSync(visitante.id);
+      this.fireFacialSync(visitante.id, !!fotoDoPedido);
     }
 
     return this.semCamposSensiveis(visitante, recortar);
@@ -3155,7 +3160,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // `sem_facial` do caminho legado. Sem foto, o PIN sozinho também vai: vira credencial no facial
     // (PIN e QR no terminal, 13/12). Com foto e `sem_facial`, segue de fora como antes.
     if (!pedirAutorizacao && (fotoPes ? dto.sem_facial !== true : !!pin)) {
-      this.fireFacialSyncPessoa(visita.id_pessoa);
+      this.fireFacialSyncPessoa(visita.id_pessoa, !!fotoPes);
     }
 
     let avisados: number | undefined;
@@ -3294,9 +3299,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private fireFacialSyncPessoa(idPessoa: number) {
-    this.facial
-      .syncPessoa(idPessoa)
+  /** `fotoNova`: como no fireFacialSync (Entrega A). */
+  private fireFacialSyncPessoa(idPessoa: number, fotoNova = false) {
+    (fotoNova ? this.facial.syncDepoisDeFotoNova('pessoa', idPessoa) : this.facial.syncPessoa(idPessoa))
       .catch((err) => this.logger.warn(`Sync facial pessoa ${idPessoa} falhou: ${err?.message ?? err}`));
   }
 
@@ -3655,6 +3660,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Visitante não encontrado.');
     }
 
+    // Entrega A: foto nova só se ESTE pedido gravou (o morador de pessoa compartilhada tem os dados ignorados).
+    const fotoNovaDaPessoa =
+      !!pessoaData.foto_pessoa && pessoaData.foto_pessoa !== (updatedVisita.pessoa?.foto_pessoa ?? null);
     if (Object.keys(pessoaData).length > 0) {
       try {
         const pessoaAtualizada = await this.prisma.pessoas.update({
@@ -3682,7 +3690,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dto.data_hora_inicio !== undefined ||
       dto.dias_semana !== undefined;
     if (precisaSyncFacial) {
-      this.fireFacialSyncPessoa(updatedVisita.id_pessoa);
+      this.fireFacialSyncPessoa(updatedVisita.id_pessoa, fotoNovaDaPessoa);
     }
 
     const label = updatedVisita.is_prestador === 1 ? 'Prestador' : 'Visitante';
@@ -4012,7 +4020,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dto.categorias !== undefined ||
       dto.bloqueado !== undefined;
     if (campoFacialMudou) {
-      this.fireFacialSyncPessoa(pessoa.id);
+      this.fireFacialSyncPessoa(pessoa.id, !!pessoaData.foto_pessoa && pessoaData.foto_pessoa !== (pessoa.foto_pessoa ?? null));
     }
 
     // C10 (12/12): a foto trocada ficava no bucket para sempre. Depois da gravação, a antiga sai se nada
@@ -5372,7 +5380,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         dto.data_hora_inicio !== undefined ||
         (dto as any).dias_semana !== undefined;
       if (precisaSyncFacial) {
-        this.fireFacialSync(updated.id);
+        this.fireFacialSync(updated.id, !!fotoPes && fotoPes !== (refLegado.foto_pessoa ?? null));
       }
       const label = updated.is_prestador === 1 ? 'Prestador' : 'Visitante';
       await this.auditoria.registrar({

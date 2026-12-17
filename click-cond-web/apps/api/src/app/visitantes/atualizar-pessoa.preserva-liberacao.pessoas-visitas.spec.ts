@@ -60,7 +60,7 @@ describe('atualizarPessoa (Pessoas/Visitas) — editar não revoga liberação',
     const data = prisma.visitas.updateMany.mock.calls[0][0].data;
     expect(data.is_prestador).toBe(0);
     expect(data.liberado).toBe(0);
-    expect(sync).toHaveBeenCalledWith(20);
+    expect(sync).toHaveBeenCalledWith(20, false);
   });
 
   it('visitante → prestador não mexe em liberado', async () => {

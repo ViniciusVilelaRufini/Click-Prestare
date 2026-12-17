@@ -104,6 +104,7 @@ function montar(o: Opcoes = {}) {
     syncVisitante: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f2' })),
     syncPessoa: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f3' })),
     syncPrestadorServico: jest.fn(async () => ({ ok: true, status: 'synced', face_id: 'f4' })),
+    avaliarFotoAoSalvar: jest.fn(async () => 'avaliada'),
     listAcessosPessoa: resolveOuLanca(o.acessos ?? []),
     gatedAreaDeviceIds: jest.fn(async () => o.areas ?? new Set<number>()),
     vagasVigentesComPrazoRemoto: jest.fn(async () => new Set<number>()),
@@ -226,6 +227,24 @@ describe('FichaPessoa (morador)', () => {
     expect(facial.syncMorador).toHaveBeenCalledWith(812);
     expect(out.ok).toBe(true);
     expect(out.texto).toMatch(/Regravei o rosto de Ana/);
+  });
+
+  it('ficha: regravar avalia a foto antes de sincronizar', async () => {
+    const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+    const r = await ficha.conferir(ctx, alvo);
+    const correcao = r.correcoes.find((c) => c.codigo === 'regravar_rosto')!;
+    await correcao.executar!(ia);
+    expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('morador', 812);
+    expect(facial.avaliarFotoAoSalvar.mock.invocationCallOrder[0]).toBeLessThan(facial.syncMorador.mock.invocationCallOrder[0]);
+  });
+
+  it('ficha: avaliação que falha não impede o regravar', async () => {
+    const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+    facial.avaliarFotoAoSalvar.mockResolvedValueOnce('falhou');
+    const r = await ficha.conferir(ctx, alvo);
+    const out = await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.syncMorador).toHaveBeenCalledWith(812);
+    expect(out.ok).toBe(true);
   });
 
   it('regravar que fica pendente não diz que deu certo', async () => {
@@ -869,6 +888,7 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     expect(v(r, 'visita').estado).toBe('ok');
     expect(facial.vagasVigentesComPrazoRemoto).toHaveBeenCalled();
     const out = await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('pessoa', 2000001);
     expect(facial.syncPessoa).toHaveBeenCalledWith(2000001);
     expect(out.ok).toBe(true);
   });
@@ -922,6 +942,7 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     const r = await ficha.conferir(ctx, { tipo: 'prestador', id: 40 });
     expect(v(r, 'prestador_dias').estado).toBe('ok');
     await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('prestador', 40);
     expect(facial.syncPrestadorServico).toHaveBeenCalledWith(40);
   });
 
@@ -989,6 +1010,7 @@ describe('FichaPessoa (visitante, pessoa e prestador)', () => {
     const { ficha, facial } = montar({ visitante: { ...visitanteBase(), face_sync_status: 'pending' } });
     const r = await ficha.conferir(ctx, { tipo: 'visitante', id: 70 });
     await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+    expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('visitante', 70);
     expect(facial.syncVisitante).toHaveBeenCalledWith(70);
   });
 

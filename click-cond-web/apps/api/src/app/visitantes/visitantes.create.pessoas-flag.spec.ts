@@ -43,6 +43,8 @@ describe('VisitantesService.create — flag PESSOAS_MIGRATION_ENABLED', () => {
   const storage: any = { isDataUrl: () => false, uploadDataUrl: jest.fn(), exigirArquivoDoRegistro: jest.fn(async () => undefined) };
   const facial: any = {
     syncVisitante: jest.fn().mockResolvedValue({}),
+    syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}),
+    avaliarFotoAoSalvar: jest.fn(),
     syncPessoa: jest.fn().mockResolvedValue({}),
   };
   const tenant: any = {

@@ -30,7 +30,12 @@ function montar(opts: { fotoNova: string; sync?: jest.Mock } ) {
     uploadDataUrl: jest.fn(async () => opts.fotoNova),
     exigirArquivoDoRegistro: jest.fn(async () => undefined),
   };
-  const facial: any = { syncMorador: opts.sync ?? jest.fn(async () => ({})) };
+  // Entrega A: a foto nova vai pela avaliação antes do sync (syncDepoisDeFotoNova chama o syncMorador).
+  const facial: any = {
+    syncMorador: jest.fn(async () => ({})),
+    syncDepoisDeFotoNova: opts.sync ?? jest.fn(async () => ({})),
+    avaliarFotoAoSalvar: jest.fn(),
+  };
   const tenant: any = { assertEntidade: jest.fn(async () => undefined), assertPermissaoFuncionario: jest.fn(async () => undefined) };
   const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 'tok') } as any, {} as any, storage, facial, tenant, {} as any, {} as any, {} as any, {} as any);
   return { svc, facial, tx };
@@ -43,8 +48,8 @@ describe('saveMorador (app) — foto nova vai ao facial', () => {
     const { svc, facial, tx } = montar({ fotoNova: 'https://bucket.s3.amazonaws.com/moradores/nova.jpg' });
     await svc.saveMorador({ morador: { id: 10, photo: 'data:image/jpeg;base64,AAAA' } }, true, titular);
     expect(tx.moradores.update.mock.calls[0][0].data).toMatchObject({ foto_pessoa: 'https://bucket.s3.amazonaws.com/moradores/nova.jpg' });
-    expect(facial.syncMorador).toHaveBeenCalledTimes(1);
-    expect(facial.syncMorador).toHaveBeenCalledWith(10);
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledTimes(1);
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 10);
   });
 
   it('saveMorador: mesma foto não chama syncMorador', async () => {
@@ -52,12 +57,14 @@ describe('saveMorador (app) — foto nova vai ao facial', () => {
     const { svc, facial } = montar({ fotoNova: FOTO_ATUAL });
     await svc.saveMorador({ morador: { id: 10, nome: 'V', photo: FOTO_ATUAL } }, true, titular);
     expect(facial.syncMorador).not.toHaveBeenCalled();
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
   });
 
   it('saveMorador: edição sem foto não chama syncMorador', async () => {
     const { svc, facial } = montar({ fotoNova: FOTO_ATUAL });
     await svc.saveMorador({ morador: { id: 10, nome: 'Novo nome' } }, true, titular);
     expect(facial.syncMorador).not.toHaveBeenCalled();
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
   });
 
   it('saveMorador: falha do sync não derruba a edição', async () => {

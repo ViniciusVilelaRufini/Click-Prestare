@@ -38,8 +38,13 @@ describe('PrestadoresService — arquivos das fotos', () => {
       assertPermissaoFuncionario: jest.fn(async () => undefined),
     };
     const storage: any = { enabled: true, isDataUrl: () => false, uploadDataUrl: jest.fn(), exigirArquivoDoRegistro: jest.fn(async () => undefined) };
-    const facial: any = { syncPrestadorServico: jest.fn(async () => ({})), unsyncPrestadorServico: jest.fn(async () => ({})) };
-    return { svc: new PrestadoresService(prisma, storage, facial, tenant), prisma, storage };
+    const facial: any = {
+      syncPrestadorServico: jest.fn(async () => ({})),
+      unsyncPrestadorServico: jest.fn(async () => ({})),
+      syncDepoisDeFotoNova: jest.fn(async () => ({})),
+      avaliarFotoAoSalvar: jest.fn(),
+    };
+    return { svc: new PrestadoresService(prisma, storage, facial, tenant), prisma, storage, facial };
   }
 
   beforeEach(() => (apagarFotosSemReferencia as jest.Mock).mockClear());
@@ -61,5 +66,32 @@ describe('PrestadoresService — arquivos das fotos', () => {
     await svc.update(1, { nome: 'Outro', foto_pessoa: ANTIGA } as any, 1, sindico);
     const chamadas = (apagarFotosSemReferencia as jest.Mock).mock.calls;
     expect(chamadas.every(([, , urls]) => urls.length === 0)).toBe(true);
+  });
+
+  describe('Entrega A: foto nova passa pela avaliação antes do sync', () => {
+    it('prestador: update com foto nova → syncDepoisDeFotoNova("prestador", id); sem foto → syncPrestadorServico', async () => {
+      const a = build();
+      await a.svc.update(1, { foto_pessoa: 'https://pub/prestadores/nova.jpg' } as any, 1, sindico);
+      expect(a.facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('prestador', 1);
+      expect(a.facial.syncPrestadorServico).not.toHaveBeenCalled();
+
+      const b = build();
+      await b.svc.update(1, { nome: 'Outro' } as any, 1, sindico);
+      expect(b.facial.syncPrestadorServico).toHaveBeenCalledWith(1);
+      expect(b.facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+    });
+
+    it('prestador: update reenviando a mesma foto → sync de hoje, sem avaliação', async () => {
+      const { svc, facial } = build();
+      await svc.update(1, { nome: 'Outro', foto_pessoa: ANTIGA } as any, 1, sindico);
+      expect(facial.syncPrestadorServico).toHaveBeenCalledWith(1);
+      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+    });
+
+    it('prestador: remover a foto → sync de hoje (tira o rosto), sem avaliação', async () => {
+      const { svc, facial } = build();
+      await svc.update(1, { foto_pessoa: null } as any, 1, sindico);
+      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+    });
   });
 });
