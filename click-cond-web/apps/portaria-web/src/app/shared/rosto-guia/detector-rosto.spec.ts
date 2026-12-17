@@ -1,6 +1,45 @@
-import { __zerarDetectorRostoParaTeste, carregarDetectorRosto, dicaDaImagem } from './detector-rosto';
+import {
+  PRAZO_CARGA_DETECTOR_MS,
+  __zerarDetectorRostoParaTeste,
+  carregarDetectorRosto,
+  dicaDaImagem,
+} from './detector-rosto';
+import { aceitarFotoDeUpload } from './aceitar-foto-upload';
 
 type Modulo = typeof import('@mediapipe/tasks-vision');
+
+function video(w: number, h: number, readyState: number): HTMLVideoElement {
+  const v = document.createElement('video');
+  Object.defineProperty(v, 'videoWidth', { value: w });
+  Object.defineProperty(v, 'videoHeight', { value: h });
+  Object.defineProperty(v, 'readyState', { value: readyState });
+  return v;
+}
+
+function imagem(w: number, h: number, complete: boolean, larguraLayout = 0): HTMLImageElement {
+  const i = document.createElement('img');
+  Object.defineProperty(i, 'naturalWidth', { value: w });
+  Object.defineProperty(i, 'naturalHeight', { value: h });
+  Object.defineProperty(i, 'complete', { value: complete });
+  Object.defineProperty(i, 'width', { value: larguraLayout });
+  Object.defineProperty(i, 'height', { value: larguraLayout });
+  return i;
+}
+
+async function detectorFalso() {
+  const fake = {
+    detectForVideo: jest.fn(() => ({ detections: [] })),
+    detect: jest.fn(() => ({ detections: [] })),
+    setOptions: jest.fn(async () => undefined),
+    close: jest.fn(),
+  };
+  const importar = async () =>
+    ({
+      FilesetResolver: { forVisionTasks: async () => ({}) },
+      FaceDetector: { createFromOptions: async () => fake },
+    }) as unknown as Modulo;
+  return { fake, det: (await carregarDetectorRosto(importar))! };
+}
 
 describe('carregarDetectorRosto', () => {
   beforeEach(() => __zerarDetectorRostoParaTeste());
@@ -58,9 +97,9 @@ describe('carregarDetectorRosto', () => {
     expect(await carregarDetectorRosto(importar)).toBe(det);
     expect(importar).toHaveBeenCalledTimes(1);
 
-    const video = { videoWidth: 400, videoHeight: 600 } as unknown as HTMLVideoElement;
-    const quadro = det!.analisarVideo(video, 1000);
-    expect(detectForVideo).toHaveBeenCalledWith(video, 1000);
+    const v = video(400, 600, 4);
+    const quadro = det!.analisarVideo(v, 1000);
+    expect(detectForVideo).toHaveBeenCalledWith(v, 1000);
     expect(quadro.rostos).toHaveLength(1);
     const [rosto] = quadro.rostos;
     expect(rosto.esq).toBeCloseTo(0.25);
@@ -74,7 +113,7 @@ describe('carregarDetectorRosto', () => {
     expect(quadro.nitidez).toBeNull();
 
     // O mesmo instante duas vezes não pode voltar o relógio do modo VIDEO.
-    det!.analisarVideo(video, 1000);
+    det!.analisarVideo(v, 1000);
     expect((detectForVideo.mock.calls[1] as unknown[])[1]).toBeGreaterThan(1000);
   });
 
@@ -97,9 +136,67 @@ describe('carregarDetectorRosto', () => {
         FaceDetector: { createFromOptions: async () => fake },
       }) as unknown as Modulo;
     const det = await carregarDetectorRosto(importar);
-    const img = { naturalWidth: 300, naturalHeight: 400 } as unknown as HTMLImageElement;
+    const img = imagem(300, 400, true);
     expect(det!.analisarImagem(img)).toEqual({ rostos: [], brilho: null, nitidez: null });
     expect(ordem).toEqual(['IMAGE', 'detect', 'VIDEO']);
+  });
+});
+
+describe('fonte sem quadro', () => {
+  beforeEach(() => __zerarDetectorRostoParaTeste());
+  const VAZIO = { rostos: [], brilho: null, nitidez: null };
+
+  it('<img> ainda carregando (complete=false) → quadro vazio, sem chamar o MediaPipe', async () => {
+    const { fake, det } = await detectorFalso();
+    expect(det.analisarVideo(imagem(300, 400, false), 1)).toEqual(VAZIO);
+    expect(fake.detectForVideo).not.toHaveBeenCalled();
+  });
+
+  it('<img> sem naturalWidth não usa a largura do layout', async () => {
+    const { fake, det } = await detectorFalso();
+    expect(det.analisarVideo(imagem(0, 0, true, 320), 1)).toEqual(VAZIO);
+    expect(det.analisarImagem(imagem(0, 0, true, 320))).toEqual(VAZIO);
+    expect(fake.detectForVideo).not.toHaveBeenCalled();
+    expect(fake.detect).not.toHaveBeenCalled();
+  });
+
+  it('<video> com readyState < 2 → quadro vazio; com 2 → analisa', async () => {
+    const { fake, det } = await detectorFalso();
+    expect(det.analisarVideo(video(640, 480, 1), 1)).toEqual(VAZIO);
+    expect(fake.detectForVideo).not.toHaveBeenCalled();
+    det.analisarVideo(video(640, 480, 2), 2);
+    expect(fake.detectForVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it('canvas mede pela largura e altura', async () => {
+    const { fake, det } = await detectorFalso();
+    const c = document.createElement('canvas');
+    c.width = 0;
+    expect(det.analisarImagem(c)).toEqual(VAZIO);
+    c.width = 200;
+    c.height = 100;
+    det.analisarImagem(c);
+    expect(fake.detect).toHaveBeenCalledWith(c);
+  });
+});
+
+describe('prazo da carga no upload', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('prazo de 4 s', () => expect(PRAZO_CARGA_DETECTOR_MS).toBe(4000));
+
+  it('carga que nunca resolve → 4 s depois a foto é aceita sem perguntar', async () => {
+    jest.useFakeTimers();
+    const nunca = jest.fn(() => new Promise<never>(() => undefined));
+    const c = jest.fn(() => false);
+    let resultado: boolean | undefined;
+    void aceitarFotoDeUpload('data:image/jpeg;base64,xx', (d) => dicaDaImagem(d, nunca), c).then((r) => (resultado = r));
+    await jest.advanceTimersByTimeAsync(PRAZO_CARGA_DETECTOR_MS - 1);
+    expect(resultado).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(resultado).toBe(true);
+    expect(c).not.toHaveBeenCalled();
+    expect(nunca).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -25,18 +25,30 @@ export interface DetectorRostoNavegador {
 
 const CAMINHO_WASM = '/mediapipe/wasm';
 const CAMINHO_MODELO = '/mediapipe/blaze_face_short_range.tflite';
+/**
+ * Prazo da carga do detector no upload (o 1º carregamento baixa ~15 MB de
+ * WASM). Estourou: a foto segue sem dica e sem confirmação; o memo continua
+ * carregando em segundo plano para o próximo upload ou câmera.
+ */
+export const PRAZO_CARGA_DETECTOR_MS = 4000;
 /** Largura do recorte do rosto usado para medir brilho e nitidez. */
 const LARGURA_MEDIDA = 64;
 
 const QUADRO_VAZIO = (): QuadroAnalisado => ({ rostos: [], brilho: null, nitidez: null });
 
+/**
+ * Tamanho do QUADRO (não do layout). Sem quadro decodificado ainda (<img>
+ * carregando, <video> com readyState < 2) devolve 0 × 0: o MediaPipe lançaria
+ * e o guia desligaria.
+ */
 function dimensoes(fonte: FonteQuadro): { w: number; h: number } {
-  const v = fonte as HTMLVideoElement;
-  const i = fonte as HTMLImageElement;
-  const c = fonte as HTMLCanvasElement;
-  const w = v.videoWidth || i.naturalWidth || c.width || 0;
-  const h = v.videoHeight || i.naturalHeight || c.height || 0;
-  return { w, h };
+  if (typeof HTMLVideoElement !== 'undefined' && fonte instanceof HTMLVideoElement) {
+    return fonte.readyState >= 2 ? { w: fonte.videoWidth, h: fonte.videoHeight } : { w: 0, h: 0 };
+  }
+  if (typeof HTMLImageElement !== 'undefined' && fonte instanceof HTMLImageElement) {
+    return fonte.complete ? { w: fonte.naturalWidth, h: fonte.naturalHeight } : { w: 0, h: 0 };
+  }
+  return { w: fonte.width ?? 0, h: fonte.height ?? 0 };
 }
 
 function paraRostos(deteccoes: Detection[], w: number, h: number): RostoNoQuadro[] {
@@ -186,7 +198,12 @@ export async function dicaDaImagem(
   dataUrl: string,
   carregar: () => Promise<DetectorRostoNavegador | null> = () => carregarDetectorRosto(),
 ): Promise<DicaRosto | null> {
-  const det = await carregar();
+  let prazo: ReturnType<typeof setTimeout> | undefined;
+  const det = await Promise.race([
+    carregar().catch(() => null),
+    new Promise<null>((resolve) => (prazo = setTimeout(() => resolve(null), PRAZO_CARGA_DETECTOR_MS))),
+  ]);
+  clearTimeout(prazo);
   if (!det) return null;
   const img = await abrirImagem(dataUrl);
   if (!img) return null;
