@@ -42,6 +42,8 @@ export const MORADOR_TETO_MS = 30 * 60_000;
 export const PORTEIRO_ESTADO_TTL_MS = 10 * 60_000;
 /** Gravação do estado do porteiro em conflito (outra instância gravou no meio): relê e reprocessa até isto. */
 const PORTEIRO_TENTATIVAS = 3;
+/** A janela do serviço de voz: com isto de caracteres ou mais, a 1ª linha pode ter vindo cortada. */
+const JANELA_VOZ_CARACTERES = 600;
 
 /** O que o app do morador que atendeu lê da escuta (CPF completo: só a API usa, nunca vai ao app). */
 export interface EscutaDoMorador {
@@ -279,6 +281,8 @@ export class InterfoneEscutaService {
    */
   private async ouvirFalasNovas(id: number, texto: string): Promise<Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'>> {
     const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
+    // Revisão final 17/12 (m-3): janela cheia, 1ª linha talvez cortada no começo ("ome é Ana"): fica de fora.
+    if (texto.length >= JANELA_VOZ_CARACTERES && linhas.length > 1) linhas.shift();
     const marcas = linhas.map(marcaDaFala);
     const chave = chavePorteiro(id);
     for (let tentativa = 0; tentativa < PORTEIRO_TENTATIVAS; tentativa++) {
@@ -301,7 +305,14 @@ export class InterfoneEscutaService {
         const gravou = lido
           ? await this.estadoComp.substituirSe(chave, lido, novo, PORTEIRO_ESTADO_TTL_MS)
           : await this.estadoComp.criarSeAusente(chave, novo, PORTEIRO_ESTADO_TTL_MS);
-        if (gravou) return r;
+        if (gravou) {
+          // Revisão final 17/12 (m-2): o fim chegou enquanto este trecho gravava: some com o estado e não sugere.
+          if (await this.terminou(id)) {
+            await this.esquecerPorteiro(id);
+            return {};
+          }
+          return r;
+        }
       } catch {
         this.logger.warn(`escuta porteiro chamada=${id} estado não gravado`);
         return r;

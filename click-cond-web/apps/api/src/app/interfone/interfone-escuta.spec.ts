@@ -845,6 +845,34 @@ describe('InterfoneEscutaService — escuta do porteiro: janela, concorrência e
     expect(sugestoes(outro.rt)).toEqual([]);
   });
 
+  it('m-2: o fim chegou enquanto o trecho gravava: apaga o estado e não emite', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'bom dia');
+    const original = EstadoCompartilhado.prototype.substituirSe;
+    jest.spyOn(ec, 'substituirSe').mockImplementation(async (...args: any[]) => {
+      const ok = await (original as any).apply(ec, args);
+      // O fim de outra instância chega logo depois desta gravar.
+      await ec.definir('interfone:escuta:fim:9', true, 60_000);
+      return ok;
+    });
+    await s.trecho(9, 'bom dia\nmeu nome é Ana Souza');
+    expect(sugestoes(rt)).toEqual([]);
+    expect(await ec.obter('interfone:escuta:porteiro:9')).toBeNull();
+  });
+
+  it('m-3: janela de 600+ caracteres: a 1ª linha (que pode vir cortada) não entra', async () => {
+    const longa = 'meu nome é Igor, ' + 'blá '.repeat(150);
+    const cortada = montarCom();
+    await cortada.s.inicio(9);
+    await cortada.s.trecho(9, `${longa}\nbom dia`);
+    expect(sugestoes(cortada.rt)).toEqual([]);
+    const curta = montarCom();
+    await curta.s.inicio(9);
+    await curta.s.trecho(9, 'meu nome é Igor, blá blá\nbom dia');
+    expect(sugestoes(curta.rt)).toEqual([{ id: 9, nome: 'Igor' }]);
+  });
+
   it('estado num formato antigo (sem a janela) é trocado: a escuta segue', async () => {
     const { s, rt, ec } = montarCom();
     await s.inicio(9);
