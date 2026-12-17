@@ -91,6 +91,16 @@ export function tabela(linhas: any[]) {
       Object.assign(l, data);
       return { ...l };
     }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      let count = 0;
+      for (const l of linhas) {
+        if (casa(l, where)) {
+          Object.assign(l, data);
+          count++;
+        }
+      }
+      return { count };
+    }),
     deleteMany: jest.fn(async ({ where }: any) => {
       let count = 0;
       for (let i = linhas.length - 1; i >= 0; i--) {
@@ -119,6 +129,8 @@ export function bancoSaude(d: Partial<Record<string, any[]>> = {}) {
     encomendas: t('encomendas'),
     consentimentos: t('consentimentos'),
     condominios: t('condominios'),
+    rostos_Colecao: t('rostos_Colecao'),
+    rostos_Achados: t('rostos_Achados'),
     // Transação em lista: roda em ordem (o banco falso não desfaz).
     $transaction: jest.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
   } as any;
@@ -141,11 +153,11 @@ export const morador = (id: number, extra: any = {}) => ({
 const aceite = (idUser: number, aceito = 1, quando = AGORA) =>
   ({ id: idUser, id_user: idUser, tipo: 'biometria', aceito, registrado_em: quando });
 
-function montar(dados: Partial<Record<string, any[]>> = {}, estado: any = estadoSuporte()) {
+function montar(dados: Partial<Record<string, any[]>> = {}, estado: any = estadoSuporte(), colecao?: any) {
   const prisma = bancoSaude({ condominios: [{ id: 1, saude_varredura: 1 }, { id: 2, saude_varredura: 1 }], ...dados });
   const suporte: any = { estado: jest.fn(async () => estado) };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
-  return { prisma, suporte, auditoria, svc: new SaudeService(prisma, suporte, auditoria) };
+  return { prisma, suporte, auditoria, svc: new SaudeService(prisma, suporte, auditoria, undefined, colecao) };
 }
 
 const grupo = (p: PainelSaude, tipo: string): GrupoSaude | undefined => p.grupos.find((g) => g.tipo === tipo);
@@ -474,6 +486,37 @@ describe('SaudeService: interruptor da varredura (R16)', () => {
       id_condominio: 1, acao: 'CONFIG', modulo: 'saude', usuario_nome: 'Marta',
       descricao: 'Síndico desligou a conferência noturna das fotos',
     }));
+  });
+
+  it('desligar: transação apaga achados, marca a coleção apagar = 1 e chama apagarColecao; ligar não chama', async () => {
+    const rosto = (cond: number, id: number) => ({ id, id_condominio: cond, pessoa_tipo: 'morador', pessoa_id: id, face_id: `f${id}`, ref: 'r', apagar: 0 });
+    const achado = (cond: number, id: number) => ({ id, id_condominio: cond, tipo: 'duplicado', par: `p${id}`, estado: 'aberto' });
+    const colecao = { apagarColecao: jest.fn(async () => true) };
+    const { svc, prisma } = montar(
+      { rostos_Colecao: [rosto(1, 1), rosto(2, 2)], rostos_Achados: [achado(1, 1), achado(2, 2)] },
+      estadoSuporte(),
+      colecao,
+    );
+    await expect(svc.definirVarredura(1, false, sindico)).resolves.toEqual({ ligada: false });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.rostos_Achados.deleteMany).toHaveBeenCalledWith({ where: { id_condominio: 1 } });
+    expect(prisma.rostos_Colecao.updateMany).toHaveBeenCalledWith({ where: { id_condominio: 1 }, data: { apagar: 1 } });
+    expect(prisma.rostos_Achados.linhas.map((l: any) => l.id_condominio)).toEqual([2]);
+    expect(prisma.rostos_Colecao.linhas.map((l: any) => [l.id_condominio, l.apagar])).toEqual([[1, 1], [2, 0]]);
+    expect(colecao.apagarColecao).toHaveBeenCalledWith(1);
+    // A transação vem antes da Amazon.
+    expect(prisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(colecao.apagarColecao.mock.invocationCallOrder[0]);
+
+    await expect(svc.definirVarredura(1, true, sindico)).resolves.toEqual({ ligada: true });
+    expect(colecao.apagarColecao).toHaveBeenCalledTimes(1);
+  });
+
+  it('apagarColecao lançando não derruba o desligar (resposta { ligada: false })', async () => {
+    const colecao = { apagarColecao: jest.fn(async () => { throw Object.assign(new Error('x'), { name: 'AccessDeniedException' }); }) };
+    const { svc, prisma, auditoria } = montar({}, estadoSuporte(), colecao);
+    await expect(svc.definirVarredura(1, false, sindico)).resolves.toEqual({ ligada: false });
+    expect(prisma.condominios.linhas.find((c: any) => c.id === 1).saude_varredura).toBe(0);
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
   });
 
   it('síndico liga → coluna 1, sem apagar nada, auditoria "ligou"', async () => {

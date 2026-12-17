@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FacialService } from '../../facial/facial.service';
 import { StorageService } from '../../common/storage/storage.service';
 import { executarComLock } from '../../common/lock-distribuido';
 import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
@@ -103,6 +104,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     private readonly fotos: FotoQualidadeService,
     private readonly terceiros: ConsentimentosTerceirosService,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly facial?: FacialService,
   ) {}
 
   private get db(): any {
@@ -110,6 +112,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    // Um ponto de entrada: os sync/unsync do facial avisam e a coleção relê a verdade no banco (sem ciclo de módulos).
+    this.facial?.aoMudarPessoa((e) => this.aoMudar(e));
     const rodar = () =>
       void executarComLock(this.prisma, 'rostos:pendentes', async () => {
         await this.tickPendentes();

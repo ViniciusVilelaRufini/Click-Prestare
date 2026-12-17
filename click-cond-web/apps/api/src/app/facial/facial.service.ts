@@ -464,6 +464,16 @@ export type EventoChamadoAutomatico =
   | { evento: 'aberto'; idOcorrencia: number; categoria: string; device: { id: number; nome: string; tipo?: string | null; id_condominio: number } }
   | { evento: 'resolvido'; idsOcorrencia: number[]; categoria: string; device: { id: number; nome: string; tipo?: string | null; id_condominio: number } };
 
+/**
+ * Entrega C (17/12): a pessoa pode ter mudado (foto, consentimento, visita, exclusão). Quem escuta (a coleção de
+ * rostos do diagnóstico) relê a verdade no banco; registrado por {@link FacialService.aoMudarPessoa}.
+ */
+export interface EventoPessoaFacial {
+  tipo: 'morador' | 'pessoa' | 'prestador' | 'visitante';
+  id: number;
+  excluido?: boolean;
+}
+
 /** Descrição do chamado automático de aparelho offline (é por ela que o chamado é achado). */
 export function descricaoChamadoOffline(device: { nome: string; tipo?: string | null }): string {
   return `O dispositivo "${device.nome}" (${device.tipo || 'facial'}) está offline há mais de 10 minutos.`;
@@ -936,6 +946,8 @@ export class FacialService {
   private readonly logger = new Logger(FacialService.name);
   /** Quem quer saber do chamado automático de aparelho offline (aberto ou fechado). */
   private readonly ouvintesChamado: Array<(e: EventoChamadoAutomatico) => void | Promise<void>> = [];
+  /** Quem quer saber que a pessoa pode ter mudado (Entrega C: coleção de rostos). */
+  private readonly ouvintesPessoa: Array<(e: EventoPessoaFacial) => void | Promise<void>> = [];
   /** Condomínios cuja última passada do `tickSyncRetry` foi a carga de terminal pendente. */
   private readonly tickCargaPendenteFeita = new Set<number>();
   /** Espera pelo lock da pessoa (campo para os testes encurtarem). */
@@ -1369,6 +1381,24 @@ export class FacialService {
    */
   aoChamadoAutomatico(fn: (e: EventoChamadoAutomatico) => void | Promise<void>): void {
     this.ouvintesChamado.push(fn);
+  }
+
+  /**
+   * Inscreve quem quer saber que a pessoa pode ter mudado (Entrega C). Os sync/unsync públicos avisam em todo
+   * caminho de retorno (salvo integração desligada ou sem banco); o ouvinte roda solto e erro vira aviso no log.
+   */
+  aoMudarPessoa(fn: (e: EventoPessoaFacial) => void | Promise<void>): void {
+    this.ouvintesPessoa.push(fn);
+  }
+
+  private emitirPessoa(e: EventoPessoaFacial): void {
+    if (!Number.isSafeInteger(e.id) || e.id <= 0) return;
+    // `?? []`: specs antigas montam o serviço com Object.create(prototype), sem os campos da instância.
+    for (const fn of this.ouvintesPessoa ?? []) {
+      void Promise.resolve()
+        .then(() => fn(e))
+        .catch((err: any) => this.logger.warn(`Ouvinte da pessoa (${e.tipo}) falhou: ${err?.message ?? err}`));
+    }
   }
 
   private emitirChamado(e: EventoChamadoAutomatico): void {
@@ -3596,8 +3626,12 @@ export class FacialService {
     if (FACIAL_DISABLED)
       return { skipped: true, reason: 'integration_disabled' };
     if (!this.prisma.isConnected) return { skipped: true, reason: 'no_db' };
-    const r = await this.comLockDaPessoa('morador', idMorador, () => this.syncMoradorComLock(idMorador, opts));
-    return r.obtido ? r.valor : this.syncAdiadoPeloLock('moradores', idMorador, opts);
+    try {
+      const r = await this.comLockDaPessoa('morador', idMorador, () => this.syncMoradorComLock(idMorador, opts));
+      return r.obtido ? r.valor : await this.syncAdiadoPeloLock('moradores', idMorador, opts);
+    } finally {
+      this.emitirPessoa({ tipo: 'morador', id: Number(idMorador) });
+    }
   }
 
   private async syncMoradorComLock(
@@ -4329,8 +4363,13 @@ export class FacialService {
       return { skipped: true, reason: 'visita_nao_encontrada' };
     }
 
-    const r = await this.comLockDaPessoa('visitante', idVisitante, () => this.syncVisitanteComLock(idVisitante, opts));
-    return r.obtido ? r.valor : this.syncAdiadoPeloLock('visitantes', idVisitante, opts);
+    // Só o caminho legado avisa daqui: com a migração, o syncPessoa já avisou.
+    try {
+      const r = await this.comLockDaPessoa('visitante', idVisitante, () => this.syncVisitanteComLock(idVisitante, opts));
+      return r.obtido ? r.valor : await this.syncAdiadoPeloLock('visitantes', idVisitante, opts);
+    } finally {
+      this.emitirPessoa({ tipo: 'visitante', id: Number(idVisitante) });
+    }
   }
 
   /**
@@ -4750,7 +4789,23 @@ export class FacialService {
     // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
     // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
     const alvo = faceId || (idMorador > 0 ? `morador_${idMorador}` : null);
-    if (FACIAL_DISABLED || !alvo || !idCondominio) return true;
+    if (FACIAL_DISABLED) return true;
+    // Entrega C: remoção de todos os terminais avisa a coleção de rostos (remoção parcial, por aparelho, não).
+    const avisar = !!this.prisma.isConnected && !opts.deviceIds?.length;
+    try {
+      if (!alvo || !idCondominio) return true;
+      return await this.unsyncMoradorNosTerminais(idMorador, alvo, idCondominio, opts);
+    } finally {
+      if (avisar) this.emitirPessoa({ tipo: 'morador', id: Number(idMorador), excluido: !!opts.aposExclusao });
+    }
+  }
+
+  private unsyncMoradorNosTerminais(
+    idMorador: number,
+    alvo: string,
+    idCondominio: number,
+    opts: { deviceIds?: number[]; aposExclusao?: boolean },
+  ): Promise<boolean> {
     return this.removerComLockDaPessoa('morador', idMorador, async () => {
       // Mesmo critério do sync: só terminais faciais têm /persons.
       const devices = await this.prisma.facial_Devices.findMany({
@@ -4788,9 +4843,21 @@ export class FacialService {
     faceId: string | null,
     idCondominio: number | null,
   ): Promise<boolean> {
-    if (FACIAL_DISABLED || !idCondominio) return true;
-    // Só a exclusão chama: a remoção não espera lock nem vaga (ver removerAposExclusao).
-    if (faceId) return this.unsyncMorador(idMorador, faceId, idCondominio, { aposExclusao: true });
+    if (FACIAL_DISABLED) return true;
+    // Só a exclusão chama: a remoção não espera lock nem vaga (ver removerAposExclusao). Com face_id, o
+    // unsyncMorador já avisa a coleção de rostos (excluido: true).
+    if (faceId && idCondominio) return this.unsyncMorador(idMorador, faceId, idCondominio, { aposExclusao: true });
+    const avisar = !!this.prisma.isConnected;
+    try {
+      if (!idCondominio) return true;
+      return await this.unsyncMoradorDasAreas(idMorador, idCondominio);
+    } finally {
+      if (avisar) this.emitirPessoa({ tipo: 'morador', id: Number(idMorador), excluido: true });
+    }
+  }
+
+  /** Sem face_id: tira o morador dos terminais de ÁREA pela matrícula. */
+  private async unsyncMoradorDasAreas(idMorador: number, idCondominio: number): Promise<boolean> {
     const devices = await this.prisma.facial_Devices.findMany({
       where: { id_condominio: idCondominio, ativo: 1, tipo: 'facial', id_area_social: { not: null } },
     });
@@ -4824,7 +4891,22 @@ export class FacialService {
     // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
     // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
     const alvo = faceId || (idVisitante > 0 ? `visitante_${idVisitante}` : null);
-    if (FACIAL_DISABLED || !alvo) return true;
+    if (FACIAL_DISABLED) return true;
+    const avisar = !!this.prisma.isConnected && !opts.deviceIds?.length;
+    try {
+      if (!alvo) return true;
+      return await this.unsyncVisitanteNosTerminais(idVisitante, alvo, idCondominio, opts);
+    } finally {
+      if (avisar) this.emitirPessoa({ tipo: 'visitante', id: Number(idVisitante), excluido: !!opts.aposExclusao });
+    }
+  }
+
+  private unsyncVisitanteNosTerminais(
+    idVisitante: number,
+    alvo: string,
+    idCondominio: number,
+    opts: { deviceIds?: number[]; aposExclusao?: boolean },
+  ): Promise<boolean> {
     return this.removerComLockDaPessoa('visitante', idVisitante, async () => {
       // Mesmo critério do sync: só terminais faciais têm /persons.
       const devices = await this.prisma.facial_Devices.findMany({
@@ -4862,7 +4944,22 @@ export class FacialService {
     // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
     // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
     const alvo = faceId || (idPessoa > 0 ? `pessoa_${idPessoa}` : null);
-    if (FACIAL_DISABLED || !alvo) return true;
+    if (FACIAL_DISABLED) return true;
+    const avisar = !!this.prisma.isConnected && !opts.deviceIds?.length;
+    try {
+      if (!alvo) return true;
+      return await this.unsyncPessoaNosTerminais(idPessoa, alvo, idCondominio, opts);
+    } finally {
+      if (avisar) this.emitirPessoa({ tipo: 'pessoa', id: Number(idPessoa), excluido: !!opts.aposExclusao });
+    }
+  }
+
+  private unsyncPessoaNosTerminais(
+    idPessoa: number,
+    alvo: string,
+    idCondominio: number,
+    opts: { deviceIds?: number[]; aposExclusao?: boolean },
+  ): Promise<boolean> {
     return this.removerComLockDaPessoa('pessoa', idPessoa, async () => {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
@@ -5050,8 +5147,12 @@ export class FacialService {
     if (FACIAL_DISABLED) return { skipped: true, reason: 'integration_disabled' };
     if (!this.prisma.isConnected) return { skipped: true, reason: 'no_db' };
     const id = Number(idPessoa);
-    const r = await this.comLockDaPessoa('pessoa', id, () => this.syncPessoaComLock(id, opts));
-    return r.obtido ? r.valor : this.syncAdiadoPeloLock('pessoas', id, opts);
+    try {
+      const r = await this.comLockDaPessoa('pessoa', id, () => this.syncPessoaComLock(id, opts));
+      return r.obtido ? r.valor : await this.syncAdiadoPeloLock('pessoas', id, opts);
+    } finally {
+      this.emitirPessoa({ tipo: 'pessoa', id });
+    }
   }
 
   /** Releitura da Pessoa antes de enfileirar update/enroll (Q1): mesmas travas do syncPessoa. */
@@ -5797,10 +5898,14 @@ export class FacialService {
     if (FACIAL_DISABLED)
       return { skipped: true, reason: 'integration_disabled' };
     if (!this.prisma.isConnected) return { skipped: true, reason: 'no_db' };
-    const r = await this.comLockDaPessoa('prestador_servico', idPrestador, () =>
-      this.syncPrestadorServicoComLock(idPrestador, opts),
-    );
-    return r.obtido ? r.valor : this.syncAdiadoPeloLock('prestadores_servico', idPrestador, opts);
+    try {
+      const r = await this.comLockDaPessoa('prestador_servico', idPrestador, () =>
+        this.syncPrestadorServicoComLock(idPrestador, opts),
+      );
+      return r.obtido ? r.valor : await this.syncAdiadoPeloLock('prestadores_servico', idPrestador, opts);
+    } finally {
+      this.emitirPessoa({ tipo: 'prestador', id: Number(idPrestador) });
+    }
   }
 
   /**
@@ -6071,7 +6176,22 @@ export class FacialService {
     // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
     // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
     const alvo = faceId || (idPrestador > 0 ? `prestador_servico_${idPrestador}` : null);
-    if (FACIAL_DISABLED || !alvo || !idCondominio) return true;
+    if (FACIAL_DISABLED) return true;
+    const avisar = !!this.prisma.isConnected && !opts.deviceIds?.length;
+    try {
+      if (!alvo || !idCondominio) return true;
+      return await this.unsyncPrestadorNosTerminais(idPrestador, alvo, idCondominio, opts);
+    } finally {
+      if (avisar) this.emitirPessoa({ tipo: 'prestador', id: Number(idPrestador), excluido: !!opts.aposExclusao });
+    }
+  }
+
+  private unsyncPrestadorNosTerminais(
+    idPrestador: number,
+    alvo: string,
+    idCondominio: number,
+    opts: { deviceIds?: number[]; aposExclusao?: boolean },
+  ): Promise<boolean> {
     return this.removerComLockDaPessoa('prestador_servico', idPrestador, async () => {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {

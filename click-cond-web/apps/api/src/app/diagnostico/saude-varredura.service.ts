@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { horaBrasilia } from '../common/hora-brasilia.util';
@@ -11,6 +11,7 @@ import { SaudeService, MAPA_ITEM, resolverCodigo } from './saude.service';
 import { refFoto } from './envios.service';
 import { comPrazo } from './fichas/ficha-pessoa';
 import { baseDoMorador } from './base-morador';
+import { RostosColecaoService } from './rostos/rostos-colecao.service';
 
 /** A regra da base do morador mora em `base-morador.ts` (a coleção de rostos a usa sem importar a varredura). */
 export { baseDoMorador };
@@ -18,6 +19,8 @@ export { baseDoMorador };
 export interface ResumoPassada {
   candidatas: number; semBase: number; iguais: number; avaliadas: number; doCache: number; ruins: number;
   naoVerificadas: number; voltas: number;
+  /** Pessoas indexadas na coleção de rostos nesta passada (Entrega C; só vai ao log). */
+  indexadas: number;
   parou: 'teto' | 'tempo' | 'teto_dia' | 'desligada' | 'erro' | null;
 }
 
@@ -72,6 +75,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     private readonly terceiros: ConsentimentosTerceirosService,
     private readonly diagnostico: DiagnosticoService,
     private readonly saude: SaudeService,
+    @Optional() private readonly colecao?: RostosColecaoService,
   ) {}
 
   onModuleInit(): void {
@@ -105,7 +109,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
       const id = await this.escolher(agora);
       if (id == null) return;
       const r = await this.passada(id, agora);
-      this.logger.log(`Varredura das fotos no condomínio ${id}: ${r.avaliadas} avaliadas, ${r.iguais} iguais, ${r.semBase} sem base, ${r.ruins} ruins, parou=${r.parou ?? 'fim'}.`);
+      this.logger.log(`Varredura das fotos no condomínio ${id}: ${r.avaliadas} avaliadas, ${r.iguais} iguais, ${r.semBase} sem base, ${r.ruins} ruins, ${r.indexadas} na coleção de rostos, parou=${r.parou ?? 'fim'}.`);
     } catch (e: any) {
       this.logger.warn(`Varredura das fotos falhou: ${e?.message ?? e}`);
     }
@@ -152,7 +156,9 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
   }
 
   async passada(idCondominio: number, agora: Date = new Date()): Promise<ResumoPassada> {
-    const r: ResumoPassada = { candidatas: 0, semBase: 0, iguais: 0, avaliadas: 0, doCache: 0, ruins: 0, naoVerificadas: 0, voltas: 0, parou: null };
+    const r: ResumoPassada = {
+      candidatas: 0, semBase: 0, iguais: 0, avaliadas: 0, doCache: 0, ruins: 0, naoVerificadas: 0, voltas: 0, indexadas: 0, parou: null,
+    };
     const inicio = this.agoraMs();
     let idLinha: number | null = null;
     let erro: string | null = null;
@@ -200,6 +206,8 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     }
 
     const teto = tetoPorPassada();
+    // Entrega C: o teto do dia da coleção de rostos para só a coleção; as fotos seguem conferidas.
+    const colecao = { parada: !this.colecao };
     let proxima = 0;
     let vistas = 0;
     const parar = (motivo: NonNullable<ResumoPassada['parou']>) => {
@@ -225,7 +233,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
         if (r.parou || proxima >= candidatas.length) return;
         const c = candidatas[proxima++];
         try {
-          await this.uma(idCondominio, c, porChave.get(`${c.tipo}:${c.id}`), teto, r, parar);
+          await this.uma(idCondominio, c, porChave.get(`${c.tipo}:${c.id}`), teto, r, parar, colecao);
         } catch (e: any) {
           // Erro numa pessoa não para a passada.
           r.naoVerificadas++;
@@ -236,12 +244,38 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     await Promise.all(Array.from({ length: CONCORRENCIA }, () => trabalhar()));
     // O síndico pode ter desligado com avaliação em voo: relê sempre; desligada, nada fica guardado.
     if (!(await this.ligadaOuFecha(idCondominio))) r.parou = 'desligada';
-    if (r.parou === 'desligada') await this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } });
+    if (r.parou === 'desligada') {
+      await this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } });
+      return;
+    }
+    // Entrega C: tira da coleção quem não é mais elegível e os FaceIds órfãos.
+    if (this.colecao) {
+      try {
+        const rec = await this.colecao.reconciliar(idCondominio);
+        if (rec.removidas || rec.orfas) {
+          this.logger.log(`Coleção de rostos do condomínio ${idCondominio}: ${rec.removidas} removidas, ${rec.orfas} órfãs.`);
+        }
+      } catch (e: any) {
+        this.logger.warn(`Coleção de rostos do condomínio ${idCondominio} não reconciliada: ${e?.name ?? 'Error'}`);
+      }
+    }
+  }
+
+  /** Entrega C: confere a pessoa na coleção de rostos (só com base). Erro vira aviso; `teto` para a coleção na passada. */
+  private async conferirNaColecao(c: Candidata, r: ResumoPassada, colecao: { parada: boolean }): Promise<void> {
+    if (colecao.parada || !this.colecao) return;
+    try {
+      const res = await this.colecao.conferirPessoa(c.tipo, c.id);
+      if (res === 'indexada') r.indexadas++;
+      else if (res === 'teto') colecao.parada = true;
+    } catch (e: any) {
+      this.logger.warn(`Varredura: coleção de rostos de ${c.tipo} ${c.id} não conferida: ${e?.name ?? 'Error'}`);
+    }
   }
 
   private async uma(
     idCondominio: number, c: Candidata, existente: { id: number; ref: string } | undefined, teto: number,
-    r: ResumoPassada, parar: (m: NonNullable<ResumoPassada['parou']>) => void,
+    r: ResumoPassada, parar: (m: NonNullable<ResumoPassada['parou']>) => void, colecao: { parada: boolean } = { parada: true },
   ): Promise<void> {
     let base: boolean | null;
     if (typeof c.base === 'boolean') base = c.base;
@@ -263,6 +297,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     const ref = refFoto(c.foto);
     if (existente?.ref === ref) {
       r.iguais++;
+      await this.conferirNaColecao(c, r, colecao);
       return;
     }
     if (r.avaliadas >= teto) {
@@ -294,6 +329,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
       create: { pessoa_tipo: c.tipo, pessoa_id: c.id, ...dados },
       update: dados,
     });
+    await this.conferirNaColecao(c, r, colecao);
   }
 
   /**

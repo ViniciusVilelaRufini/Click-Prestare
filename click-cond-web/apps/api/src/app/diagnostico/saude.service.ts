@@ -10,6 +10,7 @@ import { Alvo, Ficha, QuemAge } from './diagnostico.tipos';
 import { DiagnosticoService } from './diagnostico.service';
 import { comPrazo } from './fichas/ficha-pessoa';
 import { refFoto } from './envios.service';
+import { RostosColecaoService } from './rostos/rostos-colecao.service';
 
 export type TipoItemSaude = 'foto_ruim' | 'foto_a_refazer' | 'rosto_erro' | 'rosto_pendente' | 'aguardando_aceite' | 'sem_app'
   | 'agente_offline' | 'aparelho_offline' | 'relogio' | 'pin_erro' | 'encomenda_sem_aviso';
@@ -175,6 +176,7 @@ export class SaudeService {
     private readonly suporte: SuporteService,
     private readonly auditoria: AuditoriaService,
     @Optional() private readonly diagnostico?: DiagnosticoService,
+    @Optional() private readonly colecao?: RostosColecaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
   }
@@ -187,7 +189,8 @@ export class SaudeService {
 
   /**
    * Síndico liga ou desliga a conferência noturna das fotos (R16). Desligar apaga, na mesma transação, os vereditos
-   * guardados do condomínio. Mesmo valor não faz nada (nem audita).
+   * guardados do condomínio e os achados de rosto, e marca a coleção de rostos para sair; depois apaga a coleção na
+   * Amazon (falha não derruba o desligar: o tickPendentes da coleção refaz). Mesmo valor não faz nada (nem audita).
    */
   async definirVarredura(idCondominio: number, ligada: boolean, sindico: { id: number; nome: string }): Promise<{ ligada: boolean }> {
     const atual = await this.varreduraLigada(idCondominio);
@@ -195,8 +198,16 @@ export class SaudeService {
     const valor = ligada ? 1 : 0;
     await this.prisma.$transaction([
       this.prisma.condominios.update({ where: { id: idCondominio }, data: { saude_varredura: valor }, select: { id: true } }),
-      ...(ligada ? [] : [this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } })]),
+      ...(ligada
+        ? []
+        : [
+            this.prisma.saude_Fotos.deleteMany({ where: { id_condominio: idCondominio } }),
+            // Entrega C: os achados saem e a coleção fica marcada; a Amazon vem depois (o tickPendentes refaz).
+            this.prisma.rostos_Achados.deleteMany({ where: { id_condominio: idCondominio } }),
+            this.prisma.rostos_Colecao.updateMany({ where: { id_condominio: idCondominio }, data: { apagar: 1 } }),
+          ]),
     ]);
+    if (!ligada) await this.colecao?.apagarColecao(idCondominio).catch(() => false);
     this.limparCache(idCondominio);
     await this.auditoria.registrar({
       id_condominio: idCondominio,

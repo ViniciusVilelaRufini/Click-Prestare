@@ -38,6 +38,9 @@ import { OcorrenciasService } from '../ocorrencias/ocorrencias.service';
 import { ChamadosDiagnosticoService } from './chamados-diagnostico.service';
 import { FotoQualidadeModule } from './foto-qualidade.module';
 import { FotoQualidadeService } from './foto-qualidade.service';
+import { RostosColecaoService } from './rostos/rostos-colecao.service';
+import { SaudeService } from './saude.service';
+import { SaudeVarreduraService } from './saude-varredura.service';
 
 @Global()
 @Module({
@@ -56,7 +59,7 @@ class G {}
 // Os módulos de verdade trazem o facial inteiro: aqui só os serviços que a ficha usa.
 @Module({
   providers: [
-    { provide: FacialService, useValue: { syncMorador: jest.fn(), aoChamadoAutomatico: jest.fn() } },
+    { provide: FacialService, useValue: { syncMorador: jest.fn(), aoChamadoAutomatico: jest.fn(), aoMudarPessoa: jest.fn() } },
     { provide: AgentVersionService, useValue: { getLatest: jest.fn() } },
     { provide: AgentBridgeService, useValue: { agenteFalaCredencial: jest.fn() } },
   ],
@@ -162,5 +165,41 @@ it('FotoQualidadeService vem do FotoQualidadeModule e continua exportado pelo Di
   const svc = m.get(FotoQualidadeService, { strict: false });
   expect(svc).toBeInstanceOf(FotoQualidadeService);
   expect(m.select(FotoQualidadeModule).get(FotoQualidadeService)).toBe(svc);
+  await m.close();
+});
+
+it('RostosColecaoService resolve e se inscreve em FacialService.aoMudarPessoa', async () => {
+  const m = await Test.createTestingModule({ imports: [G, DiagnosticoModule] })
+    .overrideModule(FacialModule)
+    .useModule(FakeFacial)
+    .overrideModule(SuporteModule)
+    .useModule(FakeSuporte)
+    .overrideModule(EncomendasModule)
+    .useModule(FakeEncomendas)
+    .overrideModule(AuthModule)
+    .useModule(FakeAuth)
+    .overrideModule(MoradoresModule)
+    .useModule(FakeMoradores)
+    .overrideModule(InterfoneModule)
+    .useModule(FakeInterfone)
+    .overrideModule(PlantaoModule)
+    .useModule(FakePlantao)
+    .overrideModule(OcorrenciasModule)
+    .useModule(FakeOcorrencias)
+    .compile();
+  // O FakeFacial é o mesmo objeto nos testes deste arquivo: conta só o que o init deste módulo registra.
+  const facial: any = m.get(FacialService, { strict: false });
+  facial.aoMudarPessoa.mockClear();
+  await m.init();
+  const colecao = m.get(RostosColecaoService);
+  expect(colecao).toBeInstanceOf(RostosColecaoService);
+  expect(facial.aoMudarPessoa).toHaveBeenCalledTimes(1);
+  // O ouvinte registrado leva o evento ao aoMudar da coleção.
+  const aoMudar = jest.spyOn(colecao, 'aoMudar').mockImplementation(() => undefined);
+  facial.aoMudarPessoa.mock.calls[0][0]({ tipo: 'pessoa', id: 3 });
+  expect(aoMudar).toHaveBeenCalledWith({ tipo: 'pessoa', id: 3 });
+  // A varredura e a Saúde recebem a mesma instância.
+  expect((m.get(SaudeVarreduraService) as any).colecao).toBe(colecao);
+  expect((m.get(SaudeService) as any).colecao).toBe(colecao);
   await m.close();
 });

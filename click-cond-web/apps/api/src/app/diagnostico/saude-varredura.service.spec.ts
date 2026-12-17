@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { SaudeVarreduraService, naJanela } from './saude-varredura.service';
+import { SaudeVarreduraService, baseDoMorador, naJanela } from './saude-varredura.service';
 import { refFoto } from './envios.service';
 import { REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../common/idade.util';
@@ -79,7 +79,7 @@ const morador = (id: number, extra: any = {}) => ({
 });
 const aceite = (idUser: number, aceito = 1) => ({ id: idUser, id_user: idUser, tipo: 'biometria', aceito, registrado_em: AGORA });
 
-function montar(d: Partial<Record<string, any[]>> = {}, opcoes: { condominios?: any[]; devices?: any[] } = {}) {
+function montar(d: Partial<Record<string, any[]>> = {}, opcoes: { condominios?: any[]; devices?: any[]; colecao?: any } = {}) {
   const prisma: any = {
     saude_Fotos: tabela(d.saude_Fotos ?? []),
     saude_Varreduras: tabela(d.saude_Varreduras ?? []),
@@ -103,7 +103,7 @@ function montar(d: Partial<Record<string, any[]>> = {}, opcoes: { condominios?: 
   const terceiros: any = { autorizouBiometria: jest.fn(async () => true) };
   const diagnostico: any = { marcarVoltaDoPainel: jest.fn(async () => 0) };
   const saude: any = { levantar: jest.fn(async () => ({ geradoEm: '', ultimaVarreduraEm: null, grupos: [] })) };
-  const svc = new SaudeVarreduraService(prisma, fotos, terceiros, diagnostico, saude);
+  const svc = new SaudeVarreduraService(prisma, fotos, terceiros, diagnostico, saude, opcoes.colecao);
   return { prisma, fotos, terceiros, diagnostico, saude, svc };
 }
 
@@ -479,6 +479,86 @@ describe('SaudeVarreduraService', () => {
       for (const t of ['moradores', 'pessoas', 'prestadores_servico', 'visitantes', 'saude_Fotos']) {
         for (const [a] of prisma[t].findMany.mock.calls) expect(a.where.id_condominio).toBe(1);
       }
+    });
+  });
+
+  describe('coleção de rostos (Entrega C)', () => {
+    const colecaoFalsa = (resultado: string = 'indexada') => ({
+      conferirPessoa: jest.fn(async () => resultado),
+      reconciliar: jest.fn(async () => ({ removidas: 0, orfas: 0 })),
+    });
+
+    it('candidata com base e foto boa → conferirPessoa chamado; sem base → não chamado', async () => {
+      const colecao = colecaoFalsa();
+      const { svc } = montar(
+        {
+          moradores: [morador(1), morador(2), morador(3)],
+          consentimentos: [aceite(1001), aceite(1003)],
+          // O 3 tem o veredito de sempre (iguais): a coleção é conferida mesmo assim.
+          saude_Fotos: [{ id: 9, id_condominio: 1, pessoa_tipo: 'morador', pessoa_id: 3, ref: refFoto(FOTO(3)) }],
+        },
+        { colecao },
+      );
+      const r = await svc.passada(1, AGORA);
+      expect(colecao.conferirPessoa.mock.calls.map((c) => c.join(':')).sort()).toEqual(['morador:1', 'morador:3']);
+      expect(r.indexadas).toBe(2);
+      expect(r.iguais).toBe(1);
+    });
+
+    it('conferirPessoa "teto" → não é chamado de novo na passada e as fotos seguem avaliadas', async () => {
+      const colecao = colecaoFalsa('teto');
+      const moradores = Array.from({ length: 6 }, (_, i) => morador(i + 1));
+      const { svc, fotos } = montar({ moradores, consentimentos: moradores.map((m) => aceite(m.id_user)) }, { colecao });
+      const r = await svc.passada(1, AGORA);
+      // Dois trabalhadores: no máximo um pedido em voo de cada um antes do "teto".
+      expect(colecao.conferirPessoa.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(fotos.avaliar).toHaveBeenCalledTimes(6);
+      expect(r.avaliadas).toBe(6);
+      expect(r.indexadas).toBe(0);
+    });
+
+    it('conferirPessoa que lança: só aviso no log, naoVerificadas não muda', async () => {
+      const colecao = colecaoFalsa();
+      colecao.conferirPessoa.mockRejectedValue(new Error('caiu'));
+      const { svc } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] }, { colecao });
+      const r = await svc.passada(1, AGORA);
+      expect(r.naoVerificadas).toBe(0);
+      expect(r.avaliadas).toBe(1);
+      expect(r.parou).toBeNull();
+    });
+
+    it('fim da passada chama reconciliar; passada desligada não chama', async () => {
+      const a = colecaoFalsa();
+      const ligada = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] }, { colecao: a });
+      await ligada.svc.passada(1, AGORA);
+      expect(a.reconciliar).toHaveBeenCalledWith(1);
+
+      const b = colecaoFalsa();
+      const desligada = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] }, { colecao: b });
+      desligada.prisma.condominios.findFirst.mockImplementation(async () => ({ saude_varredura: 0 }));
+      const r = await desligada.svc.passada(1, AGORA);
+      expect(r.parou).toBe('desligada');
+      expect(b.reconciliar).not.toHaveBeenCalled();
+    });
+
+    it('reconciliar que lança não derruba a passada', async () => {
+      const colecao = colecaoFalsa();
+      colecao.reconciliar.mockRejectedValue(new Error('x'));
+      const { svc } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] }, { colecao });
+      const r = await svc.passada(1, AGORA);
+      expect(r.parou).toBeNull();
+    });
+
+    it('baseDoMorador: mesmas respostas que a regra de antes (maior com aceite, menor com termo, marca do operador)', () => {
+      const menor = new Date(Date.now() - 10 * 365 * 86_400_000);
+      const m = (extra: any) => ({ data_nascimento: adulto, extra2: null, face_sync_error: null, ...extra });
+      expect(baseDoMorador(m({}), true)).toBe(true);
+      expect(baseDoMorador(m({}), false)).toBe(false);
+      expect(baseDoMorador(m({ data_nascimento: null }), true)).toBe(false);
+      expect(baseDoMorador(m({ data_nascimento: menor }), true)).toBe(false);
+      expect(baseDoMorador(m({ data_nascimento: menor, extra2: MARCA_TERMO_RESPONSAVEL }), true)).toBe(true);
+      expect(baseDoMorador(m({ data_nascimento: menor, extra2: MARCA_TERMO_RESPONSAVEL }), false)).toBe(false);
+      expect(baseDoMorador(m({ face_sync_error: REVOGADO_PELO_OPERADOR }), true)).toBe(false);
     });
   });
 });
