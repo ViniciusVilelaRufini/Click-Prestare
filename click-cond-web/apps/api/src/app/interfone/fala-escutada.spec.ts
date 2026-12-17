@@ -39,6 +39,12 @@ describe('fala-escutada', () => {
     expect(nomeNaFala('bom dia\nme chamo ana paula')).toBe('Ana Paula');
     expect(sugestoesDaFala('Meu nome é Vinícius\nQual é o sobrenome')).toEqual({ nome: 'Vinícius' });
   });
+  it('revisão final 17/12 (m-6): papel ou "é o" sem prenome não encerram a busca; o gatilho seguinte vale', () => {
+    expect(nomeNaFala('É o entregador, o nome é Carlos')).toBe('Carlos');
+    expect(nomeNaFala('sou o entregador, meu nome é Ana Souza')).toBe('Ana Souza');
+    expect(nomeNaFala('é o Fulano, me chamo Pedro')).toBe('Pedro');
+    expect(nomeNaFala('sou entregador do ifood')).toBeNull();
+  });
   it('revisão 17/12: gatilhos "é o/a" (no começo da fala), "pode chamar de" e "o nome é"', () => {
     expect(nomeNaFala('É o Vinícius')).toBe('Vinícius');
     expect(nomeNaFala('É o Igor.')).toBe('Igor');

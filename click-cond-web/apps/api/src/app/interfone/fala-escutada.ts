@@ -154,9 +154,11 @@ function nomeNumaFala(t: string): string | null {
       if (pontuado || palavras.length >= 4) break;
     }
     if (!palavras.length) continue;
-    if (NAO_NOME.has(semAcento(palavras[0].toLocaleLowerCase('pt-BR')))) return null;
+    // Revisão final 17/12 (m-6): papel no lugar do nome não encerra a busca; o gatilho seguinte ainda vale
+    // ("É o entregador, o nome é Carlos").
+    if (NAO_NOME.has(semAcento(palavras[0].toLocaleLowerCase('pt-BR')))) continue;
     // Bancada 17/12: o "é o/a" é gatilho fraco — só com um prenome conhecido logo depois ("É o Igor.").
-    if (gatilho === GATILHO_E_O && !PRENOMES.has(textoSimples(palavras[0]))) return null;
+    if (gatilho === GATILHO_E_O && !PRENOMES.has(textoSimples(palavras[0]))) continue;
     return nomeProprio(palavras.join(' '));
   }
   return null;
