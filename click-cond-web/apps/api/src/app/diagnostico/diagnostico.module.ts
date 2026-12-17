@@ -17,6 +17,7 @@ import { FichaEntrega } from './fichas/ficha-entrega';
 import { FichaLogin } from './fichas/ficha-login';
 import { FichaApp } from './fichas/ficha-app';
 import { FichaInterfone } from './fichas/ficha-interfone';
+import { RostosColecaoService } from './rostos/rostos-colecao.service';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { AuthModule } from '../auth/auth.module';
 import { FacialModule } from '../facial/facial.module';
@@ -36,8 +37,8 @@ import { OcorrenciasModule } from '../ocorrencias/ocorrencias.module';
 @Module({
   imports: [FotoQualidadeModule, FacialModule, SuporteModule, EncomendasModule, AuthModule, MoradoresModule, InterfoneModule, PlantaoModule, OcorrenciasModule],
   controllers: [FotoNaHoraController, SaudeController, CrmDiagnosticoController],
-  providers: [DiagnosticoService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone],
-  exports: [FotoQualidadeModule, DiagnosticoService, SaudeService, BuscaAlvoService, EnviosService],
+  providers: [DiagnosticoService, SaudeService, SaudeVarreduraService, ChamadosDiagnosticoService, PlacarService, BuscaAlvoService, EnviosService, FichaPessoa, FichaAparelhos, FichaConvite, FichaEntrega, FichaLogin, FichaApp, FichaInterfone, RostosColecaoService],
+  exports: [FotoQualidadeModule, DiagnosticoService, SaudeService, BuscaAlvoService, EnviosService, RostosColecaoService],
 })
 export class DiagnosticoModule implements OnModuleInit {
   constructor(

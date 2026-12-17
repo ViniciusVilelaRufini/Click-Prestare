@@ -1,0 +1,669 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../../common/storage/storage.service';
+import { executarComLock } from '../../common/lock-distribuido';
+import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
+import { lerBiometriaAutorizada } from '../../consentimentos/consentimentos.service';
+import { ConsentimentosTerceirosService } from '../../consentimentos/consentimentos-terceiros.service';
+import { ComparadorRekognition, ComparadorRostos, ehFotoDeRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
+import { FotoQualidadeService } from '../foto-qualidade.service';
+import { refFoto } from '../envios.service';
+import { comPrazo } from '../fichas/ficha-pessoa';
+import { baseDoMorador } from '../base-morador';
+import {
+  AchadoBusca,
+  ClienteColecao,
+  ColecaoRekognition,
+  idExterno,
+  LIMIAR_DUPLICADO,
+  lerIdExterno,
+  nomeColecao,
+  TipoPessoaColecao,
+} from './colecao-rekognition';
+import { CadastroRosto, chavePar, lerCadastros, saoMesmaPessoa } from './vinculo-cadastros';
+
+/** `fora` = condomínio inativo ou com a varredura desligada (ou tipo que nunca entra, como funcionário). */
+export type ResultadoColecao = 'indexada' | 'igual' | 'removida' | 'fora' | 'nao_verificada' | 'teto' | 'sem_rosto' | 'falhou';
+
+/** O cadastro de uma ponta do achado, sem o documento (o `doc` só serve à comparação e nunca sai do serviço). */
+export type CadastroDoAchado = Omit<CadastroRosto, 'doc'>;
+
+/** Achado aberto que ainda vale agora. No trocado, `b` é `null` (a outra ponta é o pedido do interfone). */
+export interface AchadoValido {
+  id: number;
+  tipo: 'duplicado' | 'trocado';
+  a: CadastroDoAchado;
+  b: CadastroDoAchado | null;
+  semelhanca: number;
+  criadoEm: Date;
+}
+
+/** Espera antes de conferir depois de um evento do facial (contra a corrida com quem chamou o sync/unsync). */
+export const ATRASO_CONFERIR_MS = 5_000;
+
+const PRAZO_CONSULTA_MS = 4_000;
+const MIN = 60_000;
+const ESPERA_BOOT_MS = 10 * MIN;
+const PERIODO_MS = 10 * MIN;
+const DURACAO_LOCK_MS = 9 * MIN;
+/** Quantos pedidos recentes da pessoa são olhados atrás de uma foto aprovada. */
+const PEDIDOS_OLHADOS = 20;
+
+const TIPOS = new Set<string>(['morador', 'pessoa', 'prestador', 'visitante']);
+const nomeDoErro = (e: unknown): string => String((e as { name?: unknown })?.name || 'Error');
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const serveDeRosto = (f: unknown): f is string => typeof f === 'string' && !!f.trim() && !ehFotoSoDeRegistro(f);
+const semDoc = ({ doc: _doc, ...resto }: CadastroRosto): CadastroDoAchado => resto;
+
+type Elegibilidade =
+  | { estado: 'sumiu' }
+  | { estado: 'fora'; idCondominio: number }
+  | { estado: 'nao'; idCondominio: number }
+  | { estado: 'falhou'; idCondominio: number }
+  | { estado: 'sim'; idCondominio: number; foto: string };
+
+interface Vinculo {
+  id: number;
+  id_condominio: number;
+  face_id: string;
+  ref: string;
+  comparado_pedido_id: number | null;
+}
+
+interface Ponta {
+  tipo: string;
+  id: number;
+  ref: string | null;
+}
+
+/** Outro cadastro que a busca achou, com a maior semelhança dele. */
+type PontaAchada = Ponta & { semelhanca: number };
+
+/**
+ * Entrega C (17/12): coleção de rostos por condomínio. Confere a pessoa (elegível → busca ANTES de indexar, para
+ * não achar a si mesma; não elegível → remove), registra os achados "duplicado" e "trocado" (só aviso: nada é
+ * bloqueado nem juntado), apaga a coleção e reconcilia. Nunca loga imagem, FaceId nem documento; do erro da Amazon,
+ * só o `name`. Remoção que falha na Amazon fica `apagar = 1` e o `tickPendentes` refaz.
+ */
+@Injectable()
+export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(RostosColecaoService.name);
+  /** Injetáveis nos testes. */
+  cliente: ClienteColecao = new ColecaoRekognition();
+  comparador: ComparadorRostos = new ComparadorRekognition();
+  private timers: Array<ReturnType<typeof setTimeout>> = [];
+  /** Conferências agendadas pelo `aoMudar` (uma por pessoa: eventos no atraso se juntam). */
+  private readonly agendadas = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Conferências em voo: a da mesma pessoa espera a anterior (nesta instância). */
+  private readonly emVoo = new Map<string, Promise<ResultadoColecao>>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fotos: FotoQualidadeService,
+    private readonly terceiros: ConsentimentosTerceirosService,
+    @Optional() private readonly storage?: StorageService,
+  ) {}
+
+  private get db(): any {
+    return this.prisma as any;
+  }
+
+  onModuleInit(): void {
+    const rodar = () =>
+      void executarComLock(this.prisma, 'rostos:pendentes', async () => {
+        await this.tickPendentes();
+      }, { duracaoMaximaMs: DURACAO_LOCK_MS });
+    const boot = setTimeout(rodar, ESPERA_BOOT_MS);
+    boot.unref?.();
+    const ciclo = setInterval(rodar, PERIODO_MS);
+    ciclo.unref?.();
+    this.timers.push(boot, ciclo);
+  }
+
+  onModuleDestroy(): void {
+    for (const t of this.timers) {
+      clearTimeout(t);
+      clearInterval(t);
+    }
+    this.timers = [];
+    for (const t of this.agendadas.values()) clearTimeout(t);
+    this.agendadas.clear();
+  }
+
+  /**
+   * Evento do facial (sync/unsync). Nunca lança. Exclusão remove na hora (sem ler o cadastro, que pode já ter
+   * sumido); o resto confere daqui a ATRASO_CONFERIR_MS, juntando os eventos da mesma pessoa.
+   */
+  aoMudar(e: { tipo: TipoPessoaColecao; id: number; excluido?: boolean }): void {
+    try {
+      const tipo = e?.tipo;
+      const id = Number(e?.id);
+      if (!TIPOS.has(tipo) || !Number.isSafeInteger(id) || id <= 0) return;
+      if (e.excluido) {
+        void Promise.resolve()
+          .then(() => this.remover(tipo, id))
+          .catch((err) => this.logger.warn(`Coleção: remoção de ${tipo} ${id} falhou (${nomeDoErro(err)}).`));
+        return;
+      }
+      const chave = idExterno(tipo, id);
+      if (this.agendadas.has(chave)) return;
+      const t = setTimeout(() => {
+        this.agendadas.delete(chave);
+        void Promise.resolve()
+          .then(() => this.conferirPessoa(tipo, id))
+          .catch((err) => this.logger.warn(`Coleção: conferência de ${tipo} ${id} falhou (${nomeDoErro(err)}).`));
+      }, ATRASO_CONFERIR_MS);
+      t.unref?.();
+      this.agendadas.set(chave, t);
+    } catch (err) {
+      this.logger.warn(`Coleção: evento ignorado (${nomeDoErro(err)}).`);
+    }
+  }
+
+  /** Confere a pessoa contra a verdade do banco. Nunca lança. A da mesma pessoa espera a anterior. */
+  conferirPessoa(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
+    const chave = `${tipo}:${id}`;
+    const anterior = this.emVoo.get(chave) ?? Promise.resolve<ResultadoColecao>('fora');
+    const atual = anterior.catch(() => 'falhou' as const).then(() => this.conferirAgora(tipo, id));
+    this.emVoo.set(chave, atual);
+    void atual.finally(() => {
+      if (this.emVoo.get(chave) === atual) this.emVoo.delete(chave);
+    });
+    return atual;
+  }
+
+  private async conferirAgora(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
+    if (!TIPOS.has(tipo) || !Number.isSafeInteger(id) || id <= 0) return 'fora';
+    try {
+      const el = await this.elegibilidade(tipo, id, new Date());
+      if (el.estado === 'sumiu') {
+        await this.remover(tipo, id);
+        return 'removida';
+      }
+      if (el.estado === 'fora') return 'fora';
+      if (el.estado === 'falhou') return 'nao_verificada';
+      if (el.estado === 'nao') {
+        await this.remover(tipo, id, el.idCondominio);
+        return 'removida';
+      }
+      const { idCondominio, foto } = el;
+      const ref = refFoto(foto);
+      const atual: Vinculo[] = await this.db.rostos_Colecao.findMany({
+        where: { id_condominio: idCondominio, pessoa_tipo: tipo, pessoa_id: id, apagar: 0 },
+        select: { id: true, id_condominio: true, face_id: true, ref: true, comparado_pedido_id: true },
+      });
+      const igual = atual.find((v) => v.ref === ref);
+      if (igual) {
+        if (tipo === 'pessoa') await this.conferirTrocado(idCondominio, id, foto, igual, null);
+        return 'igual';
+      }
+
+      if (!(await this.fotos.reservarColecao(2))) return 'teto';
+      const jpeg = await this.fotos.lerJpeg(foto);
+      if (!jpeg) return 'falhou';
+      const nome = nomeColecao(idCondominio);
+      const eu = { tipo, id };
+
+      let outros: PontaAchada[];
+      let faceId: string | null;
+      try {
+        await this.cliente.garantirColecao(nome);
+        const achados = await this.cliente.buscar(nome, jpeg);
+        await this.fotos.contarUso('buscar', 1);
+        // Lê quem a busca achou ANTES de indexar: erro do banco aqui não deixa rosto novo sem vínculo.
+        outros = await this.outrosDaBusca(idCondominio, eu, achados);
+        faceId = await this.cliente.indexar(nome, jpeg, idExterno(tipo, id));
+        await this.fotos.contarUso('indexar', 1);
+      } catch (e) {
+        this.logger.warn(`Coleção: ${tipo} ${id} não conferido no condomínio ${idCondominio} (${nomeDoErro(e)}).`);
+        return 'falhou';
+      }
+      if (!faceId) {
+        await this.remover(tipo, id, idCondominio);
+        return 'sem_rosto';
+      }
+
+      const novo: Vinculo = await this.db.rostos_Colecao.create({
+        data: { id_condominio: idCondominio, pessoa_tipo: tipo, pessoa_id: id, face_id: faceId, ref, indexado_em: new Date(), apagar: 0 },
+        select: { id: true, id_condominio: true, face_id: true, ref: true, comparado_pedido_id: true },
+      });
+      await this.apagarLinhas(idCondominio, atual);
+      await this.registrarDuplicados(idCondominio, { tipo, id, ref }, outros);
+      if (tipo === 'pessoa') await this.conferirTrocado(idCondominio, id, foto, novo, jpeg);
+      return 'indexada';
+    } catch (e) {
+      this.logger.warn(`Coleção: ${tipo} ${id} falhou (${nomeDoErro(e)}).`);
+      return 'falhou';
+    }
+  }
+
+  /**
+   * Quem entra na coleção (Global Constraints): cadastro vigente, foto que serve de rosto, base de consentimento e
+   * condomínio ativo com a varredura ligada. A consulta de base (e das visitas) tem prazo de 4 s: falhou → nada muda.
+   */
+  private async elegibilidade(tipo: TipoPessoaColecao, id: number, agora: Date): Promise<Elegibilidade> {
+    const linha = await this.lerLinha(tipo, id);
+    if (!linha) return { estado: 'sumiu' };
+    const idCondominio = Number(linha.id_condominio);
+    const cond = await this.db.condominios.findFirst({ where: { id: idCondominio }, select: { ativo: true, saude_varredura: true } });
+    if (!cond || Number(cond.ativo) !== 1 || Number(cond.saude_varredura) !== 1) return { estado: 'fora', idCondominio };
+    if (!serveDeRosto(linha.foto_pessoa)) return { estado: 'nao', idCondominio };
+
+    const vigente = (() => {
+      const termino: Date | null = linha.data_hora_termino ?? null;
+      switch (tipo) {
+        case 'morador':
+          return true;
+        case 'pessoa':
+          return Number(linha.bloqueado) === 0;
+        case 'prestador':
+          return Number(linha.bloqueado) === 0 && (termino == null || termino >= agora);
+        case 'visitante':
+          return Number(linha.bloqueado) === 0 && termino != null && termino >= agora && linha.data_saida == null;
+      }
+    })();
+    if (!vigente) return { estado: 'nao', idCondominio };
+
+    const r = await comPrazo(() => this.baseEVisita(tipo, linha, idCondominio, agora), PRAZO_CONSULTA_MS);
+    if (!r.ok) return { estado: 'falhou', idCondominio };
+    return r.valor ? { estado: 'sim', idCondominio, foto: linha.foto_pessoa } : { estado: 'nao', idCondominio };
+  }
+
+  private lerLinha(tipo: TipoPessoaColecao, id: number): Promise<any> {
+    switch (tipo) {
+      case 'morador':
+        return this.db.moradores.findFirst({
+          where: { id },
+          select: { id: true, id_condominio: true, id_user: true, foto_pessoa: true, data_nascimento: true, extra2: true, face_sync_error: true },
+        });
+      case 'pessoa':
+        return this.db.pessoas.findFirst({
+          where: { id },
+          select: { id: true, id_condominio: true, foto_pessoa: true, tipo_pessoa: true, doc_identificacao: true, bloqueado: true },
+        });
+      case 'prestador':
+        return this.db.prestadores_servico.findFirst({
+          where: { id },
+          select: { id: true, id_condominio: true, foto_pessoa: true, bloqueado: true, data_hora_termino: true },
+        });
+      case 'visitante':
+        return this.db.visitantes.findFirst({
+          where: { id },
+          select: {
+            id: true, id_condominio: true, foto_pessoa: true, bloqueado: true, data_hora_termino: true, data_saida: true,
+            is_prestador: true, doc_identificacao: true,
+          },
+        });
+    }
+  }
+
+  /** Base de consentimento (a mesma da varredura) e, na Pessoa, uma visita vigente. */
+  private async baseEVisita(tipo: TipoPessoaColecao, linha: any, idCondominio: number, agora: Date): Promise<boolean> {
+    if (tipo === 'morador') {
+      const autorizados = await lerBiometriaAutorizada(this.prisma, [linha.id_user]);
+      return baseDoMorador(linha, autorizados.get(Number(linha.id_user)) === true);
+    }
+    if (tipo === 'pessoa') {
+      const visitas = await this.db.visitas.count({
+        where: {
+          id_pessoa: linha.id, id_condominio: idCondominio, bloqueado: 0, data_saida: null,
+          OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: agora } }],
+        },
+      });
+      if (!visitas) return false;
+    }
+    const tipoPessoa: 'visitante' | 'prestador' =
+      tipo === 'prestador' || (tipo === 'pessoa' && linha.tipo_pessoa === 'prestador') || (tipo === 'visitante' && Number(linha.is_prestador) === 1)
+        ? 'prestador'
+        : 'visitante';
+    return this.terceiros.autorizouBiometria({
+      idCondominio, tipoPessoa, idPessoa: linha.id, doc: tipo === 'prestador' ? null : (linha.doc_identificacao ?? null),
+    });
+  }
+
+  /** Os outros cadastros que a busca achou: FaceId com vínculo `apagar = 0` no condomínio, de OUTRA pessoa. */
+  private async outrosDaBusca(idCondominio: number, eu: { tipo: string; id: number }, achados: AchadoBusca[]): Promise<PontaAchada[]> {
+    const fortes = achados.filter((a) => a.semelhanca >= LIMIAR_DUPLICADO);
+    if (!fortes.length) return [];
+    const linhas: Array<{ face_id: string; pessoa_tipo: string; pessoa_id: number; ref: string }> = await this.db.rostos_Colecao.findMany({
+      where: { id_condominio: idCondominio, apagar: 0, face_id: { in: fortes.map((f) => f.faceId) } },
+      select: { face_id: true, pessoa_tipo: true, pessoa_id: true, ref: true },
+    });
+    const porFace = new Map(linhas.map((l) => [l.face_id, l]));
+    const outros = new Map<string, PontaAchada>();
+    for (const f of fortes) {
+      const l = porFace.get(f.faceId);
+      const quem = l ? lerIdExterno(`${l.pessoa_tipo}:${l.pessoa_id}`) : null;
+      if (!l || !quem || (quem.tipo === eu.tipo && quem.id === eu.id)) continue;
+      const chave = idExterno(quem.tipo, quem.id);
+      const antes = outros.get(chave);
+      if (!antes || f.semelhanca > antes.semelhanca) outros.set(chave, { tipo: quem.tipo, id: quem.id, ref: l.ref, semelhanca: f.semelhanca });
+    }
+    if (!outros.size) return [];
+    const chaves = [eu, ...outros.values()].map((p) => lerIdExterno(`${p.tipo}:${p.id}`)).filter((p): p is { tipo: TipoPessoaColecao; id: number } => !!p);
+    const cadastros = await lerCadastros(this.prisma, idCondominio, chaves);
+    const meu = cadastros.get(`${eu.tipo}:${eu.id}`);
+    if (!meu) return [];
+    const saida: PontaAchada[] = [];
+    for (const [chave, o] of outros) {
+      const dele = cadastros.get(chave);
+      if (dele && !saoMesmaPessoa(meu, dele)) saida.push(o);
+    }
+    return saida;
+  }
+
+  /** Grava os duplicados achados e tira os abertos desta pessoa cujo outro lado não voltou na busca. */
+  private async registrarDuplicados(idCondominio: number, eu: Ponta, outros: PontaAchada[]): Promise<void> {
+    const pares = new Set<string>();
+    for (const o of outros) {
+      const par = chavePar(eu, o);
+      await this.gravarAchado(idCondominio, 'duplicado', par, eu, o, o.semelhanca);
+      pares.add(par);
+    }
+    const abertos: Array<{ id: number; par: string }> = await this.db.rostos_Achados.findMany({
+      where: {
+        id_condominio: idCondominio, tipo: 'duplicado', estado: 'aberto',
+        OR: [{ a_tipo: eu.tipo, a_id: eu.id }, { b_tipo: eu.tipo, b_id: eu.id }],
+      },
+      select: { id: true, par: true },
+    });
+    const sair = abertos.filter((a) => !pares.has(a.par)).map((a) => a.id);
+    if (sair.length) await this.db.rostos_Achados.deleteMany({ where: { id_condominio: idCondominio, id: { in: sair } } });
+  }
+
+  /**
+   * Um item por par. Novo → aberto. Descartado com as mesmas duas refs (nos lados certos) continua descartado;
+   * qualquer outra mudança volta a aberto com os valores novos.
+   */
+  private async gravarAchado(idCondominio: number, tipo: 'duplicado' | 'trocado', par: string, a: Ponta, b: Ponta, semelhanca: number): Promise<void> {
+    const agora = new Date();
+    const valores = {
+      a_tipo: a.tipo, a_id: a.id, b_tipo: b.tipo, b_id: b.id,
+      semelhanca: Math.round(Number(semelhanca) * 100) / 100, ref_a: a.ref ?? '', ref_b: b.ref,
+    };
+    const ex = await this.db.rostos_Achados.findFirst({ where: { id_condominio: idCondominio, tipo, par } });
+    if (!ex) {
+      try {
+        await this.db.rostos_Achados.create({
+          data: { id_condominio: idCondominio, tipo, par, ...valores, estado: 'aberto', criado_em: agora, atualizado_em: agora },
+        });
+      } catch (e: any) {
+        // Corrida com a conferência do outro lado: o item já existe.
+        if (e?.code !== 'P2002') throw e;
+      }
+      return;
+    }
+    if (ex.estado === 'descartado') {
+      const mesmoLado = ex.a_tipo === a.tipo && ex.a_id === a.id;
+      const mesmas = mesmoLado ? ex.ref_a === a.ref && ex.ref_b === b.ref : ex.ref_a === b.ref && ex.ref_b === a.ref;
+      if (mesmas) return;
+    }
+    await this.db.rostos_Achados.update({
+      where: { id: ex.id },
+      data: { ...valores, estado: 'aberto', atualizado_em: agora, descartado_em: null },
+    });
+  }
+
+  /**
+   * "Trocado" (só Pessoa): a foto do cadastro contra a foto aprovada mais recente do interfone (com consentimento).
+   * Uma comparação por pedido (`comparado_pedido_id`). Nunca lança: prazo ou rede tentam de novo depois.
+   */
+  private async conferirTrocado(idCondominio: number, idPessoa: number, fotoCadastro: string, vinculo: Vinculo, jpegCadastro: Buffer | null): Promise<void> {
+    try {
+      const visitas: Array<{ id: number }> = await this.db.visitas.findMany({
+        where: { id_condominio: idCondominio, id_pessoa: idPessoa },
+        select: { id: true },
+      });
+      if (!visitas.length) return;
+      const pedidos: Array<{ id: number; foto: string | null }> = await this.db.interfone_Pedidos.findMany({
+        where: { id_condominio: idCondominio, consentimento_rosto: 1, id_visita: { in: visitas.map((v) => v.id) }, foto: { not: null } },
+        orderBy: { id: 'desc' },
+        take: PEDIDOS_OLHADOS,
+        select: { id: true, foto: true },
+      });
+      const pedido = pedidos.find((p) => ehFotoDeRosto(p.foto, this.storage ?? null));
+      if (!pedido?.foto || vinculo.comparado_pedido_id === pedido.id) return;
+
+      const [meu, dele] = await Promise.all([jpegCadastro ?? this.fotos.lerJpeg(fotoCadastro), this.fotos.lerJpeg(pedido.foto)]);
+      if (!meu || !dele) return;
+      let semelhanca: number;
+      if (sha256(meu) === sha256(dele)) {
+        // A ficha nasceu da foto aprovada: é a mesma imagem, sem chamar a Amazon.
+        semelhanca = 100;
+      } else {
+        if (!(await this.fotos.reservarColecao(1))) return;
+        try {
+          semelhanca = await this.comparador.semelhanca(meu, dele);
+          await this.fotos.contarUso('comparar', 1);
+        } catch (e) {
+          if (nomeDoErro(e) === 'InvalidParameterException') {
+            // Sem rosto numa das fotos: não adianta comparar de novo este pedido.
+            await this.marcarComparado(vinculo.id, idCondominio, pedido.id);
+          } else {
+            this.logger.warn(`Coleção: pessoa ${idPessoa} sem comparação com o pedido (${nomeDoErro(e)}).`);
+          }
+          return;
+        }
+      }
+
+      const par = chavePar({ tipo: 'pessoa', id: idPessoa }, { tipo: 'pedido', id: pedido.id });
+      const trocadosDaPessoa = { id_condominio: idCondominio, tipo: 'trocado', estado: 'aberto', a_tipo: 'pessoa', a_id: idPessoa };
+      if (semelhanca < SEMELHANCA_MIN_MESMA_PESSOA) {
+        await this.gravarAchado(
+          idCondominio, 'trocado', par,
+          { tipo: 'pessoa', id: idPessoa, ref: vinculo.ref },
+          { tipo: 'pedido', id: pedido.id, ref: refFoto(pedido.foto) },
+          semelhanca,
+        );
+        // O pedido mais recente é a referência: trocados abertos de pedidos anteriores saem.
+        await this.db.rostos_Achados.deleteMany({ where: { ...trocadosDaPessoa, par: { not: par } } });
+      } else {
+        await this.db.rostos_Achados.deleteMany({ where: trocadosDaPessoa });
+      }
+      await this.marcarComparado(vinculo.id, idCondominio, pedido.id);
+    } catch (e) {
+      this.logger.warn(`Coleção: trocado da pessoa ${idPessoa} não conferido (${nomeDoErro(e)}).`);
+    }
+  }
+
+  private async marcarComparado(idVinculo: number, idCondominio: number, idPedido: number): Promise<void> {
+    await this.db.rostos_Colecao.updateMany({ where: { id: idVinculo, id_condominio: idCondominio }, data: { comparado_pedido_id: idPedido } });
+  }
+
+  /**
+   * Marca `apagar = 1`, apaga na Amazon e, só se der certo, apaga as linhas. Falha da Amazon não lança: as linhas
+   * ficam marcadas para o `tickPendentes`. Sempre filtrado pelo condomínio.
+   */
+  private async apagarLinhas(idCondominio: number, linhas: Array<{ id: number; face_id: string }>): Promise<boolean> {
+    if (!linhas.length) return true;
+    const ids = linhas.map((l) => l.id);
+    await this.db.rostos_Colecao.updateMany({ where: { id_condominio: idCondominio, id: { in: ids } }, data: { apagar: 1 } });
+    try {
+      await this.cliente.apagarRostos(nomeColecao(idCondominio), linhas.map((l) => l.face_id));
+    } catch (e) {
+      this.logger.warn(`Coleção: ${linhas.length} rosto(s) do condomínio ${idCondominio} ficam para depois (${nomeDoErro(e)}).`);
+      return false;
+    }
+    await this.db.rostos_Colecao.deleteMany({ where: { id_condominio: idCondominio, id: { in: ids } } });
+    return true;
+  }
+
+  /**
+   * Tira a pessoa da coleção (todas as linhas dela) e apaga os achados em que ela é `a` ou `b`. Com `idCondominio`,
+   * os achados desse condomínio saem mesmo sem linha. Rosto que a Amazon não apagou fica `apagar = 1`.
+   */
+  async remover(tipo: TipoPessoaColecao, id: number, idCondominio?: number): Promise<void> {
+    const linhas: Array<{ id: number; id_condominio: number; face_id: string }> = await this.db.rostos_Colecao.findMany({
+      where: { pessoa_tipo: tipo, pessoa_id: id },
+      select: { id: true, id_condominio: true, face_id: true },
+    });
+    const conds = new Set<number>(linhas.map((l) => l.id_condominio));
+    if (idCondominio != null && idCondominio > 0) conds.add(idCondominio);
+    for (const c of conds) {
+      await this.apagarLinhas(c, linhas.filter((l) => l.id_condominio === c));
+      await this.db.rostos_Achados.deleteMany({
+        where: { id_condominio: c, OR: [{ a_tipo: tipo, a_id: id }, { b_tipo: tipo, b_id: id }] },
+      });
+    }
+  }
+
+  /** Desligar a varredura: a coleção inteira sai. Falha da Amazon → linhas `apagar = 1` e `false` (o tick refaz). */
+  async apagarColecao(idCondominio: number): Promise<boolean> {
+    await this.db.rostos_Colecao.updateMany({ where: { id_condominio: idCondominio }, data: { apagar: 1 } });
+    try {
+      await this.cliente.apagarColecao(nomeColecao(idCondominio));
+    } catch (e) {
+      this.logger.warn(`Coleção do condomínio ${idCondominio} não apagada agora (${nomeDoErro(e)}).`);
+      return false;
+    }
+    await this.db.rostos_Colecao.deleteMany({ where: { id_condominio: idCondominio } });
+    await this.db.rostos_Achados.deleteMany({ where: { id_condominio: idCondominio } });
+    return true;
+  }
+
+  /**
+   * Fim da passada noturna: tira quem não é mais elegível (a checagem da conferência, sem buscar nem indexar) e
+   * apaga da Amazon os FaceIds sem linha. A lista da Amazon vem ANTES da leitura do banco (rosto indexado agora
+   * por uma conferência em voo já tem linha quando o banco é lido).
+   */
+  async reconciliar(idCondominio: number): Promise<{ removidas: number; orfas: number }> {
+    let removidas = 0;
+    let orfas = 0;
+    const agora = new Date();
+    const linhas: Array<{ pessoa_tipo: string; pessoa_id: number }> = await this.db.rostos_Colecao.findMany({
+      where: { id_condominio: idCondominio, apagar: 0 },
+      select: { pessoa_tipo: true, pessoa_id: true },
+    });
+    const vistas = new Set<string>();
+    for (const l of linhas) {
+      const quem = lerIdExterno(`${l.pessoa_tipo}:${l.pessoa_id}`);
+      if (!quem) continue;
+      const chave = idExterno(quem.tipo, quem.id);
+      if (vistas.has(chave)) continue;
+      vistas.add(chave);
+      const el = await this.elegibilidade(quem.tipo, quem.id, agora);
+      if (el.estado === 'sumiu' || el.estado === 'nao') {
+        await this.remover(quem.tipo, quem.id, idCondominio);
+        removidas++;
+      }
+    }
+
+    const nome = nomeColecao(idCondominio);
+    try {
+      const naAmazon = await this.cliente.listarRostos(nome);
+      if (naAmazon.length) {
+        const conhecidas: Array<{ face_id: string }> = await this.db.rostos_Colecao.findMany({
+          where: { id_condominio: idCondominio },
+          select: { face_id: true },
+        });
+        const temLinha = new Set(conhecidas.map((c) => c.face_id));
+        const sem = naAmazon.filter((f) => !temLinha.has(f));
+        if (sem.length) {
+          await this.cliente.apagarRostos(nome, sem);
+          orfas = sem.length;
+        }
+      }
+    } catch (e) {
+      this.logger.warn(`Coleção do condomínio ${idCondominio}: órfãos não conferidos (${nomeDoErro(e)}).`);
+    }
+    return { removidas, orfas };
+  }
+
+  /**
+   * Remoções pendentes, condomínio por condomínio: varredura desligada com linhas → a coleção inteira sai; ligada →
+   * as linhas `apagar = 1` são apagadas na Amazon e no banco.
+   */
+  async tickPendentes(): Promise<void> {
+    let conds: Array<{ id: number; saude_varredura: number }>;
+    try {
+      conds = await this.db.condominios.findMany({
+        where: { rostosColecao: { some: {} } },
+        select: { id: true, saude_varredura: true },
+        orderBy: { id: 'asc' },
+      });
+    } catch (e) {
+      this.logger.warn(`Coleção: pendências não lidas (${nomeDoErro(e)}).`);
+      return;
+    }
+    for (const c of conds) {
+      try {
+        if (Number(c.saude_varredura) === 0) {
+          await this.apagarColecao(c.id);
+          continue;
+        }
+        const pendentes: Array<{ id: number; face_id: string }> = await this.db.rostos_Colecao.findMany({
+          where: { id_condominio: c.id, apagar: 1 },
+          select: { id: true, face_id: true },
+        });
+        await this.apagarLinhas(c.id, pendentes);
+      } catch (e) {
+        this.logger.warn(`Coleção do condomínio ${c.id}: pendências não feitas (${nomeDoErro(e)}).`);
+      }
+    }
+  }
+
+  /**
+   * Achados abertos que ainda valem: as duas pontas com vínculo `apagar = 0` na mesma `ref` (no trocado, só a
+   * pessoa na `ref_a`) e que `saoMesmaPessoa` não junta agora. Com `alvo`, só os achados em que ele é `a` ou `b`.
+   */
+  async achadosValidos(idCondominio: number, alvo?: { tipo: string; id: number }): Promise<AchadoValido[]> {
+    const where: any = { id_condominio: idCondominio, estado: 'aberto' };
+    if (alvo) where.OR = [{ a_tipo: alvo.tipo, a_id: alvo.id }, { b_tipo: alvo.tipo, b_id: alvo.id }];
+    const achados: any[] = await this.db.rostos_Achados.findMany({ where, orderBy: { id: 'asc' } });
+    if (!achados.length) return [];
+
+    const pontas = new Map<string, { tipo: TipoPessoaColecao; id: number }>();
+    const ponta = (tipo: string, id: number) => {
+      const q = lerIdExterno(`${tipo}:${id}`);
+      if (q) pontas.set(idExterno(q.tipo, q.id), q);
+      return q;
+    };
+    for (const a of achados) {
+      ponta(a.a_tipo, a.a_id);
+      if (a.tipo === 'duplicado') ponta(a.b_tipo, a.b_id);
+    }
+    if (!pontas.size) return [];
+    const vinculos: Array<{ pessoa_tipo: string; pessoa_id: number; ref: string }> = await this.db.rostos_Colecao.findMany({
+      where: { id_condominio: idCondominio, apagar: 0, OR: [...pontas.values()].map((p) => ({ pessoa_tipo: p.tipo, pessoa_id: p.id })) },
+      select: { pessoa_tipo: true, pessoa_id: true, ref: true },
+    });
+    const refs = new Map<string, Set<string>>();
+    for (const v of vinculos) {
+      const chave = `${v.pessoa_tipo}:${v.pessoa_id}`;
+      if (!refs.has(chave)) refs.set(chave, new Set());
+      refs.get(chave)!.add(v.ref);
+    }
+    const cadastros = await lerCadastros(this.prisma, idCondominio, [...pontas.values()]);
+    const vale = (tipo: string, id: number, ref: string | null) => !!ref && refs.get(`${tipo}:${id}`)?.has(ref) === true;
+
+    const saida: AchadoValido[] = [];
+    for (const x of achados) {
+      if (!vale(x.a_tipo, x.a_id, x.ref_a)) continue;
+      const a = cadastros.get(`${x.a_tipo}:${x.a_id}`);
+      if (!a) continue;
+      if (x.tipo === 'trocado') {
+        if (x.a_tipo !== 'pessoa') continue;
+        saida.push({ id: x.id, tipo: 'trocado', a: semDoc(a), b: null, semelhanca: Number(x.semelhanca), criadoEm: x.criado_em });
+        continue;
+      }
+      if (x.tipo !== 'duplicado' || !vale(x.b_tipo, x.b_id, x.ref_b)) continue;
+      const b = cadastros.get(`${x.b_tipo}:${x.b_id}`);
+      if (!b || saoMesmaPessoa(a, b)) continue;
+      saida.push({ id: x.id, tipo: 'duplicado', a: semDoc(a), b: semDoc(b), semelhanca: Number(x.semelhanca), criadoEm: x.criado_em });
+    }
+    return saida;
+  }
+
+  /** "Tirar o aviso": o par fica descartado enquanto as duas fotos forem as mesmas. */
+  async descartarAchado(idCondominio: number, idAchado: number): Promise<{ ok: boolean; texto: string }> {
+    const id = Number(idAchado);
+    if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, texto: 'Esse aviso já tinha saído.' };
+    const agora = new Date();
+    const r = await this.db.rostos_Achados.updateMany({
+      where: { id, id_condominio: idCondominio, estado: 'aberto' },
+      data: { estado: 'descartado', descartado_em: agora, atualizado_em: agora },
+    });
+    return r?.count ? { ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' } : { ok: false, texto: 'Esse aviso já tinha saído.' };
+  }
+}

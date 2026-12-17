@@ -2,15 +2,18 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { horaBrasilia } from '../common/hora-brasilia.util';
-import { calcularIdade, temTermoResponsavel } from '../common/idade.util';
 import { ehFotoSoDeRegistro } from '../common/foto-registro.util';
-import { lerBiometriaAutorizada, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+import { lerBiometriaAutorizada } from '../consentimentos/consentimentos.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { DiagnosticoService } from './diagnostico.service';
 import { FotoQualidadeService } from './foto-qualidade.service';
 import { SaudeService, MAPA_ITEM, resolverCodigo } from './saude.service';
 import { refFoto } from './envios.service';
 import { comPrazo } from './fichas/ficha-pessoa';
+import { baseDoMorador } from './base-morador';
+
+/** A regra da base do morador mora em `base-morador.ts` (a coleção de rostos a usa sem importar a varredura). */
+export { baseDoMorador };
 
 export interface ResumoPassada {
   candidatas: number; semBase: number; iguais: number; avaliadas: number; doCache: number; ruins: number;
@@ -328,8 +331,7 @@ export class SaudeVarreduraService implements OnModuleInit, OnModuleDestroy {
     const out: Candidata[] = [];
     for (const m of moradores as any[]) {
       if (!serve(m.foto_pessoa)) continue;
-      const idadeOk = !!m.data_nascimento && (calcularIdade(m.data_nascimento) >= 18 || temTermoResponsavel(m.extra2));
-      const base = idadeOk && m.face_sync_error !== REVOGADO_PELO_OPERADOR && autorizados.get(Number(m.id_user)) === true;
+      const base = baseDoMorador(m, autorizados.get(Number(m.id_user)) === true);
       out.push({ tipo: 'morador', id: m.id, foto: m.foto_pessoa, base });
     }
     const terceiro = (tipo: PessoaTipo, id: number, tipoPessoa: 'visitante' | 'prestador', doc: string | null) =>
