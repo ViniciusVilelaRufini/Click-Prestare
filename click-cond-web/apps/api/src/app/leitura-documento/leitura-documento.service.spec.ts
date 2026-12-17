@@ -95,10 +95,26 @@ describe('LeituraDocumentoService.ler', () => {
     const { svc, ia } = montar();
     await svc.ler(1, operador, { imagem: img });
     expect(ia.gerarComFerramentas.mock.calls[0][3].modelo).toBe('google.gemma-3-27b-it');
+    process.env['DOCUMENTO_MODELO_ID'] = ' amazon.nova-lite-v1:0 ';
+    await svc.ler(1, operador, { imagem: img });
+    expect(ia.gerarComFerramentas.mock.calls[1][3].modelo).toBe('amazon.nova-lite-v1:0');
   });
 
   it('sem modelo regional (vazio ou perfil global./us.): 503 sem IA e sem cota', async () => {
-    for (const valor of ['', '  ', 'global.anthropic.claude-sonnet-4-6', 'us.amazon.nova-pro-v1:0']) {
+    for (const valor of [
+      '',
+      '  ',
+      'global.anthropic.claude-sonnet-4-6',
+      'us.amazon.nova-pro-v1:0',
+      'apac.amazon.nova-lite-v1:0',
+      'sa.amazon.nova-lite-v1:0',
+      'arn:aws:bedrock:sa-east-1:850401152034:inference-profile/x',
+      'arn:aws:bedrock:sa-east-1::foundation-model/qwen.qwen3-vl-235b-a22b',
+      'qwen',
+      'Qwen.Qwen3-VL',
+      'qwen.qwen3 vl',
+      'qwen.qwen3/vl',
+    ]) {
       process.env['DOCUMENTO_MODELO_ID'] = valor;
       process.env['DOCUMENTO_IA_COTA_CONDOMINIO_DIA'] = '1';
       const { svc, ia } = montar();

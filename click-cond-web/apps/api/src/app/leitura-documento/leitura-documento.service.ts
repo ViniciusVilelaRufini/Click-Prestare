@@ -44,14 +44,20 @@ const MSG_PAPEL = 'Leitura de documento só no cadastro de dependente da sua uni
 const MSG_INDISPONIVEL = 'Leitura de documento indisponível';
 
 /** Prefixos de perfil de inferência entre regiões: com eles a requisição pode sair de sa-east-1. */
-const PERFIL_ENTRE_REGIOES = /^(global|us|us-gov|eu|apac|jp|au|ca)\./i;
+const PERFIL_ENTRE_REGIOES = /^(global|us|us-gov|eu|apac|jp|au|ca|sa)\./i;
+/** Id de modelo de base (`provedor.modelo`); ARN, perfil e qualquer outra forma ficam de fora. */
+const ID_MODELO_PERMITIDO = /^[a-z0-9-]+\.[a-z0-9.:-]+$/;
 
 const ROTULO_TIPO: Record<TipoDocumento, string> = { rg: 'RG', cnh: 'CNH', cin: 'CIN', outro: 'outro' };
 
-/** Modelo regional configurado, ou null (vazio ou perfil entre regiões): aí a rota responde 503. */
+/**
+ * Modelo regional configurado, ou null (vazio, ARN, perfil entre regiões ou fora da forma
+ * `provedor.modelo`): aí a rota responde 503.
+ */
 export function modeloDocumento(): string | null {
   const modelo = (process.env['DOCUMENTO_MODELO_ID'] ?? MODELO_DOCUMENTO_PADRAO).trim();
-  return modelo && !PERFIL_ENTRE_REGIOES.test(modelo) ? modelo : null;
+  if (!ID_MODELO_PERMITIDO.test(modelo) || modelo.startsWith('arn:')) return null;
+  return PERFIL_ENTRE_REGIOES.test(modelo) ? null : modelo;
 }
 
 /** Tipo da imagem pelos primeiros bytes (jpeg, png ou webp); null para o resto. */
