@@ -18,6 +18,7 @@ import { CardAoVivoModule } from '../card-ao-vivo/card-ao-vivo.module';
 import { CredenciaisNucleoModule } from '../credenciais/credenciais-nucleo.module';
 import { PlantaoModule } from '../plantao/plantao.module';
 import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
+import { FotoQualidadeModule } from '../diagnostico/foto-qualidade.module';
 
 /**
  * O simulador de terminal e a botoeira mock são andaimes de teste — existem
@@ -42,7 +43,9 @@ const simuladorHabilitado =
   // VisitantesModule, que importa este módulo).
   // PlantaoModule (sem imports próprios, sem ciclo): aviso de leitor travado por força bruta de PIN e do
   // "leitor sem configuração".
-  imports: [CardAoVivoModule, CredenciaisNucleoModule, PlantaoModule, SuportePedidosModule],
+  // FotoQualidadeModule (Entrega A, sem ciclo): caixa do rosto do cache na cópia ao terminal e avaliação da foto
+  // nova ao salvar.
+  imports: [CardAoVivoModule, CredenciaisNucleoModule, PlantaoModule, SuportePedidosModule, FotoQualidadeModule],
   controllers: [
     FacialController,
     FacialWebhookController,

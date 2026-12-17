@@ -115,6 +115,7 @@ import { recusaQrEstatico } from './credencial-estatica.util';
 import { TEXTO_LEITOR_TRAVADO, TEXTO_TRAVOU, TravaForcaBrutaLeitor } from './trava-forca-bruta-leitor';
 import { horaDoEvento } from './hora-do-evento.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { FotoQualidadeService } from '../diagnostico/foto-qualidade.service';
 import {
   limparRefs,
   origemDaLeitura,
@@ -699,6 +700,15 @@ interface CredencialFacialDoEvento {
 // vira um kill-switch explícito: só desliga tudo quando setado para "false".
 const FACIAL_DISABLED = process.env.FACIAL_INTEGRATION_ENABLED === 'false';
 
+/** Quem teve a foto nova salva (Entrega A, 17/12): o tipo decide a base da avaliação e o sync. */
+export type TipoFotoFacial = 'morador' | 'visitante' | 'pessoa' | 'prestador';
+/**
+ * Teto da espera pela avaliação da foto nova antes do sync (decisão do controlador, 17/12: 3 s, não 8 s — o
+ * visitante liberado no portão não pode esperar). Estourado, o rosto vai sem recorte; a próxima troca de foto ou
+ * o Resolver da Saúde recorta.
+ */
+export const ESPERA_AVALIACAO_SYNC_MS = 3000;
+
 /**
  * Ticks que disparam muita gente (virada do dia, expiração, pré-enrolamento):
  * quantos syncs correm AO MESMO TEMPO por condomínio. O agente executa um
@@ -992,6 +1002,9 @@ export class FacialService {
     // aviso do "leitor sem configuração".
     @Optional() private readonly alertaPlantao?: AlertaPlantaoService,
     @Optional() private readonly realtimeGw?: RealtimeGateway,
+    // Entrega A (17/12): caixa do rosto do cache para recortar a cópia que vai ao terminal e avaliação da foto
+    // nova ao salvar. Opcional e no fim: specs antigos instanciam por posição com a lista curta.
+    @Optional() private readonly fotoQualidade?: FotoQualidadeService,
   ) {
     // Ruling 13: enroll/update com credencial confirmado depois do prazo — a linha vira nossa.
     this.agent?.aoResultadoAtrasado?.((r) => this.gravacaoAtrasada(r));
@@ -3482,12 +3495,94 @@ export class FacialService {
    */
   private async moradorAindaPodeTerRosto(idMorador: number): Promise<boolean> {
     const m = await this.prisma.moradores.findUnique({ where: { id: idMorador } });
-    if (!m || !m.foto_pessoa || !m.id_condominio) return false;
+    if (!m || !m.foto_pessoa) return false;
+    return this.moradorTemBaseParaRosto(m);
+  }
+
+  /**
+   * Base do morador para ter rosto (também a da avaliação da foto ao salvar): condomínio, sem a marca do
+   * operador, maior de idade ou termo do responsável, e aceite vigente. Não olha a foto.
+   */
+  private async moradorTemBaseParaRosto(m: {
+    id_condominio: number | null;
+    face_sync_error: string | null;
+    data_nascimento: Date | null;
+    extra2: string | null;
+    id_user: number;
+  }): Promise<boolean> {
+    if (!m.id_condominio) return false;
     if (m.face_sync_error === REVOGADO_PELO_OPERADOR) return false;
     if (!m.data_nascimento || (calcularIdade(m.data_nascimento) < 18 && !temTermoResponsavel(m.extra2))) {
       return false;
     }
     return this.consentimentos.autorizouBiometria(m.id_user);
+  }
+
+  /**
+   * Avalia a foto recém-salva (Rekognition, origem `salvar`): grava no cache a caixa do rosto e `recortar = 1`,
+   * que o envio ao terminal lê. Só com base para o rosto (consentimento/declaração; sem a janela da visita nem o
+   * dia do prestador — a foto pode ir ao terminal depois). Nunca lança.
+   */
+  async avaliarFotoAoSalvar(tipo: TipoFotoFacial, id: number): Promise<'avaliada' | 'sem_base' | 'sem_foto' | 'falhou'> {
+    try {
+      const alvo = await this.baseDaFotoAoSalvar(tipo, Number(id));
+      if (alvo === 'sem_foto' || alvo === 'sem_base') return alvo;
+      if (!this.fotoQualidade) return 'falhou';
+      await this.fotoQualidade.avaliar(alvo.foto, { origem: 'salvar', idCondominio: alvo.idCondominio });
+      return 'avaliada';
+    } catch (e) {
+      this.logger.warn(`avaliação da foto ao salvar (${tipo} ${id}) falhou: ${(e as Error)?.message ?? e}`);
+      return 'falhou';
+    }
+  }
+
+  private async baseDaFotoAoSalvar(
+    tipo: TipoFotoFacial,
+    id: number,
+  ): Promise<'sem_foto' | 'sem_base' | { foto: string; idCondominio: number }> {
+    if (tipo === 'morador') {
+      const m = await this.prisma.moradores.findUnique({ where: { id } });
+      if (!m?.foto_pessoa) return 'sem_foto';
+      return (await this.moradorTemBaseParaRosto(m)) ? { foto: m.foto_pessoa, idCondominio: m.id_condominio! } : 'sem_base';
+    }
+    if (tipo === 'visitante') {
+      const v = await this.prisma.visitantes.findUnique({ where: { id } });
+      if (!v?.foto_pessoa) return 'sem_foto';
+      return (await this.declaracaoDoVisitante(v)) ? { foto: v.foto_pessoa, idCondominio: v.id_condominio } : 'sem_base';
+    }
+    if (tipo === 'pessoa') {
+      const p = await this.prisma.pessoas.findUnique({ where: { id } });
+      if (!p?.foto_pessoa) return 'sem_foto';
+      // Foto só de registro (snapshot antigo do interfone) não é rosto.
+      if (!temFotoDeRosto(p) || p.bloqueado === 1) return 'sem_base';
+      return (await this.declaracaoDaPessoa(p)) ? { foto: p.foto_pessoa, idCondominio: p.id_condominio } : 'sem_base';
+    }
+    const pr = await this.prisma.prestadores_servico.findUnique({ where: { id } });
+    if (!pr?.foto_pessoa) return 'sem_foto';
+    return (await this.declaracaoDoPrestador(pr)) ? { foto: pr.foto_pessoa, idCondominio: pr.id_condominio } : 'sem_base';
+  }
+
+  /**
+   * Sync depois de foto nova ou trocada: espera a avaliação (que grava a caixa do rosto no cache) até
+   * ESPERA_AVALIACAO_SYNC_MS e então sincroniza. Quem chama usa sem `await` (como o fireFacialSync).
+   */
+  async syncDepoisDeFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown> {
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.avaliarFotoAoSalvar(tipo, id),
+        new Promise<void>((resolve) => {
+          relogio = setTimeout(resolve, ESPERA_AVALIACAO_SYNC_MS);
+          relogio.unref?.();
+        }),
+      ]);
+    } finally {
+      if (relogio) clearTimeout(relogio);
+    }
+    if (tipo === 'morador') return this.syncMorador(id);
+    if (tipo === 'visitante') return this.syncVisitante(id);
+    if (tipo === 'pessoa') return this.syncPessoa(id);
+    return this.syncPrestadorServico(id);
   }
 
   async syncMorador(idMorador: number, opts: { deviceIds?: number[]; cargaRestrita?: boolean } = {}) {
@@ -4287,6 +4382,16 @@ export class FacialService {
   private async visitanteAindaPodeTerRosto(idVisitante: number): Promise<boolean> {
     const v = await this.prisma.visitantes.findUnique({ where: { id: idVisitante } });
     if (!v || !v.foto_pessoa || !this.autorizacaoVisitanteAgora(v).autorizado) return false;
+    return this.declaracaoDoVisitante(v);
+  }
+
+  /** Declaração de biometria do visitante legado (sem a janela da visita). */
+  private declaracaoDoVisitante(v: {
+    id: number;
+    id_condominio: number;
+    is_prestador: number | null;
+    doc_identificacao: string | null;
+  }): Promise<boolean> {
     return this.consentimentosTerceiros.autorizouBiometria({
       idCondominio: v.id_condominio,
       tipoPessoa: v.is_prestador === 1 ? 'prestador' : 'visitante',
@@ -4950,6 +5055,16 @@ export class FacialService {
     const visitas = p.visitas ?? [];
     const ctx = contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(visitas));
     if (!visitas.some((v) => visitaAtivaNoTerminal(v, ctx))) return false;
+    return this.declaracaoDaPessoa(p);
+  }
+
+  /** Declaração de biometria da Pessoa (sem olhar as visitas). */
+  private declaracaoDaPessoa(p: {
+    id: number;
+    id_condominio: number;
+    tipo_pessoa: string | null;
+    doc_identificacao: string | null;
+  }): Promise<boolean> {
     return this.consentimentosTerceiros.autorizouBiometria({
       idCondominio: p.id_condominio,
       tipoPessoa: p.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
@@ -5709,6 +5824,11 @@ export class FacialService {
   private async prestadorAindaPodeTerRosto(idPrestador: number): Promise<boolean> {
     const p = await this.prisma.prestadores_servico.findUnique({ where: { id: idPrestador } });
     if (!p || !p.foto_pessoa || !this.prestadorNoDiaAutorizado(p)) return false;
+    return this.declaracaoDoPrestador(p);
+  }
+
+  /** Declaração de biometria do prestador de serviço (sem o dia autorizado). */
+  private declaracaoDoPrestador(p: { id: number; id_condominio: number }): Promise<boolean> {
     return this.consentimentosTerceiros.autorizouBiometria({
       idCondominio: p.id_condominio,
       tipoPessoa: 'prestador',
@@ -10762,7 +10882,11 @@ export class FacialService {
    */
   private async fetchPhotoAsBase64(foto: string): Promise<string | null> {
     const bruta = await this.fetchPhotoBrutaAsBase64(foto);
-    return bruta ? normalizarFotoParaTerminal(bruta) : bruta;
+    if (!bruta) return bruta;
+    // Entrega A: só LÊ a caixa do rosto no cache (nunca avalia nem espera o Rekognition). Os bytes são os
+    // mesmos que o avaliar hasheou (data URL decodificada / arquivo baixado, antes de qualquer conversão).
+    const rosto = (await this.fotoQualidade?.recorteDoCache(Buffer.from(bruta, 'base64')).catch(() => null)) ?? null;
+    return normalizarFotoParaTerminal(bruta, rosto);
   }
 
   private async fetchPhotoBrutaAsBase64(foto: string): Promise<string | null> {
