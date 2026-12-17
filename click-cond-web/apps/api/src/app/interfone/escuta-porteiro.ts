@@ -1,0 +1,219 @@
+import { cpfValido } from '../common/documento.util';
+import { PRENOMES } from './dados/nomes-brasil.dados';
+import { cpfNaFala, nomeNaFala, palavraForaDoNome, sequenciasNumericas } from './fala-escutada';
+import { nomeProprio } from './nome-falado';
+import { textoSimples, trocarNumerosPorExtenso } from './unidade-falada';
+
+/**
+ * Escuta da IA na chamada do facial atendida pelo porteiro (17/12). O serviço de voz manda as últimas falas do
+ * visitante, uma por linha; aqui entra só a fala NOVA (a última linha), com o que a chamada já ouviu:
+ * - nome: com gatilho ("meu nome é...") sempre vale; sem gatilho, uma fala curta só de nome próprio vale
+ *   quando a chamada ainda não tem nome; logo depois de um nome de uma palavra, a fala curta seguinte de
+ *   nome próprio é o sobrenome;
+ * - CPF: os dígitos ditos em falas seguidas (algarismos, dígitos ou grupos por extenso) somam até 11; com o
+ *   dígito verificador certo, viram a sugestão.
+ *
+ * O estado guarda o CPF e dígitos dele: vive no EstadoCompartilhado só enquanto a escuta dura e nunca vai a log.
+ */
+export interface EstadoEscutaPorteiro {
+  /** Nome completo já sugerido ao porteiro. */
+  nome: string | null;
+  /** Quando o nome mudou por último (ms). */
+  nome_em: number;
+  /** O nome ainda aceita sobrenome dito numa fala solta (uma palavra, ou acabou de ganhar sobrenome). */
+  sobrenome_aberto: boolean;
+  /** CPF (11 dígitos) já sugerido. */
+  cpf: string | null;
+  /** Dígitos do CPF ditos até aqui, um bloco por fala (menos de 11 no total). */
+  digitos: string[];
+  /** Quando chegou a última fala com dígitos (ms). */
+  digitos_em: number;
+}
+
+/** O sobrenome dito numa fala solta só entra até isto depois do nome. */
+export const SOBRENOME_JANELA_MS = 30_000;
+/** Dígitos do CPF só se juntam com a fala anterior até isto depois dela. */
+export const CPF_JANELA_MS = 15_000;
+/** Teto de palavras: nome sem gatilho, sobrenome solto e nome depois de juntar o sobrenome. */
+const NOME_SOLTO_MAX = 4;
+const SOBRENOME_MAX = 3;
+const NOME_TOTAL_MAX = 6;
+/** Com isto de palavras (fora as partículas), o nome deixa de aceitar sobrenome solto. */
+const NOME_FECHA_COM = 3;
+
+export function escutaPorteiroVazia(): EstadoEscutaPorteiro {
+  return { nome: null, nome_em: 0, sobrenome_aberto: false, cpf: null, digitos: [], digitos_em: 0 };
+}
+
+/** Partículas no meio do nome ("Maria da Silva"); nunca no fim, e no começo só do sobrenome ("dos Santos"). */
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos']);
+
+/**
+ * Palavras de conversa na portaria que não são nome (minúsculas, sem acento), além das de palavraForaDoNome
+ * (papel, profissão, artigo, verbos de chegada, unidade, documento).
+ */
+const CONVERSA = new Set(
+  (
+    'sim nao oi ola alo ok okay beleza blz bom boa dia dias tarde tardes noite noites tudo bem obrigado obrigada ' +
+    'brigado brigada valeu vlw isso esse essa este esta isto aquilo aqui ali la ai ta to tou entao pode posso abrir ' +
+    'abre abriu aberto porta portao entrar entra entro sair chegou cheguei espera espere perai momento minuto ' +
+    'minutinho segundo calma certo certa claro exato ne hein uhum aham hum hmm ham humm ahn eh opa eita nossa ' +
+    'senhor senhora moco moca dona seu sua qual quais quem que como onde quando porque favor fala falar falei nome ' +
+    'sobrenome documento numero apartamento ap andar casa unidade torre entrega entregar entregas encomenda pedido ' +
+    'pacote caixa delivery rappi loggi mercado livre shopee amazon sindico sindica veio venho queria tenho trouxe ' +
+    'sou foi era tem ter deixar deixa buscar busca levar leva ver visitar ligar liga chama chamar atende atender ' +
+    'alguem ninguem nada coisa voce voces ele ela eles elas nos teu tua dele dela agora ja hoje amanha ontem depois ' +
+    'antes mais menos muito pouco so tambem mesmo tchau fui desculpa desculpe perdao licenca com sem por pro na no ' +
+    'nas em ao aos bro mano cara velho parceiro chefe patrao tio tia'
+  ).split(' '),
+);
+
+const LETRAS_DO_NOME = /^\p{L}+(?:['’-]\p{L}+)*$/u;
+const PONTUACAO_NAS_PONTAS = /^[.,;:!?…"“”'()]+|[.,;:!?…"“”'()]+$/gu;
+const baixaSemAcento = (p: string) => p.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/**
+ * Palavras de uma fala que é só nome próprio (1 a `max`, letras, sem palavra de conversa, partícula só no
+ * meio — ou no começo, com `particulaNoComeco`); senão null.
+ */
+function palavrasSoDeNome(fala: string, max: number, particulaNoComeco = false): string[] | null {
+  const palavras = String(fala ?? '')
+    .split(/\s+/)
+    .map((p) => p.replace(PONTUACAO_NAS_PONTAS, ''))
+    .filter(Boolean);
+  if (!palavras.length || palavras.length > max) return null;
+  let deNome = 0;
+  for (const [i, p] of palavras.entries()) {
+    if (!LETRAS_DO_NOME.test(p)) return null;
+    const b = baixaSemAcento(p);
+    if (PARTICULAS.has(b)) {
+      if (i === palavras.length - 1 || (i === 0 && !particulaNoComeco)) return null;
+      continue;
+    }
+    if (b.length < 2 || palavraForaDoNome(b) || CONVERSA.has(b)) return null;
+    deNome++;
+  }
+  return deNome ? palavras : null;
+}
+
+/** Palavras do nome que contam (sem acento, sem partículas). */
+const chaves = (nome: string) => textoSimples(nome).split(' ').filter((p) => p && !PARTICULAS.has(p));
+
+/**
+ * Fala solta que é um nome (sem gatilho): 1 a 4 palavras de nome próprio e a primeira um prenome conhecido
+ * (IBGE), para que "Bro Felipe" ou "Pode abrir" não virem nome. Em nome próprio; senão null.
+ */
+export function nomeSemGatilho(fala: string): string | null {
+  const palavras = palavrasSoDeNome(fala, NOME_SOLTO_MAX);
+  if (!palavras || !PRENOMES.has(textoSimples(palavras[0]))) return null;
+  return nomeProprio(palavras.join(' '));
+}
+
+/**
+ * O nome com o sobrenome dito na fala solta: "Rufini" ou "Vilela Rufini" se juntam a "Vinícius"; a fala que
+ * repete o nome e acrescenta ("Vinícius Rufini") o completa. Fala que repete palavra do nome sem acrescentar no
+ * fim, que não é nome ou longa demais: null.
+ */
+function comSobrenome(nome: string, fala: string, aberto: boolean): string | null {
+  const palavras = palavrasSoDeNome(fala, NOME_SOLTO_MAX, true);
+  if (!palavras) return null;
+  const atual = chaves(nome);
+  const ditas = chaves(palavras.join(' '));
+  const repete = atual.every((p, i) => ditas[i] === p);
+  if (repete) return ditas.length > atual.length && !PARTICULAS.has(baixaSemAcento(palavras[0])) ? nomeProprio(palavras.join(' ')) : null;
+  if (!aberto || palavras.length > SOBRENOME_MAX || ditas.some((p) => atual.includes(p))) return null;
+  const junto = `${nome} ${palavras.join(' ')}`;
+  return junto.split(' ').length <= NOME_TOTAL_MAX ? nomeProprio(junto) : null;
+}
+
+/** Palavras que dizem que o número da fala não é CPF. */
+const NAO_E_CPF = new Set(
+  'apartamento apto ap bloco bl casa unidade torre andar sala lote quadra telefone celular whatsapp zap fone contato placa pedido'.split(' '),
+);
+/** Palavras que podem acompanhar os dígitos do CPF numa fala ("meu cpf é...", "...ponto...", "isso"). */
+const JUNTO_DO_CPF = new Set(
+  (
+    'meu minha o a e eh numero numeros do da de documento ponto traco hifen barra virgula ta ok isso entao depois ' +
+    'mais final digito digitos sao comeca termina com ai hum ahn tipo continuando continua resto agora falta faltou ' +
+    'ultimo ultimos primeiro primeiros sim certo'
+  ).split(' '),
+);
+
+/**
+ * Dígitos de CPF numa fala só de números ("cento e onze, quatrocentos...", "um um um quatro", "529 982"), com
+ * `recomeca` quando a fala diz "cpf" (só conta o que vem depois). Fala de unidade/telefone, com outras palavras
+ * ou com mais de um número separado: null.
+ */
+function digitosDeCpf(fala: string): { digitos: string; recomeca: boolean } | null {
+  let tokens = textoSimples(fala).split(' ').filter(Boolean);
+  if (tokens.some((t) => NAO_E_CPF.has(t))) return null;
+  const cpf = tokens.lastIndexOf('cpf');
+  const recomeca = cpf >= 0;
+  tokens = trocarNumerosPorExtenso(recomeca ? tokens.slice(cpf + 1).join(' ') : fala).split(' ').filter(Boolean);
+  if (tokens.some((t) => !/^\d+$/.test(t) && !JUNTO_DO_CPF.has(t))) return null;
+  const seqs = sequenciasNumericas(tokens.join(' '));
+  return seqs.length === 1 ? { digitos: seqs[0], recomeca } : null;
+}
+
+/**
+ * Junta os dígitos novos (um bloco) aos da chamada. Passou de 11: saem os blocos mais antigos até caber (o
+ * "106" dito antes não estraga o CPF). 11 com dígito certo vira o CPF e o acumulado zera; 11 com dígito
+ * errado tira o bloco mais antigo (a fala inteira de 11 errados some).
+ */
+function somarDigitos(e: EstadoEscutaPorteiro, novos: { digitos: string; recomeca: boolean }, agora: number): string | null {
+  const blocos = novos.recomeca || agora - e.digitos_em > CPF_JANELA_MS ? [] : [...e.digitos];
+  blocos.push(novos.digitos);
+  const total = () => blocos.reduce((n, b) => n + b.length, 0);
+  while (total() > 11) blocos.shift();
+  e.digitos_em = agora;
+  let cpf: string | null = null;
+  if (total() === 11) {
+    const junto = blocos.join('');
+    if (cpfValido(junto)) {
+      cpf = junto;
+      blocos.length = 0;
+    } else blocos.shift();
+  }
+  e.digitos = blocos;
+  return cpf;
+}
+
+/**
+ * Ouve uma fala nova do visitante. Devolve o estado novo da chamada e, só quando mudaram, o nome completo e o CPF
+ * para sugerir ao porteiro.
+ */
+export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: number): { estado: EstadoEscutaPorteiro; nome?: string; cpf?: string } {
+  const e: EstadoEscutaPorteiro = { ...anterior };
+  const r: { estado: EstadoEscutaPorteiro; nome?: string; cpf?: string } = { estado: e };
+  const texto = String(fala ?? '').replace(/\s+/g, ' ').trim();
+  if (!texto) return r;
+
+  const trocarNome = (nome: string, aberto: boolean) => {
+    if (nome !== e.nome) r.nome = nome;
+    e.nome = nome;
+    e.nome_em = agora;
+    e.sobrenome_aberto = aberto && chaves(nome).length < NOME_FECHA_COM;
+  };
+  const comGatilho = nomeNaFala(texto);
+  if (comGatilho) trocarNome(comGatilho, chaves(comGatilho).length === 1);
+  else if (!e.nome) {
+    const solto = nomeSemGatilho(texto);
+    if (solto) trocarNome(solto, chaves(solto).length === 1);
+  } else {
+    const aberto = e.sobrenome_aberto && agora - e.nome_em <= SOBRENOME_JANELA_MS;
+    const completo = comSobrenome(e.nome, texto, aberto);
+    if (completo) trocarNome(completo, aberto);
+  }
+
+  let cpf = cpfNaFala(texto);
+  if (cpf) e.digitos = [];
+  else {
+    const novos = digitosDeCpf(texto);
+    if (novos) cpf = somarDigitos(e, novos, agora);
+  }
+  if (cpf && cpf !== e.cpf) {
+    e.cpf = cpf;
+    r.cpf = cpf;
+  }
+  return r;
+}

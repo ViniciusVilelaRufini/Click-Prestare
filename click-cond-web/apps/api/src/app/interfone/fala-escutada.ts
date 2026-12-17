@@ -107,6 +107,15 @@ const NAO_NOME = new Set(
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 /**
+ * Palavra (min\u00fascula, sem acento) que encerra ou desqualifica um nome dito com gatilho: papel, profiss\u00e3o,
+ * artigo, verbo de chegada ("vim", "vou"), unidade, documento. A escuta do porteiro (17/12) usa a mesma
+ * lista para a fala solta sem gatilho.
+ */
+export function palavraForaDoNome(p: string): boolean {
+  return NAO_NOME.has(p) || PARADA_NOME.has(p);
+}
+
+/**
  * Nome dito depois de um gatilho ("meu nome é", "me chamo", "sou o/a"...), em nome próprio; senão null.
  * Escuta 17/12: cada linha do trecho é uma fala e o nome nunca atravessa a quebra ("Meu nome é Vinícius\nQual
  * é o sobrenome" virava "Vinícius Qual"). Vale a primeira fala com nome.
