@@ -90,20 +90,34 @@ function caixaFracao(r: RostoDetectado): { l: number; t: number; w: number; h: n
   return { l, t, w, h };
 }
 
+type CaixaFracao = NonNullable<ReturnType<typeof caixaFracao>>;
+
+/**
+ * Rosto principal entre os achados (mesma regra para o veredito e para o recorte): só os confiáveis
+ * (confiança ≥ CONFIANCA_MIN, caixa completa); mais de um com área ≥ AREA_MIN_OUTRO_ROSTO → 'mais_de_um';
+ * senão o de maior área.
+ */
+function rostoPrincipal(
+  faces: readonly RostoDetectado[] | null | undefined,
+): { f: RostoDetectado; c: CaixaFracao } | 'sem_rosto' | 'mais_de_um' {
+  const confiaveis = (Array.isArray(faces) ? faces : [])
+    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
+    .map((f) => ({ f, c: caixaFracao(f) }))
+    .filter((x): x is { f: RostoDetectado; c: CaixaFracao } => !!x.c);
+  if (!confiaveis.length) return 'sem_rosto';
+  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return 'mais_de_um';
+  return confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
+}
+
 /**
  * Veredito sobre os rostos achados numa imagem `largura` × `altura`. Checa, nesta ordem: sem rosto
  * confiável, mais de um, pequeno, fora do centro, de lado, escuro, borrado. Avalia o maior rosto
  * confiável. Pose ou qualidade ausentes não aprovam.
  */
 export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined, largura: number, altura: number): VereditoRosto {
-  const confiaveis = (Array.isArray(faces) ? faces : [])
-    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
-    .map((f) => ({ f, c: caixaFracao(f) }))
-    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
-  if (!confiaveis.length) return { ok: false, motivo: 'sem_rosto' };
-  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return { ok: false, motivo: 'mais_de_um' };
-
-  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
+  const principal = rostoPrincipal(faces);
+  if (typeof principal === 'string') return { ok: false, motivo: principal };
+  const { f, c } = principal;
   // Parte visível da caixa (o Rekognition devolve Top/Left negativos quando o rosto sai da imagem).
   const l = Math.max(0, c.l);
   const t = Math.max(0, c.t);
@@ -163,13 +177,9 @@ const fracao6 = (v: number) => Math.round(v * 1e6) / 1e6;
  * o recorte ajuda justamente essas fotos.
  */
 export function rostoParaRecorte(faces: readonly RostoDetectado[] | null | undefined): RostoParaRecorte | null {
-  const confiaveis = (Array.isArray(faces) ? faces : [])
-    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
-    .map((f) => ({ f, c: caixaFracao(f) }))
-    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
-  if (!confiaveis.length) return null;
-  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return null;
-  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
+  const principal = rostoPrincipal(faces);
+  if (typeof principal === 'string') return null;
+  const { f, c } = principal;
   // Parte visível: o que sai à esquerda/em cima (l, t negativos) e à direita/embaixo (> 1) é cortado.
   const esq = fracao6(Math.min(1, Math.max(0, c.l)));
   const topo = fracao6(Math.min(1, Math.max(0, c.t)));
