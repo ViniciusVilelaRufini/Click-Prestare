@@ -79,7 +79,7 @@ test('trecho como a produção: últimas 3 falas, uma por linha; o serviço só 
   };
   const vozEspiao = {
     ...vozProd,
-    criarEscuta: (p) => vozProd.criarEscuta({ ...p, api: { ...p.api, escutaTrecho: async (id, junto) => { trechos.push(junto); return p.api.escutaTrecho(id, junto); } } }),
+    criarEscuta: (p) => vozProd.criarEscuta({ ...p, api: { ...p.api, escutaTrecho: async (id, junto, fala) => { trechos.push(junto); return p.api.escutaTrecho(id, junto, fala); } } }),
   };
   const r = await rodarCenario(c, 0, { voz: vozEspiao, extrator, cmp, opts: { simular: true, ruido: 0.01, caudaMs: 1000, velocidade: 1 } });
   assert.equal(trechos.length, 7);
@@ -90,6 +90,29 @@ test('trecho como a produção: últimas 3 falas, uma por linha; o serviço só 
   assert.equal(r.nome.obtido, 'Vinícius Rufini');
   assert.equal(r.cpf.obtido, '52998224725');
   assert.ok(r.nome.ok && r.cpf.ok && r.transcricao_exata);
+  assert.equal(r.ids_em_ordem, true, 'um trecho por fala, ids 1..n na ordem');
+});
+
+test('--taxa 8000 no simulado: ulawParaPcm8k de produção (sem interpolar) e o mesmo resultado', async () => {
+  assert.equal(typeof vozProd.ulawParaPcm8k, 'function', 'bundle do voz sem ulawParaPcm8k');
+  const c = {
+    id: 'x8', voz: 'Camila', tags: ['t'], esperado: { nome: 'Sérgio Moretti', cpf: '52998224725' },
+    falas: ['Sou o Sérgio Moretti.', 'Meu CPF é 529.', '982.', '247.', '25.'].map((texto) => ({ texto, pausa_ms: 1500 })),
+  };
+  const pcms = [];
+  const vozEspiao = { ...vozProd, criarEscuta: (p) => vozProd.criarEscuta({ ...p, transcritor: { taxa: 8000, abrir: async (cb) => { const s = await criarTranscritorSimulado(c.falas.map((f) => f.texto), { taxa: 8000 }).abrir(cb); return { ...s, enviar: (pcm) => { pcms.push(pcm.length); s.enviar(pcm); } }; } } }) };
+  const r = await rodarCenario(c, 0, { voz: vozEspiao, extrator, cmp, opts: { simular: true, ruido: 0, caudaMs: 1000, velocidade: 1, taxa: 8000 } });
+  assert.ok(pcms.length > 10 && pcms.slice(0, -1).every((n) => n === 320), 'quadros de 20 ms a 8 kHz');
+  assert.ok(r.nome.ok && r.cpf.ok && r.transcricao_exata, JSON.stringify({ nome: r.nome, cpf: r.cpf }));
+  assert.equal(r.ids_em_ordem, true);
+});
+
+test('taxa da mídia diferente da do transcritor: o cenário falha em vez de medir lixo', async () => {
+  const c = { id: 'xx', voz: 'Camila', tags: ['t'], esperado: { nome: 'Ana' }, falas: [{ texto: 'Ana.', pausa_ms: 800 }] };
+  await assert.rejects(
+    rodarCenario(c, 0, { voz: vozProd, extrator, cmp, transcritorReal: () => ({ taxa: 16000, abrir: async () => ({ enviar() {}, async fechar() {} }) }), polly: { sintetizar: async (t, voz) => ({ pcm: tomDaFala(t), voz, engine: 'neural' }) }, opts: { simular: false, ruido: 0, caudaMs: 100, velocidade: 4, taxa: 8000 } }),
+    /16000 Hz e mídia em 8000/,
+  );
 });
 
 test('placar com transcrição simulada errada: nome/CPF errados viram ✗ e entram nas taxas', async () => {
@@ -135,11 +158,17 @@ test('argumentos', () => {
   assert.deepEqual(lerArgs(['--so', '03,12']).so, ['03', '12']);
   assert.throws(() => lerArgs(['--voz', 'Ricardo']));
   assert.throws(() => lerArgs(['--xyz']));
+  assert.equal(lerArgs([]).taxa, 16000);
+  assert.equal(lerArgs([]).vocabulario, null);
+  assert.equal(lerArgs(['--taxa', '8000']).taxa, 8000);
+  assert.equal(lerArgs(['--vocabulario', 'prestare-escuta-ptbr']).vocabulario, 'prestare-escuta-ptbr');
+  assert.throws(() => lerArgs(['--taxa', '44100']), /--taxa/);
+  assert.throws(() => lerArgs(['--vocabulario', 'com espaço']), /--vocabulario/);
 });
 
 // só dentro do repositório (precisa de voz/src e do esbuild)
 const noRepo = existsSync(new URL('../../src/escuta/transcribe.js', import.meta.url));
-test('modo real com Transcribe falso: transcribe.js de produção, ritmo da linha e blocos de 100 ms sem descarte', { skip: !noRepo && 'fora do repositório' }, async () => {
+for (const [taxa, vocabulario] of [[16000, null], [8000, 'prestare-escuta-ptbr']]) test(`modo real com Transcribe falso (${taxa} Hz, vocabulário ${vocabulario ?? 'nenhum'}): transcribe.js de produção, ritmo da linha e blocos de 100 ms sem descarte`, { skip: !noRepo && 'fora do repositório' }, async () => {
   // transcribe.js de produção com o @aws-sdk trocado por um stub (sem rede, sem credencial)
   const { build } = await import('esbuild');
   const { mkdtempSync, writeFileSync: gravar } = await import('node:fs');
@@ -180,12 +209,13 @@ test('modo real com Transcribe falso: transcribe.js de produção, ritmo da linh
   const c = { id: 'real', voz: 'Thiago', tags: ['t'], esperado: { nome: 'Ana Souza', cpf: '52998224725' }, falas: textos.map((texto) => ({ texto, pausa_ms: 900 })) };
   const polly = { sintetizar: async (t, voz) => ({ pcm: tomDaFala(t), voz, engine: 'neural' }) };
   const inicio = performance.now();
-  const r = await rodarCenario(c, 2, { voz: vozProd, extrator, cmp, polly, transcritorReal: (log) => criarTranscritor({ cliente, log }), opts: { simular: false, ruido: 0.01, caudaMs: 800, velocidade: 4 } });
+  const r = await rodarCenario(c, 2, { voz: vozProd, extrator, cmp, polly, transcritorReal: (log) => criarTranscritor({ cliente, log, taxa, ...(vocabulario ? { vocabulario } : {}) }), opts: { simular: false, ruido: 0.01, caudaMs: 800, velocidade: 4, taxa, vocabulario } });
   const decorrido = performance.now() - inicio;
   assert.equal(entrada.LanguageCode, 'pt-BR');
   assert.equal(entrada.MediaEncoding, 'pcm');
-  assert.equal(entrada.MediaSampleRateHertz, 16000);
-  assert.ok(blocos.length > 10 && blocos.slice(0, -1).every((n) => n === 3200), 'blocos de 100 ms');
+  assert.equal(entrada.MediaSampleRateHertz, taxa);
+  assert.equal(entrada.VocabularyName, vocabulario ?? undefined);
+  assert.ok(blocos.length > 10 && blocos.slice(0, -1).every((n) => n === taxa / 5), 'blocos de 100 ms');
   assert.deepEqual(r.avisos, [], 'nenhum bloco descartado');
   assert.ok(decorrido >= (r.audio_s * 1000) / 4, `ritmo: ${decorrido.toFixed(0)} ms para ${r.audio_s} s a 4x`);
   assert.deepEqual(r.finais, textos);

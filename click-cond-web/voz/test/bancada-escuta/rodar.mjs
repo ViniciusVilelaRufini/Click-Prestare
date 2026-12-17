@@ -3,13 +3,15 @@
 //
 // Caminho de cada cenário, o mesmo da produção a partir do fio:
 //   Polly (PCM 8 kHz) → [ruído leve] → μ-law 8 kHz (a linha do facial) → quadros de 20 ms →
-//   criarConversorUlaw().paraPcm16k (interpolação linear, voz/src/ia/g711.js) → criarEscuta (voz/src/escuta/escuta.js,
+//   --taxa 16000: criarConversorUlaw().paraPcm16k (interpolação linear, voz/src/ia/g711.js);
+//   --taxa 8000: ulawParaPcm8k (o μ-law decodificado, sem reamostrar) → criarEscuta (voz/src/escuta/escuta.js,
 //   com ARI/API/mídia falsas) → criarTranscritor (voz/src/escuta/transcribe.js, Transcribe Streaming sa-east-1) →
 //   trecho = últimas 3 falas finais, uma por linha → réplica do InterfoneEscutaService.ouvirFalasNovas
 //   (só a fala nova entra, estado por chamada) → ouvirFala (apps/api/.../escuta-porteiro.ts, em extrator.cjs).
 //
 // Uso:  node rodar.mjs [--simular] [--ruido [nivel]] [--velocidade 1] [--paralelo 3] [--so 03,12]
 //                      [--voz Camila] [--regiao-polly us-east-1] [--cauda-ms 2500] [--salvar-audio]
+//                      [--taxa 16000|8000] [--vocabulario prestare-escuta-ptbr]
 //                      [--cenarios cenarios.json] [--saida resultado.json]
 // --simular: sem AWS. Tom sintético no lugar do Polly e um transcritor falso que devolve o texto exato de
 // cada fala quando o silêncio depois dela chega (mede a extração com transcrição perfeita).
@@ -35,7 +37,7 @@ const require = createRequire(import.meta.url);
 export function lerArgs(argv) {
   const o = {
     simular: false, ruido: 0, velocidade: 1, paralelo: 3, so: null, voz: null, regiaoPolly: null,
-    caudaMs: 2500, salvarAudio: false, cenarios: join(aqui, 'cenarios.json'), saida: join(aqui, 'resultado.json'),
+    caudaMs: 2500, salvarAudio: false, taxa: 16000, vocabulario: null, cenarios: join(aqui, 'cenarios.json'), saida: join(aqui, 'resultado.json'),
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -50,15 +52,19 @@ export function lerArgs(argv) {
     else if (a === '--regiao-polly') o.regiaoPolly = prox();
     else if (a === '--cauda-ms') o.caudaMs = Number(prox());
     else if (a === '--salvar-audio') o.salvarAudio = true;
+    else if (a === '--taxa') o.taxa = Number(prox());
+    else if (a === '--vocabulario') o.vocabulario = prox();
     else if (a === '--cenarios') o.cenarios = resolve(prox());
     else if (a === '--saida') o.saida = resolve(prox());
-    else if (a === '--ajuda' || a === '-h') { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 17).join('\n')); process.exit(0); }
+    else if (a === '--ajuda' || a === '-h') { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 20).join('\n')); process.exit(0); }
     else throw new Error(`argumento desconhecido: ${a}`);
   }
   if (!(o.ruido >= 0 && o.ruido <= 0.2)) throw new Error('--ruido entre 0 e 0.2 (fração do fundo de escala)');
   if (!(o.velocidade > 0 && o.velocidade <= 4)) throw new Error('--velocidade entre 0 e 4 (1 = tempo real)');
   if (!(Number.isInteger(o.paralelo) && o.paralelo >= 1 && o.paralelo <= 8)) throw new Error('--paralelo entre 1 e 8');
   if (o.voz && !VOZES.includes(o.voz)) throw new Error(`--voz: ${VOZES.join(', ')}`);
+  if (![8000, 16000].includes(o.taxa)) throw new Error('--taxa 8000 ou 16000 (Hz do PCM ao Transcribe)');
+  if (o.vocabulario != null && !/^[0-9A-Za-z._-]{1,200}$/.test(o.vocabulario)) throw new Error('--vocabulario: nome do vocabulário do Transcribe (letras, números, . _ -)');
   return o;
 }
 
@@ -122,21 +128,23 @@ const rms = (pcm) => {
   return n ? Math.sqrt(s / n) : 0;
 };
 
-function wav16k(pcm) {
+function wav(pcm, taxa) {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
-  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16000, 24);
-  h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(taxa, 24);
+  h.writeUInt32LE(taxa * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([h, pcm]);
 }
 
 // ---------------------------------------------------------------- transcritor falso (--simular)
 /**
- * Mesmo contrato do criarTranscritor: abrir({ aoFinal, aoFim }) → { enviar(pcm16k), fechar() }. Detecta a voz
- * pela energia (quadros de 20 ms) e, depois de 500 ms de silêncio, entrega como final o próximo texto da fila.
+ * Mesmo contrato do criarTranscritor: abrir({ aoFinal, aoFim }) → { enviar(pcm), fechar() }. Detecta a voz
+ * pela energia (quadros de 20 ms na `taxa`) e, depois de 500 ms de silêncio, entrega como final o próximo texto.
  */
-export function criarTranscritorSimulado(textos, { limiar = 1000, silencioMs = 500 } = {}) {
+export function criarTranscritorSimulado(textos, { limiar = 1000, silencioMs = 500, taxa = 16000 } = {}) {
+  const quadro = (taxa / 1000) * QUADRO_MS * 2;
   return {
+    taxa,
     abrir({ aoFinal, aoFim }) {
       const fila = [...textos];
       let falando = false; let quieto = 0; let resto = Buffer.alloc(0); let fechado = false;
@@ -145,8 +153,8 @@ export function criarTranscritorSimulado(textos, { limiar = 1000, silencioMs = 5
         enviar(pcm) {
           if (fechado) return;
           resto = resto.length ? Buffer.concat([resto, pcm]) : Buffer.from(pcm);
-          while (resto.length >= 640) {
-            const q = resto.subarray(0, 640); resto = resto.subarray(640);
+          while (resto.length >= quadro) {
+            const q = resto.subarray(0, quadro); resto = resto.subarray(quadro);
             if (rms(q) >= limiar) { falando = true; quieto = 0; } else if (falando && (quieto += QUADRO_MS) >= silencioMs) entregar();
           }
         },
@@ -278,7 +286,9 @@ function criarPolly({ regiao, motor }) {
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcritorReal, polly, opts }) {
-  const { criarEscuta, criarConversorUlaw, amostraParaUlaw } = vozProd;
+  const { criarEscuta, criarConversorUlaw, amostraParaUlaw, ulawParaPcm8k } = vozProd;
+  const taxa = opts.taxa ?? 16000;
+  if (taxa === 8000 && typeof ulawParaPcm8k !== 'function') throw new Error('o bundle do voz não tem ulawParaPcm8k (rode npm run bundle com o voz novo)');
   const vozPedida = opts.voz ?? c.voz;
   const textos = c.falas.map((f) => f.texto);
 
@@ -300,13 +310,15 @@ export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcri
   const log = { info() {}, log() {}, warn: (m) => avisos.push(String(m)), error: (m) => avisos.push(String(m)) };
   const finais = [];
   const trechos = [];
+  const idsFalas = []; // id que a escuta mandou com cada trecho (contador da escuta: 1, 2, 3...)
   const servico = criarOuvinteDoServico(extrator);
   let posMs = 0;
   const base = Date.now();
   const api = {
     escutaInicio: async () => ({ ok: true }),
-    escutaTrecho: async (_id, junto) => {
+    escutaTrecho: async (_id, junto, fala) => {
       trechos.push(junto);
+      idsFalas.push(fala?.id ?? null);
       finais.push(junto.split('\n').at(-1));
       servico.trecho(junto, base + posMs);
     },
@@ -318,7 +330,9 @@ export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcri
   };
   let ouvinte = null;
   const midia = { porta: 0, aoAudio: (fn) => { ouvinte = fn; }, fechar: async () => {} };
-  const transcritor = opts.simular ? criarTranscritorSimulado(textos) : transcritorReal(log);
+  const transcritor = opts.simular ? criarTranscritorSimulado(textos, { taxa }) : transcritorReal(log);
+  // A taxa do PCM que a mídia entrega tem de ser a que o transcritor declara ao Transcribe.
+  if (transcritor.taxa != null && transcritor.taxa !== taxa) throw new Error(`transcritor em ${transcritor.taxa} Hz e mídia em ${taxa} Hz`);
   const escuta = criarEscuta({
     ari, api, abrirMidia: async () => midia, transcritor, registrarCanal: () => {}, tetoMs: 600_000, log, uuid: () => `bancada-${c.id}`,
   });
@@ -327,13 +341,14 @@ export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcri
 
   // 4. Quadros de 20 ms no ritmo da linha (tempo real ÷ velocidade); o --simular vai sem espera.
   const conversor = criarConversorUlaw();
-  const pcm16Partes = opts.salvarAudio ? [] : null;
+  const paraPcm = taxa === 8000 ? (u) => ulawParaPcm8k(u) : (u) => conversor.paraPcm16k(u);
+  const pcmPartes = opts.salvarAudio ? [] : null;
   const t0 = performance.now();
   const quadros = Math.ceil(ulaw.length / AMOSTRAS_QUADRO);
   for (let i = 0; i < quadros; i++) {
-    const pcm16 = conversor.paraPcm16k(ulaw.subarray(i * AMOSTRAS_QUADRO, (i + 1) * AMOSTRAS_QUADRO));
-    pcm16Partes?.push(pcm16);
-    ouvinte?.(pcm16);
+    const pcm = paraPcm(ulaw.subarray(i * AMOSTRAS_QUADRO, (i + 1) * AMOSTRAS_QUADRO));
+    pcmPartes?.push(pcm);
+    ouvinte?.(pcm);
     posMs += QUADRO_MS;
     if (opts.simular) { if (i % 50 === 49) await new Promise((r) => setImmediate(r)); }
     else if (i % 5 === 4) { const falta = t0 + posMs / opts.velocidade - performance.now(); if (falta > 0) await esperar(falta); }
@@ -343,10 +358,10 @@ export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcri
   await escuta.parar('porteiro');
   await new Promise((r) => setImmediate(r));
 
-  if (pcm16Partes) {
+  if (pcmPartes) {
     const dir = join(tmpdir(), 'bancada-escuta');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${c.id}.wav`), wav16k(Buffer.concat(pcm16Partes)));
+    writeFileSync(join(dir, `${c.id}-${taxa}.wav`), wav(Buffer.concat(pcmPartes), taxa));
   }
 
   const obtido = servico.final();
@@ -354,6 +369,7 @@ export async function rodarCenario(c, n, { voz: vozProd, extrator, cmp, transcri
   return {
     id: c.id, voz: vozUsada, engine, tags: c.tags ?? [],
     falas: textos, finais, trechos: trechos.length, sugestoes: servico.sugestoes,
+    ids_em_ordem: idsFalas.every((v, i) => v === i + 1),
     nome: { esperado: esperado.nome ?? null, obtido: obtido.nome, ok: cmp.nomeOk(obtido.nome, esperado.nome) },
     cpf: { esperado: esperado.cpf ?? null, obtido: obtido.cpf, ok: cmp.cpfOk(obtido.cpf, esperado.cpf) },
     empresa: obtido.empresa,
@@ -400,7 +416,7 @@ export function taxas(resultados) {
 
 export function resumo(t, opts) {
   const L = [''];
-  L.push(`Placar: ${t.cenarios} cenário(s)${t.erros ? `, ${t.erros} com erro` : ''} · ${opts.simular ? 'SIMULADO (tom + transcrição perfeita)' : 'voz real (Polly → Transcribe)'} · ruído ${opts.ruido || 'não'}`);
+  L.push(`Placar: ${t.cenarios} cenário(s)${t.erros ? `, ${t.erros} com erro` : ''} · ${opts.simular ? 'SIMULADO (tom + transcrição perfeita)' : 'voz real (Polly → Transcribe)'} · ruído ${opts.ruido || 'não'} · ${opts.taxa ?? 16000} Hz · vocabulário ${opts.vocabulario ?? 'nenhum'}`);
   L.push(`  nome:              ${pct(t.nome.acertos, t.nome.total)}`);
   L.push(`  CPF:               ${pct(t.cpf.acertos, t.cpf.total)}${t.cpf.sem_cpf ? `   (sem CPF dito: ${t.cpf.sem_cpf}, falso positivo: ${t.cpf.falso_positivo})` : ''}`);
   L.push(`  transcrição exata: ${pct(t.transcricao_exata.acertos, t.transcricao_exata.total)}`);
@@ -416,7 +432,9 @@ async function principal() {
   const vozProd = await import('./voz-producao.mjs');
   const cmp = comparador(extrator);
   const info = lerInfoBundle();
-  if (info) console.log(`extração e escuta de ${info.branch}@${info.commit}${info.alterado ? ' (com alterações locais)' : ''}`);
+  const rotulo = (o) => `${o.branch}@${o.commit}${o.alterado ? ' (com alterações locais)' : ''}`;
+  if (info?.voz) console.log(`extração de ${rotulo(info.extrator)}; escuta (voz) de ${rotulo(info.voz)}`);
+  else if (info) console.log(`extração e escuta de ${rotulo(info)}`);
 
   let cenarios = JSON.parse(readFileSync(opts.cenarios, 'utf8')).cenarios;
   if (opts.so) cenarios = cenarios.filter((c) => opts.so.some((s) => c.id === s || c.id.startsWith(`${s}-`)));
@@ -429,9 +447,9 @@ async function principal() {
     polly = criarPolly(pollyInfo);
     const { criarTranscritor, criarClienteTranscribe } = await import('./transcribe-producao.mjs');
     const cliente = criarClienteTranscribe(REGIAO_TRANSCRIBE);
-    transcritorReal = (log) => criarTranscritor({ cliente, log });
+    transcritorReal = (log) => criarTranscritor({ cliente, log, taxa: opts.taxa, ...(opts.vocabulario ? { vocabulario: opts.vocabulario } : {}) });
   }
-  console.log(`${cenarios.length} cenário(s), paralelo ${opts.paralelo}, velocidade ${opts.velocidade}x, ruído ${opts.ruido || 'não'}${opts.simular ? ', SIMULADO' : ''}\n`);
+  console.log(`${cenarios.length} cenário(s), paralelo ${opts.paralelo}, velocidade ${opts.velocidade}x, ruído ${opts.ruido || 'não'}, ${opts.taxa} Hz, vocabulário ${opts.vocabulario ?? 'nenhum'}${opts.simular ? ', SIMULADO' : ''}\n`);
 
   const resultados = new Array(cenarios.length);
   let proximo = 0;
@@ -458,10 +476,10 @@ async function principal() {
   const { saida, ...opcoes } = opts;
   writeFileSync(saida, JSON.stringify({
     quando: new Date().toISOString(), opcoes: { ...opcoes, cenarios: undefined }, bundle: info,
-    polly: pollyInfo && { regiao: pollyInfo.regiao, motor: pollyInfo.motor }, transcribe: opts.simular ? null : { regiao: REGIAO_TRANSCRIBE, idioma: 'pt-BR', taxa: 16000 },
+    polly: pollyInfo && { regiao: pollyInfo.regiao, motor: pollyInfo.motor }, transcribe: opts.simular ? null : { regiao: REGIAO_TRANSCRIBE, idioma: 'pt-BR', taxa: opts.taxa, vocabulario: opts.vocabulario },
     taxas: t, cenarios: resultados,
   }, null, 2) + '\n');
-  console.log(`\nresultado: ${saida}${opts.salvarAudio ? `\náudio (PCM 16 kHz que o Transcribe ouviu): ${join(tmpdir(), 'bancada-escuta')}` : ''}`);
+  console.log(`\nresultado: ${saida}${opts.salvarAudio ? `\náudio (PCM ${opts.taxa} Hz que o Transcribe ouviu): ${join(tmpdir(), 'bancada-escuta')}` : ''}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

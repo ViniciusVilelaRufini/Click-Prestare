@@ -5,7 +5,9 @@
 //   bundle-info.json       ← de onde e de qual commit veio cada um
 //
 // Uso: npm run bundle                       (código deste repositório)
-//      npm run bundle -- --raiz C:/w/escuta/click-cond-web   (outro worktree, ex.: a lógica corrigida)
+//      npm run bundle -- --raiz C:/w/escuta/click-cond-web   (outro worktree para tudo)
+//      npm run bundle -- --raiz-extrator C:/w/escuta/click-cond-web
+//          (a extração da API de outro worktree; o voz — escuta, g711, transcribe — fica o de --raiz)
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -13,12 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const i = process.argv.indexOf('--raiz');
-const raiz = resolve(i > 0 ? process.argv[i + 1] : join(aqui, '..', '..', '..'));
-const interfone = join(raiz, 'apps/api/src/app/interfone');
+const arg = (nome) => { const i = process.argv.indexOf(nome); return i > 0 ? process.argv[i + 1] : null; };
+const raiz = resolve(arg('--raiz') ?? join(aqui, '..', '..', '..'));
+const raizExtrator = resolve(arg('--raiz-extrator') ?? raiz);
+const interfone = join(raizExtrator, 'apps/api/src/app/interfone');
 const vozSrc = join(raiz, 'voz/src');
 for (const p of [join(interfone, 'escuta-porteiro.ts'), join(vozSrc, 'escuta/transcribe.js')]) {
-  if (!existsSync(p)) { console.error(`não achei ${p} (use --raiz <pasta click-cond-web>)`); process.exit(1); }
+  if (!existsSync(p)) { console.error(`não achei ${p} (use --raiz/--raiz-extrator <pasta click-cond-web>)`); process.exit(1); }
 }
 const J = (p) => JSON.stringify(p.replace(/\\/g, '/'));
 
@@ -37,18 +40,23 @@ const pessoasStub = {
   },
 };
 
-function git(...a) {
-  try { return execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8' }).trim(); } catch { return null; }
+function git(onde, ...a) {
+  try { return execFileSync('git', ['-C', onde, ...a], { encoding: 'utf8' }).trim(); } catch { return null; }
 }
-const info = {
-  gerado_em: new Date().toISOString(),
-  raiz,
-  commit: git('rev-parse', '--short', 'HEAD'),
-  branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
-  alterado: (git('status', '--porcelain', '--', 'apps/api/src/app/interfone', 'apps/api/src/app/common', 'voz/src') ?? '') !== '',
-};
-const banner = `/* gerado por bundle.mjs a partir de ${info.branch ?? '?'}@${info.commit ?? '?'}${info.alterado ? ' (com alterações locais)' : ''} — não editar */`;
-const comum = { bundle: true, platform: 'node', target: 'node20', logLevel: 'warning', legalComments: 'none', banner: { js: banner } };
+/** De onde veio cada parte: branch, commit e se havia alteração local nas pastas usadas. */
+const origem = (onde, pastas) => ({
+  raiz: onde,
+  commit: git(onde, 'rev-parse', '--short', 'HEAD'),
+  branch: git(onde, 'rev-parse', '--abbrev-ref', 'HEAD'),
+  alterado: (git(onde, 'status', '--porcelain', '--', ...pastas) ?? '') !== '',
+});
+const voz = origem(raiz, ['voz/src']);
+const extrator = origem(raizExtrator, ['apps/api/src/app/interfone', 'apps/api/src/app/common']);
+// Compatível com a leitura antiga (rodar.mjs mostra branch@commit): o topo descreve o extrator.
+const info = { gerado_em: new Date().toISOString(), ...extrator, extrator, voz };
+const rotulo = (o) => `${o.branch ?? '?'}@${o.commit ?? '?'}${o.alterado ? ' (com alterações locais)' : ''}`;
+const bannerDe = (o) => ({ js: `/* gerado por bundle.mjs a partir de ${rotulo(o)} — não editar */` });
+const comum = { bundle: true, platform: 'node', target: 'node20', logLevel: 'warning', legalComments: 'none' };
 
 await build({
   ...comum,
@@ -62,6 +70,7 @@ await build({
     resolveDir: interfone, loader: 'ts', sourcefile: 'extrator-entrada.ts',
   },
   format: 'cjs',
+  banner: bannerDe(extrator),
   outfile: join(aqui, 'extrator.cjs'),
   plugins: [pessoasStub],
 });
@@ -71,24 +80,26 @@ await build({
   stdin: {
     contents: [
       `export { criarEscuta, JANELA_TRECHOS, JANELA_MAX_CARACTERES } from ${J(join(vozSrc, 'escuta/escuta.js'))};`,
-      `export { criarConversorUlaw, amostraParaUlaw, ulawParaAmostra } from ${J(join(vozSrc, 'ia/g711.js'))};`,
+      `export { criarConversorUlaw, amostraParaUlaw, ulawParaAmostra, ulawParaPcm8k } from ${J(join(vozSrc, 'ia/g711.js'))};`,
     ].join('\n'),
     resolveDir: vozSrc, sourcefile: 'voz-entrada.js',
   },
   format: 'esm',
+  banner: bannerDe(voz),
   outfile: join(aqui, 'voz-producao.mjs'),
 });
 
 await build({
   ...comum,
   stdin: {
-    contents: `export { criarTranscritor, criarClienteTranscribe, BLOCO_BYTES, FILA_MAX_BLOCOS } from ${J(join(vozSrc, 'escuta/transcribe.js'))};`,
+    contents: `export { criarTranscritor, criarClienteTranscribe, BLOCO_BYTES, FILA_MAX_BLOCOS, TAXAS } from ${J(join(vozSrc, 'escuta/transcribe.js'))};`,
     resolveDir: vozSrc, sourcefile: 'transcribe-entrada.js',
   },
   format: 'esm',
   external: ['@aws-sdk/*'],
+  banner: bannerDe(voz),
   outfile: join(aqui, 'transcribe-producao.mjs'),
 });
 
 writeFileSync(join(aqui, 'bundle-info.json'), JSON.stringify(info, null, 2) + '\n');
-console.log(`bundle ok: ${info.branch}@${info.commit}${info.alterado ? ' (com alterações locais)' : ''} → extrator.cjs, voz-producao.mjs, transcribe-producao.mjs`);
+console.log(`bundle ok: extrator ${rotulo(extrator)} → extrator.cjs; voz ${rotulo(voz)} → voz-producao.mjs, transcribe-producao.mjs`);

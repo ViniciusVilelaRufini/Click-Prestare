@@ -3,14 +3,19 @@
 Mede a escuta da IA no cadastro do visitante (chamada do facial atendida pelo porteiro) com voz sintetizada de verdade.
 Cada cenário passa pelo mesmo caminho da produção a partir da linha:
 
-Polly (PCM 8 kHz) → ruído leve opcional → μ-law 8 kHz → `paraPcm16k` de `voz/src/ia/g711.js` (interpolação linear) →
-`criarEscuta` (`voz/src/escuta/escuta.js`, com ARI, API e mídia falsas) → `criarTranscritor` (`voz/src/escuta/transcribe.js`:
-Transcribe Streaming em sa-east-1, pt-BR, 16 kHz, só as falas finais) → trecho com as últimas 3 falas, uma por linha →
+Polly (PCM 8 kHz) → ruído leve opcional → μ-law 8 kHz → `paraPcm16k` de `voz/src/ia/g711.js` (interpolação linear;
+com `--taxa 8000`, `ulawParaPcm8k`, sem reamostrar) → `criarEscuta` (`voz/src/escuta/escuta.js`, com ARI, API e mídia
+falsas) → `criarTranscritor` (`voz/src/escuta/transcribe.js`: Transcribe Streaming em sa-east-1, pt-BR, 16 ou 8 kHz,
+vocabulário opcional, só as falas finais) → trecho com as últimas 3 falas, uma por linha →
 réplica do `ouvirFalasNovas` do serviço → `ouvirFala` (`apps/api/.../escuta-porteiro.ts`).
 
 O código de produção entra por bundle (`npm run bundle`): `extrator.cjs`, `voz-producao.mjs`, `transcribe-producao.mjs` e
-`bundle-info.json`, que guarda o branch e o commit de origem. Para medir outro worktree, use
-`npm run bundle -- --raiz C:/w/escuta/click-cond-web`.
+`bundle-info.json`, que guarda o branch e o commit de origem de cada parte. Para medir outro worktree, use
+`npm run bundle -- --raiz C:/w/escuta/click-cond-web`. Para juntar a extração da API de um worktree com o voz de outro,
+use `npm run bundle -- --raiz-extrator C:/w/escuta/click-cond-web` (o voz fica o de `--raiz`, padrão este repositório).
+
+O pacote (`npm run pacote -- <destino.zip>`) leva também `vocabulario/` com `vocabulario-escuta-ptbr.txt` e
+`criar-vocabulario-escuta.sh` (gerados em `voz/deploy`).
 
 ## Rodar no CloudShell (conta 850401152034)
 
@@ -37,6 +42,11 @@ Outras opções:
   os descartes aparecem em "avisos";
 - `--cauda-ms 2500`: silêncio depois da última fala;
 - `--simular`: roda sem AWS, com tom no lugar da voz e transcrição perfeita. Serve para medir só a extração.
+- `--taxa 8000|16000` (padrão 16000): taxa do PCM ao Transcribe (o `VOZ_ESCUTA_TAXA` da produção);
+- `--vocabulario prestare-escuta-ptbr`: usa o vocabulário personalizado (criado antes com
+  `bash vocabulario/criar-vocabulario-escuta.sh`; o `VOZ_ESCUTA_VOCABULARIO` da produção).
+
+Cada cenário guarda também `ids_em_ordem`: se a escuta mandou um trecho por fala com os ids 1, 2, 3... na ordem.
 
 Mantenha o terminal ativo: o CloudShell ocioso cai e encerra o processo.
 
