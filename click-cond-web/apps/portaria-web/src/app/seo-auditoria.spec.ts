@@ -513,8 +513,18 @@ describe('rodada 6: técnica das páginas estáticas', () => {
   });
   it('CSP em Report-Only não libera eval', () => {
     const linha = cab().match(/key: Content-Security-Policy-Report-Only\s+value: "([^"]+)"/)![1];
-    expect(linha).not.toContain('unsafe-eval');
+    // 'wasm-unsafe-eval' (detector de rosto em WASM) é permitido; 'unsafe-eval' puro não.
+    expect(linha).not.toMatch(/(^|[\s;])'unsafe-eval'/);
+    expect(linha).toContain("'wasm-unsafe-eval'");
     expect(linha).toContain("object-src 'none'");
+  });
+  it("a regra que proíbe 'unsafe-eval' ainda pega o token puro", () => {
+    const proibido = /(^|[\s;])'unsafe-eval'/;
+    expect("default-src 'self' 'unsafe-eval'").toMatch(proibido);
+    expect("default-src 'self' 'wasm-unsafe-eval'").not.toMatch(proibido);
+  });
+  it('.wasm do detector sai como application/wasm', () => {
+    expect(cab()).toMatch(/pattern: '\/mediapipe\/wasm\/\*\.wasm'\s+headers:\s+- key: Content-Type\s+value: application\/wasm/);
   });
   it('.txt e sitemap saem com charset utf-8', () => {
     expect(cab()).toMatch(/pattern: '\*\.txt'\s+headers:\s+- key: Content-Type\s+value: text\/plain; charset=utf-8/);
