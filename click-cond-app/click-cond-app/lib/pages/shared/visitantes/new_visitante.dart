@@ -10,6 +10,7 @@ import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/utils/visitantes_presenca.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/widgets/alerts/bottom_sheet_aptos.dart';
 import 'package:click/widgets/alerts/modal_cupertino.dart';
@@ -178,9 +179,9 @@ class _NewVisitantePageState extends State<NewVisitante> {
   }
 
   Future<void> _selectPhoto() async {
-    var res = await getPhoto(context);
+    final res = await getFotoRosto(context);
     if (res != null) {
-      imageFile = res;
+      imageFile = res.arquivo;
       imageChanged = true;
       setState(() {});
     }

@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { LIMITE_FOTO_TERMINAL, LIMITE_RECORTE_TERMINAL, RECORTE_PULA_SE_COBRE, normalizarFotoParaTerminal } from './foto-terminal.util';
+import { LIMITE_FOTO_TERMINAL, LIMITE_RECORTE_TERMINAL, RECORTE_MIN_PX, RECORTE_PULA_SE_COBRE, normalizarFotoParaTerminal } from './foto-terminal.util';
 
 /**
  * Faciais Intelbras/Dahua recusam com "Bad Request" foto acima de ~600x1200
@@ -77,25 +77,57 @@ describe('normalizarFotoParaTerminal com a caixa do rosto (Entrega A)', () => {
   });
 
   it('EXIF orientação 6: a caixa vale na imagem endireitada', async () => {
-    // Endireitada 1200x1600: metade de cima branca, a de baixo preta.
+    // Endireitada 1200x1600: só o quadrante de cima à DIREITA é branco (assimétrico: girar errado cai no preto).
     const w = 1200;
     const h = 1600;
     const raw = Buffer.alloc(w * h * 3, 0);
-    raw.fill(255, 0, w * (h / 2) * 3);
+    for (let y = 0; y < h / 2; y++) raw.fill(255, (y * w + w / 2) * 3, (y * w + w) * 3);
     const endireitada = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
     // Bruta 1600x1200 com orientação 6 (o visor gira 90° no sentido horário).
     const bruta = await sharp(endireitada).rotate(270).jpeg({ quality: 90 }).withMetadata({ orientation: 6 }).toBuffer();
     const mb = await sharp(bruta).metadata();
     expect([mb.width, mb.height, mb.orientation]).toEqual([1600, 1200, 6]);
-    // Conferência da montagem: endireitada pelo sharp, o alto é branco.
-    const conf = await sharp(bruta).rotate().extract({ left: 0, top: 0, width: 1200, height: 100 }).toBuffer();
+    // Conferência da montagem: endireitada pelo sharp, o alto à direita é branco e o alto à esquerda, preto.
+    const conf = await sharp(bruta).rotate().extract({ left: 700, top: 0, width: 400, height: 100 }).toBuffer();
     expect(await media(conf)).toBeGreaterThan(200);
+    const confEsq = await sharp(bruta).rotate().extract({ left: 0, top: 0, width: 400, height: 100 }).toBuffer();
+    expect(await media(confEsq)).toBeLessThan(50);
 
-    const rosto = { esq: 0.4, topo: 0.05, larg: 0.2, alt: 0.15, brilho: 60 };
+    // Rosto fora do centro, no quadrante branco: recorte 396x499 em (612, 25) — todo dentro do branco.
+    const rosto = { esq: 0.6, topo: 0.1, larg: 0.15, alt: 0.12, brilho: 60 };
     const saida = deB64(await normalizarFotoParaTerminal(b64(bruta), rosto));
     const meta = await sharp(saida).metadata();
     expect(meta.height!).toBeGreaterThan(meta.width!); // retrato
-    expect(await media(saida)).toBeGreaterThan(200); // pegou a parte de cima, branca
+    expect(await media(saida)).toBeGreaterThan(200); // pegou o quadrante de cima à direita, branco
+  });
+
+  it('imagem grande, recorte pulado (cobre ≥ 90 %) e fator 1 → redimensionamento antigo até 600x1200', async () => {
+    const original = await jpegComRuido(900, 1600);
+    const rosto = { esq: 0.02, topo: 0.02, larg: 0.45, alt: 0.4, brilho: 60 };
+    const saida = await normalizarFotoParaTerminal(b64(original), rosto);
+    expect(saida).toBe(await normalizarFotoParaTerminal(b64(original)));
+    const meta = await sharp(deB64(saida)).metadata();
+    expect(meta.height!).toBeGreaterThan(LIMITE_RECORTE_TERMINAL.altura); // não é o teto 600x800 do recorte
+    expect(meta.height!).toBeLessThanOrEqual(LIMITE_FOTO_TERMINAL.altura);
+  });
+
+  it('piso do recorte: RECORTE_MIN_PX é 240x300', () => {
+    expect(RECORTE_MIN_PX).toEqual({ largura: 240, altura: 300 });
+  });
+
+  it('foto de 1080 px com rosto de 6 %: recorte abaixo do piso é pulado (foto inteira)', async () => {
+    const original = await jpegComRuido(1080, 1440);
+    const rosto = { esq: 0.47, topo: 0.3, larg: 0.06, alt: 0.045, brilho: 60 };
+    await expect(normalizarFotoParaTerminal(b64(original), rosto)).resolves.toBe(await normalizarFotoParaTerminal(b64(original)));
+  });
+
+  it('rosto de 6 % numa foto escura: sem recorte, mas clareada (foto inteira)', async () => {
+    const escura = await sharp({ create: { width: 1080, height: 1440, channels: 3, background: { r: 48, g: 48, b: 48 } } }).jpeg({ quality: 95 }).toBuffer();
+    const rosto = { esq: 0.47, topo: 0.3, larg: 0.06, alt: 0.045, brilho: 20 };
+    const saida = deB64(await normalizarFotoParaTerminal(b64(escura), rosto));
+    const meta = await sharp(saida).metadata();
+    expect(meta.width! / meta.height!).toBeCloseTo(1080 / 1440, 2); // proporção da foto inteira
+    expect(await media(saida)).toBeGreaterThan((await media(escura)) * 1.2);
   });
 
   it('foto do interfone (rosto já ocupa o quadro) que cabe volta intacta', async () => {

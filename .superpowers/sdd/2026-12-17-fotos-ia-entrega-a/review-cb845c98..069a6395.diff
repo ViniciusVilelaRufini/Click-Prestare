@@ -1,0 +1,1347 @@
+# Review package: cb845c98..HEAD
+
+## Commits
+069a6395 test(fotos-ia): asserções negativas da avaliação nos specs antigos e títulos do sync pelo app
+bb24b0c3 fix(ficha): avaliação antes de regravar o rosto com teto de PRAZO_FOTO_MS
+3b85a235 fix(fotos-ia): URL reaproveitada no create não é foto nova; atualizarPessoa legado avalia a foto uma vez só
+d5eb79af fix(facial): integração desligada não avalia a foto nova; comentário da espera e teste do hash com foto do bucket
+86f16cf5 fix(fotos-ia): salvar com linha antiga no cache devolve o veredito do cache quando o Rekognition não pode ser chamado
+24a93623 test(fotos-ia): SQL confere a tabela Moradores com M maiúsculo
+99904590 fix(facial): recorte abaixo de 240x300 é pulado; testes de EXIF assimétrico e do recorte pulado em foto grande
+43f9fbc4 refactor(foto-rosto): rostoPrincipal compartilhado entre o veredito e o recorte
+
+## Files changed
+ .../src/app/auth/mobile-auth.foto-facial.spec.ts   |   9 +-
+ .../app/diagnostico/fichas/ficha-pessoa.spec.ts    |  20 ++-
+ .../api/src/app/diagnostico/fichas/ficha-pessoa.ts |   5 +-
+ .../app/diagnostico/foto-qualidade.service.spec.ts |  25 ++++
+ .../src/app/diagnostico/foto-qualidade.service.ts  |  12 +-
+ .../src/app/diagnostico/fotos-ia.schema.spec.ts    |   4 +
+ .../api/src/app/facial/facial-foto-recorte.spec.ts |  41 ++++++
+ .../apps/api/src/app/facial/facial.service.ts      |  11 +-
+ .../api/src/app/facial/foto-terminal.util.spec.ts  |  46 ++++++-
+ .../apps/api/src/app/facial/foto-terminal.util.ts  |  13 +-
+ .../apps/api/src/app/interfone/foto-rosto.ts       |  40 +++---
+ .../moradores/moradores-edicao-sem-reenvio.spec.ts |   2 +
+ .../prestadores/prestador-upsert-por-nome.spec.ts  |   1 +
+ .../visitantes-foto-nova-recorte.spec.ts           | 148 ++++++++++++++++++++-
+ .../visitantes.create.pessoas-visitas.spec.ts      |   2 +
+ .../api/src/app/visitantes/visitantes.service.ts   |  49 ++++++-
+ 16 files changed, 385 insertions(+), 43 deletions(-)
+
+## Diff
+diff --git a/click-cond-web/apps/api/src/app/auth/mobile-auth.foto-facial.spec.ts b/click-cond-web/apps/api/src/app/auth/mobile-auth.foto-facial.spec.ts
+index 3f7cc7d1..0ba7e6c1 100644
+--- a/click-cond-web/apps/api/src/app/auth/mobile-auth.foto-facial.spec.ts
++++ b/click-cond-web/apps/api/src/app/auth/mobile-auth.foto-facial.spec.ts
+@@ -1,16 +1,17 @@
+ import { MobileAuthService } from './mobile-auth.service';
+ 
+ /**
+  * IA de diagnóstico, entrega 3 (R7): a foto trocada pelo app (Perfil > Editar > foto, `/moradores/update`)
+  * não chegava ao facial de quem já estava `synced` — o `tickSyncRetry` só refaz os pendentes. O update
+- * agora chama `facial.syncMorador` quando `foto_pessoa` mudou (o sync confere consentimento e idade).
++ * agora sincroniza quando `foto_pessoa` mudou (o sync confere consentimento e idade). Entrega A: pela
++ * `facial.syncDepoisDeFotoNova`, que avalia a foto antes.
+  */
+ const FOTO_ATUAL = 'https://bucket.s3.amazonaws.com/moradores/atual.jpg';
+ 
+ function montar(opts: { fotoNova: string; sync?: jest.Mock } ) {
+   const tx: any = { moradores: { update: jest.fn(async () => ({})) }, users: { update: jest.fn(async () => ({})) } };
+   const prisma: any = {
+     isConnected: true,
+     moradores: {
+       findUnique: jest.fn(async () => ({
+         id: 10, id_user: 40, id_condominio: 1, email: 'v@x.com', nome: 'V', data_nascimento: new Date('1980-01-01'),
+@@ -37,37 +38,37 @@ function montar(opts: { fotoNova: string; sync?: jest.Mock } ) {
+     avaliarFotoAoSalvar: jest.fn(),
+   };
+   const tenant: any = { assertEntidade: jest.fn(async () => undefined), assertPermissaoFuncionario: jest.fn(async () => undefined) };
+   const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 'tok') } as any, {} as any, storage, facial, tenant, {} as any, {} as any, {} as any, {} as any);
+   return { svc, facial, tx };
+ }
+ 
+ const titular = { sub: 40, typeAccess: 'Morador', user: { id: 40 } } as any;
+ 
+ describe('saveMorador (app) — foto nova vai ao facial', () => {
+-  it('saveMorador: foto nova pelo app chama syncMorador uma vez', async () => {
++  it('saveMorador: foto nova pelo app chama syncDepoisDeFotoNova uma vez', async () => {
+     const { svc, facial, tx } = montar({ fotoNova: 'https://bucket.s3.amazonaws.com/moradores/nova.jpg' });
+     await svc.saveMorador({ morador: { id: 10, photo: 'data:image/jpeg;base64,AAAA' } }, true, titular);
+     expect(tx.moradores.update.mock.calls[0][0].data).toMatchObject({ foto_pessoa: 'https://bucket.s3.amazonaws.com/moradores/nova.jpg' });
+     expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledTimes(1);
+     expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 10);
+   });
+ 
+-  it('saveMorador: mesma foto não chama syncMorador', async () => {
++  it('saveMorador: mesma foto não sincroniza nem avalia', async () => {
+     // O app reenvia a URL atual num simples "Salvar".
+     const { svc, facial } = montar({ fotoNova: FOTO_ATUAL });
+     await svc.saveMorador({ morador: { id: 10, nome: 'V', photo: FOTO_ATUAL } }, true, titular);
+     expect(facial.syncMorador).not.toHaveBeenCalled();
+     expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+   });
+ 
+-  it('saveMorador: edição sem foto não chama syncMorador', async () => {
++  it('saveMorador: edição sem foto não sincroniza nem avalia', async () => {
+     const { svc, facial } = montar({ fotoNova: FOTO_ATUAL });
+     await svc.saveMorador({ morador: { id: 10, nome: 'Novo nome' } }, true, titular);
+     expect(facial.syncMorador).not.toHaveBeenCalled();
+     expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+   });
+ 
+   it('saveMorador: falha do sync não derruba a edição', async () => {
+     const sync = jest.fn(async () => { throw new Error('terminal offline'); });
+     const { svc } = montar({ fotoNova: 'https://bucket.s3.amazonaws.com/moradores/nova.jpg', sync });
+     await expect(
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.spec.ts
+index 8b38c292..67545563 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.spec.ts
+@@ -1,12 +1,12 @@
+ import { Logger } from '@nestjs/common';
+-import { FichaPessoa, PRAZO_CONSULTA_MS, TEXTO_SEM_PROVA_DE_VIDA } from './ficha-pessoa';
++import { FichaPessoa, PRAZO_CONSULTA_MS, PRAZO_FOTO_MS, TEXTO_SEM_PROVA_DE_VIDA } from './ficha-pessoa';
+ import { ContextoFicha, QuemAge, ResultadoFicha } from '../diagnostico.tipos';
+ import { VereditoFoto } from '../foto-qualidade.service';
+ import { MARCA_TERMO_RESPONSAVEL } from '../../common/idade.util';
+ import { FacialService } from '../../facial/facial.service';
+ import { refFoto } from '../envios.service';
+ import { DiagnosticoService } from '../diagnostico.service';
+ 
+ const AGORA = new Date('2026-12-16T15:00:00.000Z'); // 12:00 em Brasília
+ const ia: QuemAge = { tipo: 'ia', id: null, nome: 'IA' };
+ const ctx: ContextoFicha = { idCondominio: 1, quem: ia, idConversa: 9 };
+@@ -269,20 +269,38 @@ describe('FichaPessoa (morador)', () => {
+ 
+   it('ficha: regravar avalia a foto antes de sincronizar', async () => {
+     const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+     const r = await ficha.conferir(ctx, alvo);
+     const correcao = r.correcoes.find((c) => c.codigo === 'regravar_rosto')!;
+     await correcao.executar!(ia);
+     expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('morador', 812);
+     expect(facial.avaliarFotoAoSalvar.mock.invocationCallOrder[0]).toBeLessThan(facial.syncMorador.mock.invocationCallOrder[0]);
+   });
+ 
++  it('ficha: avaliação que nunca termina não segura o regravar além de PRAZO_FOTO_MS', async () => {
++    const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
++    const r = await ficha.conferir(ctx, alvo);
++    const correcao = r.correcoes.find((c) => c.codigo === 'regravar_rosto')!;
++    jest.useFakeTimers();
++    try {
++      facial.avaliarFotoAoSalvar.mockImplementationOnce(() => new Promise(() => undefined));
++      const p = correcao.executar!(ia);
++      await jest.advanceTimersByTimeAsync(PRAZO_FOTO_MS - 1);
++      expect(facial.syncMorador).not.toHaveBeenCalled();
++      await jest.advanceTimersByTimeAsync(1);
++      expect((await p).ok).toBe(true);
++      expect(facial.syncMorador).toHaveBeenCalledWith(812);
++    } finally {
++      jest.useRealTimers();
++    }
++  });
++
+   it('ficha: avaliação que falha não impede o regravar', async () => {
+     const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+     facial.avaliarFotoAoSalvar.mockResolvedValueOnce('falhou');
+     const r = await ficha.conferir(ctx, alvo);
+     const out = await r.correcoes.find((c) => c.codigo === 'regravar_rosto')!.executar!(ia);
+     expect(facial.syncMorador).toHaveBeenCalledWith(812);
+     expect(out.ok).toBe(true);
+   });
+ 
+   it('regravar que fica pendente não diz que deu certo', async () => {
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.ts b/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.ts
+index bdb66c6f..a3ae9b55 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/fichas/ficha-pessoa.ts
+@@ -1046,22 +1046,23 @@ export class FichaPessoa implements Ficha {
+ 
+   private async regravar(
+     tipo: TipoFotoFacial,
+     id: number,
+     nome: string,
+     sincronizar: () => Promise<any>,
+     quem: QuemAge,
+   ): Promise<{ ok: boolean; texto: string }> {
+     this.logger.log(`Regravando rosto (${id}) a pedido de ${quem.tipo}`);
+     // Entrega A: avalia a foto atual antes (origem `salvar`, grava a caixa do rosto e `recortar = 1` no cache),
+-    // para o rosto regravado ir recortado. Nunca lança; sem base ou falha, regrava como antes.
+-    await this.facial.avaliarFotoAoSalvar(tipo, id);
++    // para o rosto regravado ir recortado. Nunca lança; sem base, falha ou além de PRAZO_FOTO_MS, regrava como
++    // antes (a avaliação segue em segundo plano e o próximo sync já vai recortado).
++    await comPrazo(() => this.facial.avaliarFotoAoSalvar(tipo, id), PRAZO_FOTO_MS);
+     const r: any = await sincronizar();
+     // Concluído pelas regras do sync: a pessoa não deve ter rosto agora e ele saiu (ou não havia).
+     if (r?.ok && (r?.removed || r?.syncState === 'revoked')) {
+       return { ok: true, texto: `Pelas regras do cadastro, ${nome} não deve ter rosto no facial agora; o rosto foi retirado dos faciais.` };
+     }
+     if (r?.ok && r?.syncState === 'inactive') {
+       return { ok: false, texto: `Não regravei: ${nome} não tem visita valendo agora, então o rosto não vai ao facial.` };
+     }
+     if (r?.ok && r?.status === 'synced') {
+       return { ok: true, texto: `Regravei o rosto de ${nome} nos faciais. Peça para tentar de novo em 1 minuto.` };
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
+index b907c2cb..ba5ae516 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.spec.ts
+@@ -110,20 +110,45 @@ describe('FotoQualidadeService', () => {
+       }),
+     );
+   });
+ 
+   it('salvar com cache antigo de caixa_lida 0: também é miss', async () => {
+     const { svc, detectar } = montar({ cache: { ok: 0, motivo: 'de_lado', caixa_lida: 0 }, bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
+     expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: false });
+     expect(detectar).toHaveBeenCalledTimes(1);
+   });
+ 
++  describe('salvar com linha antiga no cache e sem como chamar o Rekognition: vale o veredito do cache', () => {
++    const tetoEstourado = (svc: any) => {
++      svc.estado = { incrementarSeAbaixo: jest.fn(async () => false), decrementar: jest.fn(), somar: jest.fn(async () => 0), listarPorPrefixo: jest.fn() };
++    };
++
++    it('teto estourado → veredito do cache (doCache), não nao_verificado', async () => {
++      const { svc, detectar, tabela } = montar({ cache: { ok: 0, motivo: 'de_lado', caixa_lida: 0 }, bytes: await jpegReal() });
++      tetoEstourado(svc);
++      expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'ruim', motivo: 'de_lado', doCache: true });
++      expect(detectar).not.toHaveBeenCalled();
++      expect(tabela.upsert).not.toHaveBeenCalled();
++    });
++
++    it('Rekognition falhando → veredito do cache (doCache)', async () => {
++      const { svc } = montar({ cache: { ok: 1, motivo: null }, bytes: await jpegReal(), detectar: jest.fn(async () => { throw new Error('boom'); }) });
++      expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: true });
++    });
++
++    it('sem linha no cache, teto estourado → continua nao_verificado', async () => {
++      const { svc } = montar({ bytes: await jpegReal() });
++      tetoEstourado(svc);
++      expect((await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).estado).toBe('nao_verificado');
++    });
++  });
++
+   it('varredura grava a caixa mas nunca recortar', async () => {
+     const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
+     await svc.avaliar('k', { origem: 'varredura', idCondominio: 3 });
+     const arg: any = (tabela.upsert.mock.calls[0] as any[])[0];
+     expect(arg.create).toMatchObject({ caixa_lida: 1, rosto_esq: 0.3, rosto_larg: 0.4, brilho: 60 });
+     expect(arg.create.recortar ?? 0).toBe(0);
+     expect('recortar' in arg.update).toBe(false);
+     expect(arg.update).toMatchObject({ caixa_lida: 1, rosto_esq: 0.3 });
+     expect(tabela.update).not.toHaveBeenCalled();
+   });
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
+index 1c7cca67..8d141ec5 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/foto-qualidade.service.ts
+@@ -129,20 +129,23 @@ export class FotoQualidadeService {
+    * estourado vira `nao_verificado`, nunca "foto boa". Sem opções = origem 'ficha' (só obedece ao teto global).
+    *
+    * Entrega A (17/12): a avaliação grava no cache a caixa do rosto (`rostoParaRecorte`, mesmo com veredito ruim),
+    * o brilho e `caixa_lida = 1`. A origem `salvar` também marca `recortar = 1`; com cache já lido pelo código novo
+    * (`caixa_lida = 1`) ela só marca, sem detector; com linha antiga (sem caixa) conta como miss.
+    */
+   async avaliar(urlOuDataUrl: string | null | undefined, opcoes: OpcoesAvaliacao = {}): Promise<VereditoAvaliado> {
+     const valor = (urlOuDataUrl ?? '').trim();
+     if (!valor) return { estado: 'sem_foto' };
+     const origem: OrigemAvaliacao = opcoes.origem && ORIGENS.has(opcoes.origem) ? opcoes.origem : 'ficha';
++    // `salvar` com linha antiga no cache (sem a caixa): se não der para chamar o Rekognition (teto, falha, prazo),
++    // o veredito do cache continua valendo — só fica sem a caixa do recorte.
++    let vereditoAntigo: VereditoAvaliado | null = null;
+     try {
+       const bruto = await this.bytesDe(valor);
+       if (!bruto || !bruto.length) return { estado: 'nao_verificado', motivo: 'não consegui abrir a foto' };
+       const hash = createHash('sha256').update(bruto).digest('hex');
+ 
+       const cache = await this.prisma.fotos_Avaliacao.findUnique({ where: { hash } }).catch(() => null);
+       const doCache: VereditoAvaliado | null = !cache
+         ? null
+         : cache.ok === 1
+           ? { estado: 'boa', hash, doCache: true }
+@@ -151,25 +154,26 @@ export class FotoQualidadeService {
+             : null;
+       if (doCache) {
+         if (origem !== 'salvar') return doCache;
+         if (cache?.caixa_lida === 1) {
+           await this.prisma.fotos_Avaliacao
+             .update({ where: { hash }, data: { recortar: 1 } })
+             .catch((e: unknown) => this.logger.warn(`recorte da foto não marcado: ${(e as Error)?.message ?? e}`));
+           return doCache;
+         }
+         // Linha antiga (sem a caixa do rosto): a foto salva precisa da caixa; segue como miss.
++        vereditoAntigo = doCache;
+       }
+ 
+       const dia = diaBrasilia();
+       if (!(await this.reservarTeto(dia, origem, opcoes.idCondominio))) {
+-        return { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
++        return vereditoAntigo ?? { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
+       }
+ 
+       const jpeg = await this.paraJpeg(bruto);
+       const real = this.detector ?? (this.detector = new DetectorRekognition());
+       let chamou = false;
+       let faces: RostoDetectado[] | null = null;
+       const detector: DetectorRostos = {
+         detectar: async (img) => {
+           chamou = true;
+           faces = await real.detectar(img);
+@@ -185,21 +189,23 @@ export class FotoQualidadeService {
+         r = await Promise.race([conferirFoto(jpeg, detector), prazo]);
+       } finally {
+         clearTimeout(relogio);
+         // Chamada feita (com ou sem sucesso) = custo: conta para o placar. Falha ao contar não muda o veredito.
+         if (chamou) {
+           await this.estado
+             .somar(`${PREFIXO_USO}${dia}:${origem}`, 1, TTL_USO_MS)
+             .catch((e: unknown) => this.logger.warn(`uso do Rekognition não contado: ${(e as Error)?.message ?? e}`));
+         }
+       }
+-      if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
++      if (!r.ok && r.motivo === 'falhou') {
++        return vereditoAntigo ?? { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
++      }
+ 
+       const motivo = r.ok ? null : r.motivo;
+       const rosto = rostoParaRecorte(faces);
+       // Caixa do rosto (frações da imagem endireitada) e brilho; nulos = não há um rosto só.
+       const caixa = {
+         rosto_esq: rosto?.esq ?? null,
+         rosto_topo: rosto?.topo ?? null,
+         rosto_larg: rosto?.larg ?? null,
+         rosto_alt: rosto?.alt ?? null,
+         brilho: rosto?.brilho ?? null,
+@@ -212,21 +218,21 @@ export class FotoQualidadeService {
+           where: { hash },
+           create: { hash, ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
+           update: { ok: r.ok ? 1 : 0, motivo, avaliada_em: new Date(), ...caixa, ...marca },
+         })
+         .catch((e: unknown) => this.logger.warn(`cache da foto não gravado: ${(e as Error)?.message ?? e}`));
+       return r.ok
+         ? { estado: 'boa', hash, doCache: false }
+         : { estado: 'ruim', motivo: r.motivo as MotivoRosto, hash, doCache: false };
+     } catch (e) {
+       this.logger.warn(`avaliação da foto falhou: ${(e as Error)?.name ?? 'Error'}`);
+-      return { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
++      return vereditoAntigo ?? { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
+     }
+   }
+ 
+   /**
+    * Reserva uma imagem nos tetos (R3), nesta ordem: teto da origem (na hora e foto salva por condomínio; varredura
+    * global da noite) e o global do dia. Se o global recusar, devolve a reserva da origem. false = não chamar o detector.
+    */
+   private async reservarTeto(dia: string, origem: OrigemAvaliacao, idCondominio?: number): Promise<boolean> {
+     let chaveOrigem: string | null = null;
+     let limiteOrigem = 0;
+diff --git a/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts b/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts
+index cbd9d204..55dbe917 100644
+--- a/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts
++++ b/click-cond-web/apps/api/src/app/diagnostico/fotos-ia.schema.spec.ts
+@@ -26,20 +26,24 @@ describe('Entrega A das fotos (schema.prisma e SQL)', () => {
+     expect(campo_model(bloco_model('Fotos_Avaliacao'), c)).toBe(`${c} Float? @db.Float`);
+   });
+ 
+   it.each(['caixa_lida', 'recortar'])('fotos_avaliacao.%s TINYINT NOT NULL DEFAULT 0', (c) => {
+     expect(SQL).toMatch(new RegExp(`ADD COLUMN \`${c}\` TINYINT NOT NULL DEFAULT 0`));
+     expect(campo_model(bloco_model('Fotos_Avaliacao'), c)).toBe(`${c} Int @default(0) @db.TinyInt`);
+   });
+ 
+   it('moradores.foto_sem_prova_vida CHAR(64) NULL', () => {
+     expect(SQL).toMatch(/ADD COLUMN `foto_sem_prova_vida` CHAR\(64\) NULL/);
++    // No RDS (Linux) o nome da tabela diferencia maiúsculas: o model Moradores não tem @@map.
++    expect(SQL).toContain("TABLE_NAME = 'Moradores' AND COLUMN_NAME = 'foto_sem_prova_vida'");
++    expect(SQL).toContain('ALTER TABLE `Moradores` ADD COLUMN `foto_sem_prova_vida`');
++    expect(SQL).not.toMatch(/TABLE_NAME = 'moradores'|ALTER TABLE `moradores`/);
+     expect(campo_model(bloco_model('Moradores'), 'foto_sem_prova_vida')).toBe('foto_sem_prova_vida String? @db.Char(64)');
+   });
+ 
+   it('idempotente e sem apagar nada', () => {
+     expect((SQL.match(/ADD COLUMN/g) ?? []).length).toBe(8);
+     expect((SQL.match(/PREPARE stmt FROM @sql/g) ?? []).length).toBe(8); // cada ADD dentro do IF do information_schema
+     expect(SQL).toContain('SET SESSION lock_wait_timeout = 10;');
+     expect(SQL).not.toMatch(/\b(DROP|DELETE|TRUNCATE|UPDATE)\b/i);
+   });
+ });
+diff --git a/click-cond-web/apps/api/src/app/facial/facial-foto-recorte.spec.ts b/click-cond-web/apps/api/src/app/facial/facial-foto-recorte.spec.ts
+index 8fb8e29a..14bff98a 100644
+--- a/click-cond-web/apps/api/src/app/facial/facial-foto-recorte.spec.ts
++++ b/click-cond-web/apps/api/src/app/facial/facial-foto-recorte.spec.ts
+@@ -1,11 +1,20 @@
+ import sharp from 'sharp';
++
++// Foto por URL (bucket): sem DNS nem rede no teste — o download devolve os bytes brutos do arquivo.
++const mockAxiosGet = jest.fn();
++jest.mock('axios', () => ({ __esModule: true, default: { get: (...a: any[]) => mockAxiosGet(...a) } }));
++jest.mock('../common/url-segura.util', () => ({
++  ...jest.requireActual('../common/url-segura.util'),
++  urlExternaSegura: jest.fn(async () => true),
++  agentesSemRedeInterna: jest.fn(() => ({})),
++}));
+ import { REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
+ import { MARCA_TERMO_RESPONSAVEL } from '../common/idade.util';
+ import { normalizarFotoParaTerminal } from './foto-terminal.util';
+ 
+ /**
+  * Entrega A (17/12): a cópia que vai ao terminal só LÊ a caixa do rosto no cache (nunca chama o Rekognition);
+  * a avaliação acontece quando a foto é salva, antes do sync, com teto de espera de ESPERA_AVALIACAO_SYNC_MS.
+  */
+ let FacialService: any;
+ let ESPERA_AVALIACAO_SYNC_MS: number;
+@@ -98,20 +107,30 @@ describe('foto ao terminal só lê o cache', () => {
+     const a = montar();
+     a.fotoQualidade.recorteDoCache.mockResolvedValueOnce(null);
+     expect(await (a.svc as any).fetchPhotoAsBase64(dataUrl)).toBe(semRecorte);
+ 
+     const b = montar();
+     b.fotoQualidade.recorteDoCache.mockRejectedValueOnce(new Error('banco fora'));
+     expect(await (b.svc as any).fetchPhotoAsBase64(dataUrl)).toBe(semRecorte);
+     expect(b.fotoQualidade.avaliar).not.toHaveBeenCalled();
+   });
+ 
++  it('URL do bucket: recorteDoCache recebe os bytes brutos baixados (os mesmos que o avaliar hasheia)', async () => {
++    const { svc, fotoQualidade } = montar();
++    mockAxiosGet.mockResolvedValueOnce({ data: bytesOriginais });
++    const saida: string = await (svc as any).fetchPhotoAsBase64('https://bucket.s3.amazonaws.com/moradores/5.jpg');
++    expect(mockAxiosGet).toHaveBeenCalledWith('https://bucket.s3.amazonaws.com/moradores/5.jpg', expect.objectContaining({ responseType: 'arraybuffer' }));
++    expect((fotoQualidade.recorteDoCache.mock.calls[0] as any[])[0].equals(bytesOriginais)).toBe(true);
++    expect(fotoQualidade.avaliar).not.toHaveBeenCalled();
++    expect(saida).toBe(await normalizarFotoParaTerminal(bytesOriginais.toString('base64'), CAIXA));
++  });
++
+   it('sem FotoQualidadeService injetado (specs antigos) → como hoje', async () => {
+     const { svc } = montar({ semFotoQualidade: true });
+     expect(await (svc as any).fetchPhotoAsBase64(dataUrl)).toBe(semRecorte);
+   });
+ });
+ 
+ describe('avaliarFotoAoSalvar', () => {
+   const morador = (extra: Record<string, unknown> = {}) => ({
+     id: 5,
+     id_user: 50,
+@@ -249,20 +268,42 @@ describe('syncDepoisDeFotoNova', () => {
+     fotoQualidade.avaliar.mockImplementation(() => new Promise(() => undefined));
+     const syncPrestadorSpy = jest.spyOn(svc, 'syncPrestadorServico').mockResolvedValue({ ok: true });
+     const p = svc.syncDepoisDeFotoNova('prestador', 9);
+     await jest.advanceTimersByTimeAsync(ESPERA_AVALIACAO_SYNC_MS - 1);
+     expect(syncPrestadorSpy).not.toHaveBeenCalled();
+     await jest.advanceTimersByTimeAsync(1);
+     await p;
+     expect(syncPrestadorSpy).toHaveBeenCalledWith(9);
+   });
+ 
++  it('com a integração desligada (FACIAL_DISABLED) vai direto ao sync, sem avaliar', async () => {
++    const antes = process.env.FACIAL_INTEGRATION_ENABLED;
++    let Desligado: any;
++    process.env.FACIAL_INTEGRATION_ENABLED = 'false';
++    jest.isolateModules(() => {
++      Desligado = require('./facial.service').FacialService;
++    });
++    process.env.FACIAL_INTEGRATION_ENABLED = antes;
++    const fotoQualidade = { recorteDoCache: jest.fn(), avaliar: jest.fn() };
++    const prisma: any = { moradores: { findUnique: jest.fn() }, isConnected: true };
++    const svc = new Desligado(
++      prisma, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
++      { autorizouBiometria: jest.fn(async () => true) }, { autorizouBiometria: jest.fn(async () => true) },
++      undefined, undefined, undefined, undefined, undefined, fotoQualidade,
++    );
++    const sync = jest.spyOn(svc, 'syncMorador').mockResolvedValue({ skipped: true, reason: 'integration_disabled' });
++    await expect(svc.syncDepoisDeFotoNova('morador', 5)).resolves.toEqual({ skipped: true, reason: 'integration_disabled' });
++    expect(sync).toHaveBeenCalledWith(5);
++    expect(prisma.moradores.findUnique).not.toHaveBeenCalled();
++    expect(fotoQualidade.avaliar).not.toHaveBeenCalled();
++  });
++
+   it.each([
+     ['visitante', 'syncVisitante'],
+     ['pessoa', 'syncPessoa'],
+   ])('%s → %s', async (tipo, metodo) => {
+     const { svc } = montar();
+     const spy = jest.spyOn(svc, metodo as any).mockResolvedValue({ ok: true } as any);
+     await svc.syncDepoisDeFotoNova(tipo, 11);
+     expect(spy).toHaveBeenCalledWith(11);
+   });
+ });
+diff --git a/click-cond-web/apps/api/src/app/facial/facial.service.ts b/click-cond-web/apps/api/src/app/facial/facial.service.ts
+index 51038f2c..d6348def 100644
+--- a/click-cond-web/apps/api/src/app/facial/facial.service.ts
++++ b/click-cond-web/apps/api/src/app/facial/facial.service.ts
+@@ -697,22 +697,23 @@ interface CredencialFacialDoEvento {
+ // O enrollment liga AUTOMATICAMENTE quando há terminal facial cadastrado — a
+ // própria existência de devices (checada em cada sync) controla o fluxo, então
+ // não precisa de flag manual para "começar a funcionar". FACIAL_INTEGRATION_ENABLED
+ // vira um kill-switch explícito: só desliga tudo quando setado para "false".
+ const FACIAL_DISABLED = process.env.FACIAL_INTEGRATION_ENABLED === 'false';
+ 
+ /** Quem teve a foto nova salva (Entrega A, 17/12): o tipo decide a base da avaliação e o sync. */
+ export type TipoFotoFacial = 'morador' | 'visitante' | 'pessoa' | 'prestador';
+ /**
+  * Teto da espera pela avaliação da foto nova antes do sync (decisão do controlador, 17/12: 3 s, não 8 s — o
+- * visitante liberado no portão não pode esperar). Estourado, o rosto vai sem recorte; a próxima troca de foto ou
+- * o Resolver da Saúde recorta.
++ * visitante liberado no portão não pode esperar). Estourado, este sync manda o rosto sem recorte, mas a avaliação
++ * continua em segundo plano e grava `recortar` no cache: o próximo sync (retry, virada do dia, reconcile) já manda
++ * a foto recortada.
+  */
+ export const ESPERA_AVALIACAO_SYNC_MS = 3000;
+ 
+ /**
+  * Ticks que disparam muita gente (virada do dia, expiração, pré-enrolamento):
+  * quantos syncs correm AO MESMO TEMPO por condomínio. O agente executa um
+  * comando por vez em cada aparelho e descarta o que espera mais que o prazo
+  * (~20 s): disparar 40 pessoas de uma vez deixava a maior parte expirar na
+  * fila (cadastro não entrava, remoção de prestador fora do dia não saía e a
+  * pessoa seguia abrindo até o retry de 30 min). Com 3, cada aparelho tem no
+@@ -3560,32 +3561,38 @@ export class FacialService {
+     const pr = await this.prisma.prestadores_servico.findUnique({ where: { id } });
+     if (!pr?.foto_pessoa) return 'sem_foto';
+     return (await this.declaracaoDoPrestador(pr)) ? { foto: pr.foto_pessoa, idCondominio: pr.id_condominio } : 'sem_base';
+   }
+ 
+   /**
+    * Sync depois de foto nova ou trocada: espera a avaliação (que grava a caixa do rosto no cache) até
+    * ESPERA_AVALIACAO_SYNC_MS e então sincroniza. Quem chama usa sem `await` (como o fireFacialSync).
+    */
+   async syncDepoisDeFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown> {
++    // Integração desligada: o sync só devolve `integration_disabled`; não gasta Rekognition à toa.
++    if (FACIAL_DISABLED) return this.syncDaFotoNova(tipo, id);
+     let relogio: ReturnType<typeof setTimeout> | undefined;
+     try {
+       await Promise.race([
+         this.avaliarFotoAoSalvar(tipo, id),
+         new Promise<void>((resolve) => {
+           relogio = setTimeout(resolve, ESPERA_AVALIACAO_SYNC_MS);
+           relogio.unref?.();
+         }),
+       ]);
+     } finally {
+       if (relogio) clearTimeout(relogio);
+     }
++    return this.syncDaFotoNova(tipo, id);
++  }
++
++  private syncDaFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown> {
+     if (tipo === 'morador') return this.syncMorador(id);
+     if (tipo === 'visitante') return this.syncVisitante(id);
+     if (tipo === 'pessoa') return this.syncPessoa(id);
+     return this.syncPrestadorServico(id);
+   }
+ 
+   async syncMorador(idMorador: number, opts: { deviceIds?: number[]; cargaRestrita?: boolean } = {}) {
+     if (FACIAL_DISABLED)
+       return { skipped: true, reason: 'integration_disabled' };
+     if (!this.prisma.isConnected) return { skipped: true, reason: 'no_db' };
+diff --git a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
+index 94b9e7a6..357cd5f9 100644
+--- a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
++++ b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.spec.ts
+@@ -1,12 +1,12 @@
+ import sharp from 'sharp';
+-import { LIMITE_FOTO_TERMINAL, LIMITE_RECORTE_TERMINAL, RECORTE_PULA_SE_COBRE, normalizarFotoParaTerminal } from './foto-terminal.util';
++import { LIMITE_FOTO_TERMINAL, LIMITE_RECORTE_TERMINAL, RECORTE_MIN_PX, RECORTE_PULA_SE_COBRE, normalizarFotoParaTerminal } from './foto-terminal.util';
+ 
+ /**
+  * Faciais Intelbras/Dahua recusam com "Bad Request" foto acima de ~600x1200
+  * ou ~100 KB. A foto real que falhou em produção era JPEG 900x1600 / 121 KB,
+  * e nada no caminho (portaria-web, API, agente) reduzia a imagem: todo
+  * cadastro com foto de câmera ficava pendente para sempre.
+  */
+ async function jpegComRuido(largura: number, altura: number): Promise<Buffer> {
+   const pixels = Buffer.alloc(largura * altura * 3);
+   for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 2654435761) >>> 24;
+@@ -70,39 +70,71 @@ describe('normalizarFotoParaTerminal com a caixa do rosto (Entrega A)', () => {
+     const saida = await normalizarFotoParaTerminal(b64(original), rosto);
+     const meta = await sharp(deB64(saida)).metadata();
+     expect(meta.format).toBe('jpeg');
+     expect(meta.width).toBeLessThanOrEqual(600);
+     expect(meta.height).toBeLessThanOrEqual(800);
+     expect(meta.width! / meta.height!).toBeCloseTo(528 / 832, 1);
+     expect(deB64(saida).length).toBeLessThanOrEqual(95 * 1024);
+   });
+ 
+   it('EXIF orientação 6: a caixa vale na imagem endireitada', async () => {
+-    // Endireitada 1200x1600: metade de cima branca, a de baixo preta.
++    // Endireitada 1200x1600: só o quadrante de cima à DIREITA é branco (assimétrico: girar errado cai no preto).
+     const w = 1200;
+     const h = 1600;
+     const raw = Buffer.alloc(w * h * 3, 0);
+-    raw.fill(255, 0, w * (h / 2) * 3);
++    for (let y = 0; y < h / 2; y++) raw.fill(255, (y * w + w / 2) * 3, (y * w + w) * 3);
+     const endireitada = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+     // Bruta 1600x1200 com orientação 6 (o visor gira 90° no sentido horário).
+     const bruta = await sharp(endireitada).rotate(270).jpeg({ quality: 90 }).withMetadata({ orientation: 6 }).toBuffer();
+     const mb = await sharp(bruta).metadata();
+     expect([mb.width, mb.height, mb.orientation]).toEqual([1600, 1200, 6]);
+-    // Conferência da montagem: endireitada pelo sharp, o alto é branco.
+-    const conf = await sharp(bruta).rotate().extract({ left: 0, top: 0, width: 1200, height: 100 }).toBuffer();
++    // Conferência da montagem: endireitada pelo sharp, o alto à direita é branco e o alto à esquerda, preto.
++    const conf = await sharp(bruta).rotate().extract({ left: 700, top: 0, width: 400, height: 100 }).toBuffer();
+     expect(await media(conf)).toBeGreaterThan(200);
++    const confEsq = await sharp(bruta).rotate().extract({ left: 0, top: 0, width: 400, height: 100 }).toBuffer();
++    expect(await media(confEsq)).toBeLessThan(50);
+ 
+-    const rosto = { esq: 0.4, topo: 0.05, larg: 0.2, alt: 0.15, brilho: 60 };
++    // Rosto fora do centro, no quadrante branco: recorte 396x499 em (612, 25) — todo dentro do branco.
++    const rosto = { esq: 0.6, topo: 0.1, larg: 0.15, alt: 0.12, brilho: 60 };
+     const saida = deB64(await normalizarFotoParaTerminal(b64(bruta), rosto));
+     const meta = await sharp(saida).metadata();
+     expect(meta.height!).toBeGreaterThan(meta.width!); // retrato
+-    expect(await media(saida)).toBeGreaterThan(200); // pegou a parte de cima, branca
++    expect(await media(saida)).toBeGreaterThan(200); // pegou o quadrante de cima à direita, branco
++  });
++
++  it('imagem grande, recorte pulado (cobre ≥ 90 %) e fator 1 → redimensionamento antigo até 600x1200', async () => {
++    const original = await jpegComRuido(900, 1600);
++    const rosto = { esq: 0.02, topo: 0.02, larg: 0.45, alt: 0.4, brilho: 60 };
++    const saida = await normalizarFotoParaTerminal(b64(original), rosto);
++    expect(saida).toBe(await normalizarFotoParaTerminal(b64(original)));
++    const meta = await sharp(deB64(saida)).metadata();
++    expect(meta.height!).toBeGreaterThan(LIMITE_RECORTE_TERMINAL.altura); // não é o teto 600x800 do recorte
++    expect(meta.height!).toBeLessThanOrEqual(LIMITE_FOTO_TERMINAL.altura);
++  });
++
++  it('piso do recorte: RECORTE_MIN_PX é 240x300', () => {
++    expect(RECORTE_MIN_PX).toEqual({ largura: 240, altura: 300 });
++  });
++
++  it('foto de 1080 px com rosto de 6 %: recorte abaixo do piso é pulado (foto inteira)', async () => {
++    const original = await jpegComRuido(1080, 1440);
++    const rosto = { esq: 0.47, topo: 0.3, larg: 0.06, alt: 0.045, brilho: 60 };
++    await expect(normalizarFotoParaTerminal(b64(original), rosto)).resolves.toBe(await normalizarFotoParaTerminal(b64(original)));
++  });
++
++  it('rosto de 6 % numa foto escura: sem recorte, mas clareada (foto inteira)', async () => {
++    const escura = await sharp({ create: { width: 1080, height: 1440, channels: 3, background: { r: 48, g: 48, b: 48 } } }).jpeg({ quality: 95 }).toBuffer();
++    const rosto = { esq: 0.47, topo: 0.3, larg: 0.06, alt: 0.045, brilho: 20 };
++    const saida = deB64(await normalizarFotoParaTerminal(b64(escura), rosto));
++    const meta = await sharp(saida).metadata();
++    expect(meta.width! / meta.height!).toBeCloseTo(1080 / 1440, 2); // proporção da foto inteira
++    expect(await media(saida)).toBeGreaterThan((await media(escura)) * 1.2);
+   });
+ 
+   it('foto do interfone (rosto já ocupa o quadro) que cabe volta intacta', async () => {
+     const jpeg = await sharp({ create: { width: 500, height: 600, channels: 3, background: '#7a6e64' } }).jpeg().toBuffer();
+     expect(jpeg.length).toBeLessThanOrEqual(95 * 1024);
+     const rosto = { esq: 0.27, topo: 0.25, larg: 0.46, alt: 0.4, brilho: 60 };
+     await expect(normalizarFotoParaTerminal(b64(jpeg), rosto)).resolves.toBe(b64(jpeg));
+   });
+ 
+   it('foto escura: clareia (média sobe), sem passar dos limites', async () => {
+diff --git a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
+index db6a208e..01cfe639 100644
+--- a/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
++++ b/click-cond-web/apps/api/src/app/facial/foto-terminal.util.ts
+@@ -30,20 +30,25 @@ async function carregarSharp(): Promise<Sharp | null> {
+ /** Qualidades JPEG tentadas, em ordem, até a foto caber em LIMITE_FOTO_TERMINAL.bytes. */
+ const QUALIDADES_JPEG = [85, 75, 65, 55, 45, 35];
+ 
+ /**
+  * Cópia recortada no rosto (Entrega A, 17/12): até 600 × 800 (o lado maior do recorte do
+  * interfone), dentro do LIMITE_FOTO_TERMINAL.
+  */
+ export const LIMITE_RECORTE_TERMINAL = { largura: 600, altura: LADO_MAX_RECORTE };
+ /** Recorte que cobre ao menos esta fração da largura e da altura é pulado (foto já recortada, ex.: do interfone). */
+ export const RECORTE_PULA_SE_COBRE = 0.9;
++/**
++ * Piso do recorte, em pixels da imagem endireitada: região menor que isto (rosto pequeno numa foto pequena)
++ * ampliada daria uma foto borrada no terminal; o `extract` é pulado e a foto segue inteira (clareada, se for o caso).
++ */
++export const RECORTE_MIN_PX = { largura: 240, altura: 300 };
+ 
+ /** Caixa utilizável: quatro números finitos, dentro de [0, 1], com largura e altura > 0. */
+ function rostoValido(r: RostoParaRecorte | null | undefined): r is RostoParaRecorte {
+   if (!r) return false;
+   const dentro = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+   return dentro(r.esq) && dentro(r.topo) && dentro(r.larg) && dentro(r.alt) && r.larg > 0 && r.alt > 0;
+ }
+ 
+ /** JPEG na maior qualidade da lista que cabe no limite de bytes (ou a menor, se nenhuma couber). */
+ async function jpegNoLimite(img: import('sharp').Sharp, original: Buffer): Promise<Buffer> {
+@@ -55,21 +60,22 @@ async function jpegNoLimite(img: import('sharp').Sharp, original: Buffer): Promi
+   return saida;
+ }
+ 
+ /**
+  * Deixa a foto (base64, sem prefixo data:) dentro do que o terminal aceita:
+  * JPEG, até 600x1200 mantendo a proporção, e abaixo do limite de bytes.
+  * Foto que já cabe volta intacta; conteúdo que não é imagem volta como veio.
+  *
+  * Com `rosto` (caixa do cache `fotos_avaliacao`, frações da imagem endireitada pelo EXIF), a cópia
+  * sai recortada no rosto (`caixaDoRecorte`, até 600 × 800) e, se escura, clareada de leve
+- * (`fatorClarear`). Recorte que cobre ≥ 90 % da largura e da altura é pulado (foto já recortada).
++ * (`fatorClarear`). Recorte que cobre ≥ 90 % da largura e da altura (foto já recortada) ou menor que
++ * RECORTE_MIN_PX é pulado.
+  * Qualquer erro, ou caixa inválida, cai no caminho sem rosto. Nunca lança.
+  */
+ export async function normalizarFotoParaTerminal(base64: string, rosto?: RostoParaRecorte | null): Promise<string> {
+   const sharp = await carregarSharp();
+   if (!sharp || !base64) return base64;
+ 
+   const original = Buffer.from(base64, 'base64');
+   let meta;
+   try {
+     meta = await sharp(original).metadata();
+@@ -77,21 +83,24 @@ export async function normalizarFotoParaTerminal(base64: string, rosto?: RostoPa
+     return base64;
+   }
+ 
+   if (rostoValido(rosto)) {
+     try {
+       const giraLados = (meta.orientation ?? 1) >= 5;
+       const largura = (giraLados ? meta.height : meta.width) ?? 0;
+       const altura = (giraLados ? meta.width : meta.height) ?? 0;
+       if (largura > 0 && altura > 0) {
+         const regiao = caixaDoRecorte(caixaDeFracao(rosto, largura, altura), largura, altura);
+-        const pula = regiao.width >= RECORTE_PULA_SE_COBRE * largura && regiao.height >= RECORTE_PULA_SE_COBRE * altura;
++        const cobreQuaseTudo =
++          regiao.width >= RECORTE_PULA_SE_COBRE * largura && regiao.height >= RECORTE_PULA_SE_COBRE * altura;
++        const pequenoDemais = regiao.width < RECORTE_MIN_PX.largura || regiao.height < RECORTE_MIN_PX.altura;
++        const pula = cobreQuaseTudo || pequenoDemais;
+         const fator = fatorClarear(rosto.brilho);
+         if (!pula || fator !== 1) {
+           let img = sharp(original).rotate();
+           if (!pula) img = img.extract(regiao);
+           if (fator > 1) img = img.modulate({ brightness: fator });
+           img = img.resize({
+             width: LIMITE_RECORTE_TERMINAL.largura,
+             height: LIMITE_RECORTE_TERMINAL.altura,
+             fit: 'inside',
+             withoutEnlargement: true,
+diff --git a/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts b/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
+index 97cf4657..7af40468 100644
+--- a/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
++++ b/click-cond-web/apps/api/src/app/interfone/foto-rosto.ts
+@@ -83,34 +83,48 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
+ function caixaFracao(r: RostoDetectado): { l: number; t: number; w: number; h: number } | null {
+   const b = r?.BoundingBox;
+   const l = num(b?.Left);
+   const t = num(b?.Top);
+   const w = num(b?.Width);
+   const h = num(b?.Height);
+   if (l == null || t == null || w == null || h == null || w <= 0 || h <= 0) return null;
+   return { l, t, w, h };
+ }
+ 
++type CaixaFracao = NonNullable<ReturnType<typeof caixaFracao>>;
++
+ /**
+- * Veredito sobre os rostos achados numa imagem `largura` × `altura`. Checa, nesta ordem: sem rosto
+- * confiável, mais de um, pequeno, fora do centro, de lado, escuro, borrado. Avalia o maior rosto
+- * confiável. Pose ou qualidade ausentes não aprovam.
++ * Rosto principal entre os achados (mesma regra para o veredito e para o recorte): só os confiáveis
++ * (confiança ≥ CONFIANCA_MIN, caixa completa); mais de um com área ≥ AREA_MIN_OUTRO_ROSTO → 'mais_de_um';
++ * senão o de maior área.
+  */
+-export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined, largura: number, altura: number): VereditoRosto {
++function rostoPrincipal(
++  faces: readonly RostoDetectado[] | null | undefined,
++): { f: RostoDetectado; c: CaixaFracao } | 'sem_rosto' | 'mais_de_um' {
+   const confiaveis = (Array.isArray(faces) ? faces : [])
+     .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
+     .map((f) => ({ f, c: caixaFracao(f) }))
+-    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
+-  if (!confiaveis.length) return { ok: false, motivo: 'sem_rosto' };
+-  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return { ok: false, motivo: 'mais_de_um' };
++    .filter((x): x is { f: RostoDetectado; c: CaixaFracao } => !!x.c);
++  if (!confiaveis.length) return 'sem_rosto';
++  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return 'mais_de_um';
++  return confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
++}
+ 
+-  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
++/**
++ * Veredito sobre os rostos achados numa imagem `largura` × `altura`. Checa, nesta ordem: sem rosto
++ * confiável, mais de um, pequeno, fora do centro, de lado, escuro, borrado. Avalia o maior rosto
++ * confiável. Pose ou qualidade ausentes não aprovam.
++ */
++export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined, largura: number, altura: number): VereditoRosto {
++  const principal = rostoPrincipal(faces);
++  if (typeof principal === 'string') return { ok: false, motivo: principal };
++  const { f, c } = principal;
+   // Parte visível da caixa (o Rekognition devolve Top/Left negativos quando o rosto sai da imagem).
+   const l = Math.max(0, c.l);
+   const t = Math.max(0, c.t);
+   const r = Math.min(1, c.l + c.w);
+   const b = Math.min(1, c.t + c.h);
+   // Revisão M3: o tamanho é o que está dentro da imagem.
+   if (r - l < LARGURA_MIN_ROSTO) return { ok: false, motivo: 'rosto_pequeno' };
+   // Revisão I2: rosto pouco cortado (Top -0,02) passa; só o queixo no quadro, não.
+   const folga = 1e-9;
+   if (b <= t || (b - t) / c.h < FRACAO_VISIVEL_MIN - folga || (r - l) / c.w < FRACAO_VISIVEL_MIN - folga) {
+@@ -156,27 +170,23 @@ export interface RostoParaRecorte {
+ /** Fração com 6 casas (a coluna é FLOAT; evita 0,2000000000000001 de soma e subtração). */
+ const fracao6 = (v: number) => Math.round(v * 1e6) / 1e6;
+ 
+ /**
+  * Caixa do rosto para o recorte da cópia que vai ao terminal. "Um rosto só" com os critérios do
+  * `avaliarRosto` (confiança ≥ CONFIANCA_MIN; mais de um rosto com área ≥ AREA_MIN_OUTRO_ROSTO →
+  * null). Pega o maior rosto e devolve a caixa mesmo com veredito ruim (pequeno, escuro, de lado):
+  * o recorte ajuda justamente essas fotos.
+  */
+ export function rostoParaRecorte(faces: readonly RostoDetectado[] | null | undefined): RostoParaRecorte | null {
+-  const confiaveis = (Array.isArray(faces) ? faces : [])
+-    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
+-    .map((f) => ({ f, c: caixaFracao(f) }))
+-    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
+-  if (!confiaveis.length) return null;
+-  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return null;
+-  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
++  const principal = rostoPrincipal(faces);
++  if (typeof principal === 'string') return null;
++  const { f, c } = principal;
+   // Parte visível: o que sai à esquerda/em cima (l, t negativos) e à direita/embaixo (> 1) é cortado.
+   const esq = fracao6(Math.min(1, Math.max(0, c.l)));
+   const topo = fracao6(Math.min(1, Math.max(0, c.t)));
+   const larg = Math.min(fracao6(c.w - Math.max(0, -c.l) - Math.max(0, c.l + c.w - 1)), fracao6(1 - esq));
+   const alt = Math.min(fracao6(c.h - Math.max(0, -c.t) - Math.max(0, c.t + c.h - 1)), fracao6(1 - topo));
+   if (!(larg > 0) || !(alt > 0)) return null;
+   return { esq, topo, larg, alt, brilho: num(f.Quality?.Brightness) };
+ }
+ 
+ /** Caixa em frações → pixels de uma imagem `largura` × `altura` (arredondados, lado mínimo 1). */
+diff --git a/click-cond-web/apps/api/src/app/moradores/moradores-edicao-sem-reenvio.spec.ts b/click-cond-web/apps/api/src/app/moradores/moradores-edicao-sem-reenvio.spec.ts
+index 055d81d5..483b4915 100644
+--- a/click-cond-web/apps/api/src/app/moradores/moradores-edicao-sem-reenvio.spec.ts
++++ b/click-cond-web/apps/api/src/app/moradores/moradores-edicao-sem-reenvio.spec.ts
+@@ -97,20 +97,21 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
+   it('preencher a data de adulto depois, com foto no cadastro, leva o rosto ao facial', async () => {
+     const { service, facial } = harness();
+     await service.update(5, { data_nascimento: '1980-04-19' } as any);
+     expect(facial.syncMorador).toHaveBeenCalledWith(5);
+   });
+ 
+   it('data trocada sem foto no cadastro não sincroniza', async () => {
+     const { service, facial } = harness({ foto_pessoa: null, email: null });
+     await service.update(5, { data_nascimento: '1980-04-19' } as any);
+     expect(facial.syncMorador).not.toHaveBeenCalled();
++    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+   });
+ 
+   it('e-mail trocado continua exigindo a data de nascimento', async () => {
+     const { service } = harness();
+     await expect(service.update(5, { email: 'novo@x.com' } as any)).rejects.toThrow(/data de nascimento/);
+   });
+ 
+   it('data trocada para menor, com e-mail no cadastro, é recusada', async () => {
+     const { service } = harness({ data_nascimento: new Date('1980-04-19') });
+     const dez = new Date();
+@@ -124,20 +125,21 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
+     const PERFIL = 'https://bucket/users/perfil.jpg';
+     const soPerfil = { foto_pessoa: null, face_id: null, user: { id: 50, photo: PERFIL, profile_image: PERFIL, apartamentosUsers: [] } };
+ 
+     it('remove a foto de perfil (era a que a tela mostrava) sem mexer no cadastro nem no facial', async () => {
+       const { service, prisma, facial } = harness(soPerfil);
+       await service.update(5, { foto_pessoa: '' } as any);
+       const patch = prisma.users.update.mock.calls.map((c: any[]) => c[0]).find((a: any) => 'photo' in (a?.data ?? {}));
+       expect(patch).toEqual({ where: { id: 50 }, data: expect.objectContaining({ photo: null, profile_image: null }) });
+       expect(prisma.moradores.update.mock.calls[0][0].data).not.toHaveProperty('foto_pessoa');
+       expect(facial.syncMorador).not.toHaveBeenCalled();
++      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+     });
+ 
+     it('conta também de outro condomínio: a foto de perfil fica (o console não é o titular)', async () => {
+       const { service, prisma } = harness(soPerfil);
+       prisma.moradores.count.mockResolvedValue(1); // vínculo em outro condomínio
+       await service.update(5, { foto_pessoa: '' } as any);
+       expect(prisma.users.update.mock.calls.some((c: any[]) => 'photo' in (c[0]?.data ?? {}))).toBe(false);
+     });
+   });
+ 
+diff --git a/click-cond-web/apps/api/src/app/prestadores/prestador-upsert-por-nome.spec.ts b/click-cond-web/apps/api/src/app/prestadores/prestador-upsert-por-nome.spec.ts
+index 4972e3fc..cd30179e 100644
+--- a/click-cond-web/apps/api/src/app/prestadores/prestador-upsert-por-nome.spec.ts
++++ b/click-cond-web/apps/api/src/app/prestadores/prestador-upsert-por-nome.spec.ts
+@@ -51,20 +51,21 @@ describe('PrestadoresService.create — upsert por nome respeita o dono', () =>
+     foto_pessoa: 'data:image/jpeg;base64,AAA',
+     dias_semana: 'seg,ter,qua,qui,sex,sab,dom',
+   });
+ 
+   it('NEGA morador sobrescrever o prestador do prédio repetindo o nome (nem sobe a foto)', async () => {
+     const { svc, prisma, storage, facial } = build(doPredio);
+     await expect(svc.create(dto('Eletricista do prédio'), morador)).rejects.toBeInstanceOf(ForbiddenException);
+     expect(prisma.prestadores_servico.update).not.toHaveBeenCalled();
+     expect(storage.uploadDataUrl).not.toHaveBeenCalled();
+     expect(facial.syncPrestadorServico).not.toHaveBeenCalled();
++    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+   });
+ 
+   it('NEGA morador sobrescrever o prestador do vizinho repetindo o nome', async () => {
+     const { svc, prisma } = build(doVizinho);
+     await expect(svc.create(dto('Faxineira do 8'), morador)).rejects.toBeInstanceOf(ForbiddenException);
+     expect(prisma.prestadores_servico.update).not.toHaveBeenCalled();
+   });
+ 
+   it('PERMITE morador atualizar pelo nome o prestador do próprio apartamento', async () => {
+     const { svc, prisma } = build(meu);
+diff --git a/click-cond-web/apps/api/src/app/visitantes/visitantes-foto-nova-recorte.spec.ts b/click-cond-web/apps/api/src/app/visitantes/visitantes-foto-nova-recorte.spec.ts
+index 2bb18aa2..bfa9d016 100644
+--- a/click-cond-web/apps/api/src/app/visitantes/visitantes-foto-nova-recorte.spec.ts
++++ b/click-cond-web/apps/api/src/app/visitantes/visitantes-foto-nova-recorte.spec.ts
+@@ -32,21 +32,23 @@ describe('VisitantesService — foto nova vai pela avaliação antes do sync', (
+         id: 6, id_condominio: 1, id_apartamento: 100, nome: 'Real', doc_identificacao: null,
+         foto_pessoa: ANTIGA, foto_documento: null, face_id: null, face_sync_status: null, face_enrolled_at: null,
+         face_sync_error: null, codigo_acesso: null, liberado: 1, user: 99, data_entrada: null, data_saida: null,
+         is_visitante: 1, is_prestador: 0, bloqueado: 0, created_at: new Date('2026-10-01T00:00:00Z'),
+       };
+       const rows: any[] = [linha];
+       let seq = 100;
+       const prisma: any = {
+         isConnected: true,
+         visitantes: {
+-          findMany: jest.fn(async () => []),
++          // Cadastros anteriores da mesma pessoa (pelo documento): fonte das fotos reaproveitáveis.
++          findMany: jest.fn(async ({ where }: any) =>
++            where?.doc_identificacao ? rows.filter((r) => r.doc_identificacao === where.doc_identificacao) : []),
+           findFirst: jest.fn(async () => null),
+           findUnique: jest.fn(async ({ where }: any) => {
+             const r = rows.find((x) => x.id === where.id);
+             return r ? { ...r, apartamento: { bloco: 'A', apto: '100' } } : null;
+           }),
+           update: jest.fn(async ({ where, data }: any) => Object.assign(rows.find((r) => r.id === where.id), data)),
+           updateMany: jest.fn(async () => ({ count: 0 })),
+           create: jest.fn(async ({ data }: any) => {
+             const nova = { id: seq++, data_entrada: null, data_saida: null, bloqueado: 0, created_at: new Date(), ...data };
+             rows.push(nova);
+@@ -58,27 +60,28 @@ describe('VisitantesService — foto nova vai pela avaliação antes do sync', (
+         users: { findMany: jest.fn(async () => []), findUnique: jest.fn(async () => null) },
+       };
+       const tenant: any = {
+         assertCondominio: jest.fn(async () => undefined),
+         assertPermissaoFuncionario: jest.fn(async () => undefined),
+       };
+       const storage: any = {
+         isDataUrl: (v: string) => String(v).startsWith('data:'),
+         uploadDataUrl: jest.fn(async () => NOVA),
+         exigirArquivoDoRegistro: jest.fn(async () => undefined),
++        ehArquivoDoBucket: () => false,
+       };
+       const facial = facialMock();
+       const service = new VisitantesService(
+         prisma, { sendPushNotification: jest.fn(), sendWhatsApp: jest.fn() } as any, storage, facial as any,
+         { registrar: jest.fn() } as any, tenant, {} as any, undefined as any,
+       );
+-      return { service, facial };
++      return { service, facial, rows, prisma };
+     }
+ 
+     it('update com foto nova → syncDepoisDeFotoNova("visitante", id), sem syncVisitante direto', async () => {
+       const { service, facial } = build();
+       await service.update({ id: 6, foto_pessoa: 'data:image/jpeg;base64,AAA' } as any, porteiro);
+       expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('visitante', 6);
+       expect(facial.syncVisitante).not.toHaveBeenCalled();
+     });
+ 
+     it('update reenviando a mesma foto → sync de hoje, sem avaliação', async () => {
+@@ -97,20 +100,57 @@ describe('VisitantesService — foto nova vai pela avaliação antes do sync', (
+ 
+     it('create com foto → syncDepoisDeFotoNova("visitante", id novo)', async () => {
+       const { service, facial } = build();
+       await service.create(
+         { nome: 'Novo', id_apartamento: 100, id_condominio: 1, foto_pessoa: 'data:image/jpeg;base64,AAA' } as any,
+         porteiro,
+       );
+       expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('visitante', 100);
+       expect(facial.syncVisitante).not.toHaveBeenCalled();
+     });
++
++    it('create com a URL que um cadastro anterior da pessoa já tem (reaproveitada) → sync de hoje, sem avaliação', async () => {
++      const { service, facial, rows } = build();
++      Object.assign(rows[0], { doc_identificacao: '52998224725', data_saida: new Date('2026-10-02T00:00:00Z') });
++      await service.create(
++        { nome: 'Real', doc_identificacao: '52998224725', id_apartamento: 100, id_condominio: 1, foto_pessoa: ANTIGA } as any,
++        porteiro,
++      );
++      expect(facial.syncVisitante).toHaveBeenCalled();
++      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
++    });
++
++    it('create do convite (arquivo do servidor) com foto que nenhum cadastro tem → foto nova', async () => {
++      const { service, facial } = build();
++      await service.create(
++        { nome: 'Convidado', id_apartamento: 100, id_condominio: 1, foto_pessoa: 'https://bucket/convites/c1.jpg' } as any,
++        porteiro,
++        { arquivosDoServidor: true },
++      );
++      expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('visitante', 100);
++    });
++
++    it('atualizarPessoa com vários registros: avalia a foto uma vez só e sincroniza todos', async () => {
++      const { service, facial, rows } = build();
++      rows.push({ ...rows[0], id: 7 }, { ...rows[0], id: 8 });
++      const s = service as any;
++      jest.spyOn(s, 'assertFlagCadastrarVisitante').mockResolvedValue(undefined);
++      jest.spyOn(s, 'registrosDaPessoa').mockResolvedValue(rows.map((r) => ({ id: r.id, foto_pessoa: r.foto_pessoa })));
++      jest.spyOn(s, 'registrarConsentimentoDoCadastro').mockResolvedValue(false);
++      await service.atualizarPessoa(1, 6, { foto_pessoa: 'data:image/jpeg;base64,AAA' } as any, porteiro);
++      await new Promise((r) => setImmediate(r));
++      expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledTimes(1);
++      expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('visitante', 6);
++      expect(facial.syncVisitante.mock.calls.map((c: any[]) => c[0]).sort()).toEqual([7, 8]);
++      // Os outros registros só sincronizam depois da avaliação (o recorte já está no cache).
++      expect(facial.syncDepoisDeFotoNova.mock.invocationCallOrder[0]).toBeLessThan(facial.syncVisitante.mock.invocationCallOrder[0]);
++    });
+   });
+ 
+   describe('Pessoas/Visitas', () => {
+     function montarPessoa(fotoAtual: string | null) {
+       process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+       const prisma: any = {
+         isConnected: true,
+         pessoas: {
+           findUnique: jest.fn(async () => ({
+             id: 20, id_condominio: 1, nome: 'Antigo', bloqueado: 0, tipo_pessoa: 'visitante', foto_pessoa: fotoAtual,
+@@ -140,20 +180,124 @@ describe('VisitantesService — foto nova vai pela avaliação antes do sync', (
+       expect(facial.syncPessoa).not.toHaveBeenCalled();
+     });
+ 
+     it('atualizarPessoaViaPessoasVisitas com a mesma foto → syncPessoa, sem avaliação', async () => {
+       const { svc, facial } = montarPessoa(ANTIGA);
+       await svc.atualizarPessoa(1, 20, { foto_pessoa: ANTIGA } as any);
+       expect(facial.syncPessoa).toHaveBeenCalledWith(20);
+       expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
+     });
+ 
++    function montarCreate(pessoaExistente: { foto_pessoa: string } | null) {
++      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
++      const prisma: any = {
++        isConnected: true,
++        pessoas: { findFirst: jest.fn(async () => pessoaExistente), findMany: jest.fn(async () => []) },
++        visitas: {},
++        users: { findMany: jest.fn(async () => []) },
++      };
++      const visitasService: any = {
++        criarVisita: jest.fn(async (dados: any) => ({
++          id: 1000300, id_pessoa: 2000300, id_condominio: 1, id_apartamento: dados.id_apartamento, is_visitante: 1,
++          is_prestador: 0, liberado: dados.liberado, codigo_acesso: dados.codigo_acesso,
++          pessoa: { id: 2000300, nome: 'Fulano', tipo_pessoa: 'visitante', foto_pessoa: dados.pessoa.foto_pessoa },
++          apartamento: { bloco: 'A', apto: '106' },
++        })),
++      };
++      const storage: any = {
++        isDataUrl: (v: string) => String(v).startsWith('data:'),
++        uploadDataUrl: jest.fn(async () => NOVA),
++        exigirArquivoDoRegistro: jest.fn(async () => undefined),
++        ehArquivoDoBucket: () => false,
++      };
++      const facial = facialMock();
++      const svc = new VisitantesService(
++        prisma, { sendPushNotification: jest.fn(), sendWhatsApp: jest.fn() } as any, storage, facial as any,
++        { registrar: jest.fn() } as any, { assertPermissaoFuncionario: jest.fn(async () => undefined) } as any,
++        { emitToCondominio: jest.fn() } as any, visitasService,
++      );
++      const s = svc as any;
++      jest.spyOn(s, 'assertPodeUsarApartamento').mockResolvedValue(undefined);
++      jest.spyOn(s, 'bloqueioTolerante').mockResolvedValue(null);
++      jest.spyOn(s, 'aptosDoMoradorMobile').mockResolvedValue(undefined);
++      jest.spyOn(s, 'gerarPinUnicoVisita').mockResolvedValue('123456');
++      jest.spyOn(s, 'desativarOutrosCodigosVisita').mockResolvedValue(undefined);
++      return { svc, facial };
++    }
++    const dtoCreate = { nome: 'Fulano', doc_identificacao: '52998224725', id_apartamento: 106, id_condominio: 1 };
++
++    it('create Pessoas/Visitas com a URL que a Pessoa já tem → sem syncDepoisDeFotoNova', async () => {
++      const { svc, facial } = montarCreate({ foto_pessoa: ANTIGA });
++      await svc.create({ ...dtoCreate, foto_pessoa: ANTIGA } as any, porteiro);
++      expect(facial.syncPessoa).toHaveBeenCalledWith(2000300);
++      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
++    });
++
++    it('create Pessoas/Visitas com foto enviada agora → syncDepoisDeFotoNova("pessoa")', async () => {
++      const { svc, facial } = montarCreate({ foto_pessoa: ANTIGA });
++      await svc.create({ ...dtoCreate, foto_pessoa: 'data:image/jpeg;base64,AAA' } as any, porteiro);
++      expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('pessoa', 2000300);
++      expect(facial.syncPessoa).not.toHaveBeenCalled();
++    });
++
++    function montarUpdate(opts: { foraDosAptos?: boolean; morador?: boolean } = {}) {
++      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
++      const ref = {
++        id: 1000004, id_pessoa: 2000001, id_condominio: 1, id_apartamento: 106, is_visitante: 1, is_prestador: 0,
++        data_hora_inicio: null, data_hora_termino: null, data_entrada: null, auth_status: null,
++      };
++      const prisma: any = {
++        isConnected: true,
++        pessoas: {
++          findUnique: jest.fn(async () => ({ foto_pessoa: ANTIGA, foto_documento: null })),
++          update: jest.fn(async ({ data }: any) => ({ id: 2000001, ...data })),
++        },
++        visitas: {
++          update: jest.fn(async () => ({
++            ...ref, pessoa: { id: 2000001, nome: 'Fulano', foto_pessoa: ANTIGA }, apartamento: { bloco: 'A', apto: '106' },
++          })),
++          count: jest.fn(async () => (opts.foraDosAptos ? 1 : 0)),
++        },
++      };
++      const storage: any = {
++        isDataUrl: (v: string) => String(v).startsWith('data:'),
++        uploadDataUrl: jest.fn(async () => NOVA),
++        exigirArquivoDoRegistro: jest.fn(async () => undefined),
++      };
++      const facial = facialMock();
++      const svc = new VisitantesService(
++        prisma, {} as any, storage, facial as any, { registrar: jest.fn() } as any, {} as any,
++        { emitToCondominio: jest.fn() } as any,
++      );
++      const s = svc as any;
++      jest.spyOn(s, 'assertPodeAcessarVisita').mockResolvedValue(ref);
++      jest.spyOn(s, 'assertFlagCadastrarVisitante').mockResolvedValue(undefined);
++      jest.spyOn(s, 'assertPodeUsarApartamento').mockResolvedValue(undefined);
++      jest.spyOn(s, 'aptosDoMoradorMobile').mockResolvedValue(opts.morador ? [106] : undefined);
++      return { svc, facial, prisma };
++    }
++
++    it('updateViaPessoasVisitas com foto nova → syncDepoisDeFotoNova("pessoa", id_pessoa)', async () => {
++      const { svc, facial } = montarUpdate();
++      await svc.update({ id: 1000004, foto_pessoa: 'data:image/jpeg;base64,AAA' } as any, porteiro);
++      expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('pessoa', 2000001);
++      expect(facial.syncPessoa).not.toHaveBeenCalled();
++    });
++
++    it('updateViaPessoasVisitas do morador em pessoa compartilhada: foto ignorada, sem foto nova', async () => {
++      const { svc, facial, prisma } = montarUpdate({ foraDosAptos: true, morador: true });
++      await svc.update({ id: 1000004, foto_pessoa: 'data:image/jpeg;base64,AAA' } as any, { sub: 2, typeAccess: 'Morador' } as any);
++      expect(prisma.pessoas.update).not.toHaveBeenCalled();
++      expect(facial.syncPessoa).toHaveBeenCalledWith(2000001);
++      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
++    });
++
+     it('check-in não passa pela avaliação', async () => {
+       process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+       const pessoa = { id: 2000001, nome: 'Fulano', bloqueado: 0, foto_pessoa: ANTIGA };
+       const visitas = new Map<number, any>();
+       visitas.set(1000004, {
+         id: 1000004, id_pessoa: 2000001, id_condominio: 1, id_apartamento: 106, user: 7,
+         is_visitante: 1, is_prestador: 0, data_hora_inicio: null, data_hora_termino: null,
+         data_entrada: null, data_saida: null, codigo_acesso: null, liberado: 1, bloqueado: 0,
+         avisar: 1, tag_rfid: null, dias_semana: null, categorias: null, auth_status: null,
+       });
+diff --git a/click-cond-web/apps/api/src/app/visitantes/visitantes.create.pessoas-visitas.spec.ts b/click-cond-web/apps/api/src/app/visitantes/visitantes.create.pessoas-visitas.spec.ts
+index 9a9290bb..0870f4dd 100644
+--- a/click-cond-web/apps/api/src/app/visitantes/visitantes.create.pessoas-visitas.spec.ts
++++ b/click-cond-web/apps/api/src/app/visitantes/visitantes.create.pessoas-visitas.spec.ts
+@@ -161,20 +161,22 @@ describe('VisitantesService.create — caminho novo (Pessoas/Visitas)', () => {
+       categorias: null,
+     });
+     expect(typeof res.codigo_acesso).toBe('string');
+     expect(res.codigo_acesso).toHaveLength(6);
+     expect(res.created_at).toBeInstanceOf(Date);
+     expect(res.updated_at).toBeInstanceOf(Date);
+ 
+     // Sync facial roteado por PESSOA, não mais por "visitante". Entrega A: com foto, pela avaliação antes.
+     expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('pessoa', pessoas[0].id);
+     expect(facial.syncVisitante).not.toHaveBeenCalled();
++    // Foto nova: nada de sync direto da Pessoa (ele vem pelo syncDepoisDeFotoNova).
++    expect(facial.syncPessoa).not.toHaveBeenCalled();
+   });
+ 
+   it('registrar a mesma pessoa (mesmo documento) duas vezes reaproveita a Pessoa e cria uma segunda Visita — uma pessoa, duas autorizações', async () => {
+     const { service, pessoas, visitas } = build();
+ 
+     const dto = {
+       nome: 'Rodrigo Silva',
+       doc_identificacao: '52998224725',
+       id_apartamento: 101,
+       id_condominio: 1,
+diff --git a/click-cond-web/apps/api/src/app/visitantes/visitantes.service.ts b/click-cond-web/apps/api/src/app/visitantes/visitantes.service.ts
+index 84a85f70..7053e059 100644
+--- a/click-cond-web/apps/api/src/app/visitantes/visitantes.service.ts
++++ b/click-cond-web/apps/api/src/app/visitantes/visitantes.service.ts
+@@ -945,20 +945,36 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+     if (!payload) return;
+     if (!Number(idCondominio)) throw new BadRequestException('Condomínio inválido.');
+     await this.tenant.assertCondominio(Number(idCondominio), payload);
+   }
+ 
+   /**
+    * `gravados`: fotos que a pessoa já tem (ou o que o servidor deixaria
+    * herdar). URL do bucket fora disso é recusada — a API assina toda URL do
+    * bucket que devolve (StorageService.exigirArquivoDoRegistro).
+    */
++  /**
++   * Entrega A: a foto do pedido é nova (avaliar antes do sync)? Upload agora (data URL) é; URL que já é foto de um
++   * cadastro (reaproveitada) não é. Erro ao consultar conta como nova (no pior caso, uma avaliação a mais).
++   */
++  private async fotoDoPedidoEhNova(enviada: unknown, gravada: string | null, reaproveitaveis: Gravados): Promise<boolean> {
++    if (!gravada) return false;
++    if (typeof enviada === 'string' && this.storage.isDataUrl(enviada)) return true;
++    try {
++      const lista = typeof reaproveitaveis === 'function' ? await reaproveitaveis() : reaproveitaveis;
++      const semQuery = (v: unknown) => (typeof v === 'string' ? v.split(/[?#]/)[0] : v);
++      return !(lista ?? []).some((g) => !!g && semQuery(g) === semQuery(gravada));
++    } catch {
++      return true;
++    }
++  }
++
+   private async resolveFoto(value: string | undefined | null, gravados: Gravados): Promise<string | null> {
+     // Vazio (null/undefined/"") vira null — "" contaria como "tem foto".
+     if (!value) return null;
+     if (this.storage.isDataUrl(value)) {
+       return (await this.storage.uploadDataUrl(value, 'visitantes')) ?? null;
+     }
+     await this.storage.exigirArquivoDoRegistro(value, gravados);
+     return value;
+   }
+ 
+@@ -2655,22 +2671,32 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+     const campoFacialMudou =
+       declarou ||
+       fotoPes !== undefined ||
+       (dto.doc_identificacao !== undefined && (dto.doc_identificacao || null) !== (ref.doc_identificacao || null)) ||
+       dto.is_prestador !== undefined ||
+       (dto as any).dias_semana !== undefined ||
+       (dto as any).categorias !== undefined ||
+       (dto as any).bloqueado !== undefined;
+ 
+     if (campoFacialMudou) {
++      // Entrega A: a foto é a mesma em todos os registros — avalia uma vez só (no primeiro que a recebeu nova) e
++      // os outros desses sincronizam depois da avaliação, já com o recorte no cache.
++      const comFotoNova = records.filter((r) => !!fotoPes && fotoPes !== (r.foto_pessoa ?? null));
++      const [primeiro, ...demais] = comFotoNova;
+       for (const r of records) {
+-        this.fireFacialSync(r.id, !!fotoPes && fotoPes !== (r.foto_pessoa ?? null));
++        if (!comFotoNova.includes(r)) this.fireFacialSync(r.id);
++      }
++      if (primeiro) {
++        const avaliacao = this.facial.syncDepoisDeFotoNova('visitante', primeiro.id).catch((err) => {
++          this.logger.warn(`Sync facial visitante ${primeiro.id} falhou: ${err?.message ?? err}`);
++        });
++        if (demais.length) void avaliacao.then(() => demais.forEach((r) => this.fireFacialSync(r.id)));
+       }
+     }
+ 
+     return { ok: true, atualizados: result.count };
+   }
+ 
+   /**
+    * `opcoes.arquivosDoServidor`: as fotos do dto vêm do próprio servidor (a do
+    * convite, que só aceita data URL e foi gravada por `ConvitesService`), não
+    * do cliente — não passam pela regra de arquivo do cliente.
+@@ -2730,22 +2756,29 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+     // foto, documento e face_id do visitante do vizinho para a linha nova.
+     const recortar = this.respostaParaMorador(operador);
+     const aptosDoChamador: number[] | undefined = recortar
+       ? ((await this.aptosDoMoradorMobile(operador)) ?? [])
+       : undefined;
+     const reaproveitaveis: Gravados = opcoes.arquivosDoServidor
+       ? [dto.foto_pessoa, dto.foto_documento]
+       : this.fotosReaproveitaveisLegado(dto, aptosDoChamador);
+     let fotoDoc = await this.resolveFoto(dto.foto_documento, reaproveitaveis);
+     let fotoPes = await this.resolveFoto(dto.foto_pessoa, reaproveitaveis);
+-    // Entrega A: a foto que ESTE pedido trouxe (a herdada de um cadastro anterior, abaixo, não é foto nova).
++    // Entrega A: só a foto que ESTE pedido trouxe e que não é reaproveitada de um cadastro anterior é nova (a
++    // herdada, abaixo, também não é). No convite (arquivo do servidor) a lista de autorização é o próprio corpo:
++    // a conferência usa os cadastros anteriores da pessoa.
+     const fotoDoPedido = fotoPes;
++    const fotoDoPedidoNova = await this.fotoDoPedidoEhNova(
++      dto.foto_pessoa,
++      fotoDoPedido,
++      opcoes.arquivosDoServidor ? this.fotosReaproveitaveisLegado(dto, aptosDoChamador) : reaproveitaveis,
++    );
+ 
+     // Se o usuário está liberando nova visita para um visitante existente e corrigiu o nome/dados,
+     // atualiza o histórico anterior desse visitante para evitar duplicidade de "Vinicius dd" e "Vinicius Vilela".
+     if (dto.nome_anterior && dto.nome && dto.nome_anterior.trim().toLowerCase() !== dto.nome.trim().toLowerCase()) {
+       await this.prisma.visitantes.updateMany({
+         where: {
+           id_condominio: Number(dto.id_condominio),
+           ...(aptosDoChamador ? { id_apartamento: { in: aptosDoChamador } } : {}),
+           OR: [
+             { nome: dto.nome_anterior.trim() },
+@@ -2867,21 +2900,21 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+       await this.registrarConsentimentoDoCadastro(dto, {
+         idCondominio: updated.id_condominio,
+         idPessoa: updated.id,
+         tipoPessoa: updated.is_prestador === 1 ? 'prestador' : 'visitante',
+         doc: updated.doc_identificacao,
+       }, operador);
+ 
+       // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
+       // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
+       if (fotoPes) {
+-        this.fireFacialSync(updated.id, !!fotoDoPedido && fotoDoPedido !== (existingActive.foto_pessoa ?? null));
++        this.fireFacialSync(updated.id, fotoDoPedidoNova && fotoDoPedido !== (existingActive.foto_pessoa ?? null));
+       }
+ 
+       // `reaproveitado`: a tela avisa que NAO foi criado um cadastro novo (o agendamento anterior foi religado).
+       return { ...this.semCamposSensiveis(updated, recortar), reaproveitado: true };
+     }
+ 
+     // Mesma rotina do gerarPinUnico — antes era um laço duplicado aqui, e foi
+     // por isso que a troca do gerador precisou ser feita em dois lugares.
+     const pin = await this.gerarPinUnico();
+ 
+@@ -2945,21 +2978,21 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+       tipoPessoa: visitante.is_prestador === 1 ? 'prestador' : 'visitante',
+       doc: visitante.doc_identificacao,
+     }, operador);
+ 
+     // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
+     // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
+     //
+     // `sem_facial` corta isso para a foto vinda do convite por link, cujo
+     // consentimento não cobre biometria. Ver o DTO.
+     if (fotoPes && dto.sem_facial !== true) {
+-      this.fireFacialSync(visitante.id, !!fotoDoPedido);
++      this.fireFacialSync(visitante.id, fotoDoPedidoNova);
+     }
+ 
+     return this.semCamposSensiveis(visitante, recortar);
+   }
+ 
+   /**
+    * Aviso à unidade quando uma visita nasce liberada (os quatro caminhos de
+    * criação usam este). F5: antes todos mandavam "acabou de chegar" (push e
+    * WhatsApp) para a unidade inteira, inclusive para quem agendou e para
+    * visita de amanhã.
+@@ -3073,20 +3106,26 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+     const bloqueio = await this.bloqueioTolerante(dto.id_condominio, dto.nome, dto.doc_identificacao, operador);
+ 
+     // Morador: a Pessoa (e o PIN) de outro apartamento não são dele — ver
+     // OpcoesObterOuCriar e desativarOutrosCodigosVisita.
+     const aptosDoChamador = await this.aptosDoMoradorMobile(operador);
+     const reaproveitaveis: Gravados = opcoes.arquivosDoServidor
+       ? [dto.foto_pessoa, dto.foto_documento]
+       : this.fotosReaproveitaveisPessoas(dto, aptosDoChamador);
+     const fotoDoc = await this.resolveFoto(dto.foto_documento, reaproveitaveis);
+     const fotoPes = await this.resolveFoto(dto.foto_pessoa, reaproveitaveis);
++    // Entrega A: URL reaproveitada (a foto que a Pessoa já tem) não é foto nova; ver o create legado.
++    const fotoNova = await this.fotoDoPedidoEhNova(
++      dto.foto_pessoa,
++      fotoPes,
++      opcoes.arquivosDoServidor ? this.fotosReaproveitaveisPessoas(dto, aptosDoChamador) : reaproveitaveis,
++    );
+ 
+     // "Cadastrar e pedir autorização": nada de liberação/PIN/facial/"chegou"
+     // até o morador responder — o aviso dele é o próprio pedido.
+     const pedirAutorizacao = dto.pedir_autorizacao === true && isOperador(operador);
+ 
+     // Mesma rotina do gerarPinUnico, mas escopada a `visitas` — gerarPinUnico
+     // olha só `Visitantes`, que este caminho para de escrever.
+     const pin = pedirAutorizacao ? null : await this.gerarPinUnicoVisita(Number(dto.id_condominio));
+ 
+     const visita = await this.visitasService.criarVisita({
+@@ -3153,21 +3192,21 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
+       idCondominio: visita.id_condominio,
+       idPessoa: visita.id_pessoa,
+       tipoPessoa: visita.pessoa?.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
+       doc: visita.pessoa?.doc_identificacao ?? null,
+     }, operador);
+ 
+     // Sync facial por PESSOA (não mais por visita avulsa) — mesma condição de
+     // `sem_facial` do caminho legado. Sem foto, o PIN sozinho também vai: vira credencial no facial
+     // (PIN e QR no terminal, 13/12). Com foto e `sem_facial`, segue de fora como antes.
+     if (!pedirAutorizacao && (fotoPes ? dto.sem_facial !== true : !!pin)) {
+-      this.fireFacialSyncPessoa(visita.id_pessoa, !!fotoPes);
++      this.fireFacialSyncPessoa(visita.id_pessoa, fotoNova);
+     }
+ 
+     let avisados: number | undefined;
+     if (pedirAutorizacao) {
+       const pedido = await this.solicitarAutorizacaoViaPessoasVisitas(visita.id, operador);
+       avisados = pedido?.avisados;
+     }
+ 
+     // Morador: a Pessoa achada pelo documento pode ser de outro apartamento.
+     // A resposta ecoa o que ELE digitou, não a identidade (nome, rostos,

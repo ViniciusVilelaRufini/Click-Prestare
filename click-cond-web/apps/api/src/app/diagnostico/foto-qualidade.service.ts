@@ -136,6 +136,9 @@ export class FotoQualidadeService {
     const valor = (urlOuDataUrl ?? '').trim();
     if (!valor) return { estado: 'sem_foto' };
     const origem: OrigemAvaliacao = opcoes.origem && ORIGENS.has(opcoes.origem) ? opcoes.origem : 'ficha';
+    // `salvar` com linha antiga no cache (sem a caixa): se não der para chamar o Rekognition (teto, falha, prazo),
+    // o veredito do cache continua valendo — só fica sem a caixa do recorte.
+    let vereditoAntigo: VereditoAvaliado | null = null;
     try {
       const bruto = await this.bytesDe(valor);
       if (!bruto || !bruto.length) return { estado: 'nao_verificado', motivo: 'não consegui abrir a foto' };
@@ -158,11 +161,12 @@ export class FotoQualidadeService {
           return doCache;
         }
         // Linha antiga (sem a caixa do rosto): a foto salva precisa da caixa; segue como miss.
+        vereditoAntigo = doCache;
       }
 
       const dia = diaBrasilia();
       if (!(await this.reservarTeto(dia, origem, opcoes.idCondominio))) {
-        return { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
+        return vereditoAntigo ?? { estado: 'nao_verificado', motivo: TEXTO_LIMITE, hash, doCache: false };
       }
 
       const jpeg = await this.paraJpeg(bruto);
@@ -192,7 +196,9 @@ export class FotoQualidadeService {
             .catch((e: unknown) => this.logger.warn(`uso do Rekognition não contado: ${(e as Error)?.message ?? e}`));
         }
       }
-      if (!r.ok && r.motivo === 'falhou') return { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
+      if (!r.ok && r.motivo === 'falhou') {
+        return vereditoAntigo ?? { estado: 'nao_verificado', motivo: 'a conferência da foto falhou', hash, doCache: false };
+      }
 
       const motivo = r.ok ? null : r.motivo;
       const rosto = rostoParaRecorte(faces);
@@ -219,7 +225,7 @@ export class FotoQualidadeService {
         : { estado: 'ruim', motivo: r.motivo as MotivoRosto, hash, doCache: false };
     } catch (e) {
       this.logger.warn(`avaliação da foto falhou: ${(e as Error)?.name ?? 'Error'}`);
-      return { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
+      return vereditoAntigo ?? { estado: 'nao_verificado', motivo: 'não consegui avaliar a foto agora' };
     }
   }
 

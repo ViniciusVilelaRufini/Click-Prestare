@@ -55,6 +55,7 @@ describe('POST /consentimentos/biometria — o titular responde só a biometria'
     };
     const facial: any = {
       syncMorador: jest.fn(async () => ({})),
+      syncDepoisDeFotoNova: jest.fn(async () => ({})),
       unsyncMorador: jest.fn(async () => true),
     };
     const storage: any = { deleteUrl: jest.fn(async () => true) };
@@ -82,15 +83,15 @@ describe('POST /consentimentos/biometria — o titular responde só a biometria'
     await svc.responderBiometria(MORADOR, true);
     expect(moradores[0].face_sync_error).toBeNull();
     await esperar();
-    // enviarRostosAposAceite: um syncMorador por cadastro do titular.
-    expect(facial.syncMorador).toHaveBeenCalledWith(1);
-    expect(facial.syncMorador).toHaveBeenCalledWith(2);
+    // enviarRostosAposAceite: um envio por cadastro (não `synced` => avalia a foto antes).
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 1);
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 2);
     expect(facial.unsyncMorador).not.toHaveBeenCalled();
   });
 
   it('aceitar não espera o envio dos rostos nem falha por ele', async () => {
     const { svc, facial } = build([{ id: 1, id_user: 7, id_condominio: 1, face_id: null, foto_pessoa: FOTO }]);
-    facial.syncMorador.mockRejectedValue(new Error('terminal offline'));
+    facial.syncDepoisDeFotoNova.mockRejectedValue(new Error('terminal offline'));
     await expect(svc.responderBiometria(MORADOR, true)).resolves.toEqual({ ok: true, aceita: true });
     await esperar();
   });

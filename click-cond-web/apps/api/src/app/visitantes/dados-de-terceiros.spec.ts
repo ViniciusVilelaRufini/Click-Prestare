@@ -144,7 +144,7 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
 
       const pessoasService = new PessoasService(prisma);
       const visitasService = new VisitasService(prisma, pessoasService);
-      const facial: any = { syncPessoa: jest.fn().mockResolvedValue({}) };
+      const facial: any = { syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn(), syncPessoa: jest.fn().mockResolvedValue({}) };
       const tenant: any = {
         assertCondominio: jest.fn(async () => undefined),
         assertPermissaoFuncionario: jest.fn(async () => undefined),

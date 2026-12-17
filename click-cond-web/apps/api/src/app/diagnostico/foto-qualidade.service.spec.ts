@@ -117,6 +117,31 @@ describe('FotoQualidadeService', () => {
     expect(detectar).toHaveBeenCalledTimes(1);
   });
 
+  describe('salvar com linha antiga no cache e sem como chamar o Rekognition: vale o veredito do cache', () => {
+    const tetoEstourado = (svc: any) => {
+      svc.estado = { incrementarSeAbaixo: jest.fn(async () => false), decrementar: jest.fn(), somar: jest.fn(async () => 0), listarPorPrefixo: jest.fn() };
+    };
+
+    it('teto estourado → veredito do cache (doCache), não nao_verificado', async () => {
+      const { svc, detectar, tabela } = montar({ cache: { ok: 0, motivo: 'de_lado', caixa_lida: 0 }, bytes: await jpegReal() });
+      tetoEstourado(svc);
+      expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'ruim', motivo: 'de_lado', doCache: true });
+      expect(detectar).not.toHaveBeenCalled();
+      expect(tabela.upsert).not.toHaveBeenCalled();
+    });
+
+    it('Rekognition falhando → veredito do cache (doCache)', async () => {
+      const { svc } = montar({ cache: { ok: 1, motivo: null }, bytes: await jpegReal(), detectar: jest.fn(async () => { throw new Error('boom'); }) });
+      expect(await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).toMatchObject({ estado: 'boa', doCache: true });
+    });
+
+    it('sem linha no cache, teto estourado → continua nao_verificado', async () => {
+      const { svc } = montar({ bytes: await jpegReal() });
+      tetoEstourado(svc);
+      expect((await svc.avaliar('k', { origem: 'salvar', idCondominio: 7 })).estado).toBe('nao_verificado');
+    });
+  });
+
   it('varredura grava a caixa mas nunca recortar', async () => {
     const { svc, tabela } = montar({ bytes: await jpegReal(), detectar: jest.fn(async () => [FACE_BOA]) });
     await svc.avaliar('k', { origem: 'varredura', idCondominio: 3 });

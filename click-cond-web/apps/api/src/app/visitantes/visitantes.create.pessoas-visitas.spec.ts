@@ -91,6 +91,8 @@ describe('VisitantesService.create — caminho novo (Pessoas/Visitas)', () => {
     const storage: any = { isDataUrl: () => false, uploadDataUrl: jest.fn(), exigirArquivoDoRegistro: jest.fn(async () => undefined) };
     const facial: any = {
       syncVisitante: jest.fn().mockResolvedValue({}),
+      syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}),
+      avaliarFotoAoSalvar: jest.fn(),
       syncPessoa: jest.fn().mockResolvedValue({}),
     };
     const tenant: any = {
@@ -163,9 +165,11 @@ describe('VisitantesService.create — caminho novo (Pessoas/Visitas)', () => {
     expect(res.created_at).toBeInstanceOf(Date);
     expect(res.updated_at).toBeInstanceOf(Date);
 
-    // Sync facial roteado por PESSOA, não mais por "visitante".
-    expect(facial.syncPessoa).toHaveBeenCalledWith(pessoas[0].id);
+    // Sync facial roteado por PESSOA, não mais por "visitante". Entrega A: com foto, pela avaliação antes.
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('pessoa', pessoas[0].id);
     expect(facial.syncVisitante).not.toHaveBeenCalled();
+    // Foto nova: nada de sync direto da Pessoa (ele vem pelo syncDepoisDeFotoNova).
+    expect(facial.syncPessoa).not.toHaveBeenCalled();
   });
 
   it('registrar a mesma pessoa (mesmo documento) duas vezes reaproveita a Pessoa e cria uma segunda Visita — uma pessoa, duas autorizações', async () => {

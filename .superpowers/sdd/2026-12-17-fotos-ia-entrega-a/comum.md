@@ -1,0 +1,11 @@
+# Regras comuns (Entrega A — fotos)
+- Plano: docs/superpowers/plans/2026-12-17-fotos-ia-entrega-a.md (leia só cabeçalho, Global Constraints, Review Focus e o brief da sua tarefa). Spec: docs/superpowers/specs/2026-12-16-fotos-ia-design.md.
+- Ledger/briefs/relatórios: .superpowers/sdd/2026-12-17-fotos-ia-entrega-a/ (no SEU worktree).
+- TDD: teste que falha primeiro, veja falhar, depois implemente. Commit por tarefa, mensagem em português terminando com a linha "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>". Sem push.
+- Você NUNCA dispara subagentes (nem revisor). A revisão é feita pelo controlador depois.
+- Siga o brief à risca (valores, nomes, textos exatos). Ambiguidade: escolha o razoável e registre no relatório.
+- API: em click-cond-web rode `npx prisma generate --schema=prisma/schema.prisma`; testes `export DATABASE_URL=mysql://u:p@127.0.0.1:1/db NX_DAEMON=false && npx jest -c apps/api/jest.config.cts <caminhos>` e `npx tsc -p apps/api/tsconfig.app.json --noEmit`.
+- Console: `npx jest -c apps/portaria-web/jest.config.cts <caminhos>`; build `npx nx build portaria-web --skip-nx-cache`. Console sem zone.js: estado em signals gravados nos callbacks.
+- App Flutter: pasta click-cond-app/click-cond-app; `C:/flutter/bin/flutter test <arquivos>` e `C:/flutter/bin/flutter analyze`. Nada de TestFlight/Play.
+- Três trilhas rodam em paralelo em worktrees separados (API em C:/w/fotos-ia, console em C:/w/fotos-ia-console, app em C:/w/fotos-ia-app). Só mexa nos arquivos da sua trilha.
+- Responda em português.

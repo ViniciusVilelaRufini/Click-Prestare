@@ -3,6 +3,8 @@ import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { ConfirmService } from '../shared/confirm.service';
 import { ToastService } from '../shared/toast.service';
 import { compressImage } from '../shared/image-compress.util';
+import { aceitarFotoDeUpload } from '../shared/rosto-guia/aceitar-foto-upload';
+import { DETECTOR_ROSTO, dicaDaImagem } from '../shared/rosto-guia/detector-rosto';
 import { normalizarBusca } from '../shared/busca-unidade';
 import { erroDocumento } from '../shared/documento.util';
 import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, dataHoraSaoPaulo } from '../core/sao-paulo-time';
@@ -57,6 +59,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   private toast = inject(ToastService);
   readonly interfone = inject(InterfoneStore);
   private interfoneApi = inject(InterfoneApi);
+  private readonly carregarDetector = inject(DETECTOR_ROSTO);
+  private readonly analisarFoto = (d: string) => dicaDaImagem(d, this.carregarDetector);
 
   readonly data = signal<DashboardSummary | null>(null);
   /** Bloco do Módulo Guarita (só desenha algo se o condomínio tiver um). */
@@ -461,19 +465,20 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   private async lerArquivoNovo(file: File): Promise<void> {
+    let foto: string | null;
     try {
-      this.novoFoto.set(await compressImage(file));
+      foto = await compressImage(file);
     } catch {
-      await new Promise<void>((resolve) => {
+      foto = await new Promise<string | null>((resolve) => {
         const reader = new FileReader();
-        reader.onload = () => {
-          this.novoFoto.set(String(reader.result));
-          resolve();
-        };
-        reader.onerror = () => resolve();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => resolve(null);
         reader.readAsDataURL(file);
       });
     }
+    // Foto de rosto não-boa: pergunta. Recusou → não usa (o input é limpo no finally).
+    if (!foto || !(await aceitarFotoDeUpload(foto, this.analisarFoto))) return;
+    this.novoFoto.set(foto);
   }
 
   async cadastrarNovo(modo: 'liberar' | 'pedir'): Promise<void> {

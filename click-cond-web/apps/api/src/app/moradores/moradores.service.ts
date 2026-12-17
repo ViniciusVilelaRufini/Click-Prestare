@@ -268,9 +268,12 @@ export class MoradoresService {
     if (emUso > 0) throw new BadRequestException('Já existe outro usuário com este e-mail.');
   }
 
-  private fireFacialSync(idMorador: number) {
-    this.facial
-      .syncMorador(idMorador)
+  /**
+   * `fotoNova` (Entrega A): este pedido gravou uma foto_pessoa não vazia e diferente da anterior — a foto é
+   * avaliada (caixa do rosto no cache, para o recorte do terminal) antes do sync, com teto de espera.
+   */
+  private fireFacialSync(idMorador: number, fotoNova = false) {
+    (fotoNova ? this.facial.syncDepoisDeFotoNova('morador', idMorador) : this.facial.syncMorador(idMorador))
       .catch((err) => this.logger.warn(`Sync facial morador ${idMorador} falhou: ${err?.message ?? err}`));
   }
 
@@ -1454,7 +1457,7 @@ export class MoradoresService {
     }
 
     if (fotoPessoaUrl) {
-      this.fireFacialSync(createdMorador.id);
+      this.fireFacialSync(createdMorador.id, true);
     }
 
     const ctx = await this.carregarContextoMorador(createdMorador.id);
@@ -1799,7 +1802,8 @@ export class MoradoresService {
     // Unidade tirada ou trocada também: sem unidade o sync tira o rosto dos terminais na hora
     // (facial/morador-sem-unidade.util); de volta a uma unidade, o rosto volta.
     if (fotoPessoaUrl !== undefined || (dataMudou && fotoFinal) || dto.id_apartamento !== undefined) {
-      this.fireFacialSync(id);
+      // fotoPessoaUrl só fica definido quando a foto mudou (a mesma URL vira undefined acima); null = removida.
+      this.fireFacialSync(id, !!fotoPessoaUrl);
     }
 
     // Unidade tirada ou trocada: visitas, vagas e convites que ELE cadastrou na unidade que saiu deixam

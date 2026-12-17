@@ -704,8 +704,9 @@ const FACIAL_DISABLED = process.env.FACIAL_INTEGRATION_ENABLED === 'false';
 export type TipoFotoFacial = 'morador' | 'visitante' | 'pessoa' | 'prestador';
 /**
  * Teto da espera pela avaliação da foto nova antes do sync (decisão do controlador, 17/12: 3 s, não 8 s — o
- * visitante liberado no portão não pode esperar). Estourado, o rosto vai sem recorte; a próxima troca de foto ou
- * o Resolver da Saúde recorta.
+ * visitante liberado no portão não pode esperar). Estourado, este sync manda o rosto sem recorte, mas a avaliação
+ * continua em segundo plano e grava `recortar` no cache. Morador `synced` não é reenviado por retry, virada do dia
+ * nem reconcile: a foto fica sem recorte até a próxima troca de foto ou o Resolver da Saúde.
  */
 export const ESPERA_AVALIACAO_SYNC_MS = 3000;
 
@@ -3567,6 +3568,8 @@ export class FacialService {
    * ESPERA_AVALIACAO_SYNC_MS e então sincroniza. Quem chama usa sem `await` (como o fireFacialSync).
    */
   async syncDepoisDeFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown> {
+    // Integração desligada: o sync só devolve `integration_disabled`; não gasta Rekognition à toa.
+    if (FACIAL_DISABLED) return this.syncDaFotoNova(tipo, id);
     let relogio: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
@@ -3579,6 +3582,10 @@ export class FacialService {
     } finally {
       if (relogio) clearTimeout(relogio);
     }
+    return this.syncDaFotoNova(tipo, id);
+  }
+
+  private syncDaFotoNova(tipo: TipoFotoFacial, id: number): Promise<unknown> {
     if (tipo === 'morador') return this.syncMorador(id);
     if (tipo === 'visitante') return this.syncVisitante(id);
     if (tipo === 'pessoa') return this.syncPessoa(id);

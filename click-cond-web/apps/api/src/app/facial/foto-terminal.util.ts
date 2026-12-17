@@ -37,6 +37,11 @@ const QUALIDADES_JPEG = [85, 75, 65, 55, 45, 35];
 export const LIMITE_RECORTE_TERMINAL = { largura: 600, altura: LADO_MAX_RECORTE };
 /** Recorte que cobre ao menos esta fração da largura e da altura é pulado (foto já recortada, ex.: do interfone). */
 export const RECORTE_PULA_SE_COBRE = 0.9;
+/**
+ * Piso do recorte, em pixels da imagem endireitada: região menor que isto (rosto pequeno numa foto pequena)
+ * ampliada daria uma foto borrada no terminal; o `extract` é pulado e a foto segue inteira (clareada, se for o caso).
+ */
+export const RECORTE_MIN_PX = { largura: 240, altura: 300 };
 
 /** Caixa utilizável: quatro números finitos, dentro de [0, 1], com largura e altura > 0. */
 function rostoValido(r: RostoParaRecorte | null | undefined): r is RostoParaRecorte {
@@ -62,7 +67,8 @@ async function jpegNoLimite(img: import('sharp').Sharp, original: Buffer): Promi
  *
  * Com `rosto` (caixa do cache `fotos_avaliacao`, frações da imagem endireitada pelo EXIF), a cópia
  * sai recortada no rosto (`caixaDoRecorte`, até 600 × 800) e, se escura, clareada de leve
- * (`fatorClarear`). Recorte que cobre ≥ 90 % da largura e da altura é pulado (foto já recortada).
+ * (`fatorClarear`). Recorte que cobre ≥ 90 % da largura e da altura (foto já recortada) ou menor que
+ * RECORTE_MIN_PX é pulado.
  * Qualquer erro, ou caixa inválida, cai no caminho sem rosto. Nunca lança.
  */
 export async function normalizarFotoParaTerminal(base64: string, rosto?: RostoParaRecorte | null): Promise<string> {
@@ -84,7 +90,10 @@ export async function normalizarFotoParaTerminal(base64: string, rosto?: RostoPa
       const altura = (giraLados ? meta.width : meta.height) ?? 0;
       if (largura > 0 && altura > 0) {
         const regiao = caixaDoRecorte(caixaDeFracao(rosto, largura, altura), largura, altura);
-        const pula = regiao.width >= RECORTE_PULA_SE_COBRE * largura && regiao.height >= RECORTE_PULA_SE_COBRE * altura;
+        const cobreQuaseTudo =
+          regiao.width >= RECORTE_PULA_SE_COBRE * largura && regiao.height >= RECORTE_PULA_SE_COBRE * altura;
+        const pequenoDemais = regiao.width < RECORTE_MIN_PX.largura || regiao.height < RECORTE_MIN_PX.altura;
+        const pula = cobreQuaseTudo || pequenoDemais;
         const fator = fatorClarear(rosto.brilho);
         if (!pula || fator !== 1) {
           let img = sharp(original).rotate();

@@ -58,7 +58,7 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
       uploadDataUrl: jest.fn().mockResolvedValue('https://bucket/moradores/nova.jpg'),
       exigirArquivoDoRegistro: jest.fn(async () => undefined),
     };
-    const facial: any = { syncMorador: jest.fn().mockResolvedValue({}) };
+    const facial: any = { syncMorador: jest.fn().mockResolvedValue({}), syncDepoisDeFotoNova: jest.fn().mockResolvedValue({}), avaliarFotoAoSalvar: jest.fn() };
     const service = new MoradoresService(
       prisma,
       {} as any,
@@ -90,7 +90,8 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
   it('foto nova de adulto sincroniza com o facial', async () => {
     const { service, facial } = harness({ data_nascimento: new Date('1980-04-19') });
     await service.update(5, { foto_pessoa: 'data:image/jpeg;base64,AAA' } as any);
-    expect(facial.syncMorador).toHaveBeenCalledWith(5);
+    // Entrega A: foto nova passa pela avaliação antes do sync.
+    expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('morador', 5);
   });
 
   it('preencher a data de adulto depois, com foto no cadastro, leva o rosto ao facial', async () => {
@@ -103,6 +104,7 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
     const { service, facial } = harness({ foto_pessoa: null, email: null });
     await service.update(5, { data_nascimento: '1980-04-19' } as any);
     expect(facial.syncMorador).not.toHaveBeenCalled();
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
   });
 
   it('e-mail trocado continua exigindo a data de nascimento', async () => {
@@ -130,6 +132,7 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
       expect(patch).toEqual({ where: { id: 50 }, data: expect.objectContaining({ photo: null, profile_image: null }) });
       expect(prisma.moradores.update.mock.calls[0][0].data).not.toHaveProperty('foto_pessoa');
       expect(facial.syncMorador).not.toHaveBeenCalled();
+      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
     });
 
     it('conta também de outro condomínio: a foto de perfil fica (o console não é o titular)', async () => {

@@ -1,4 +1,13 @@
 import sharp from 'sharp';
+
+// Foto por URL (bucket): sem DNS nem rede no teste — o download devolve os bytes brutos do arquivo.
+const mockAxiosGet = jest.fn();
+jest.mock('axios', () => ({ __esModule: true, default: { get: (...a: any[]) => mockAxiosGet(...a) } }));
+jest.mock('../common/url-segura.util', () => ({
+  ...jest.requireActual('../common/url-segura.util'),
+  urlExternaSegura: jest.fn(async () => true),
+  agentesSemRedeInterna: jest.fn(() => ({})),
+}));
 import { REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../common/idade.util';
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
@@ -103,6 +112,16 @@ describe('foto ao terminal só lê o cache', () => {
     b.fotoQualidade.recorteDoCache.mockRejectedValueOnce(new Error('banco fora'));
     expect(await (b.svc as any).fetchPhotoAsBase64(dataUrl)).toBe(semRecorte);
     expect(b.fotoQualidade.avaliar).not.toHaveBeenCalled();
+  });
+
+  it('URL do bucket: recorteDoCache recebe os bytes brutos baixados (os mesmos que o avaliar hasheia)', async () => {
+    const { svc, fotoQualidade } = montar();
+    mockAxiosGet.mockResolvedValueOnce({ data: bytesOriginais });
+    const saida: string = await (svc as any).fetchPhotoAsBase64('https://bucket.s3.amazonaws.com/moradores/5.jpg');
+    expect(mockAxiosGet).toHaveBeenCalledWith('https://bucket.s3.amazonaws.com/moradores/5.jpg', expect.objectContaining({ responseType: 'arraybuffer' }));
+    expect((fotoQualidade.recorteDoCache.mock.calls[0] as any[])[0].equals(bytesOriginais)).toBe(true);
+    expect(fotoQualidade.avaliar).not.toHaveBeenCalled();
+    expect(saida).toBe(await normalizarFotoParaTerminal(bytesOriginais.toString('base64'), CAIXA));
   });
 
   it('sem FotoQualidadeService injetado (specs antigos) → como hoje', async () => {
@@ -254,6 +273,28 @@ describe('syncDepoisDeFotoNova', () => {
     await jest.advanceTimersByTimeAsync(1);
     await p;
     expect(syncPrestadorSpy).toHaveBeenCalledWith(9);
+  });
+
+  it('com a integração desligada (FACIAL_DISABLED) vai direto ao sync, sem avaliar', async () => {
+    const antes = process.env.FACIAL_INTEGRATION_ENABLED;
+    let Desligado: any;
+    process.env.FACIAL_INTEGRATION_ENABLED = 'false';
+    jest.isolateModules(() => {
+      Desligado = require('./facial.service').FacialService;
+    });
+    process.env.FACIAL_INTEGRATION_ENABLED = antes;
+    const fotoQualidade = { recorteDoCache: jest.fn(), avaliar: jest.fn() };
+    const prisma: any = { moradores: { findUnique: jest.fn() }, isConnected: true };
+    const svc = new Desligado(
+      prisma, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      { autorizouBiometria: jest.fn(async () => true) }, { autorizouBiometria: jest.fn(async () => true) },
+      undefined, undefined, undefined, undefined, undefined, fotoQualidade,
+    );
+    const sync = jest.spyOn(svc, 'syncMorador').mockResolvedValue({ skipped: true, reason: 'integration_disabled' });
+    await expect(svc.syncDepoisDeFotoNova('morador', 5)).resolves.toEqual({ skipped: true, reason: 'integration_disabled' });
+    expect(sync).toHaveBeenCalledWith(5);
+    expect(prisma.moradores.findUnique).not.toHaveBeenCalled();
+    expect(fotoQualidade.avaliar).not.toHaveBeenCalled();
   });
 
   it.each([

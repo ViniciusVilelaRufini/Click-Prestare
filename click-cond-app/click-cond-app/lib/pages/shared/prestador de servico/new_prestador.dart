@@ -7,6 +7,7 @@ import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/localizable/localizable.dart';
+import 'package:click/utils/foto_rosto.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/widgets/alerts/bottom_sheet_aptos.dart';
 import 'package:click/widgets/app/app_button.dart';
@@ -131,10 +132,10 @@ class _NewPrestadorPageState extends State<NewPrestador> {
   }
 
   Future<void> _pickPhoto() async {
-    final picked = await getPhoto(context);
+    final picked = await getFotoRosto(context);
     if (picked == null) return;
     setState(() {
-      imageFile = picked;
+      imageFile = picked.arquivo;
       imageChanged = true;
     });
   }

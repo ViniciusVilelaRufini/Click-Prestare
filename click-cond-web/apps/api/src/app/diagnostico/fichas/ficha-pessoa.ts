@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { FacialService } from '../../facial/facial.service';
+import { FacialService, TipoFotoFacial } from '../../facial/facial.service';
 import { moradorSemUnidade } from '../../facial/morador-sem-unidade.util';
 import {
   contextoVisita,
@@ -40,6 +40,12 @@ export const PRAZO_CONSULTA_MS = 4_000;
 export const PRAZO_FOTO_MS = 8_000;
 const JANELA_TENTATIVAS_MS = 24 * 3600_000;
 const JANELA_NAO_IDENTIFICADO_MS = 2 * 3600_000;
+/**
+ * Entrega A (Task 9): detalhe no fim da verificação `foto` do morador quando a selfie atual foi enviada pelo
+ * próprio titular sem prova de vida. Só informa: não muda o estado, não vira achado nem correção.
+ */
+export const TEXTO_SEM_PROVA_DE_VIDA = 'A foto foi enviada pelo próprio morador sem prova de vida (galeria ou câmera indisponível).';
+
 /** "Não identificado" só sugere regravar se o rosto foi gravado há mais que isto. */
 const GRAVADO_HA_MAIS_DE_MS = 10 * 60_000;
 const LIMITE_HISTORICO = 100;
@@ -162,6 +168,8 @@ interface Perfil {
   foto: string | null;
   /** Foto existe mas é só de registro (snapshot do interfone): para o facial vale como sem foto. */
   fotoSoDeRegistro?: boolean;
+  /** Só morador: a foto atual é a selfie do titular sem prova de vida (marca com o ref da foto). */
+  fotoSemProvaDeVida?: boolean;
   status: string | null;
   syncError: string | null;
   enrolledAt: Date | null;
@@ -171,6 +179,8 @@ interface Perfil {
   extras: CorrecaoOferecida[];
   /** Sync do tipo; null = não dá para regravar por aqui. */
   sincronizar: (() => Promise<any>) | null;
+  /** Tipo do alvo para a avaliação da foto antes de regravar (Entrega A: libera o recorte da foto atual). */
+  tipoFoto: TipoFotoFacial;
   historico: () => Promise<EventoAcesso[]>;
   /** Morador comum não é gravado nos faciais de área com reserva: ficam fora da conta. */
   excluiAreasComReserva: boolean;
@@ -183,6 +193,7 @@ interface MoradorFicha {
   id: number; id_condominio: number | null; nome: string; bloco: string | null; apartamento: string | null;
   id_user: number; tipo: string | null; data_nascimento: Date | null; extra2: string | null; foto_pessoa: string | null;
   face_sync_status: string | null; face_sync_error: string | null; face_enrolled_at: Date | null;
+  foto_sem_prova_vida: string | null;
 }
 
 const CAMPOS_ROSTO = { foto_pessoa: true, face_sync_status: true, face_sync_error: true, face_enrolled_at: true } as const;
@@ -329,7 +340,7 @@ export class FichaPessoa implements Ficha {
           where: { id: idMorador, id_condominio: idCondominio },
           select: {
             id: true, id_condominio: true, nome: true, bloco: true, apartamento: true, id_user: true, tipo: true,
-            data_nascimento: true, extra2: true, ...CAMPOS_ROSTO,
+            data_nascimento: true, extra2: true, foto_sem_prova_vida: true, ...CAMPOS_ROSTO,
           },
         }) as unknown as Promise<MoradorFicha | null>,
       PRAZO_CONSULTA_MS,
@@ -450,6 +461,7 @@ export class FichaPessoa implements Ficha {
       achados,
       podeTerRosto: cadastroOk && idadeOk && consentimentoOk,
       foto: m.foto_pessoa,
+      fotoSemProvaDeVida: !!m.foto_pessoa && !!m.foto_sem_prova_vida && m.foto_sem_prova_vida === refFoto(m.foto_pessoa),
       status: m.face_sync_status ?? null,
       syncError: m.face_sync_error ?? null,
       enrolledAt: m.face_enrolled_at ?? null,
@@ -460,6 +472,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ROTEIRO.fotoMorador,
       extras,
       sincronizar: () => this.facial.syncMorador(m.id),
+      tipoFoto: 'morador',
       historico: async () => {
         const lista: any[] = await this.facial.listAcessosPessoa('morador', m.id, LIMITE_HISTORICO);
         return lista.filter((a) => a.id_condominio === idCondominio);
@@ -566,6 +579,7 @@ export class FichaPessoa implements Ficha {
       extras,
       // Com a migração de Pessoas ligada, syncVisitante lê o id como Visitas.id: outra pessoa. Não regravar.
       sincronizar: pessoasMigrationEnabled(this.prisma) ? null : () => this.facial.syncVisitante(v.id),
+      tipoFoto: 'visitante',
       historico: () => this.historicoPorColuna(idCondominio, 'id_visitante', v.id),
       excluiAreasComReserva: false,
     };
@@ -659,6 +673,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ehPrestador ? ROTEIRO.fotoPrestador : ROTEIRO.fotoVisitante,
       extras,
       sincronizar: () => this.facial.syncPessoa(p.id),
+      tipoFoto: 'pessoa',
       historico: () => this.historicoPorColuna(idCondominio, 'id_pessoa_ref', p.id),
       excluiAreasComReserva: false,
     };
@@ -754,6 +769,7 @@ export class FichaPessoa implements Ficha {
       roteiroFoto: ROTEIRO.fotoFuncionario,
       extras,
       sincronizar: () => this.facial.syncPrestadorServico(s.id),
+      tipoFoto: 'prestador',
       historico: () => this.historicoPorColuna(idCondominio, 'id_prestador', s.id),
       excluiAreasComReserva: false,
     };
@@ -794,6 +810,10 @@ export class FichaPessoa implements Ficha {
       } else {
         verificacoes.push(verif('foto', 'Foto', 'nao_verificado', `Não consegui conferir a foto: ${foto.motivo}.`));
       }
+    }
+    if (pf.fotoSemProvaDeVida) {
+      const vFoto = verificacoes.find((x) => x.codigo === 'foto');
+      if (vFoto) vFoto.texto = `${vFoto.texto} ${TEXTO_SEM_PROVA_DE_VIDA}`;
     }
 
     // Foto nova pelo app (R7): foto ruim, sem foto ou só de registro, rosto permitido, maior e com celular.
@@ -947,7 +967,7 @@ export class FichaPessoa implements Ficha {
         codigo: 'regravar_rosto',
         titulo: 'Regravar o rosto no facial',
         autonomia: 'sozinha',
-        executar: (quem: QuemAge) => this.regravar(pf.id, nome, sincronizar, quem),
+        executar: (quem: QuemAge) => this.regravar(pf.tipoFoto, pf.id, nome, sincronizar, quem),
       });
     }
     correcoes.push(...pf.extras);
@@ -1025,12 +1045,17 @@ export class FichaPessoa implements Ficha {
   }
 
   private async regravar(
+    tipo: TipoFotoFacial,
     id: number,
     nome: string,
     sincronizar: () => Promise<any>,
     quem: QuemAge,
   ): Promise<{ ok: boolean; texto: string }> {
     this.logger.log(`Regravando rosto (${id}) a pedido de ${quem.tipo}`);
+    // Entrega A: avalia a foto atual antes (origem `salvar`, grava a caixa do rosto e `recortar = 1` no cache),
+    // para o rosto regravado ir recortado. Nunca lança; sem base, falha ou além de PRAZO_FOTO_MS, regrava como
+    // antes (a avaliação segue em segundo plano e o próximo sync já vai recortado).
+    await comPrazo(() => this.facial.avaliarFotoAoSalvar(tipo, id), PRAZO_FOTO_MS);
     const r: any = await sincronizar();
     // Concluído pelas regras do sync: a pessoa não deve ter rosto agora e ele saiu (ou não havia).
     if (r?.ok && (r?.removed || r?.syncState === 'revoked')) {
