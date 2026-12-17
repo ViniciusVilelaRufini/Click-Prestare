@@ -168,6 +168,8 @@ describe('VisitantesService.create — caminho novo (Pessoas/Visitas)', () => {
     // Sync facial roteado por PESSOA, não mais por "visitante". Entrega A: com foto, pela avaliação antes.
     expect(facial.syncDepoisDeFotoNova).toHaveBeenCalledWith('pessoa', pessoas[0].id);
     expect(facial.syncVisitante).not.toHaveBeenCalled();
+    // Foto nova: nada de sync direto da Pessoa (ele vem pelo syncDepoisDeFotoNova).
+    expect(facial.syncPessoa).not.toHaveBeenCalled();
   });
 
   it('registrar a mesma pessoa (mesmo documento) duas vezes reaproveita a Pessoa e cria uma segunda Visita — uma pessoa, duas autorizações', async () => {

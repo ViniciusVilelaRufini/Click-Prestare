@@ -58,6 +58,7 @@ describe('PrestadoresService.create — upsert por nome respeita o dono', () => 
     expect(prisma.prestadores_servico.update).not.toHaveBeenCalled();
     expect(storage.uploadDataUrl).not.toHaveBeenCalled();
     expect(facial.syncPrestadorServico).not.toHaveBeenCalled();
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
   });
 
   it('NEGA morador sobrescrever o prestador do vizinho repetindo o nome', async () => {

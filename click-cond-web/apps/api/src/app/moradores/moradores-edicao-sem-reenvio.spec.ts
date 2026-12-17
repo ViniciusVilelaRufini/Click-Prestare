@@ -104,6 +104,7 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
     const { service, facial } = harness({ foto_pessoa: null, email: null });
     await service.update(5, { data_nascimento: '1980-04-19' } as any);
     expect(facial.syncMorador).not.toHaveBeenCalled();
+    expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
   });
 
   it('e-mail trocado continua exigindo a data de nascimento', async () => {
@@ -131,6 +132,7 @@ describe('MoradoresService.update — só valida e sincroniza o que mudou (M3, M
       expect(patch).toEqual({ where: { id: 50 }, data: expect.objectContaining({ photo: null, profile_image: null }) });
       expect(prisma.moradores.update.mock.calls[0][0].data).not.toHaveProperty('foto_pessoa');
       expect(facial.syncMorador).not.toHaveBeenCalled();
+      expect(facial.syncDepoisDeFotoNova).not.toHaveBeenCalled();
     });
 
     it('conta também de outro condomínio: a foto de perfil fica (o console não é o titular)', async () => {
