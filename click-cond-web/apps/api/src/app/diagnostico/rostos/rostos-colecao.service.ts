@@ -4,10 +4,11 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FacialService } from '../../facial/facial.service';
 import { StorageService } from '../../common/storage/storage.service';
 import { executarComLock } from '../../common/lock-distribuido';
+import { EstadoCompartilhado } from '../../common/estado-compartilhado';
 import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
 import { lerBiometriaAutorizada } from '../../consentimentos/consentimentos.service';
 import { ConsentimentosTerceirosService } from '../../consentimentos/consentimentos-terceiros.service';
-import { ComparadorRekognition, ComparadorRostos, ehFotoDeRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
+import { ComparadorRostos, ehFotoDeRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
 import { FotoQualidadeService } from '../foto-qualidade.service';
 import { refFoto } from '../envios.service';
 import { comPrazo } from '../com-prazo';
@@ -16,6 +17,8 @@ import {
   AchadoBusca,
   ClienteColecao,
   ColecaoRekognition,
+  ComparadorColecao,
+  condominioDaColecao,
   idExterno,
   LIMIAR_DUPLICADO,
   lerIdExterno,
@@ -50,6 +53,23 @@ const PERIODO_MS = 10 * MIN;
 const DURACAO_LOCK_MS = 9 * MIN;
 /** Quantos pedidos recentes da pessoa são olhados atrás de uma foto aprovada. */
 const PEDIDOS_OLHADOS = 20;
+const HORA = 60 * MIN;
+const DIA_MS = 24 * HORA;
+/** Coleções soltas (condomínio inexistente ou inativo): conferidas uma vez por dia no cluster. */
+const VERIFICA_SOLTAS_MS = HORA;
+/**
+ * I1 (revisão T4-5): a mesma foto (`tipo:id:ref`) que não tem rosto ou que a Amazon recusou não é mandada de novo
+ * por alguns dias; foto ilegível no storage (que pode ser passageira e não gasta teto) espera algumas horas.
+ */
+const MEMORIA_SEM_ROSTO_MS = 3 * DIA_MS;
+const MEMORIA_LEITURA_MS = 6 * HORA;
+/** M10: comparação do trocado que falhou (fora "sem rosto") não se repete para a mesma foto e o mesmo pedido. */
+const MEMORIA_ERRO_TROCADO_MS = DIA_MS;
+/** Erros da Amazon que dizem respeito à imagem (tentar de novo com a mesma foto não adianta). */
+const ERROS_DA_IMAGEM = new Set(['InvalidImageFormatException', 'ImageTooLargeException', 'InvalidParameterException']);
+
+/** O que a memória de falha guarda para a foto. */
+type FalhaGuardada = 'sem_rosto' | 'falhou';
 
 const TIPOS = new Set<string>(['morador', 'pessoa', 'prestador', 'visitante']);
 const nomeDoErro = (e: unknown): string => String((e as { name?: unknown })?.name || 'Error');
@@ -92,12 +112,14 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RostosColecaoService.name);
   /** Injetáveis nos testes. */
   cliente: ClienteColecao = new ColecaoRekognition();
-  comparador: ComparadorRostos = new ComparadorRekognition();
+  comparador: ComparadorRostos = new ComparadorColecao();
   private timers: Array<ReturnType<typeof setTimeout>> = [];
   /** Conferências agendadas pelo `aoMudar` (uma por pessoa: eventos no atraso se juntam). */
   private readonly agendadas = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Conferências em voo: a da mesma pessoa espera a anterior (nesta instância). */
-  private readonly emVoo = new Map<string, Promise<ResultadoColecao>>();
+  /** Conferências e remoções em voo: a da mesma pessoa espera a anterior (nesta instância). */
+  private readonly emVoo = new Map<string, Promise<unknown>>();
+  /** Memória das fotos que falharam (I1, M10), compartilhada entre as instâncias. */
+  private readonly memoria: EstadoCompartilhado;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -105,7 +127,9 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     private readonly terceiros: ConsentimentosTerceirosService,
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly facial?: FacialService,
-  ) {}
+  ) {
+    this.memoria = new EstadoCompartilhado(prisma as any);
+  }
 
   private get db(): any {
     return this.prisma as any;
@@ -122,7 +146,16 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     boot.unref?.();
     const ciclo = setInterval(rodar, PERIODO_MS);
     ciclo.unref?.();
-    this.timers.push(boot, ciclo);
+    // M5: coleções de condomínio inexistente ou inativo saem da Amazon (uma vez por dia no cluster).
+    const soltas = setInterval(
+      () =>
+        void executarComLock(this.prisma, 'rostos:colecoes-soltas', async () => {
+          await this.tickColecoesSoltas();
+        }, { intervaloMinimoMs: DIA_MS, duracaoMaximaMs: DURACAO_LOCK_MS }),
+      VERIFICA_SOLTAS_MS,
+    );
+    soltas.unref?.();
+    this.timers.push(boot, ciclo, soltas);
   }
 
   onModuleDestroy(): void {
@@ -167,14 +200,45 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
 
   /** Confere a pessoa contra a verdade do banco. Nunca lança. A da mesma pessoa espera a anterior. */
   conferirPessoa(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
+    return this.naFila(tipo, id, () => this.conferirAgora(tipo, id));
+  }
+
+  /**
+   * Fila por pessoa (nesta instância): conferência e remoção da mesma pessoa nunca correm juntas (M1). Uma falha da
+   * anterior não trava a seguinte; quem chamou recebe a própria falha.
+   */
+  private naFila<T>(tipo: string, id: number, fn: () => Promise<T>): Promise<T> {
     const chave = `${tipo}:${id}`;
-    const anterior = this.emVoo.get(chave) ?? Promise.resolve<ResultadoColecao>('fora');
-    const atual = anterior.catch(() => 'falhou' as const).then(() => this.conferirAgora(tipo, id));
+    const anterior = this.emVoo.get(chave) ?? Promise.resolve();
+    const atual = anterior.catch(() => undefined).then(fn);
     this.emVoo.set(chave, atual);
-    void atual.finally(() => {
+    const limpar = () => {
       if (this.emVoo.get(chave) === atual) this.emVoo.delete(chave);
-    });
+    };
+    atual.then(limpar, limpar);
     return atual;
+  }
+
+  private chaveFalha(tipo: string, id: number, ref: string): string {
+    return `rostos:falha:${tipo}:${id}:${ref}`;
+  }
+
+  /** O que já falhou com esta foto (null = nada guardado ou memória ilegível). Nunca lança. */
+  private async falhaGuardada(tipo: string, id: number, ref: string): Promise<FalhaGuardada | null> {
+    try {
+      const e = await this.memoria.obter<FalhaGuardada>(this.chaveFalha(tipo, id, ref));
+      return e?.valor === 'sem_rosto' || e?.valor === 'falhou' ? e.valor : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async guardarFalha(tipo: string, id: number, ref: string, valor: FalhaGuardada, ttlMs: number): Promise<void> {
+    try {
+      await this.memoria.definir(this.chaveFalha(tipo, id, ref), valor, ttlMs);
+    } catch (e) {
+      this.logger.warn(`Coleção: falha de ${tipo} ${id} não guardada (${nomeDoErro(e)}).`);
+    }
   }
 
   private async conferirAgora(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
@@ -182,13 +246,13 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     try {
       const el = await this.elegibilidade(tipo, id, new Date());
       if (el.estado === 'sumiu') {
-        await this.remover(tipo, id);
+        await this.removerAgora(tipo, id);
         return 'removida';
       }
       if (el.estado === 'fora') return 'fora';
       if (el.estado === 'falhou') return 'nao_verificada';
       if (el.estado === 'nao') {
-        await this.remover(tipo, id, el.idCondominio);
+        await this.removerAgora(tipo, id, el.idCondominio);
         return 'removida';
       }
       const { idCondominio, foto } = el;
@@ -203,9 +267,19 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         return 'igual';
       }
 
-      if (!(await this.fotos.reservarColecao(2))) return 'teto';
+      // I1: a mesma foto que já não tinha rosto (ou que não deu para ler) não volta para a Amazon nem gasta teto.
+      const guardada = await this.falhaGuardada(tipo, id, ref);
+      if (guardada) {
+        if (guardada === 'sem_rosto' && atual.length) await this.removerAgora(tipo, id, idCondominio);
+        return guardada;
+      }
+      // I1: ler antes de reservar: foto ausente ou ilegível não gasta teto.
       const jpeg = await this.fotos.lerJpeg(foto);
-      if (!jpeg) return 'falhou';
+      if (!jpeg) {
+        await this.guardarFalha(tipo, id, ref, 'falhou', MEMORIA_LEITURA_MS);
+        return 'falhou';
+      }
+      if (!(await this.fotos.reservarColecao(2))) return 'teto';
       const nome = nomeColecao(idCondominio);
       const eu = { tipo, id };
 
@@ -221,10 +295,13 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         await this.fotos.contarUso('indexar', 1);
       } catch (e) {
         this.logger.warn(`Coleção: ${tipo} ${id} não conferido no condomínio ${idCondominio} (${nomeDoErro(e)}).`);
+        // A Amazon recusou a imagem: tentar de novo com a mesma foto não adianta.
+        if (ERROS_DA_IMAGEM.has(nomeDoErro(e))) await this.guardarFalha(tipo, id, ref, 'falhou', MEMORIA_SEM_ROSTO_MS);
         return 'falhou';
       }
       if (!faceId) {
-        await this.remover(tipo, id, idCondominio);
+        await this.guardarFalha(tipo, id, ref, 'sem_rosto', MEMORIA_SEM_ROSTO_MS);
+        await this.removerAgora(tipo, id, idCondominio);
         return 'sem_rosto';
       }
 
@@ -233,7 +310,16 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         select: { id: true, id_condominio: true, face_id: true, ref: true, comparado_pedido_id: true },
       });
       await this.apagarLinhas(idCondominio, atual);
-      await this.registrarDuplicados(idCondominio, { tipo, id, ref }, outros);
+      try {
+        await this.registrarDuplicados(idCondominio, { tipo, id, ref }, outros);
+      } catch (e) {
+        // M2: sem os achados gravados, o vínculo novo não pode ficar "igual" (o par só voltaria com foto nova).
+        // Marcado apagar = 1: o tick tira da Amazon e a próxima conferência refaz a busca.
+        await this.db.rostos_Colecao
+          .updateMany({ where: { id: novo.id, id_condominio: idCondominio }, data: { apagar: 1 } })
+          .catch(() => undefined);
+        throw e;
+      }
       if (tipo === 'pessoa') await this.conferirTrocado(idCondominio, id, foto, novo, jpeg);
       return 'indexada';
     } catch (e) {
@@ -253,6 +339,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     const cond = await this.db.condominios.findFirst({ where: { id: idCondominio }, select: { ativo: true, saude_varredura: true } });
     if (!cond || Number(cond.ativo) !== 1 || Number(cond.saude_varredura) !== 1) return { estado: 'fora', idCondominio };
     if (!serveDeRosto(linha.foto_pessoa)) return { estado: 'nao', idCondominio };
+    // M4: a tabela Moradores também guarda funcionário (o facial o trata como funcionário); funcionário nunca entra.
+    if (tipo === 'morador' && String(linha.tipo ?? '').trim().toLowerCase() === 'funcionario') return { estado: 'nao', idCondominio };
 
     const vigente = (() => {
       const termino: Date | null = linha.data_hora_termino ?? null;
@@ -279,7 +367,9 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       case 'morador':
         return this.db.moradores.findFirst({
           where: { id },
-          select: { id: true, id_condominio: true, id_user: true, foto_pessoa: true, data_nascimento: true, extra2: true, face_sync_error: true },
+          select: {
+            id: true, id_condominio: true, id_user: true, tipo: true, foto_pessoa: true, data_nascimento: true, extra2: true, face_sync_error: true,
+          },
         });
       case 'pessoa':
         return this.db.pessoas.findFirst({
@@ -428,6 +518,9 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       });
       const pedido = pedidos.find((p) => ehFotoDeRosto(p.foto, this.storage ?? null));
       if (!pedido?.foto || vinculo.comparado_pedido_id === pedido.id) return;
+      // M10: a mesma foto com o mesmo pedido que já deu erro não é comparada de novo (nem gasta teto) por um dia.
+      const chaveErro = `rostos:trocado-erro:pessoa:${idPessoa}:${vinculo.ref}:${pedido.id}`;
+      if (await this.memoria.obter(chaveErro).catch(() => null)) return;
 
       const [meu, dele] = await Promise.all([jpegCadastro ?? this.fotos.lerJpeg(fotoCadastro), this.fotos.lerJpeg(pedido.foto)]);
       if (!meu || !dele) return;
@@ -446,6 +539,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
             await this.marcarComparado(vinculo.id, idCondominio, pedido.id);
           } else {
             this.logger.warn(`Coleção: pessoa ${idPessoa} sem comparação com o pedido (${nomeDoErro(e)}).`);
+            await this.memoria.definir(chaveErro, 1, MEMORIA_ERRO_TROCADO_MS).catch(() => undefined);
           }
           return;
         }
@@ -497,7 +591,16 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * Tira a pessoa da coleção (todas as linhas dela) e apaga os achados em que ela é `a` ou `b`. Com `idCondominio`,
    * os achados desse condomínio saem mesmo sem linha. Rosto que a Amazon não apagou fica `apagar = 1`.
    */
-  async remover(tipo: TipoPessoaColecao, id: number, idCondominio?: number): Promise<void> {
+  remover(tipo: TipoPessoaColecao, id: number, idCondominio?: number): Promise<void> {
+    // M1: na mesma fila da conferência: uma conferência em voo não grava o vínculo depois da remoção.
+    return this.naFila(tipo, id, () => this.removerAgora(tipo, id, idCondominio));
+  }
+
+  /**
+   * O corpo do `remover`, para quem já está na fila da pessoa. M3: os achados descartados ficam (só guardam ids
+   * e refs): a Pessoa recorrente que volta com a mesma foto não reabre o aviso que o síndico tirou.
+   */
+  private async removerAgora(tipo: TipoPessoaColecao, id: number, idCondominio?: number): Promise<void> {
     const linhas: Array<{ id: number; id_condominio: number; face_id: string }> = await this.db.rostos_Colecao.findMany({
       where: { pessoa_tipo: tipo, pessoa_id: id },
       select: { id: true, id_condominio: true, face_id: true },
@@ -507,12 +610,17 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     for (const c of conds) {
       await this.apagarLinhas(c, linhas.filter((l) => l.id_condominio === c));
       await this.db.rostos_Achados.deleteMany({
-        where: { id_condominio: c, OR: [{ a_tipo: tipo, a_id: id }, { b_tipo: tipo, b_id: id }] },
+        where: { id_condominio: c, estado: { not: 'descartado' }, OR: [{ a_tipo: tipo, a_id: id }, { b_tipo: tipo, b_id: id }] },
       });
     }
   }
 
-  /** Desligar a varredura: a coleção inteira sai. Falha da Amazon → linhas `apagar = 1` e `false` (o tick refaz). */
+  /**
+   * Desligar a varredura: a coleção inteira sai. Falha da Amazon → linhas `apagar = 1` e `false` (o tick refaz).
+   * I2: só as linhas marcadas aqui saem do banco: o vínculo que uma conferência em voo gravar durante o
+   * DeleteCollection (coleção recriada) fica com `apagar = 0`, e o `tickPendentes` vê "desligado com linhas" e apaga
+   * a coleção de novo.
+   */
   async apagarColecao(idCondominio: number): Promise<boolean> {
     await this.db.rostos_Colecao.updateMany({ where: { id_condominio: idCondominio }, data: { apagar: 1 } });
     try {
@@ -521,7 +629,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Coleção do condomínio ${idCondominio} não apagada agora (${nomeDoErro(e)}).`);
       return false;
     }
-    await this.db.rostos_Colecao.deleteMany({ where: { id_condominio: idCondominio } });
+    await this.db.rostos_Colecao.deleteMany({ where: { id_condominio: idCondominio, apagar: 1 } });
     await this.db.rostos_Achados.deleteMany({ where: { id_condominio: idCondominio } });
     return true;
   }
@@ -546,10 +654,15 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       const chave = idExterno(quem.tipo, quem.id);
       if (vistas.has(chave)) continue;
       vistas.add(chave);
-      const el = await this.elegibilidade(quem.tipo, quem.id, agora);
-      if (el.estado === 'sumiu' || el.estado === 'nao') {
-        await this.remover(quem.tipo, quem.id, idCondominio);
-        removidas++;
+      try {
+        const el = await this.elegibilidade(quem.tipo, quem.id, agora);
+        if (el.estado === 'sumiu' || el.estado === 'nao') {
+          await this.remover(quem.tipo, quem.id, idCondominio);
+          removidas++;
+        }
+      } catch (e) {
+        // M9: uma pessoa que falhou não derruba as outras nem a parte dos órfãos.
+        this.logger.warn(`Coleção do condomínio ${idCondominio}: ${quem.tipo} ${quem.id} não reconciliado (${nomeDoErro(e)}).`);
       }
     }
 
@@ -603,6 +716,35 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         await this.apagarLinhas(c.id, pendentes);
       } catch (e) {
         this.logger.warn(`Coleção do condomínio ${c.id}: pendências não feitas (${nomeDoErro(e)}).`);
+      }
+    }
+  }
+
+  /**
+   * M5 (uma vez por dia): as coleções `prestare-cond-<id>` da conta (sempre sa-east-1) cujo condomínio não existe
+   * mais (as linhas saíram em cascata) ou está inativo saem da Amazon, com as linhas e achados que sobrarem.
+   * Nunca lança.
+   */
+  async tickColecoesSoltas(): Promise<void> {
+    let soltas: number[];
+    try {
+      const ids = [...new Set((await this.cliente.listarColecoes()).map(condominioDaColecao).filter((x): x is number => x != null))];
+      if (!ids.length) return;
+      const conds: Array<{ id: number; ativo: number }> = await this.db.condominios.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, ativo: true },
+      });
+      const ativos = new Set(conds.filter((c) => Number(c.ativo) === 1).map((c) => Number(c.id)));
+      soltas = ids.filter((id) => !ativos.has(id));
+    } catch (e) {
+      this.logger.warn(`Coleção: coleções soltas não conferidas (${nomeDoErro(e)}).`);
+      return;
+    }
+    for (const id of soltas) {
+      try {
+        await this.apagarColecao(id);
+      } catch (e) {
+        this.logger.warn(`Coleção do condomínio ${id}: coleção solta não apagada (${nomeDoErro(e)}).`);
       }
     }
   }

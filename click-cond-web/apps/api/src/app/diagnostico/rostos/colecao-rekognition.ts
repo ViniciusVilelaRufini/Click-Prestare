@@ -1,4 +1,10 @@
-import { opcoesClienteRekognition, PRAZO_REKOGNITION_MS, regiaoRekognition } from '../../interfone/foto-rosto';
+import {
+  ComparadorRekognition,
+  ComparadorRostos,
+  opcoesClienteRekognition,
+  PRAZO_REKOGNITION_MS,
+  regiaoRekognition,
+} from '../../interfone/foto-rosto';
 
 /**
  * Entrega C (17/12): coleção de rostos do Rekognition por condomínio (`prestare-cond-<id>`, sa-east-1, role da
@@ -17,6 +23,8 @@ export const MAX_ROSTOS_BUSCA = 5;
 const LOTE_APAGAR = 4096;
 /** Página do ListFaces (máximo da API). */
 const PAGINA_LISTAR = 4096;
+/** Página do ListCollections (máximo da API). */
+const PAGINA_COLECOES = 1000;
 /** Trava contra NextToken que não acaba (4096 × 200 rostos é muito mais que um condomínio). */
 const MAX_PAGINAS_LISTAR = 200;
 
@@ -26,8 +34,25 @@ const MAX_PAGINAS_LISTAR = 200;
  */
 export const REGIAO_COLECAO = 'sa-east-1';
 
+/** Lança `RegiaoRekognitionProibida` se `REKOGNITION_REGIAO` não for sa-east-1 (antes de qualquer envio). */
+function exigirRegiaoColecao(): void {
+  if (regiaoRekognition() !== REGIAO_COLECAO) {
+    throw Object.assign(new Error('A coleção de rostos só opera em sa-east-1'), { name: 'RegiaoRekognitionProibida' });
+  }
+}
+
+/** Prefixo dos nomes de coleção da Prestare (o tick diário só olha estas). */
+export const PREFIXO_COLECAO = 'prestare-cond-';
+
 export function nomeColecao(idCondominio: number): string {
-  return `prestare-cond-${idCondominio}`;
+  return `${PREFIXO_COLECAO}${idCondominio}`;
+}
+
+/** Id do condomínio no nome `prestare-cond-<id>`; outro nome → null. */
+export function condominioDaColecao(nome: string): number | null {
+  const m = /^prestare-cond-(\d+)$/.exec(nome ?? '');
+  const id = m ? Number(m[1]) : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 /** `ExternalImageId` do rosto: `<tipo>:<id>`. */
@@ -64,6 +89,8 @@ export interface ClienteColecao {
   apagarColecao(nome: string): Promise<void>;
   /** Todos os FaceIds (ListFaces seguindo o NextToken); coleção inexistente → []. */
   listarRostos(nome: string): Promise<string[]>;
+  /** Todos os nomes de coleção da conta em sa-east-1 (ListCollections seguindo o NextToken). */
+  listarColecoes(): Promise<string[]>;
 }
 
 type ClienteRekognitionColecao = {
@@ -87,9 +114,7 @@ export class ColecaoRekognition implements ClienteColecao {
   }
 
   private async sdk() {
-    if (regiaoRekognition() !== REGIAO_COLECAO) {
-      throw Object.assign(new Error('A coleção de rostos só opera em sa-east-1'), { name: 'RegiaoRekognitionProibida' });
-    }
+    exigirRegiaoColecao();
     const sdk = await import('@aws-sdk/client-rekognition');
     this.cliente ??= new sdk.RekognitionClient({
       ...opcoesClienteRekognition(),
@@ -213,5 +238,48 @@ export class ColecaoRekognition implements ClienteColecao {
       throw e;
     }
     return saida;
+  }
+
+  async listarColecoes(): Promise<string[]> {
+    const { sdk, cliente } = await this.sdk();
+    const saida: string[] = [];
+    let token: string | undefined;
+    let paginas = 0;
+    do {
+      const r = await this.enviar(
+        cliente,
+        new sdk.ListCollectionsCommand({ MaxResults: PAGINA_COLECOES, ...(token ? { NextToken: token } : {}) }),
+      );
+      for (const c of Array.isArray(r?.CollectionIds) ? r.CollectionIds : []) {
+        if (typeof c === 'string' && c) saida.push(c);
+      }
+      token = typeof r?.NextToken === 'string' && r.NextToken ? r.NextToken : undefined;
+    } while (token && ++paginas < MAX_PAGINAS_LISTAR);
+    return saida;
+  }
+}
+
+/**
+ * Comparador do "trocado" (CompareFaces) preso a sa-east-1, como a coleção: com `REKOGNITION_REGIAO` apontando
+ * para outra região lança `RegiaoRekognitionProibida` antes de mandar as fotos; o cliente nasce com region fixa.
+ */
+export class ComparadorColecao implements ComparadorRostos {
+  private interno: ComparadorRekognition | null;
+
+  constructor(
+    cliente?: ConstructorParameters<typeof ComparadorRekognition>[0],
+    private readonly prazoMs = PRAZO_REKOGNITION_MS,
+  ) {
+    this.interno = cliente ? new ComparadorRekognition(cliente, prazoMs) : null;
+  }
+
+  async semelhanca(origem: Buffer, alvo: Buffer): Promise<number> {
+    exigirRegiaoColecao();
+    if (!this.interno) {
+      const sdk = await import('@aws-sdk/client-rekognition');
+      const cliente = new sdk.RekognitionClient({ ...opcoesClienteRekognition(), region: REGIAO_COLECAO });
+      this.interno = new ComparadorRekognition(cliente as unknown as ConstructorParameters<typeof ComparadorRekognition>[0], this.prazoMs);
+    }
+    return this.interno.semelhanca(origem, alvo);
   }
 }

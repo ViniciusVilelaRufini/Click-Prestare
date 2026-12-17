@@ -13,6 +13,7 @@ jest.mock('@aws-sdk/client-rekognition', () => {
 import { opcoesClienteRekognition, PRAZO_REKOGNITION_MS } from '../../interfone/foto-rosto';
 import {
   ColecaoRekognition,
+  ComparadorColecao,
   idExterno,
   LIMIAR_DUPLICADO,
   lerIdExterno,
@@ -226,6 +227,7 @@ describe('colecao-rekognition', () => {
         () => c.apagarRostos('c', ['f1']),
         () => c.apagarColecao('c'),
         () => c.listarRostos('c'),
+        () => c.listarColecoes(),
       ]) {
         await expect(acao()).rejects.toMatchObject({ name: 'RegiaoRekognitionProibida' });
       }
@@ -240,6 +242,42 @@ describe('colecao-rekognition', () => {
       construidos.length = 0;
       await new ColecaoRekognition().listarRostos('c');
       expect(construidos[0]).toMatchObject({ region: 'sa-east-1' });
+    });
+  });
+  it('M5: listarColecoes: ListCollections segue o NextToken e devolve só os nomes; outro erro lança', async () => {
+    const paginas: Record<string, any> = {
+      '': { CollectionIds: ['prestare-cond-1', 'outra'], NextToken: 'n2' },
+      n2: { CollectionIds: ['prestare-cond-9', 7, ''] },
+    };
+    const c = clienteFalso((_n, input) => paginas[input.NextToken ?? '']);
+    await expect(new ColecaoRekognition(c as any).listarColecoes()).resolves.toEqual(['prestare-cond-1', 'outra', 'prestare-cond-9']);
+    expect(c.enviados.map((e) => e.nome)).toEqual(['ListCollectionsCommand', 'ListCollectionsCommand']);
+    expect(c.enviados[0].input.NextToken).toBeUndefined();
+    expect(c.enviados[1].input.NextToken).toBe('n2');
+    const negado = clienteFalso(() => Promise.reject(erro('AccessDeniedException')));
+    await expect(new ColecaoRekognition(negado as any).listarColecoes()).rejects.toMatchObject({ name: 'AccessDeniedException' });
+  });
+
+  it('M6: ComparadorColecao: REKOGNITION_REGIAO fora de sa-east-1 → lança RegiaoRekognitionProibida sem mandar as fotos', async () => {
+    await comRegiao('us-east-1', async () => {
+      construidos.length = 0;
+      const injetado = clienteFalso(() => ({ FaceMatches: [{ Similarity: 99 }] }));
+      await expect(new ComparadorColecao(injetado as any).semelhanca(JPEG, JPEG)).rejects.toMatchObject({ name: 'RegiaoRekognitionProibida' });
+      expect(injetado.send).not.toHaveBeenCalled();
+      await expect(new ComparadorColecao().semelhanca(JPEG, JPEG)).rejects.toMatchObject({ name: 'RegiaoRekognitionProibida' });
+      expect(construidos).toHaveLength(0);
+    });
+  });
+
+  it('M6: ComparadorColecao: em sa-east-1 compara com CompareFaces e o cliente nasce com region sa-east-1', async () => {
+    await comRegiao(undefined, async () => {
+      const injetado = clienteFalso(() => ({ FaceMatches: [{ Similarity: 42 }, { Similarity: 97.5 }] }));
+      await expect(new ComparadorColecao(injetado as any).semelhanca(JPEG, JPEG)).resolves.toBe(97.5);
+      expect(injetado.enviados.map((e) => e.nome)).toEqual(['CompareFacesCommand']);
+      construidos.length = 0;
+      await new ComparadorColecao().semelhanca(JPEG, JPEG);
+      expect(construidos).toHaveLength(1);
+      expect(construidos[0]).toMatchObject({ region: 'sa-east-1', maxAttempts: 1 });
     });
   });
 });

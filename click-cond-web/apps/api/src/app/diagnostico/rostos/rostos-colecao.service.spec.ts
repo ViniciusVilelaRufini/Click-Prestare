@@ -4,6 +4,7 @@ import { chavePar } from './vinculo-cadastros';
 import { refFoto } from '../envios.service';
 import { REVOGADO_PELO_OPERADOR } from '../../consentimentos/consentimentos.service';
 import { PASTA_FOTO_REGISTRO } from '../../common/foto-registro.util';
+import { ComparadorColecao } from './colecao-rekognition';
 
 const FOTO = (n: number | string) => `https://arquivos/cadastro/${n}.jpg`;
 const PEDIDO_FOTO = (n: number | string) => `https://arquivos/interfone/rosto/${n}.jpg`;
@@ -132,6 +133,7 @@ function montar(d: Partial<Record<string, any[]>> = {}) {
     apagarRostos: jest.fn(async () => undefined),
     apagarColecao: jest.fn(async () => undefined),
     listarRostos: jest.fn(async (): Promise<string[]> => []),
+    listarColecoes: jest.fn(async (): Promise<string[]> => []),
   };
   const comparador = { semelhanca: jest.fn(async () => 99) };
   const fotos: any = {
@@ -309,6 +311,9 @@ describe('RostosColecaoService', () => {
       ['marca do operador', { moradores: [morador(1, { face_sync_error: REVOGADO_PELO_OPERADOR })], consentimentos: [aceite(1001)] }, 'morador'],
       ['foto só de registro', { moradores: [morador(1, { foto_pessoa: `https://arquivos/${PASTA_FOTO_REGISTRO}/x.jpg` })], consentimentos: [aceite(1001)] }, 'morador'],
       ['visita vencida', { pessoas: [pessoa(1)], visitas: [visita(1, { data_hora_termino: ONTEM })] }, 'pessoa'],
+      // M4: a tabela Moradores também guarda funcionário (tipo = 'funcionario'); funcionário nunca entra.
+      ['morador com tipo funcionario', { moradores: [morador(1, { tipo: 'funcionario' })], consentimentos: [aceite(1001)] }, 'morador'],
+      ['morador com tipo Funcionario (caixa)', { moradores: [morador(1, { tipo: ' Funcionario ' })], consentimentos: [aceite(1001)] }, 'morador'],
     ];
     it.each(casos)('%s → nunca indexa; com vínculo → remove', async (_nome, dados, tipo) => {
       const sem = montar(dados);
@@ -609,6 +614,229 @@ describe('RostosColecaoService', () => {
       await expect(svc.descartarAchado(1, 1)).resolves.toEqual({ ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' });
       expect(prisma.rostos_Achados.linhas[0]).toMatchObject({ estado: 'descartado', descartado_em: expect.any(Date) });
       await expect(svc.descartarAchado(1, 1)).resolves.toEqual({ ok: false, texto: 'Esse aviso já tinha saído.' });
+    });
+  });
+  describe('onda de correções da revisão T4-5', () => {
+    const adiado = <T,>() => {
+      let resolver!: (v: T) => void;
+      const p = new Promise<T>((r) => (resolver = r));
+      return { p, resolver };
+    };
+
+    it('I1: foto ilegível (lerJpeg null) → "falhou" sem reservar teto; a mesma ref não é lida de novo; foto nova tenta', async () => {
+      const { svc, prisma, fotos } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      fotos.lerJpeg.mockResolvedValue(null);
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      expect(fotos.reservarColecao).not.toHaveBeenCalled();
+      expect(fotos.lerJpeg).toHaveBeenCalledTimes(1);
+
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      expect(fotos.lerJpeg).toHaveBeenCalledTimes(1);
+      expect(fotos.reservarColecao).not.toHaveBeenCalled();
+
+      prisma.moradores.linhas[0].foto_pessoa = FOTO('m1-nova');
+      fotos.lerJpeg.mockImplementation(async (f: string) => Buffer.from(`bytes:${f}`));
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+      expect(fotos.reservarColecao).toHaveBeenCalledTimes(1);
+    });
+
+    it('I1: a leitura vem ANTES da reserva do teto', async () => {
+      const { svc, fotos } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+      expect(fotos.lerJpeg.mock.invocationCallOrder[0]).toBeLessThan(fotos.reservarColecao.mock.invocationCallOrder[0]);
+    });
+
+    it('I1: foto sem rosto (indexar null) → "sem_rosto" uma vez; a próxima conferência da mesma ref não reserva nem chama a Amazon', async () => {
+      const { svc, prisma, cliente, fotos } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      cliente.indexar.mockResolvedValue(null);
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('sem_rosto');
+      expect(fotos.reservarColecao).toHaveBeenCalledTimes(1);
+
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('sem_rosto');
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('sem_rosto');
+      expect(fotos.reservarColecao).toHaveBeenCalledTimes(1);
+      expect(cliente.buscar).toHaveBeenCalledTimes(1);
+      expect(cliente.indexar).toHaveBeenCalledTimes(1);
+      expect(fotos.lerJpeg).toHaveBeenCalledTimes(1);
+
+      // Foto nova: tenta de novo.
+      prisma.moradores.linhas[0].foto_pessoa = FOTO('m1-nova');
+      cliente.indexar.mockResolvedValue('face-ok');
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+      expect(fotos.reservarColecao).toHaveBeenCalledTimes(2);
+    });
+
+    it('I1: imagem que a Amazon recusa (InvalidImageFormatException) fica na memória; erro passageiro (Throttling) tenta de novo', async () => {
+      const a = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      a.cliente.indexar.mockRejectedValue(Object.assign(new Error('x'), { name: 'InvalidImageFormatException' }));
+      await expect(a.svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      await expect(a.svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      expect(a.fotos.reservarColecao).toHaveBeenCalledTimes(1);
+
+      const b = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      b.cliente.buscar.mockRejectedValue(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
+      await expect(b.svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      await expect(b.svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      expect(b.fotos.reservarColecao).toHaveBeenCalledTimes(2);
+    });
+
+    it('I1: memória de "sem rosto" com vínculo antigo de outra ref → o vínculo antigo sai sem chamar a busca', async () => {
+      const { svc, prisma, cliente } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      cliente.indexar.mockResolvedValue(null);
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('sem_rosto');
+      // Alguém gravou um vínculo de outra ref no meio (ex.: outra instância); a foto atual segue sem rosto.
+      prisma.rostos_Colecao.linhas.push(vinculo('morador', 1, 'face-velho', 'ref-velha'));
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('sem_rosto');
+      expect(linhasDe(prisma, 'morador', 1)).toEqual([]);
+      expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-velho']);
+      expect(cliente.buscar).toHaveBeenCalledTimes(1);
+    });
+
+    it('I2: conferência que grava vínculo durante o DeleteCollection → a linha nova sobra (apagar = 0) e o tick apaga a coleção de novo', async () => {
+      const { svc, prisma, cliente } = montar({
+        condominios: [{ id: 1, ativo: 1, saude_varredura: 0 }],
+        rostos_Colecao: [vinculo('morador', 1, 'face-1', 'r1')],
+      });
+      cliente.apagarColecao.mockImplementationOnce(async () => {
+        // A conferência em voo recria a coleção, indexa e grava o vínculo enquanto o DeleteCollection roda.
+        prisma.rostos_Colecao.linhas.push(vinculo('morador', 2, 'face-em-voo', 'r2'));
+      });
+      await expect(svc.apagarColecao(1)).resolves.toBe(true);
+      expect(prisma.rostos_Colecao.linhas.map((l: any) => [l.face_id, l.apagar])).toEqual([['face-em-voo', 0]]);
+
+      await svc.tickPendentes();
+      expect(cliente.apagarColecao).toHaveBeenCalledTimes(2);
+      expect(prisma.rostos_Colecao.linhas).toEqual([]);
+    });
+
+    it('M1: remover durante uma conferência em voo da mesma pessoa espera a conferência e tira o vínculo que ela gravou', async () => {
+      const { svc, prisma, cliente } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      const indexacao = adiado<string | null>();
+      cliente.indexar.mockImplementationOnce(() => indexacao.p);
+      const conferencia = svc.conferirPessoa('morador', 1);
+      for (let i = 0; i < 50 && !cliente.indexar.mock.calls.length; i++) await Promise.resolve();
+      expect(cliente.indexar).toHaveBeenCalledTimes(1);
+
+      const remocao = svc.remover('morador', 1);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(cliente.apagarRostos).not.toHaveBeenCalled();
+      indexacao.resolver('face-em-voo');
+      await expect(conferencia).resolves.toBe('indexada');
+      await remocao;
+      expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-em-voo']);
+      expect(linhasDe(prisma, 'morador', 1)).toEqual([]);
+    });
+
+    it('M1: remover que lança não trava a fila nem vira rejeição solta', async () => {
+      const { svc, prisma } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)], rostos_Colecao: [vinculo('morador', 1, 'f', 'r')] });
+      prisma.rostos_Colecao.findMany.mockRejectedValueOnce(new Error('banco caiu'));
+      await expect(svc.remover('morador', 1)).rejects.toThrow('banco caiu');
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+    });
+
+    it('M2: registrarDuplicados lança depois do vínculo novo → o vínculo fica apagar = 1 (o tick tira da Amazon e a próxima conferência refaz)', async () => {
+      const { svc, prisma, cliente } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      prisma.rostos_Achados.findMany.mockRejectedValueOnce(new Error('banco caiu'));
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      expect(linhasDe(prisma, 'morador', 1)).toEqual([expect.objectContaining({ face_id: 'face-novo-1', apagar: 1 })]);
+
+      await svc.tickPendentes();
+      expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-novo-1']);
+      expect(linhasDe(prisma, 'morador', 1)).toEqual([]);
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+    });
+
+    it('M3: remover apaga os achados abertos da pessoa e preserva os descartados (não reabrem quando ela volta com a mesma foto)', async () => {
+      const r1 = refFoto(FOTO('p1'));
+      const par = chavePar({ tipo: 'pessoa', id: 1 }, { tipo: 'morador', id: 2 });
+      const base = { id_condominio: 1, semelhanca: 97, criado_em: new Date(), atualizado_em: new Date() };
+      const { svc, prisma, cliente } = montar({
+        pessoas: [pessoa(1)], visitas: [visita(1)], moradores: [morador(2)], consentimentos: [aceite(1002)],
+        rostos_Colecao: [vinculo('pessoa', 1, 'face-p1', r1), vinculo('morador', 2, 'face-m2', 'rm2')],
+        rostos_Achados: [
+          { ...base, id: 1, tipo: 'duplicado', par, a_tipo: 'pessoa', a_id: 1, b_tipo: 'morador', b_id: 2, ref_a: r1, ref_b: 'rm2', estado: 'descartado', descartado_em: new Date() },
+          { ...base, id: 2, tipo: 'duplicado', par: 'outro', a_tipo: 'morador', a_id: 3, b_tipo: 'pessoa', b_id: 1, ref_a: 'r3', ref_b: r1, estado: 'aberto', descartado_em: null },
+        ],
+      });
+      await svc.remover('pessoa', 1, 1);
+      expect(prisma.rostos_Achados.linhas.map((a: any) => [a.id, a.estado])).toEqual([[1, 'descartado']]);
+
+      // A pessoa volta (nova visita) com a mesma foto e acha o mesmo morador: o par segue descartado.
+      cliente.buscar.mockResolvedValue([{ faceId: 'face-m2', idExterno: 'morador:2', semelhanca: 97 }]);
+      await expect(svc.conferirPessoa('pessoa', 1)).resolves.toBe('indexada');
+      expect(prisma.rostos_Achados.linhas).toEqual([expect.objectContaining({ id: 1, estado: 'descartado' })]);
+    });
+
+    it('M5: tickColecoesSoltas apaga as coleções prestare-cond-* de condomínio inexistente ou inativo; o resto fica', async () => {
+      const { svc, prisma, cliente } = montar({
+        condominios: [
+          { id: 1, ativo: 1, saude_varredura: 1 },
+          { id: 2, ativo: 0, saude_varredura: 1 },
+          { id: 4, ativo: 1, saude_varredura: 0 },
+        ],
+        rostos_Colecao: [vinculo('morador', 1, 'f1', 'r1'), vinculo('morador', 7, 'f7', 'r7', { id_condominio: 2 })],
+        rostos_Achados: [{ id: 1, id_condominio: 2, tipo: 'duplicado', par: 'x', a_tipo: 'morador', a_id: 7, b_tipo: 'morador', b_id: 8, estado: 'aberto' }],
+      });
+      cliente.listarColecoes.mockResolvedValue(['prestare-cond-1', 'prestare-cond-2', 'prestare-cond-3', 'prestare-cond-4', 'outra-coisa', 'prestare-cond-x']);
+      await svc.tickColecoesSoltas();
+      expect(cliente.apagarColecao.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['prestare-cond-2', 'prestare-cond-3']);
+      expect(prisma.rostos_Colecao.linhas.map((l: any) => l.id_condominio)).toEqual([1]);
+      expect(prisma.rostos_Achados.linhas).toEqual([]);
+    });
+
+    it('M5: tickColecoesSoltas nunca lança (lista ou banco fora)', async () => {
+      const { svc, cliente, prisma } = montar();
+      cliente.listarColecoes.mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'RegiaoRekognitionProibida' }));
+      await expect(svc.tickColecoesSoltas()).resolves.toBeUndefined();
+      cliente.listarColecoes.mockResolvedValueOnce(['prestare-cond-1']);
+      prisma.condominios.findMany.mockRejectedValueOnce(new Error('banco caiu'));
+      await expect(svc.tickColecoesSoltas()).resolves.toBeUndefined();
+      expect(cliente.apagarColecao).not.toHaveBeenCalled();
+    });
+
+    it('M6: o comparador padrão do trocado é o ComparadorColecao (preso a sa-east-1)', () => {
+      const svc = new RostosColecaoService({} as any, {} as any, {} as any);
+      expect(svc.comparador).toBeInstanceOf(ComparadorColecao);
+    });
+
+    it('M9: reconciliar com o banco falhando para uma pessoa segue com as outras e com os órfãos', async () => {
+      const { svc, prisma, cliente } = montar({
+        moradores: [morador(1)], consentimentos: [aceite(1001)],
+        rostos_Colecao: [vinculo('morador', 1, 'face-1', refFoto(FOTO('m1'))), vinculo('morador', 2, 'face-2', 'r2')],
+      });
+      const achar = prisma.moradores.findFirst.getMockImplementation();
+      prisma.moradores.findFirst.mockImplementation(async (a: any) => {
+        if (a?.where?.id === 1) throw new Error('banco caiu');
+        return achar(a);
+      });
+      cliente.listarRostos.mockResolvedValue(['face-1', 'face-orfa']);
+      await expect(svc.reconciliar(1)).resolves.toEqual({ removidas: 1, orfas: 1 });
+      expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-2']);
+      expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-orfa']);
+      expect(linhasDe(prisma, 'morador', 1)).toHaveLength(1);
+    });
+
+    it('M10: trocado com erro que não é "sem rosto" (AccessDenied) não compara de novo a mesma foto com o mesmo pedido; pedido novo compara', async () => {
+      const dados = {
+        pessoas: [pessoa(1)], visitas: [visita(1)],
+        rostos_Colecao: [vinculo('pessoa', 1, 'face-1', refFoto(FOTO('p1')))],
+        interfone_Pedidos: [{ id: 31, id_condominio: 1, consentimento_rosto: 1, id_visita: 501, foto: PEDIDO_FOTO('novo') }],
+      };
+      const { svc, prisma, comparador, fotos } = montar(dados);
+      comparador.semelhanca.mockRejectedValue(Object.assign(new Error('x'), { name: 'AccessDeniedException' }));
+      await expect(svc.conferirPessoa('pessoa', 1)).resolves.toBe('igual');
+      await expect(svc.conferirPessoa('pessoa', 1)).resolves.toBe('igual');
+      await expect(svc.conferirPessoa('pessoa', 1)).resolves.toBe('igual');
+      expect(comparador.semelhanca).toHaveBeenCalledTimes(1);
+      expect(fotos.reservarColecao).toHaveBeenCalledTimes(1);
+      expect(linhasDe(prisma, 'pessoa', 1)[0].comparado_pedido_id).toBeNull();
+
+      prisma.interfone_Pedidos.linhas.push({ id: 40, id_condominio: 1, consentimento_rosto: 1, id_visita: 501, foto: PEDIDO_FOTO('mais-novo') });
+      comparador.semelhanca.mockResolvedValue(95);
+      await svc.conferirPessoa('pessoa', 1);
+      expect(comparador.semelhanca).toHaveBeenCalledTimes(2);
+      expect(linhasDe(prisma, 'pessoa', 1)[0].comparado_pedido_id).toBe(40);
     });
   });
 });
