@@ -39,6 +39,25 @@ describe('fala-escutada', () => {
     expect(nomeNaFala('bom dia\nme chamo ana paula')).toBe('Ana Paula');
     expect(sugestoesDaFala('Meu nome é Vinícius\nQual é o sobrenome')).toEqual({ nome: 'Vinícius' });
   });
+  it('revisão 17/12: gatilhos "é o/a" (no começo da fala), "pode chamar de" e "o nome é"', () => {
+    expect(nomeNaFala('É o Vinícius')).toBe('Vinícius');
+    expect(nomeNaFala('é a Thaís Souza')).toBe('Thaís Souza');
+    expect(nomeNaFala('pode me chamar de Vini')).toBe('Vini');
+    expect(nomeNaFala('pode chamar de Conceição')).toBe('Conceição');
+    expect(nomeNaFala('o nome é Luiz Henrique')).toBe('Luiz Henrique');
+    // "é o" no meio da fala, número, entrega ou parente não são nome.
+    for (const f of ['o apartamento é o 106', 'É o 106', 'é a entrega do ifood', 'é o primo dele', 'é o pessoal da obra', 'é o seguinte', 'é o pai do Marcos', 'o nome dele é Marcos']) {
+      expect({ f, nome: nomeNaFala(f) }).toEqual({ f, nome: null });
+    }
+  });
+  it('revisão 17/12 (morador): janela de várias linhas — o nome não atravessa a linha e o CPF ditado em grupos sai da fala dele', () => {
+    expect(sugestoesDaFala('bom dia\nmeu nome é Ana Clara\nmeu cpf é cento e onze, quatrocentos e quarenta e quatro, setecentos e setenta e sete, trinta e cinco')).toMatchObject({
+      nome: 'Ana Clara',
+      cpf: '11144477735',
+    });
+    // O CPF dito em duas falas não se junta no caminho do morador (cada linha é uma fala).
+    expect(sugestoesDaFala('meu cpf é cento e onze, quatrocentos e quarenta e quatro\nsetecentos e setenta e sete, trinta e cinco').cpf).toBeUndefined();
+  });
   it('sem gatilho ou com papel no lugar do nome: nada', () => {
     expect(nomeNaFala('vim entregar um pacote')).toBeNull();
     expect(nomeNaFala('sou entregador do ifood')).toBeNull();

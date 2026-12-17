@@ -81,6 +81,10 @@ const GATILHOS_NOME = [
   /\bsou (?:o|a)\s+/iu,
   /\baqui (?:e|é) (?:o|a)\s+/iu,
   /\bsou\s+/iu,
+  // Revisão 17/12: "é o João" (só no começo da fala: "o apartamento é o 106" não), "pode me chamar de", "o nome é".
+  /^\s*é (?:o|a)\s+/iu,
+  /\bpode (?:me )?chamar de\s+/iu,
+  /\bo nome (?:e|é)\s+/iu,
 ];
 const PARADA_NOME = new Set(
   'e vim vou to tô estou quero preciso pra para do apartamento apto bloco meu minha cpf rg'.split(' '),
@@ -102,6 +106,10 @@ const NAO_NOME = new Set(
   ('entregador entregadora prestador prestadora visita visitante eu morador moradora amigo amiga parente ' +
     'tecnico tecnica motoboy ifood uber correio correios um uma o a da de do das dos vizinho vizinha ' +
     'funcionario funcionaria filho filha irmao irma novo nova ' +
+    // Revisão 17/12 ("é o primo dele", "é a entrega", "é o pessoal da obra", "é o seguinte").
+    'primo prima tio tia sobrinho sobrinha neto neta pai mae avo marido esposa mulher namorado namorada cunhado ' +
+    'cunhada sogro sogra pessoal gente rapaz moco moca senhor senhora seguinte mesmo entrega encomenda pacote ' +
+    'delivery pedido ' +
     PROFISSOES).split(' '),
 );
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
