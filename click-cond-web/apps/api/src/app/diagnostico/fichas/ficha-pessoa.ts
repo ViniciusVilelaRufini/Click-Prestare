@@ -1053,8 +1053,9 @@ export class FichaPessoa implements Ficha {
   ): Promise<{ ok: boolean; texto: string }> {
     this.logger.log(`Regravando rosto (${id}) a pedido de ${quem.tipo}`);
     // Entrega A: avalia a foto atual antes (origem `salvar`, grava a caixa do rosto e `recortar = 1` no cache),
-    // para o rosto regravado ir recortado. Nunca lança; sem base ou falha, regrava como antes.
-    await this.facial.avaliarFotoAoSalvar(tipo, id);
+    // para o rosto regravado ir recortado. Nunca lança; sem base, falha ou além de PRAZO_FOTO_MS, regrava como
+    // antes (a avaliação segue em segundo plano e o próximo sync já vai recortado).
+    await comPrazo(() => this.facial.avaliarFotoAoSalvar(tipo, id), PRAZO_FOTO_MS);
     const r: any = await sincronizar();
     // Concluído pelas regras do sync: a pessoa não deve ter rosto agora e ele saiu (ou não havia).
     if (r?.ok && (r?.removed || r?.syncState === 'revoked')) {

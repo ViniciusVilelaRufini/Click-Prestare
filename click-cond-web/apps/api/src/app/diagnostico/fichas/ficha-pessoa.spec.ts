@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { FichaPessoa, PRAZO_CONSULTA_MS, TEXTO_SEM_PROVA_DE_VIDA } from './ficha-pessoa';
+import { FichaPessoa, PRAZO_CONSULTA_MS, PRAZO_FOTO_MS, TEXTO_SEM_PROVA_DE_VIDA } from './ficha-pessoa';
 import { ContextoFicha, QuemAge, ResultadoFicha } from '../diagnostico.tipos';
 import { VereditoFoto } from '../foto-qualidade.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../../common/idade.util';
@@ -274,6 +274,24 @@ describe('FichaPessoa (morador)', () => {
     await correcao.executar!(ia);
     expect(facial.avaliarFotoAoSalvar).toHaveBeenCalledWith('morador', 812);
     expect(facial.avaliarFotoAoSalvar.mock.invocationCallOrder[0]).toBeLessThan(facial.syncMorador.mock.invocationCallOrder[0]);
+  });
+
+  it('ficha: avaliação que nunca termina não segura o regravar além de PRAZO_FOTO_MS', async () => {
+    const { ficha, facial } = montar({ morador: { ...moradorBase(), face_sync_status: 'pending' } });
+    const r = await ficha.conferir(ctx, alvo);
+    const correcao = r.correcoes.find((c) => c.codigo === 'regravar_rosto')!;
+    jest.useFakeTimers();
+    try {
+      facial.avaliarFotoAoSalvar.mockImplementationOnce(() => new Promise(() => undefined));
+      const p = correcao.executar!(ia);
+      await jest.advanceTimersByTimeAsync(PRAZO_FOTO_MS - 1);
+      expect(facial.syncMorador).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect((await p).ok).toBe(true);
+      expect(facial.syncMorador).toHaveBeenCalledWith(812);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('ficha: avaliação que falha não impede o regravar', async () => {
