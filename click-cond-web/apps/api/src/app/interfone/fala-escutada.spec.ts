@@ -23,6 +23,13 @@ describe('fala-escutada', () => {
     expect(nomeNaFala('aqui é a maria')).toBe('Maria');
     expect(nomeNaFala('me chamo joão pedro e vim entregar')).toBe('João Pedro');
   });
+  it('escuta 17/12: o nome nunca atravessa a quebra de linha (cada linha é uma fala)', () => {
+    expect(nomeNaFala('Meu nome é Vinícius\nQual é o sobrenome')).toBe('Vinícius');
+    expect(nomeNaFala('Meu nome é Vinícius\nBro Felipe')).toBe('Vinícius');
+    expect(nomeNaFala('Meu nome é Vinícius\r\nRufini')).toBe('Vinícius');
+    expect(nomeNaFala('bom dia\nme chamo ana paula')).toBe('Ana Paula');
+    expect(sugestoesDaFala('Meu nome é Vinícius\nQual é o sobrenome')).toEqual({ nome: 'Vinícius' });
+  });
   it('sem gatilho ou com papel no lugar do nome: nada', () => {
     expect(nomeNaFala('vim entregar um pacote')).toBeNull();
     expect(nomeNaFala('sou entregador do ifood')).toBeNull();

@@ -85,9 +85,20 @@ const NAO_NOME = new Set(
 );
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-/** Nome dito depois de um gatilho ("meu nome é", "me chamo", "sou o/a"...), em nome próprio; senão null. */
+/**
+ * Nome dito depois de um gatilho ("meu nome é", "me chamo", "sou o/a"...), em nome próprio; senão null.
+ * Escuta 17/12: cada linha do trecho é uma fala e o nome nunca atravessa a quebra ("Meu nome é Vinícius\nQual
+ * é o sobrenome" virava "Vinícius Qual"). Vale a primeira fala com nome.
+ */
 export function nomeNaFala(texto: string): string | null {
-  const t = String(texto ?? '');
+  for (const fala of falasDoTrecho(texto)) {
+    const nome = nomeNumaFala(fala);
+    if (nome) return nome;
+  }
+  return null;
+}
+
+function nomeNumaFala(t: string): string | null {
   for (const gatilho of GATILHOS_NOME) {
     const m = gatilho.exec(t);
     if (!m) continue;
