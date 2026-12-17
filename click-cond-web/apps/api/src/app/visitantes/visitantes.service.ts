@@ -952,6 +952,22 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    * herdar). URL do bucket fora disso é recusada — a API assina toda URL do
    * bucket que devolve (StorageService.exigirArquivoDoRegistro).
    */
+  /**
+   * Entrega A: a foto do pedido é nova (avaliar antes do sync)? Upload agora (data URL) é; URL que já é foto de um
+   * cadastro (reaproveitada) não é. Erro ao consultar conta como nova (no pior caso, uma avaliação a mais).
+   */
+  private async fotoDoPedidoEhNova(enviada: unknown, gravada: string | null, reaproveitaveis: Gravados): Promise<boolean> {
+    if (!gravada) return false;
+    if (typeof enviada === 'string' && this.storage.isDataUrl(enviada)) return true;
+    try {
+      const lista = typeof reaproveitaveis === 'function' ? await reaproveitaveis() : reaproveitaveis;
+      const semQuery = (v: unknown) => (typeof v === 'string' ? v.split(/[?#]/)[0] : v);
+      return !(lista ?? []).some((g) => !!g && semQuery(g) === semQuery(gravada));
+    } catch {
+      return true;
+    }
+  }
+
   private async resolveFoto(value: string | undefined | null, gravados: Gravados): Promise<string | null> {
     // Vazio (null/undefined/"") vira null — "" contaria como "tem foto".
     if (!value) return null;
@@ -2662,8 +2678,18 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       (dto as any).bloqueado !== undefined;
 
     if (campoFacialMudou) {
+      // Entrega A: a foto é a mesma em todos os registros — avalia uma vez só (no primeiro que a recebeu nova) e
+      // os outros desses sincronizam depois da avaliação, já com o recorte no cache.
+      const comFotoNova = records.filter((r) => !!fotoPes && fotoPes !== (r.foto_pessoa ?? null));
+      const [primeiro, ...demais] = comFotoNova;
       for (const r of records) {
-        this.fireFacialSync(r.id, !!fotoPes && fotoPes !== (r.foto_pessoa ?? null));
+        if (!comFotoNova.includes(r)) this.fireFacialSync(r.id);
+      }
+      if (primeiro) {
+        const avaliacao = this.facial.syncDepoisDeFotoNova('visitante', primeiro.id).catch((err) => {
+          this.logger.warn(`Sync facial visitante ${primeiro.id} falhou: ${err?.message ?? err}`);
+        });
+        if (demais.length) void avaliacao.then(() => demais.forEach((r) => this.fireFacialSync(r.id)));
       }
     }
 
@@ -2737,8 +2763,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       : this.fotosReaproveitaveisLegado(dto, aptosDoChamador);
     let fotoDoc = await this.resolveFoto(dto.foto_documento, reaproveitaveis);
     let fotoPes = await this.resolveFoto(dto.foto_pessoa, reaproveitaveis);
-    // Entrega A: a foto que ESTE pedido trouxe (a herdada de um cadastro anterior, abaixo, não é foto nova).
+    // Entrega A: só a foto que ESTE pedido trouxe e que não é reaproveitada de um cadastro anterior é nova (a
+    // herdada, abaixo, também não é). No convite (arquivo do servidor) a lista de autorização é o próprio corpo:
+    // a conferência usa os cadastros anteriores da pessoa.
     const fotoDoPedido = fotoPes;
+    const fotoDoPedidoNova = await this.fotoDoPedidoEhNova(
+      dto.foto_pessoa,
+      fotoDoPedido,
+      opcoes.arquivosDoServidor ? this.fotosReaproveitaveisLegado(dto, aptosDoChamador) : reaproveitaveis,
+    );
 
     // Se o usuário está liberando nova visita para um visitante existente e corrigiu o nome/dados,
     // atualiza o histórico anterior desse visitante para evitar duplicidade de "Vinicius dd" e "Vinicius Vilela".
@@ -2874,7 +2907,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
       // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
       if (fotoPes) {
-        this.fireFacialSync(updated.id, !!fotoDoPedido && fotoDoPedido !== (existingActive.foto_pessoa ?? null));
+        this.fireFacialSync(updated.id, fotoDoPedidoNova && fotoDoPedido !== (existingActive.foto_pessoa ?? null));
       }
 
       // `reaproveitado`: a tela avisa que NAO foi criado um cadastro novo (o agendamento anterior foi religado).
@@ -2952,7 +2985,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // `sem_facial` corta isso para a foto vinda do convite por link, cujo
     // consentimento não cobre biometria. Ver o DTO.
     if (fotoPes && dto.sem_facial !== true) {
-      this.fireFacialSync(visitante.id, !!fotoDoPedido);
+      this.fireFacialSync(visitante.id, fotoDoPedidoNova);
     }
 
     return this.semCamposSensiveis(visitante, recortar);
@@ -3080,6 +3113,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       : this.fotosReaproveitaveisPessoas(dto, aptosDoChamador);
     const fotoDoc = await this.resolveFoto(dto.foto_documento, reaproveitaveis);
     const fotoPes = await this.resolveFoto(dto.foto_pessoa, reaproveitaveis);
+    // Entrega A: URL reaproveitada (a foto que a Pessoa já tem) não é foto nova; ver o create legado.
+    const fotoNova = await this.fotoDoPedidoEhNova(
+      dto.foto_pessoa,
+      fotoPes,
+      opcoes.arquivosDoServidor ? this.fotosReaproveitaveisPessoas(dto, aptosDoChamador) : reaproveitaveis,
+    );
 
     // "Cadastrar e pedir autorização": nada de liberação/PIN/facial/"chegou"
     // até o morador responder — o aviso dele é o próprio pedido.
@@ -3160,7 +3199,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // `sem_facial` do caminho legado. Sem foto, o PIN sozinho também vai: vira credencial no facial
     // (PIN e QR no terminal, 13/12). Com foto e `sem_facial`, segue de fora como antes.
     if (!pedirAutorizacao && (fotoPes ? dto.sem_facial !== true : !!pin)) {
-      this.fireFacialSyncPessoa(visita.id_pessoa, !!fotoPes);
+      this.fireFacialSyncPessoa(visita.id_pessoa, fotoNova);
     }
 
     let avisados: number | undefined;
