@@ -51,27 +51,46 @@ class CameraRostoPage extends StatefulWidget {
   State<CameraRostoPage> createState() => _CameraRostoPageState();
 }
 
-class _CameraRostoPageState extends State<CameraRostoPage> {
+class _CameraRostoPageState extends State<CameraRostoPage>
+    with WidgetsBindingObserver {
   /// Depois do desafio, quanto esperar por um quadro bom antes de mostrar
   /// "Usar esta foto".
   static const esperaFotoBoa = Duration(seconds: 5);
+
+  /// Depois de uma captura que falhou, quanto esperar para tentar de novo.
+  static const esperaAposFalha = Duration(seconds: 2);
+
+  /// A captura automática do titular só sai com o rosto de frente.
+  static const yawMaxCaptura = 10.0;
 
   late final FonteCameraRosto _fonte = widget.fonte ?? FonteCameraMlKit();
   late final Random _sorteio = widget.sorteio ?? Random();
   StreamSubscription<QuadroRosto>? _sub;
 
   bool _frontal = true;
+
+  /// A primeira abertura da câmera terminou (libera "Virar câmera").
+  bool _aberta = false;
+  bool _abrindo = false;
   bool _trocando = false;
+
+  /// Câmera parada porque o app foi para o fundo.
+  bool _pausada = false;
   bool _saindo = false;
   bool _capturando = false;
   bool _confirmando = false;
+
+  /// Captura falhou há pouco: a automática espera [esperaAposFalha].
+  bool _capturaEmEspera = false;
   DicaRosto? _dica;
 
   ProvaDeVida? _prova;
   EstadoProva _estado = EstadoProva.esperandoRosto;
   final _relogioDesafio = Stopwatch();
+  final _relogioFotoBoa = Stopwatch();
   Timer? _prazoDesafio;
   Timer? _timerFotoBoa;
+  Timer? _timerAposFalha;
   bool _botaoLiberado = false;
 
   bool get _cumprida => _estado == EstadoProva.cumprida;
@@ -82,6 +101,7 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _sub = _fonte.quadros.listen(_aoQuadro, onError: (_) => _indisponivel());
     if (widget.provaDeVida) _novoDesafio();
     _abrir();
@@ -89,25 +109,78 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
-    _prazoDesafio?.cancel();
-    _timerFotoBoa?.cancel();
+    _cancelarTimers();
+    _timerAposFalha?.cancel();
     _relogioDesafio.stop();
-    unawaited(_fonte.parar().catchError((_) {}));
+    unawaited(_fonte.parar(definitivo: true).catchError((_) {}));
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_saindo || !mounted) return;
+    switch (state) {
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        // O alerta de permissão da câmera no iOS deixa o app `inactive`
+        // enquanto a câmera ainda abre: esse não para nada.
+        if (state == AppLifecycleState.inactive && _abrindo) return;
+        _pausar();
+      case AppLifecycleState.resumed:
+        _retomar();
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  void _pausar() {
+    if (_pausada) return;
+    _pausada = true;
+    _cancelarTimers();
+    _relogioDesafio.stop();
+    _relogioFotoBoa.stop();
+    unawaited(_fonte.parar().catchError((_) {}));
+    setState(() => _dica = null);
+  }
+
+  void _retomar() {
+    if (!_pausada) return;
+    _pausada = false;
+    final prova = _prova;
+    if (prova != null && !_cumprida) {
+      _relogioDesafio.start();
+      _agendarPrazo(prova.prazo - _relogioDesafio.elapsed);
+    } else if (prova != null && _cumprida && !_botaoLiberado) {
+      _relogioFotoBoa.start();
+      _agendarFotoBoa(esperaFotoBoa - _relogioFotoBoa.elapsed);
+    }
+    _abrir();
+  }
+
+  void _cancelarTimers() {
+    _prazoDesafio?.cancel();
+    _timerFotoBoa?.cancel();
+  }
+
   Future<void> _abrir() async {
+    _abrindo = true;
     try {
       await _fonte.iniciar(frontal: _frontal);
-      if (mounted) setState(() {});
-    } catch (_) {
+      _abrindo = false;
+      if (mounted) setState(() => _aberta = true);
+    } catch (e) {
+      _abrindo = false;
+      // Atropelado por ir para o fundo ou fechar: reabre na volta.
+      if (e is IniciarCancelado || _pausada || _saindo) return;
       _indisponivel();
     }
   }
 
   Future<void> _virarCamera() async {
-    if (_trocando || _capturando || _saindo) return;
+    if (!_aberta || _trocando || _capturando || _saindo || _pausada) return;
     final anterior = _frontal;
     setState(() {
       _trocando = true;
@@ -126,9 +199,15 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
         return;
       }
     }
-    // O yaw base do "virar" mudou com a câmera: o desafio recomeça.
-    if (widget.provaDeVida && !_cumprida && _prova != null) {
-      _novoDesafio(_prova!.desafio);
+    // Outra câmera pode ser outra pessoa: o desafio recomeça, mesmo cumprido.
+    final prova = _prova;
+    if (widget.provaDeVida && prova != null) {
+      _timerFotoBoa?.cancel();
+      _relogioFotoBoa
+        ..stop()
+        ..reset();
+      _botaoLiberado = false;
+      _novoDesafio(prova.desafio);
     }
     if (mounted) setState(() => _trocando = false);
   }
@@ -140,40 +219,57 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
     _relogioDesafio
       ..reset()
       ..start();
+    _agendarPrazo(prova.prazo);
+  }
+
+  void _agendarPrazo(Duration falta) {
     _prazoDesafio?.cancel();
-    _prazoDesafio = Timer(prova.prazo, () {
-      if (!mounted || _saindo || _cumprida) return;
+    _prazoDesafio = Timer(falta.isNegative ? Duration.zero : falta, () {
+      if (!mounted || _saindo || _cumprida || _pausada) return;
       setState(_novoDesafio);
     });
   }
 
+  void _agendarFotoBoa(Duration falta) {
+    _timerFotoBoa?.cancel();
+    _timerFotoBoa = Timer(falta.isNegative ? Duration.zero : falta, () {
+      if (mounted) setState(() => _botaoLiberado = true);
+    });
+  }
+
   void _aoQuadro(QuadroRosto q) {
-    if (!mounted || _saindo || _trocando) return;
+    if (!mounted || _saindo || _trocando || _pausada) return;
     final dica = dicaDoQuadro(q);
+    final principal = rostoPrincipal(q.rostos);
     final prova = _prova;
-    if (prova != null) {
-      final antes = _estado;
-      final e =
-          prova.alimentar(rostoPrincipal(q.rostos), _relogioDesafio.elapsed);
+    // A captura automática só vale num quadro POSTERIOR ao que cumpriu o
+    // desafio: no próprio quadro do "virar" o rosto ainda está girando.
+    final jaEstavaCumprida = _cumprida;
+    if (prova != null && !jaEstavaCumprida) {
+      final e = prova.alimentar(principal, _relogioDesafio.elapsed);
       if (e == EstadoProva.expirou) {
         _novoDesafio();
       } else {
         _estado = e;
-        if (e == EstadoProva.cumprida && antes != EstadoProva.cumprida) {
+        if (e == EstadoProva.cumprida) {
           _prazoDesafio?.cancel();
           _relogioDesafio.stop();
-          _timerFotoBoa = Timer(esperaFotoBoa, () {
-            if (mounted) setState(() => _botaoLiberado = true);
-          });
+          _relogioFotoBoa
+            ..reset()
+            ..start();
+          _agendarFotoBoa(esperaFotoBoa);
         }
       }
     }
     setState(() => _dica = dica);
+    final yaw = principal?.yaw;
     if (widget.provaDeVida &&
-        _cumprida &&
+        jaEstavaCumprida &&
         dica == DicaRosto.boa &&
+        (yaw == null || yaw.abs() <= yawMaxCaptura) &&
         !_capturando &&
-        !_confirmando) {
+        !_confirmando &&
+        !_capturaEmEspera) {
       _capturar();
     }
   }
@@ -190,7 +286,7 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
         cancelLabel: 'Cancelar',
       );
       _confirmando = false;
-      if (!ok || !mounted) return;
+      if (!ok || !mounted || _saindo) return;
     }
     await _capturar();
   }
@@ -204,7 +300,14 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
           provaDeVidaFeita: widget.provaDeVida && _cumprida));
     } catch (_) {
       if (!mounted) return;
-      setState(() => _capturando = false);
+      // Sem loop: a automática espera um pouco e o botão aparece.
+      _capturaEmEspera = true;
+      _timerAposFalha?.cancel();
+      _timerAposFalha = Timer(esperaAposFalha, () => _capturaEmEspera = false);
+      setState(() {
+        _capturando = false;
+        _botaoLiberado = true;
+      });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
           content: Text('Não deu para tirar a foto. Tente de novo.')));
     }
@@ -215,9 +318,13 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
   void _sair(SaidaCameraRosto? saida) {
     if (_saindo || !mounted) return;
     _saindo = true;
-    _prazoDesafio?.cancel();
-    _timerFotoBoa?.cancel();
-    Navigator.of(context).pop(saida);
+    _cancelarTimers();
+    _timerAposFalha?.cancel();
+    final nav = Navigator.of(context);
+    // Com a confirmação aberta, fecha o diálogo antes de sair da tela.
+    final rota = ModalRoute.of(context);
+    if (rota != null && !rota.isCurrent) nav.popUntil((r) => r == rota);
+    nav.pop(saida);
   }
 
   String? get _textoDesafio {
@@ -281,8 +388,9 @@ class _CameraRostoPageState extends State<CameraRostoPage> {
                   child: Row(
                     children: [
                       TextButton.icon(
-                        onPressed:
-                            _trocando || _capturando ? null : _virarCamera,
+                        onPressed: !_aberta || _trocando || _capturando
+                            ? null
+                            : _virarCamera,
                         icon: const Icon(Icons.cameraswitch_outlined,
                             color: Colors.white),
                         label: const Text('Virar câmera',

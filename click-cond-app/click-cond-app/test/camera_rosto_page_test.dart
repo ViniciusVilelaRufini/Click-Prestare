@@ -11,20 +11,30 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Câmera falsa: os quadros entram por [enviar]; capturar devolve x.jpg.
 class FonteFalsa implements FonteCameraRosto {
-  FonteFalsa({this.lancar = false});
+  FonteFalsa({this.lancar = false, this.abertura, this.falhasCaptura = 0});
 
   final bool lancar;
+
+  /// Quando dado, o primeiro `iniciar` só termina quando ele completar.
+  final Completer<void>? abertura;
+  int falhasCaptura;
   final _quadros = StreamController<QuadroRosto>.broadcast();
   final inicios = <bool>[];
   int capturas = 0;
   int paradas = 0;
+  int definitivos = 0;
 
   void enviar(QuadroRosto q) => _quadros.add(q);
+
+  /// O detector (ML Kit) falhou.
+  void erro() => _quadros.addError(StateError('ML Kit indisponível'));
 
   @override
   Future<void> iniciar({required bool frontal}) async {
     inicios.add(frontal);
     if (lancar) throw StateError('sem câmera');
+    final a = abertura;
+    if (a != null && inicios.length == 1) await a.future;
   }
 
   @override
@@ -36,11 +46,18 @@ class FonteFalsa implements FonteCameraRosto {
   @override
   Future<XFile> capturar() async {
     capturas++;
+    if (falhasCaptura > 0) {
+      falhasCaptura--;
+      throw StateError('takePicture falhou');
+    }
     return XFile('x.jpg');
   }
 
   @override
-  Future<void> parar() async => paradas++;
+  Future<void> parar({bool definitivo = false}) async {
+    paradas++;
+    if (definitivo) definitivos++;
+  }
 }
 
 RostoNoQuadro rosto({double yaw = 0, double olhos = 0.9}) => RostoNoQuadro(
@@ -62,7 +79,7 @@ QuadroRosto escuro({double yaw = 0, double olhos = 0.9}) => QuadroRosto(
 const semRosto = QuadroRosto(rostos: [], brilho: 120, nitidez: 100);
 
 /// Random(2) sorteia "virar" (conferido no teste da prova de vida).
-final sorteioVirar = Random(2);
+Random get sorteioVirar => Random(2);
 
 class Aberta {
   final saidas = <SaidaCameraRosto?>[];
@@ -132,8 +149,14 @@ void main() {
     expect(f.capturas, 0);
     expect(find.text('Usar esta foto'), findsNothing);
 
-    // Virou 18°: cumpriu; o quadro está bom, então captura sozinho.
+    // Virou 18°: cumpriu, mas não captura no mesmo quadro (rosto girando).
     await quadro(t, f, bom(yaw: 18));
+    expect(f.capturas, 0);
+    // Quadro bom depois, ainda com |yaw| > 10: não captura.
+    await quadro(t, f, bom(yaw: 15));
+    expect(f.capturas, 0);
+    // De frente (|yaw| <= 10) e bom: captura sozinho.
+    await quadro(t, f, bom(yaw: 5));
     await t.pumpAndSettle();
     expect(f.capturas, 1);
     expect(a.voltou, isTrue);
@@ -236,6 +259,158 @@ void main() {
     expect(a.voltou, isTrue);
     expect(a.saidas.single, isNull);
     expect(f.capturas, 0);
-    expect(f.paradas, greaterThanOrEqualTo(1));
+    expect(f.definitivos, 1);
+  });
+
+  testWidgets('titular, piscar: captura só num quadro bom depois do que cumpre',
+      (t) async {
+    final f = FonteFalsa();
+    final a = await abrir(
+        t, CameraRostoPage(provaDeVida: true, fonte: f, sorteio: Random(1)));
+    expect(find.text(textoDesafio[Desafio.piscar]!), findsOneWidget);
+    await quadro(t, f, bom(olhos: 0.9));
+    await quadro(t, f, bom(olhos: 0.1));
+    await quadro(t, f, bom(olhos: 0.95)); // cumpre aqui
+    expect(f.capturas, 0);
+    await quadro(t, f, bom(olhos: 0.95));
+    await t.pumpAndSettle();
+    expect(f.capturas, 1);
+    expect((a.saidas.single as FotoCapturada).provaDeVidaFeita, isTrue);
+  });
+
+  testWidgets('erro no stream do ML Kit → pop(CameraIndisponivel)', (t) async {
+    final f = FonteFalsa();
+    final a = await abrir(t, CameraRostoPage(provaDeVida: true, fonte: f));
+    f.erro();
+    await t.pumpAndSettle();
+    expect(a.saidas.single, isA<CameraIndisponivel>());
+  });
+
+  testWidgets('sair com a confirmação aberta fecha o diálogo e a tela',
+      (t) async {
+    final f = FonteFalsa();
+    final a = await abrir(t, CameraRostoPage(provaDeVida: false, fonte: f));
+    await quadro(t, f, escuro());
+    await t.tap(find.text('Usar esta foto'));
+    await t.pumpAndSettle();
+    expect(find.text(textoConfirmarFoto), findsOneWidget);
+    f.erro();
+    await t.pumpAndSettle();
+    expect(a.saidas.single, isA<CameraIndisponivel>());
+    expect(find.text(textoConfirmarFoto), findsNothing);
+    expect(find.text('abrir'), findsOneWidget); // voltou à tela de origem
+    expect(f.capturas, 0);
+  });
+
+  testWidgets('"Virar câmera" desabilitado até a primeira abertura terminar',
+      (t) async {
+    final abertura = Completer<void>();
+    final f = FonteFalsa(abertura: abertura);
+    await abrir(t, CameraRostoPage(provaDeVida: false, fonte: f));
+    await t.tap(find.text('Virar câmera'));
+    await t.pump();
+    expect(f.inicios, [true]);
+    abertura.complete();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Virar câmera'));
+    await t.pumpAndSettle();
+    expect(f.inicios, [true, false]);
+  });
+
+  testWidgets('trocar de câmera recomeça o desafio mesmo já cumprido',
+      (t) async {
+    final f = FonteFalsa();
+    final a = await abrir(
+        t, CameraRostoPage(provaDeVida: true, fonte: f, sorteio: sorteioVirar));
+    await quadro(t, f, escuro(yaw: 0));
+    await quadro(t, f, escuro(yaw: 20)); // cumpriu
+    expect(find.text('Pronto! Agora olhe para a câmera'), findsOneWidget);
+    await t.tap(find.text('Virar câmera'));
+    await t.pumpAndSettle();
+    expect(find.text(textoDesafio[Desafio.virar]!), findsOneWidget);
+    await quadro(t, f, bom(yaw: 0));
+    await quadro(t, f, bom(yaw: 0));
+    await t.pump(const Duration(seconds: 6));
+    expect(f.capturas, 0);
+    expect(find.text('Usar esta foto'), findsNothing);
+    expect(a.voltou, isFalse);
+  });
+
+  testWidgets('captura que falha no titular espera 2 s antes de tentar de novo',
+      (t) async {
+    final f = FonteFalsa(falhasCaptura: 1);
+    final a = await abrir(
+        t, CameraRostoPage(provaDeVida: true, fonte: f, sorteio: sorteioVirar));
+    await quadro(t, f, escuro(yaw: 0));
+    await quadro(t, f, escuro(yaw: 20)); // cumpriu
+    await quadro(t, f, bom(yaw: 0)); // tenta e falha
+    expect(f.capturas, 1);
+    await quadro(t, f, bom(yaw: 0));
+    await quadro(t, f, bom(yaw: 0));
+    expect(f.capturas, 1); // sem loop
+    expect(find.text('Usar esta foto'), findsOneWidget);
+    await t.pump(const Duration(seconds: 2));
+    await quadro(t, f, bom(yaw: 0));
+    await t.pumpAndSettle();
+    expect(f.capturas, 2);
+    expect(a.saidas.single, isA<FotoCapturada>());
+  });
+
+  group('app em segundo plano', () {
+    Future<void> ciclo(WidgetTester t, List<AppLifecycleState> estados) async {
+      for (final e in estados) {
+        t.binding.handleAppLifecycleStateChanged(e);
+        await t.pump();
+      }
+    }
+
+    const paraOFundo = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const deVolta = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+
+    testWidgets('para a câmera no fundo, ignora quadros e reabre na volta',
+        (t) async {
+      final f = FonteFalsa();
+      final a = await abrir(t,
+          CameraRostoPage(provaDeVida: true, fonte: f, sorteio: sorteioVirar));
+      await quadro(t, f, bom(yaw: 0)); // base do "virar"
+      await ciclo(t, paraOFundo);
+      expect(f.paradas, 1);
+      expect(f.definitivos, 0);
+      await quadro(t, f, escuro(yaw: 30)); // ignorado no fundo
+      // Timers pausados: o prazo de 20 s não corre no fundo.
+      await t.pump(const Duration(seconds: 25));
+      await ciclo(t, deVolta);
+      await t.pumpAndSettle();
+      expect(f.inicios, [true, true]);
+      expect(a.voltou, isFalse);
+      // O desafio seguiu de onde estava: base 0, virar 20 cumpre.
+      await quadro(t, f, escuro(yaw: 20));
+      expect(find.text('Pronto! Agora olhe para a câmera'), findsOneWidget);
+    });
+
+    testWidgets(
+        'inactive durante a abertura (alerta de permissão do iOS) não '
+        'para nem sai', (t) async {
+      final abertura = Completer<void>();
+      final f = FonteFalsa(abertura: abertura);
+      final a = await abrir(t, CameraRostoPage(provaDeVida: false, fonte: f));
+      await ciclo(t, [AppLifecycleState.inactive]);
+      abertura.complete();
+      await ciclo(t, [AppLifecycleState.resumed]);
+      await t.pumpAndSettle();
+      expect(f.paradas, 0);
+      expect(f.inicios, [true]);
+      expect(a.voltou, isFalse);
+      await quadro(t, f, bom());
+      expect(find.text('Foto boa'), findsOneWidget);
+    });
   });
 }

@@ -24,11 +24,49 @@ abstract class FonteCameraRosto {
 
   Future<XFile> capturar();
 
-  Future<void> parar();
+  /// Fecha a câmera (dá para [iniciar] de novo). Com [definitivo], a fonte
+  /// acaba: o stream [quadros] fecha e [iniciar] passa a lançar.
+  Future<void> parar({bool definitivo = false});
+}
+
+/// O [FonteCameraRosto.iniciar] foi atropelado por um `parar` (tela fechou
+/// ou o app foi para o fundo enquanto a câmera abria). Não é falta de câmera.
+class IniciarCancelado implements Exception {
+  const IniciarCancelado();
 }
 
 /// `camera` + ML Kit, tudo no aparelho: o quadro não sai do celular.
 class FonteCameraMlKit implements FonteCameraRosto {
+  /// Os parâmetros existem para os testes.
+  FonteCameraMlKit({
+    Future<List<CameraDescription>> Function()? cameras,
+    CameraController Function(CameraDescription)? criarControle,
+    FaceDetector Function()? criarDetector,
+  })  : _cameras = cameras ?? availableCameras,
+        _criarControle = criarControle ?? _controlePadrao,
+        _criarDetector = criarDetector ?? _detectorPadrao;
+
+  static CameraController _controlePadrao(CameraDescription camera) =>
+      CameraController(
+        camera,
+        ResolutionPreset.high,
+        enableAudio: false,
+        imageFormatGroup: Platform.isAndroid
+            ? ImageFormatGroup.nv21
+            : ImageFormatGroup.bgra8888,
+      );
+
+  static FaceDetector _detectorPadrao() => FaceDetector(
+        options: FaceDetectorOptions(
+          enableClassification: true,
+          performanceMode: FaceDetectorMode.fast,
+        ),
+      );
+
+  final Future<List<CameraDescription>> Function() _cameras;
+  final CameraController Function(CameraDescription) _criarControle;
+  final FaceDetector Function() _criarDetector;
+
   /// No máximo 5 análises por segundo.
   static const intervaloMinimo = Duration(milliseconds: 200);
 
@@ -48,27 +86,28 @@ class FonteCameraMlKit implements FonteCameraRosto {
   bool _ocupado = false;
   bool _detectorJaFuncionou = false;
 
+  /// Cada `parar` muda a geração: um `iniciar` que estava esperando
+  /// (câmeras, initialize) percebe que foi atropelado e descarta o que abriu.
+  int _geracao = 0;
+  bool _encerrada = false;
+
   @override
   Stream<QuadroRosto> get quadros => _quadros.stream;
 
   @override
   Future<void> iniciar({required bool frontal}) async {
+    if (_encerrada) throw StateError('fonte da câmera encerrada');
     await parar();
-    final cameras = await availableCameras();
+    final geracao = _geracao;
+    final cameras = await _cameras();
+    if (geracao != _geracao) throw const IniciarCancelado();
     final direcao =
         frontal ? CameraLensDirection.front : CameraLensDirection.back;
     final camera = cameras.where((c) => c.lensDirection == direcao).firstOrNull;
     if (camera == null) {
       throw CameraException('semCamera', 'Sem câmera ${direcao.name}');
     }
-    final controle = CameraController(
-      camera,
-      ResolutionPreset.high,
-      enableAudio: false,
-      imageFormatGroup: Platform.isAndroid
-          ? ImageFormatGroup.nv21
-          : ImageFormatGroup.bgra8888,
-    );
+    final controle = _criarControle(camera);
     try {
       // Permissão negada também cai aqui (CameraException).
       await controle.initialize();
@@ -76,20 +115,21 @@ class FonteCameraMlKit implements FonteCameraRosto {
       await controle.dispose();
       rethrow;
     }
+    if (geracao != _geracao) {
+      await controle.dispose();
+      throw const IniciarCancelado();
+    }
     _controle = controle;
     _camera = camera;
-    _detector = FaceDetector(
-      options: FaceDetectorOptions(
-        enableClassification: true,
-        performanceMode: FaceDetectorMode.fast,
-      ),
-    );
+    _detector = _criarDetector();
     _detectorJaFuncionou = false;
     _ultimaAnalise = null;
     _relogio
       ..reset()
       ..start();
     await controle.startImageStream(_aoQuadro);
+    // Um `parar` durante o startImageStream já levou controle e detector.
+    if (geracao != _geracao) throw const IniciarCancelado();
   }
 
   @override
@@ -116,7 +156,9 @@ class FonteCameraMlKit implements FonteCameraRosto {
   }
 
   @override
-  Future<void> parar() async {
+  Future<void> parar({bool definitivo = false}) async {
+    _geracao++;
+    if (definitivo) _encerrada = true;
     final c = _controle;
     final d = _detector;
     _controle = null;
@@ -133,6 +175,7 @@ class FonteCameraMlKit implements FonteCameraRosto {
         await d.close();
       } catch (_) {}
     }
+    if (definitivo && !_quadros.isClosed) await _quadros.close();
   }
 
   /// Quanto o buffer precisa girar (horário) para ficar em pé.
