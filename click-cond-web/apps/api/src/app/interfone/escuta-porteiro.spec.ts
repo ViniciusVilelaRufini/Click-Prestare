@@ -179,6 +179,50 @@ describe('escuta do porteiro — sobrenome em outra fala (17/12)', () => {
   });
 });
 
+describe('escuta do porteiro — revisão final 17/12', () => {
+  it('I-1: só a pergunta pelo destino ("pra quem", "nome do morador") marca a resposta como o morador', () => {
+    expect(ouvir(['Quem é?', 'Igor Ferreira']).estado.nome).toBe('Igor Ferreira');
+    expect(ouvir(['Quem é?', 'É o Igor']).estado.nome).toBe('Igor');
+    expect(ouvir(['Com quem eu falo?', 'Ana Souza']).estado.nome).toBe('Ana Souza');
+    expect(ouvir(['Quem fala?', 'Ana Souza']).estado.nome).toBe('Ana Souza');
+    expect(ouvir(['Quem gostaria?', 'Ana Souza']).estado.nome).toBe('Ana Souza');
+    expect(ouvir(['Qual o nome do morador?', 'Marcos Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Para quem?', 'Marcos Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Vai falar com quem?', 'Marcos Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Casa de quem?', 'Marcos Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Vai visitar quem?', 'Marcos Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Qual a moradora?', 'Ana Souza']).estado.nome).toBeNull();
+    expect(ouvir(['Apartamento de quem?', 'Ana Souza']).estado.nome).toBeNull();
+  });
+
+  it('I-2: confirmações, empresas de entrega e comida não viram sobrenome nem nome', () => {
+    for (const f of ['Ótimo', 'Joia', 'Legal', 'Top', 'Fechou', 'Fechado', 'Maravilha', 'Ciente', 'Obrigadão', 'Pera', 'Bacana', 'Excelente', 'Verdade', 'Sedex', 'Keeta', 'Shein', 'Pizza', 'Marmitex']) {
+      expect({ f, nome: ouvir(['meu nome é Ana', f]).estado.nome }).toEqual({ f, nome: 'Ana' });
+    }
+    expect(ouvir(['Ana.', 'Sedex.']).estado.nome).toBeNull();
+    expect(nomeSemGatilho('Ana Shein')).toBeNull();
+    expect(nomeSemGatilho('Pedro Pizza')).toBeNull();
+  });
+
+  it('m-1: sufixo depois de 1 palavra de nome ("Antônio" + "Neto"); "Dias" é sobrenome', () => {
+    expect(ouvir(['meu nome é Antônio', 'Neto']).estado.nome).toBe('Antônio Neto');
+    expect(ouvir(['meu nome é Carlos', 'Júnior']).estado.nome).toBe('Carlos Júnior');
+    expect(ouvir(['meu nome é Carlos', 'Junior']).estado.nome).toBe('Carlos Junior');
+    expect(ouvir(['meu nome é Paulo', 'Filho']).estado.nome).toBe('Paulo Filho');
+    expect(ouvir(['meu nome é Paulo', 'Sobrinho']).estado.nome).toBe('Paulo Sobrinho');
+    expect(ouvir(['Camila.', 'Dias.']).estado.nome).toBe('Camila Dias');
+    expect(nomeSemGatilho('Antônio Neto')).toBe('Antônio Neto');
+    expect(ouvir(['bom dia']).estado.nome).toBeNull();
+  });
+
+  it('m-5: "meu CPF é" sozinho recomeça a contagem dos dígitos', () => {
+    const { emitidos, estado } = ouvir(['dois dois', 'meu CPF é', 'cinco dois nove nove oito dois', 'dois quatro sete dois cinco']);
+    expect(emitidos[3]).toEqual({ cpf: '52998224725' });
+    expect(estado.digitos).toEqual([]);
+    expect(ouvir(['dois dois', 'meu CPF é']).estado.digitos).toEqual([]);
+  });
+});
+
 describe('escuta do porteiro — CPF ao longo de várias falas (17/12)', () => {
   it('grupos por extenso em três falas', () => {
     const { emitidos, estado } = ouvir(['cento e onze, quatrocentos e quarenta e quatro', 'setecentos e setenta e sete', 'trinta e cinco']);

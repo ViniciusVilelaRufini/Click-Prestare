@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { cpfValido } from '../common/documento.util';
+import { empresaDeEntregaNoTexto, PALAVRAS_COMIDA, textoComparavel } from '../common/entrega-interfone';
 import { PRENOMES } from './dados/nomes-brasil.dados';
 import { cpfNaFala, nomeNaFala, palavraForaDoNome, sequenciasNumericas } from './fala-escutada';
 import { nomeProprio } from './nome-falado';
@@ -78,7 +79,7 @@ const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos']);
  */
 const CONVERSA = new Set(
   (
-    'sim nao oi ola alo ok okay beleza blz bom boa dia dias tarde tardes noite noites tudo bem obrigado obrigada ' +
+    'sim nao oi ola alo ok okay beleza blz bom boa dia tarde tardes noite noites tudo bem obrigado obrigada ' +
     'brigado brigada valeu vlw isso esse essa este esta isto aquilo aqui ali la ai ta to tou entao pode posso abrir ' +
     'abre abriu aberto porta portao entrar entra entro sair chegou cheguei espera espere perai momento minuto ' +
     'minutinho segundo calma certo certa claro exato ne hein uhum aham hum hmm ham humm ahn eh opa eita nossa ' +
@@ -92,6 +93,7 @@ const CONVERSA = new Set(
     // Revisão 17/12: confirmações e falas do porteiro que vazam no microfone do facial.
     'perfeito liberado liberei liberando anotado anotei certinho correto confere exatamente show bola pronto ' +
     'positivo tranquilo aguarde momentinho confirmando prazer rapaz brigadao entendi combinado completo ' +
+    'otimo joia legal top fechou fechado maravilha ciente obrigadao pera bacana excelente verdade ' +
     // ... e marcas e empresas de entrega.
     'ifood magalu natura correios'
   ).split(' '),
@@ -119,7 +121,10 @@ const SOBRENOMES_COMUNS = new Set(
   ).split(' '),
 );
 
-/** No fim do nome, depois do sobrenome: "José da Silva Filho". */
+/**
+ * No fim do nome: "José da Silva Filho", "Antônio Neto". Revisão final 17/12 (m-1): vale depois de 1 palavra de
+ * nome, e sozinho na fala do sobrenome ("meu nome é Antônio" + "Neto").
+ */
 const SUFIXOS_DO_NOME = new Set('filho filha neto neta junior sobrinho segundo'.split(' '));
 
 const LETRAS_DO_NOME = /^\p{L}+(?:['’-]\p{L}+)*$/u;
@@ -136,6 +141,10 @@ function palavrasSoDeNome(fala: string, max: number, particulaNoComeco = false):
     .map((p) => p.replace(PONTUACAO_NAS_PONTAS, ''))
     .filter(Boolean);
   if (!palavras.length || palavras.length > max) return null;
+  // Revisão final 17/12 (I-2): empresa de entrega ("Sedex", "Keeta", "Shein") ou comida ("Pizza") não é nome.
+  if (empresaDeEntregaNoTexto(fala) || PALAVRAS_COMIDA.test(textoComparavel(fala))) return null;
+  // m-1: o sufixo sozinho é a fala do sobrenome ("Neto").
+  if (particulaNoComeco && palavras.length === 1 && SUFIXOS_DO_NOME.has(baixaSemAcento(palavras[0]))) return palavras;
   let deNome = 0;
   for (const [i, p] of palavras.entries()) {
     if (!LETRAS_DO_NOME.test(p)) return null;
@@ -144,7 +153,7 @@ function palavrasSoDeNome(fala: string, max: number, particulaNoComeco = false):
       if (i === palavras.length - 1 || (i === 0 && !particulaNoComeco)) return null;
       continue;
     }
-    if (i > 0 && i === palavras.length - 1 && SUFIXOS_DO_NOME.has(b) && deNome >= 2) continue;
+    if (i > 0 && i === palavras.length - 1 && SUFIXOS_DO_NOME.has(b) && deNome >= 1) continue;
     if (b.length < 2 || palavraForaDoNome(b) || CONVERSA.has(b)) return null;
     // Revisão 17/12: "seis", "meia", "dez" são número por extenso, nunca nome.
     if (trocarNumerosPorExtenso(p) !== textoSimples(p)) return null;
@@ -256,7 +265,8 @@ const anexadoAceitaSobrenome = (nome: string) =>
   chaves(nome).length < NOME_FECHA_COM && nome.split(' ').length < NOME_COM_SOBRENOME_MAX;
 
 /** A pergunta do porteiro pelo morador visitado ("pra quem?", "quem você vai visitar?"). */
-const PERGUNTA_QUEM = /(?:^| )quem(?: |$)/;
+const PERGUNTA_QUEM =
+  /(?:^| )(?:(?:pra|para) quem|falar com quem|casa de quem|visitar quem|moradora?|apartamento de|nome do morador)(?: |$)/;
 /** Gatilho que vale mesmo logo depois de "pra quem?". */
 const GATILHO_FORTE = /(?:^| )(?:meu nome e|me chamo|o nome e)(?: |$)/;
 
@@ -363,6 +373,11 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
   else {
     const novos = digitosDeCpf(texto);
     if (novos) cpf = somarDigitos(e, novos, agora);
+    else if (/(?:^| )cpf(?: |$)/.test(textoSimples(texto))) {
+      // Revisão final 17/12 (m-5): "meu CPF é" sozinho recomeça a contagem dos dígitos.
+      e.digitos = [];
+      e.digitos_em = agora;
+    }
   }
   if (cpf && cpf !== e.cpf) {
     e.cpf = cpf;
