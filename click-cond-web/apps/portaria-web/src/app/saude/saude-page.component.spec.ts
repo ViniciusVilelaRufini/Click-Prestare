@@ -278,6 +278,46 @@ describe('SaudePageComponent', () => {
     expect(m.ajuda.carregar.mock.invocationCallOrder[0]).toBeGreaterThan(m.saude.abrirConversaDiagnostico.mock.invocationCallOrder[0]);
   });
 
+  it('grupos rosto_duplicado e rosto_trocado aparecem em "Precisa de ação" (não em Pendências), com o título vindo da API', async () => {
+    const base = painelBase();
+    const m = montar({
+      ...base,
+      grupos: [
+        { tipo: 'rosto_duplicado', titulo: 'Possível cadastro duplicado', total: 1, itens: [item('rosto_duplicado', 5, 'conversar')] },
+        { tipo: 'rosto_trocado', titulo: 'Foto que parece de outra pessoa', total: 1, itens: [item('rosto_trocado', 6, 'conversar')] },
+        ...base.grupos,
+      ],
+    });
+    await estabilizar(m.fixture);
+    const acao = m.el.querySelector('[data-secao="acao"]')!;
+    const pend = m.el.querySelector('[data-secao="pendencias"]')!;
+    const tipos = Array.from(acao.querySelectorAll('[data-grupo]')).map((g) => g.getAttribute('data-grupo'));
+    expect(tipos).toEqual(expect.arrayContaining(['rosto_duplicado', 'rosto_trocado']));
+    expect(pend.querySelector('[data-grupo="rosto_duplicado"]')).toBeNull();
+    expect(pend.querySelector('[data-grupo="rosto_trocado"]')).toBeNull();
+    expect(acao.textContent).toContain('Possível cadastro duplicado');
+    expect(acao.textContent).toContain('Foto que parece de outra pessoa');
+  });
+
+  it('Resolver de item rosto_duplicado abre o "Pedir ajuda" com o diagnóstico (resposta chat)', async () => {
+    const m = montar({
+      ...painelBase(),
+      grupos: [{ tipo: 'rosto_duplicado', titulo: 'Possível cadastro duplicado', total: 1, itens: [item('rosto_duplicado', 5, 'conversar')] }],
+    });
+    await estabilizar(m.fixture);
+    await abrir(m, 'rosto_duplicado');
+    m.saude.resolver.mockReturnValue(of({ acao: 'chat', idExecucao: 'c'.repeat(32), rotulo: 'Morador 5 — 101' }));
+    m.botoes()[0].click();
+    await estabilizar(m.fixture);
+    expect(m.saude.abrirConversaDiagnostico).toHaveBeenCalledWith('c'.repeat(32));
+    expect(m.ajuda.abrir).toHaveBeenCalled();
+  });
+
+  it('textoParaQue menciona "possível cadastro duplicado"', () => {
+    const m = montar();
+    expect(m.fixture.componentInstance.textoParaQue).toContain('possível cadastro duplicado');
+  });
+
   it('404 vira toast "Esse item já foi resolvido" e recarrega', async () => {
     const m = montar();
     await estabilizar(m.fixture);

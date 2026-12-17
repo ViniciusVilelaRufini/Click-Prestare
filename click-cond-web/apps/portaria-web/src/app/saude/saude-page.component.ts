@@ -12,7 +12,7 @@ export const TEXTO_NAO_VERIFICADO = 'Não consegui ler isto agora';
 export const TEXTO_ITEM_RESOLVIDO = 'Esse item já foi resolvido';
 /** Para que serve a área (aparece no topo da aba em Configurações). */
 export const TEXTO_PARA_QUE_SERVE =
-  'O que está atrapalhando a portaria agora — rosto que não foi para o facial, foto ruim, aparelho fora do ar, PIN ou encomenda presa, morador sem o app ou sem o aceite da biometria — com o botão Resolver ao lado de cada item.';
+  'O que está atrapalhando a portaria agora — rosto que não foi para o facial, foto ruim, possível cadastro duplicado, aparelho fora do ar, PIN ou encomenda presa, morador sem o app ou sem o aceite da biometria — com o botão Resolver ao lado de cada item.';
 export const TEXTO_CORRECAO_FALHOU = 'Não deu certo agora. Tente de novo ou peça ajuda no botão Ajuda.';
 const ATUALIZAR_MS = 60_000;
 

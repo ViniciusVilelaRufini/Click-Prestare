@@ -127,4 +127,14 @@ describe('CrmDiagnosticoIaComponent', () => {
     expect(tabela).toContain('Foto salva');
     expect(q('[data-dia="2026-12-15"]').textContent).toContain('42');
   });
+
+  it('custo do Rekognition mostra as colunas "Coleção: guardar rosto", "Coleção: procurar duplicado" e "Foto trocada (comparação)"', () => {
+    const extra = ['indexar', 'buscar', 'comparar'].map((origem) => ({ dia: '2026-12-15', origem, imagens: 3 }));
+    const custo = { ...PLACAR.custo, rekognition: [...(PLACAR.custo.rekognition ?? []), ...extra] };
+    const { q } = render(jest.fn(() => of({ ...PLACAR, custo })));
+    const tabela = q('[data-custo]').textContent ?? '';
+    expect(tabela).toContain('Coleção: guardar rosto');
+    expect(tabela).toContain('Coleção: procurar duplicado');
+    expect(tabela).toContain('Foto trocada (comparação)');
+  });
 });

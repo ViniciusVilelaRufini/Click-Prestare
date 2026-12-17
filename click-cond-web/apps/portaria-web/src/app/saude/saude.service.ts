@@ -6,7 +6,7 @@ import { AuthService } from '../auth/auth.service';
 
 export interface VarreduraSaude { ligada: boolean; ultimaVarreduraEm: string | null }
 
-export type TipoItemSaude = 'foto_ruim' | 'foto_a_refazer' | 'rosto_erro' | 'rosto_pendente' | 'aguardando_aceite' | 'sem_app'
+export type TipoItemSaude = 'foto_ruim' | 'foto_a_refazer' | 'rosto_erro' | 'rosto_pendente' | 'rosto_duplicado' | 'rosto_trocado' | 'aguardando_aceite' | 'sem_app'
   | 'agente_offline' | 'aparelho_offline' | 'relogio' | 'pin_erro' | 'encomenda_sem_aviso';
 
 export interface AlvoSaude { tipo: string; id: number | null }

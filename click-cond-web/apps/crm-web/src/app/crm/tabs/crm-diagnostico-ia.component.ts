@@ -22,6 +22,9 @@ export const ROTULO_ORIGEM_IMAGEM: Record<string, string> = {
   na_hora: 'Foto na hora',
   varredura: 'Varredura noturna',
   salvar: 'Foto salva',
+  indexar: 'Coleção: guardar rosto',
+  buscar: 'Coleção: procurar duplicado',
+  comparar: 'Foto trocada (comparação)',
 };
 
 export const ROTULO_PARADA: Record<ParadaVarredura, string> = {
@@ -34,7 +37,7 @@ export const ROTULO_PARADA: Record<ParadaVarredura, string> = {
 };
 
 const PARADAS: ParadaVarredura[] = ['fim', 'teto', 'tempo', 'teto_dia', 'desligada', 'erro'];
-const ORIGENS_IMAGEM = ['ficha', 'na_hora', 'varredura', 'salvar'];
+const ORIGENS_IMAGEM = ['ficha', 'na_hora', 'varredura', 'salvar', 'indexar', 'buscar', 'comparar'];
 
 export function taxaPct(t: number | null | undefined): string {
   return t == null ? '—' : `${Math.round(t * 100)}%`;

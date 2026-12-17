@@ -30,7 +30,7 @@ export const AVISO_WALLET =
 
 /** Texto do cartão "Conferência noturna das fotos" (decisão do dono 2, R16; sem variação). */
 export const TEXTO_VARREDURA =
-  'À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial (só de quem autorizou a biometria) e mostra as ruins nesta lista. Desligar apaga essas conferências. A conferência na hora do cadastro continua.';
+  'À noite, a Prestare confere se as fotos novas dos cadastros servem para o reconhecimento facial e se o mesmo rosto aparece em dois cadastros (só de quem autorizou a biometria), e mostra o que achar nesta lista. Desligar apaga essas conferências e os rostos guardados para a comparação. A conferência na hora do cadastro continua.';
 
 type OpcaoCredenciais = { qr_app_habilitado: boolean; wallet_habilitado?: boolean };
 

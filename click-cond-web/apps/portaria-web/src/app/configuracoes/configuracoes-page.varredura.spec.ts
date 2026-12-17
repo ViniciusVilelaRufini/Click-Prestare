@@ -80,6 +80,13 @@ describe('ConfiguracoesPageComponent — conferência noturna das fotos', () => 
     expect(el.querySelector('[data-varredura-ultima]')?.textContent).toContain('Última conferência em 15/12');
   });
 
+  it('cartão mostra TEXTO_VARREDURA com "os rostos guardados para a comparação"', () => {
+    const { fixture, el } = render(SINDICO);
+    carregar(fixture, true);
+    expect(TEXTO_VARREDURA).toContain('os rostos guardados para a comparação');
+    expect(el.textContent).toContain('os rostos guardados para a comparação');
+  });
+
   it('porteiro não vê o cartão e a tela nem pergunta', () => {
     const { el } = render(PORTEIRO);
     expect(http.match((r) => r.url === URL_VARREDURA)).toHaveLength(0);
