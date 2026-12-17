@@ -489,6 +489,8 @@ model Moradores {
   face_sync_error  String?      @db.VarChar(500)
   tag_rfid         String?      @db.VarChar(50)
   qrcode_acesso    String?      @db.VarChar(100)
+  // refFoto(foto_pessoa) da selfie do titular tirada sem prova de vida (Entrega A, 17/12): só a ficha mostra.
+  foto_sem_prova_vida String?   @db.Char(64)
   // id do contato deste morador na Superlógica. Preenchido quando o Clique o
   // envia ao ERP; serve de trava de idempotência para não duplicar contato na
   // unidade a cada reedição.
@@ -3075,6 +3077,18 @@ model Fotos_Avaliacao {
   /// motivo curto da reprovação (quando ok = 0)
   motivo      String?  @db.VarChar(20)
   avaliada_em DateTime @db.DateTime(3)
+  /// Caixa do rosto (Entrega A, 17/12): frações da imagem endireitada pelo EXIF (parte visível).
+  /// Nulas com caixa_lida = 1: a foto não tem um rosto só.
+  rosto_esq   Float?   @db.Float
+  rosto_topo  Float?   @db.Float
+  rosto_larg  Float?   @db.Float
+  rosto_alt   Float?   @db.Float
+  /// Quality.Brightness do rosto (0–100)
+  brilho      Float?   @db.Float
+  /// 1 = linha escrita pelo código que lê a caixa (0 = linha antiga, sem caixa)
+  caixa_lida  Int      @default(0) @db.TinyInt
+  /// 1 = a cópia que vai ao terminal sai recortada (só a origem `salvar` e o Resolver da Saúde marcam)
+  recortar    Int      @default(0) @db.TinyInt
 
   @@map("fotos_avaliacao")
 }
