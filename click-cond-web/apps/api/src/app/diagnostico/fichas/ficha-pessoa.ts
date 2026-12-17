@@ -40,6 +40,12 @@ export const PRAZO_CONSULTA_MS = 4_000;
 export const PRAZO_FOTO_MS = 8_000;
 const JANELA_TENTATIVAS_MS = 24 * 3600_000;
 const JANELA_NAO_IDENTIFICADO_MS = 2 * 3600_000;
+/**
+ * Entrega A (Task 9): detalhe no fim da verificação `foto` do morador quando a selfie atual foi enviada pelo
+ * próprio titular sem prova de vida. Só informa: não muda o estado, não vira achado nem correção.
+ */
+export const TEXTO_SEM_PROVA_DE_VIDA = 'A foto foi enviada pelo próprio morador sem prova de vida (galeria ou câmera indisponível).';
+
 /** "Não identificado" só sugere regravar se o rosto foi gravado há mais que isto. */
 const GRAVADO_HA_MAIS_DE_MS = 10 * 60_000;
 const LIMITE_HISTORICO = 100;
@@ -162,6 +168,8 @@ interface Perfil {
   foto: string | null;
   /** Foto existe mas é só de registro (snapshot do interfone): para o facial vale como sem foto. */
   fotoSoDeRegistro?: boolean;
+  /** Só morador: a foto atual é a selfie do titular sem prova de vida (marca com o ref da foto). */
+  fotoSemProvaDeVida?: boolean;
   status: string | null;
   syncError: string | null;
   enrolledAt: Date | null;
@@ -185,6 +193,7 @@ interface MoradorFicha {
   id: number; id_condominio: number | null; nome: string; bloco: string | null; apartamento: string | null;
   id_user: number; tipo: string | null; data_nascimento: Date | null; extra2: string | null; foto_pessoa: string | null;
   face_sync_status: string | null; face_sync_error: string | null; face_enrolled_at: Date | null;
+  foto_sem_prova_vida: string | null;
 }
 
 const CAMPOS_ROSTO = { foto_pessoa: true, face_sync_status: true, face_sync_error: true, face_enrolled_at: true } as const;
@@ -331,7 +340,7 @@ export class FichaPessoa implements Ficha {
           where: { id: idMorador, id_condominio: idCondominio },
           select: {
             id: true, id_condominio: true, nome: true, bloco: true, apartamento: true, id_user: true, tipo: true,
-            data_nascimento: true, extra2: true, ...CAMPOS_ROSTO,
+            data_nascimento: true, extra2: true, foto_sem_prova_vida: true, ...CAMPOS_ROSTO,
           },
         }) as unknown as Promise<MoradorFicha | null>,
       PRAZO_CONSULTA_MS,
@@ -452,6 +461,7 @@ export class FichaPessoa implements Ficha {
       achados,
       podeTerRosto: cadastroOk && idadeOk && consentimentoOk,
       foto: m.foto_pessoa,
+      fotoSemProvaDeVida: !!m.foto_pessoa && !!m.foto_sem_prova_vida && m.foto_sem_prova_vida === refFoto(m.foto_pessoa),
       status: m.face_sync_status ?? null,
       syncError: m.face_sync_error ?? null,
       enrolledAt: m.face_enrolled_at ?? null,
@@ -800,6 +810,10 @@ export class FichaPessoa implements Ficha {
       } else {
         verificacoes.push(verif('foto', 'Foto', 'nao_verificado', `Não consegui conferir a foto: ${foto.motivo}.`));
       }
+    }
+    if (pf.fotoSemProvaDeVida) {
+      const vFoto = verificacoes.find((x) => x.codigo === 'foto');
+      if (vFoto) vFoto.texto = `${vFoto.texto} ${TEXTO_SEM_PROVA_DE_VIDA}`;
     }
 
     // Foto nova pelo app (R7): foto ruim, sem foto ou só de registro, rosto permitido, maior e com celular.

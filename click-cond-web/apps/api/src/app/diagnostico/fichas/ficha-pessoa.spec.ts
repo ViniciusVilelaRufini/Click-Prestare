@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { FichaPessoa, PRAZO_CONSULTA_MS } from './ficha-pessoa';
+import { FichaPessoa, PRAZO_CONSULTA_MS, TEXTO_SEM_PROVA_DE_VIDA } from './ficha-pessoa';
 import { ContextoFicha, QuemAge, ResultadoFicha } from '../diagnostico.tipos';
 import { VereditoFoto } from '../foto-qualidade.service';
 import { MARCA_TERMO_RESPONSAVEL } from '../../common/idade.util';
@@ -227,6 +227,44 @@ describe('FichaPessoa (morador)', () => {
     expect(facial.syncMorador).toHaveBeenCalledWith(812);
     expect(out.ok).toBe(true);
     expect(out.texto).toMatch(/Regravei o rosto de Ana/);
+  });
+
+  describe('Task 9: selfie sem prova de vida', () => {
+    const semMarca = async (veredito: VereditoFoto, extra: Record<string, unknown> = {}) => {
+      const { ficha } = montar({ veredito, morador: { ...moradorBase(), ...extra } });
+      return ficha.conferir(ctx, alvo);
+    };
+
+    it('marca bate com a foto atual → texto da verificação foto termina com TEXTO_SEM_PROVA_DE_VIDA e o estado é o mesmo de sem a marca', async () => {
+      for (const veredito of [{ estado: 'boa' }, { estado: 'ruim', motivo: 'de_lado' }] as VereditoFoto[]) {
+        const sem = await semMarca(veredito);
+        const com = await semMarca(veredito, { foto_sem_prova_vida: refFoto(moradorBase().foto_pessoa) });
+        expect(v(com, 'foto').texto.endsWith(TEXTO_SEM_PROVA_DE_VIDA)).toBe(true);
+        expect(v(com, 'foto').estado).toBe(v(sem, 'foto').estado);
+        expect(v(sem, 'foto').texto).not.toContain(TEXTO_SEM_PROVA_DE_VIDA);
+      }
+    });
+
+    it('marca de outra foto → texto sem o detalhe', async () => {
+      const r = await semMarca({ estado: 'boa' }, { foto_sem_prova_vida: refFoto('https://bucket/outra.jpg') });
+      expect(v(r, 'foto').texto).not.toContain(TEXTO_SEM_PROVA_DE_VIDA);
+    });
+
+    it('achados e correções iguais com ou sem a marca', async () => {
+      for (const veredito of [{ estado: 'boa' }, { estado: 'ruim', motivo: 'escuro' }] as VereditoFoto[]) {
+        const sem = await semMarca(veredito, { face_sync_status: 'pending' });
+        const com = await semMarca(veredito, { face_sync_status: 'pending', foto_sem_prova_vida: refFoto(moradorBase().foto_pessoa) });
+        expect(com.achados).toEqual(sem.achados);
+        expect(codigos(com)).toEqual(codigos(sem));
+        expect(com.verificacoes.map((x) => x.estado)).toEqual(sem.verificacoes.map((x) => x.estado));
+      }
+    });
+
+    it('a carga do morador lê a coluna da marca', async () => {
+      const { ficha, prisma } = montar();
+      await ficha.conferir(ctx, alvo);
+      expect(prisma.moradores.findFirst.mock.calls[0][0].select).toMatchObject({ foto_sem_prova_vida: true });
+    });
   });
 
   it('ficha: regravar avalia a foto antes de sincronizar', async () => {

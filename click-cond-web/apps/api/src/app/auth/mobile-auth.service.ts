@@ -20,6 +20,7 @@ import { type Gravados, StorageService } from '../common/storage/storage.service
 import { PREFIXOS_FOTO_CONTA, apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { FacialService } from '../facial/facial.service';
+import { refFoto } from '../diagnostico/envios.service';
 import { TenantAccessService, ehFuncionarioDoApp, type PermissaoFuncionario } from './tenant-access.service';
 import { MSG_CONTA_DE_OUTRO_CONDOMINIO, ehVinculoUnidadeRepetido, usuarioTemVinculoEmOutroCondominio, usuarioTemVinculoNoCondominio, usuariosComVinculoEmOutroCondominio } from '../common/vinculos-usuario.util';
 import { contaSoDaEquipeDoCondominio } from './conta-so-de-equipe.util';
@@ -5479,6 +5480,12 @@ export class MobileAuthService {
               ...(mor.data_nascimento && { data_nascimento: this.parseDate(mor.data_nascimento) }),
               ...(tipoEdicao && { tipo: tipoEdicao }),
               ...(photoUrl !== null && { foto_pessoa: photoUrl }),
+              // Entrega A (Task 9): só a autoedição que TROCA a foto marca a selfie sem prova de vida (galeria ou
+              // câmera indisponível) com o ref da foto; prova feita ou app antigo (sem o campo) limpa. Foto trocada
+              // por outra via deixa de bater com o ref e a marca some sozinha da ficha.
+              ...(autoedicao && !!photoUrl && photoUrl !== atual.foto_pessoa && {
+                foto_sem_prova_vida: mor.prova_vida === 'sem_prova' ? refFoto(photoUrl) : null,
+              }),
               ...(mor.extra1 !== undefined && { extra1: mor.extra1 || null }),
               ...(mor.extra2 !== undefined && { extra2: mor.extra2 || null }),
             },
