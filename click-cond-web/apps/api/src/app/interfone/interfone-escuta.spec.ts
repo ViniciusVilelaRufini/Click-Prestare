@@ -819,7 +819,7 @@ describe('InterfoneEscutaService — escuta do porteiro: janela, concorrência e
     expect(criar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), PORTEIRO_ESTADO_TTL_MS);
     await s.trecho(9, 'meu nome é Vinícius\nRufini');
     expect(trocar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), expect.anything(), PORTEIRO_ESTADO_TTL_MS);
-    expect(definir.mock.calls.filter((c) => String(c[0]).includes('porteiro'))).toHaveLength(0);
+    expect(definir.mock.calls.filter((c: unknown[]) => String(c[0]).includes('porteiro'))).toHaveLength(0);
     expect(PORTEIRO_ESTADO_TTL_MS).toBe(10 * 60_000);
   });
 

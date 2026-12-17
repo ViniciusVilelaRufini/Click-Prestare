@@ -1,4 +1,5 @@
 import { cpfValido } from '../common/documento.util';
+import { PRENOMES } from './dados/nomes-brasil.dados';
 import { DIGITO_FALADO } from './documento-falado';
 import { nomeProprio } from './nome-falado';
 import { textoSimples, trocarNumerosPorExtenso } from './unidade-falada';
@@ -75,6 +76,8 @@ export function sequenciasNumericas(fala: string): string[] {
   return sequencias;
 }
 
+/** "é o João": gatilho fraco, só no começo da fala e só com prenome conhecido (IBGE). */
+const GATILHO_E_O = /^\s*é (?:o|a)\s+/iu;
 const GATILHOS_NOME = [
   /\bmeu nome (?:e|é)\s+/iu,
   /\bme chamo\s+/iu,
@@ -82,7 +85,7 @@ const GATILHOS_NOME = [
   /\baqui (?:e|é) (?:o|a)\s+/iu,
   /\bsou\s+/iu,
   // Revisão 17/12: "é o João" (só no começo da fala: "o apartamento é o 106" não), "pode me chamar de", "o nome é".
-  /^\s*é (?:o|a)\s+/iu,
+  GATILHO_E_O,
   /\bpode (?:me )?chamar de\s+/iu,
   /\bo nome (?:e|é)\s+/iu,
 ];
@@ -152,6 +155,8 @@ function nomeNumaFala(t: string): string | null {
     }
     if (!palavras.length) continue;
     if (NAO_NOME.has(semAcento(palavras[0].toLocaleLowerCase('pt-BR')))) return null;
+    // Bancada 17/12: o "é o/a" é gatilho fraco — só com um prenome conhecido logo depois ("É o Igor.").
+    if (gatilho === GATILHO_E_O && !PRENOMES.has(textoSimples(palavras[0]))) return null;
     return nomeProprio(palavras.join(' '));
   }
   return null;

@@ -91,13 +91,32 @@ describe('escuta do porteiro — sobrenome em outra fala (17/12)', () => {
     expect(emitidos).toEqual([{ nome: 'Vinícius' }, { nome: 'João Silva' }]);
   });
 
-  it('não anexa: depois de ~30 s, fala que repete o nome, palavra que não é nome, nem a nome de 2 palavras dito com gatilho', () => {
+  it('não anexa: depois de ~30 s, fala que repete o nome, palavra que não é nome, sobrenome longo demais', () => {
     expect(ouvir(['meu nome é Vinícius', ['Rufini', 1_000_000 + 1_000 + SOBRENOME_JANELA_MS + 1]]).estado.nome).toBe('Vinícius');
     expect(ouvir(['meu nome é Vinícius', 'Vinícius']).emitidos).toEqual([{ nome: 'Vinícius' }, {}]);
     expect(ouvir(['meu nome é Vinícius', 'obrigado']).estado.nome).toBe('Vinícius');
     expect(ouvir(['meu nome é Vinícius', 'Rufini Vinícius']).estado.nome).toBe('Vinícius');
     expect(ouvir(['meu nome é Vinícius', 'Ana Maria Souza Lima']).estado.nome).toBe('Vinícius');
-    expect(ouvir(['meu nome é Vinícius Vilela', 'Rufini']).estado.nome).toBe('Vinícius Vilela');
+  });
+
+  it('bancada 17/12: nome dito com 2 ou 3 palavras aceita UM sobrenome solto (partícula no começo vale), até 5 palavras', () => {
+    expect(ouvir(['Meu nome é José Carlos.', 'Dos Santos.']).estado.nome).toBe('José Carlos dos Santos');
+    expect(ouvir(['meu nome é Vinícius Vilela', 'Rufini']).estado.nome).toBe('Vinícius Vilela Rufini');
+    expect(ouvir(['Maria de Fátima', 'Souza']).estado.nome).toBe('Maria de Fátima Souza');
+    // Outro nome inteiro não entra; o nome com sobrenome fecha; nunca mais de 5 palavras.
+    expect(ouvir(['meu nome é Ana Clara', 'Marcos Souza']).estado.nome).toBe('Ana Clara');
+    expect(ouvir(['Meu nome é José Carlos.', 'Dos Santos.', 'Souza']).estado.nome).toBe('José Carlos dos Santos');
+    expect(ouvir(['meu nome é Maria de Fátima', 'dos Santos']).estado.nome).toBe('Maria de Fátima dos Santos');
+    expect(ouvir(['meu nome é Maria de Fátima Souza', 'Lima']).estado.nome).toBe('Maria de Fátima Souza');
+  });
+
+  it('bancada 17/12: dígitos por extenso depois do nome nunca viram sobrenome e somam ao CPF', () => {
+    expect(ouvir(['Lucas Schmidt.', 'Três Oito Cinco.']).estado).toMatchObject({ nome: 'Lucas Schmidt', digitos: ['385'] });
+    expect(ouvir(['Márcio Rinaldi.', 'Noventa.']).estado).toMatchObject({ nome: 'Márcio Rinaldi', digitos: ['90'] });
+    expect(ouvir(['meu nome é Lucas', 'três, oito, cinco']).estado).toMatchObject({ nome: 'Lucas', digitos: ['385'] });
+    const { emitidos, estado } = ouvir(['Márcio Rinaldi.', 'Noventa.', 'Três, oito, cinco.', 'Um, dois, três.', 'Quatro, um, oito.']);
+    expect(estado.nome).toBe('Márcio Rinaldi');
+    expect(emitidos[4]).toEqual({ cpf: '90385123418' });
   });
 
   it('revisão 17/12: número por extenso, confirmação do porteiro e marca de entrega não viram sobrenome', () => {

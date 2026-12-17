@@ -47,7 +47,15 @@ const NOME_SOLTO_MAX = 4;
 const REPETICAO_NOVAS_MAX = 3;
 const SOBRENOME_MAX = 3;
 const NOME_TOTAL_MAX = 6;
-/** Com isto de palavras (fora as partículas), o nome deixa de aceitar sobrenome solto. */
+/** Bancada 17/12: o nome com o sobrenome solto fica com no máximo isto de palavras (partículas contam). */
+const NOME_COM_SOBRENOME_MAX = 5;
+/**
+ * O nome DITO (gatilho ou fala solta) com até isto de palavras (partículas contam) aceita sobrenome solto
+ * (bancada 17/12: "Meu nome é José Carlos." + "Dos Santos."). O nome que já ganhou sobrenome solto fecha com
+ * NOME_FECHA_COM: "Vinícius" + "Vilela" + "Rufini" para aí.
+ */
+const NOME_DITO_ABRE_ATE = 3;
+/** Com isto de palavras (fora as partículas), o nome que ganhou sobrenome solto deixa de aceitar outro. */
 const NOME_FECHA_COM = 3;
 
 export function escutaPorteiroVazia(): EstadoEscutaPorteiro {
@@ -157,9 +165,19 @@ function comSobrenome(nome: string, fala: string, aberto: boolean, naJanela: boo
     return novas > 0 && novas <= REPETICAO_NOVAS_MAX && !PARTICULAS.has(baixaSemAcento(palavras[0])) ? nomeProprio(palavras.join(' ')) : null;
   }
   if (!aberto || palavras.length > SOBRENOME_MAX || ditas.some((p) => atual.includes(p))) return null;
+  // Bancada 17/12: nome de 2+ palavras só ganha UM sobrenome ("Souza", "dos Santos"), nunca outro nome inteiro
+  // ("Ana Clara" + "Marcos Souza").
+  if (atual.length >= 2 && ditas.length !== 1) return null;
   const junto = `${nome} ${palavras.join(' ')}`;
-  return junto.split(' ').length <= NOME_TOTAL_MAX ? nomeProprio(junto) : null;
+  return junto.split(' ').length <= NOME_COM_SOBRENOME_MAX ? nomeProprio(junto) : null;
 }
+
+/** O nome dito (gatilho ou fala solta) aceita sobrenome solto quando tem até 3 palavras ("Maria de Fátima"). */
+const ditoAceitaSobrenome = (nome: string) =>
+  nome.split(' ').length <= NOME_DITO_ABRE_ATE;
+/** O nome que ganhou sobrenome solto aceita outro só enquanto tem menos de 3 palavras de nome. */
+const anexadoAceitaSobrenome = (nome: string) =>
+  chaves(nome).length < NOME_FECHA_COM && nome.split(' ').length < NOME_COM_SOBRENOME_MAX;
 
 /** A pergunta do porteiro pelo morador visitado ("pra quem?", "quem você vai visitar?"). */
 const PERGUNTA_QUEM = /(?:^| )quem(?: |$)/;
@@ -232,23 +250,23 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
     if (nome !== e.nome) r.nome = nome;
     e.nome = nome;
     e.nome_em = agora;
-    e.sobrenome_aberto = aberto && chaves(nome).length < NOME_FECHA_COM;
+    e.sobrenome_aberto = aberto;
   };
   // Revisão 17/12: depois de "pra quem?", só o gatilho forte ("meu nome é", "me chamo") vale.
   const respondeQuem = !!e.responde_quem;
   e.responde_quem = PERGUNTA_QUEM.test(textoSimples(texto));
   const comGatilho = respondeQuem && !GATILHO_FORTE.test(textoSimples(texto)) ? null : nomeNaFala(texto);
-  if (comGatilho) trocarNome(comGatilho, chaves(comGatilho).length === 1);
+  if (comGatilho) trocarNome(comGatilho, ditoAceitaSobrenome(comGatilho));
   else if (respondeQuem) {
     // a resposta é o morador visitado
   } else if (!e.nome) {
     const solto = nomeSemGatilho(texto);
-    if (solto) trocarNome(solto, chaves(solto).length === 1);
+    if (solto) trocarNome(solto, ditoAceitaSobrenome(solto));
   } else {
     const naJanela = agora - e.nome_em <= SOBRENOME_JANELA_MS;
     const aberto = e.sobrenome_aberto && naJanela;
     const completo = comSobrenome(e.nome, texto, aberto, naJanela);
-    if (completo) trocarNome(completo, aberto);
+    if (completo) trocarNome(completo, anexadoAceitaSobrenome(completo));
   }
 
   let cpf = cpfNaFala(texto);

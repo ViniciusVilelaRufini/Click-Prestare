@@ -41,12 +41,13 @@ describe('fala-escutada', () => {
   });
   it('revisão 17/12: gatilhos "é o/a" (no começo da fala), "pode chamar de" e "o nome é"', () => {
     expect(nomeNaFala('É o Vinícius')).toBe('Vinícius');
+    expect(nomeNaFala('É o Igor.')).toBe('Igor');
     expect(nomeNaFala('é a Thaís Souza')).toBe('Thaís Souza');
     expect(nomeNaFala('pode me chamar de Vini')).toBe('Vini');
     expect(nomeNaFala('pode chamar de Conceição')).toBe('Conceição');
     expect(nomeNaFala('o nome é Luiz Henrique')).toBe('Luiz Henrique');
     // "é o" no meio da fala, número, entrega ou parente não são nome.
-    for (const f of ['o apartamento é o 106', 'É o 106', 'é a entrega do ifood', 'é o primo dele', 'é o pessoal da obra', 'é o seguinte', 'é o pai do Marcos', 'o nome dele é Marcos']) {
+    for (const f of ['o apartamento é o 106', 'É o 106', 'é a entrega do ifood', 'é o primo dele', 'é o pessoal da obra', 'é o seguinte', 'é o pai do Marcos', 'o nome dele é Marcos', 'é o apartamento 106', 'é o Fulano', 'é a Fulana de Tal']) {
       expect({ f, nome: nomeNaFala(f) }).toEqual({ f, nome: null });
     }
   });
