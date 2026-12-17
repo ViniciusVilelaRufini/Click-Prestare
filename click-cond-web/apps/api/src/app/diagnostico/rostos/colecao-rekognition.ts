@@ -1,4 +1,4 @@
-import { opcoesClienteRekognition, PRAZO_REKOGNITION_MS } from '../../interfone/foto-rosto';
+import { opcoesClienteRekognition, PRAZO_REKOGNITION_MS, regiaoRekognition } from '../../interfone/foto-rosto';
 
 /**
  * Entrega C (17/12): coleção de rostos do Rekognition por condomínio (`prestare-cond-<id>`, sa-east-1, role da
@@ -19,6 +19,12 @@ const LOTE_APAGAR = 4096;
 const PAGINA_LISTAR = 4096;
 /** Trava contra NextToken que não acaba (4096 × 200 rostos é muito mais que um condomínio). */
 const MAX_PAGINAS_LISTAR = 200;
+
+/**
+ * A coleção guarda vetores de rosto de forma permanente: só opera em São Paulo. `REKOGNITION_REGIAO` apontando para
+ * outra região faz toda ação da coleção lançar (`RegiaoRekognitionProibida`) antes de falar com a Amazon.
+ */
+export const REGIAO_COLECAO = 'sa-east-1';
 
 export function nomeColecao(idCondominio: number): string {
   return `prestare-cond-${idCondominio}`;
@@ -81,8 +87,14 @@ export class ColecaoRekognition implements ClienteColecao {
   }
 
   private async sdk() {
+    if (regiaoRekognition() !== REGIAO_COLECAO) {
+      throw Object.assign(new Error('A coleção de rostos só opera em sa-east-1'), { name: 'RegiaoRekognitionProibida' });
+    }
     const sdk = await import('@aws-sdk/client-rekognition');
-    this.cliente ??= new sdk.RekognitionClient(opcoesClienteRekognition()) as unknown as ClienteRekognitionColecao;
+    this.cliente ??= new sdk.RekognitionClient({
+      ...opcoesClienteRekognition(),
+      region: REGIAO_COLECAO,
+    }) as unknown as ClienteRekognitionColecao;
     return { sdk, cliente: this.cliente };
   }
 

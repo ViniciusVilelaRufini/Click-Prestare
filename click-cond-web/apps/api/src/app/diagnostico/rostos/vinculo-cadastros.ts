@@ -36,16 +36,23 @@ export function nomeNormalizado(nome: string | null | undefined): string {
     .trim();
 }
 
+/** Bloco/apartamento normalizados (sem acento, minúsculas, sem espaços nas pontas). */
+function unidade(c: CadastroRosto): string {
+  return `${nomeNormalizado(c.bloco)}|${nomeNormalizado(c.apartamento)}`;
+}
+
 /**
- * Mesma pessoa (nada de aviso): mesmo cadastro; mesmo documento (só dígitos, ≥ 5); mesma conta (morador em duas
- * unidades); ou mesmo nome normalizado, salvo quando os dois têm data de nascimento e as datas diferem.
+ * Mesma pessoa (nada de aviso): mesmo cadastro; mesmo documento (só dígitos, ≥ 5); mesma conta em unidades
+ * DIFERENTES (morador em duas unidades); ou mesmo nome normalizado, salvo quando os dois têm data de nascimento e
+ * as datas diferem. Mesma conta na MESMA unidade não basta: o `Users` é reaproveitado por e-mail (um casal com o
+ * mesmo e-mail), então ali quem decide é o documento e o nome.
  */
 export function saoMesmaPessoa(a: CadastroRosto, b: CadastroRosto): boolean {
   if (a.tipo === b.tipo && a.id === b.id) return true;
   const docA = somenteDigitos(a.doc);
   const docB = somenteDigitos(b.doc);
   if (docA.length >= MIN_DIGITOS_DOC && docA === docB) return true;
-  if (a.idUser != null && a.idUser > 0 && a.idUser === b.idUser) return true;
+  if (a.idUser != null && a.idUser > 0 && a.idUser === b.idUser && unidade(a) !== unidade(b)) return true;
   const nomeA = nomeNormalizado(a.nome);
   if (nomeA && nomeA === nomeNormalizado(b.nome)) {
     return !(a.nascimento && b.nascimento && a.nascimento !== b.nascimento);

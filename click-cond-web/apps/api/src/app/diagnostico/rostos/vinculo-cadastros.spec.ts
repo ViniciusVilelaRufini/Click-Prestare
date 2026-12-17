@@ -46,6 +46,16 @@ describe('vinculo-cadastros: quando NÃO é duplicado', () => {
     expect(saoMesmaPessoa(a, { ...b, idUser: 56 })).toBe(false);
   });
 
+  it('mesmo id_user na MESMA unidade com nomes diferentes → false (Users reaproveitado por e-mail: casal)', () => {
+    const a = cad({ tipo: 'morador', id: 10, nome: 'Paulo Souza', idUser: 55, bloco: 'A', apartamento: '11' });
+    const b = cad({ tipo: 'morador', id: 11, nome: 'Carla Souza', idUser: 55, bloco: ' a ', apartamento: '11' });
+    expect(saoMesmaPessoa(a, b)).toBe(false);
+    // Na mesma unidade, documento e nome continuam decidindo.
+    expect(saoMesmaPessoa(a, { ...b, doc: '12345678' })).toBe(false);
+    expect(saoMesmaPessoa({ ...a, doc: '12345678' }, { ...b, doc: '12.345.678' })).toBe(true);
+    expect(saoMesmaPessoa(a, { ...b, nome: 'paulo  souza' })).toBe(true);
+  });
+
   it('mesmo nome normalizado ("José  da Silva" × "jose da silva") sem data de nascimento num dos lados → true', () => {
     const a = cad({ tipo: 'morador', id: 1, nome: 'José  da Silva', nascimento: '1980-01-02', idUser: 9 });
     const b = cad({ tipo: 'pessoa', id: 2, nome: 'jose da silva' });

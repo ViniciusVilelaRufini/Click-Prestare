@@ -183,19 +183,63 @@ describe('colecao-rekognition', () => {
     await expect(new ColecaoRekognition(negado as any).listarRostos('c')).rejects.toMatchObject({ name: 'AccessDeniedException' });
   });
 
+  /** Roda com `REKOGNITION_REGIAO` trocado e devolve o valor de antes (ou a ausência dele). */
+  async function comRegiao(valor: string | undefined, fn: () => Promise<void>) {
+    const antes = process.env['REKOGNITION_REGIAO'];
+    if (valor === undefined) delete process.env['REKOGNITION_REGIAO'];
+    else process.env['REKOGNITION_REGIAO'] = valor;
+    try {
+      await fn();
+    } finally {
+      if (antes === undefined) delete process.env['REKOGNITION_REGIAO'];
+      else process.env['REKOGNITION_REGIAO'] = antes;
+    }
+  }
+
   it('cliente criado com opcoesClienteRekognition() (região sa-east-1 por padrão)', async () => {
-    delete process.env['REKOGNITION_REGIAO'];
-    construidos.length = 0;
-    const c = new ColecaoRekognition();
-    await c.listarRostos('prestare-cond-7');
-    await c.apagarColecao('prestare-cond-7');
-    // Um cliente só, criado sob demanda com as mesmas opções do detector (região, role, prazo, uma tentativa).
-    expect(construidos).toHaveLength(1);
-    expect(construidos[0]).toEqual(opcoesClienteRekognition());
-    expect(construidos[0]).toMatchObject({
-      region: 'sa-east-1',
-      maxAttempts: 1,
-      requestHandler: expect.objectContaining({ requestTimeout: PRAZO_REKOGNITION_MS }),
+    await comRegiao(undefined, async () => {
+      construidos.length = 0;
+      const c = new ColecaoRekognition();
+      await c.listarRostos('prestare-cond-7');
+      await c.apagarColecao('prestare-cond-7');
+      // Um cliente só, criado sob demanda com as mesmas opções do detector (região, role, prazo, uma tentativa).
+      expect(construidos).toHaveLength(1);
+      expect(construidos[0]).toEqual(opcoesClienteRekognition());
+      expect(construidos[0]).toMatchObject({
+        region: 'sa-east-1',
+        maxAttempts: 1,
+        requestHandler: expect.objectContaining({ requestTimeout: PRAZO_REKOGNITION_MS }),
+      });
+    });
+  });
+
+  it('região fixa: REKOGNITION_REGIAO fora de sa-east-1 → toda ação lança antes de falar com a Amazon', async () => {
+    await comRegiao('us-east-1', async () => {
+      construidos.length = 0;
+      const injetado = clienteFalso(() => ({}));
+      const c = new ColecaoRekognition(injetado as any);
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff]);
+      for (const acao of [
+        () => c.garantirColecao('c'),
+        () => c.buscar('c', jpeg),
+        () => c.indexar('c', jpeg, 'pessoa:1'),
+        () => c.apagarRostos('c', ['f1']),
+        () => c.apagarColecao('c'),
+        () => c.listarRostos('c'),
+      ]) {
+        await expect(acao()).rejects.toMatchObject({ name: 'RegiaoRekognitionProibida' });
+      }
+      expect(injetado.send).not.toHaveBeenCalled();
+      await expect(new ColecaoRekognition().listarRostos('c')).rejects.toMatchObject({ name: 'RegiaoRekognitionProibida' });
+      expect(construidos).toHaveLength(0);
+    });
+  });
+
+  it('região fixa: o cliente nasce com region sa-east-1 (REKOGNITION_REGIAO = sa-east-1 explícito)', async () => {
+    await comRegiao(' sa-east-1 ', async () => {
+      construidos.length = 0;
+      await new ColecaoRekognition().listarRostos('c');
+      expect(construidos[0]).toMatchObject({ region: 'sa-east-1' });
     });
   });
 });
