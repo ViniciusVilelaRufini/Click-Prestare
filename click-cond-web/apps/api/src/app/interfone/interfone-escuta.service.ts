@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { escutaPorteiroVazia, ouvirFala, type EstadoEscutaPorteiro } from './escuta-porteiro';
+import { escutaPorteiroVazia, inicioDasFalasNovas, marcaDaFala, ouvirFala, type EstadoEscutaPorteiro } from './escuta-porteiro';
 import { entregaNaFala, juntarSugestao, sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
 import { InterfoneService, ehResponsavelDaChamada } from './interfone.service';
@@ -38,6 +38,10 @@ const FIM_LEMBRADO_MS = 10 * 60_000;
 export const MORADOR_DEPOIS_DO_FIM_MS = 10 * 60_000;
 /** Teto de uma escuta do morador sem o fim (o serviço de voz caiu): a conversa dura no máximo 3 min. */
 export const MORADOR_TETO_MS = 30 * 60_000;
+/** Revisão 17/12: o estado da escuta do porteiro vence 10 min depois da última fala gravada (sem o fim). */
+export const PORTEIRO_ESTADO_TTL_MS = 10 * 60_000;
+/** Gravação do estado do porteiro em conflito (outra instância gravou no meio): relê e reprocessa até isto. */
+const PORTEIRO_TENTATIVAS = 3;
 
 /** O que o app do morador que atendeu lê da escuta (CPF completo: só a API usa, nunca vai ao app). */
 export interface EscutaDoMorador {
@@ -66,6 +70,14 @@ const chaveFim = (id: number) => `interfone:escuta:fim:${id}`;
 const chaveMorador = (id: number) => `interfone:escuta:morador:${id}`;
 /** Escuta do porteiro (17/12): o que a chamada já ouviu (nome, CPF e dígitos dele), sem texto de fala. */
 const chavePorteiro = (id: number) => `interfone:escuta:porteiro:${id}`;
+/**
+ * O que fica guardado da escuta do porteiro: o que a chamada ouviu e as marcas (sha256 curto) das falas da
+ * última janela processada, para saber quais linhas do trecho são novas. Nunca o texto; as marcas nunca vão a log.
+ */
+interface EscutaPorteiroGuardada {
+  ouvido: EstadoEscutaPorteiro;
+  janela: string[];
+}
 
 function escutaVazia(escuta: EstadoEscuta): EscutaDoMorador {
   return { escuta, nome: null, cpf: null, motivo: null, entrega: false, empresa: null };
@@ -255,39 +267,64 @@ export class InterfoneEscutaService {
   }
 
   /**
-   * Escuta 17/12: o trecho é a janela das últimas falas (uma por linha) e só a fala NOVA — a última linha —
-   * entra, com o que a chamada já ouviu (nome, sobrenome, dígitos do CPF; escuta-porteiro.ts). Sem estado
-   * guardado (primeiro trecho da escuta), todas as linhas entram, em ordem. Devolve o nome completo e o CPF só
-   * quando mudaram, e a empresa da entrega dita na fala nova. O estado fica no EstadoCompartilhado (as duas
-   * instâncias) pelo tempo da chamada e some no início e no fim da escuta; banco com erro: segue sem estado.
+   * Escuta 17/12: o trecho é a janela das últimas falas (uma por linha); entram só as falas que vêm DEPOIS da
+   * sobreposição com a última janela processada (revisão 17/12, inicioDasFalasNovas): reenvio e trecho atrasado
+   * não entram de novo, e as falas de um POST perdido entram junto com a seguinte. Sem estado (primeiro trecho),
+   * todas. Cada fala nova passa por ouvirFala (nome, sobrenome, dígitos do CPF; escuta-porteiro.ts). Devolve o
+   * nome completo e o CPF só quando mudaram, e a empresa da entrega dita numa fala nova.
+   *
+   * Duas instâncias: grava com troca condicional (criarSeAusente no primeiro trecho, substituirSe depois); em
+   * conflito relê e reprocessa, até 3 vezes. O estado vence em 10 min e some no início e no fim da escuta. Banco
+   * com erro na leitura: ouve a janela toda sem estado e não grava.
    */
   private async ouvirFalasNovas(id: number, texto: string): Promise<Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'>> {
-    let guardado: EstadoEscutaPorteiro | null = null;
-    try {
-      guardado = (await this.estadoComp.obter<EstadoEscutaPorteiro>(chavePorteiro(id)))?.valor ?? null;
-    } catch {
-      this.logger.warn(`escuta porteiro chamada=${id} estado indisponível`);
-    }
     const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
-    const novas = guardado ? linhas.slice(-1) : linhas;
-    let estado = guardado ?? escutaPorteiroVazia();
+    const marcas = linhas.map(marcaDaFala);
+    const chave = chavePorteiro(id);
+    for (let tentativa = 0; tentativa < PORTEIRO_TENTATIVAS; tentativa++) {
+      let lido: EscutaPorteiroGuardada | null;
+      try {
+        // Num conflito, a escuta pode ter acabado no meio: o trecho não recria o estado.
+        if (tentativa > 0 && (await this.terminou(id))) return {};
+        lido = (await this.estadoComp.obter<EscutaPorteiroGuardada>(chave))?.valor ?? null;
+      } catch {
+        this.logger.warn(`escuta porteiro chamada=${id} estado indisponível`);
+        return this.ouvirLinhas(escutaPorteiroVazia(), linhas).r;
+      }
+      // Guardado num formato antigo (antes da janela): recomeça, trocando a linha lida.
+      const guardado = lido?.ouvido && Array.isArray(lido.janela) ? lido : null;
+      const desde = inicioDasFalasNovas(guardado?.janela ?? null, marcas);
+      if (guardado && desde >= linhas.length) return {};
+      const { estado, r } = this.ouvirLinhas(guardado?.ouvido ?? escutaPorteiroVazia(), linhas.slice(desde));
+      const novo: EscutaPorteiroGuardada = { ouvido: estado, janela: marcas };
+      try {
+        const gravou = lido
+          ? await this.estadoComp.substituirSe(chave, lido, novo, PORTEIRO_ESTADO_TTL_MS)
+          : await this.estadoComp.criarSeAusente(chave, novo, PORTEIRO_ESTADO_TTL_MS);
+        if (gravou) return r;
+      } catch {
+        this.logger.warn(`escuta porteiro chamada=${id} estado não gravado`);
+        return r;
+      }
+    }
+    this.logger.warn(`escuta porteiro chamada=${id} estado em conflito tentativas=${PORTEIRO_TENTATIVAS}`);
+    return {};
+  }
+
+  /** As falas novas, em ordem, sobre o que a chamada já ouviu (sem banco). */
+  private ouvirLinhas(inicial: EstadoEscutaPorteiro, falas: string[]): { estado: EstadoEscutaPorteiro; r: Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'> } {
+    let estado = inicial;
     const r: Pick<SugestaoPorteiro, 'nome' | 'cpf' | 'empresa'> = {};
-    for (const fala of novas) {
-      const ouvido = ouvirFala(estado, fala, this.agora());
+    const agora = this.agora();
+    for (const fala of falas) {
+      const ouvido = ouvirFala(estado, fala, agora);
       estado = ouvido.estado;
       if (ouvido.nome) r.nome = ouvido.nome;
       if (ouvido.cpf) r.cpf = ouvido.cpf;
       const empresa = entregaNaFala(fala)?.empresa;
       if (empresa) r.empresa = empresa;
     }
-    if (!guardado || JSON.stringify(estado) !== JSON.stringify(guardado)) {
-      try {
-        await this.estadoComp.definir(chavePorteiro(id), estado, MORADOR_TETO_MS);
-      } catch {
-        this.logger.warn(`escuta porteiro chamada=${id} estado não gravado`);
-      }
-    }
-    return r;
+    return { estado, r };
   }
 
   /** Unidades do condomínio visíveis ao portão da chamada, guardadas 60 s por chamada. */
@@ -355,9 +392,11 @@ export class InterfoneEscutaService {
     this.fotos?.pararCacaDoRosto(id);
     this.unidadesDaChamada.delete(id);
     // O que a escuta do porteiro ouviu (o CPF e os dígitos dele) some com o fim, seja qual for o escopo agora.
-    await this.estadoComp.remover(chavePorteiro(id));
+    await this.esquecerPorteiro(id);
     if (!noEscopo(c)) return { ok: true };
     await this.lembrarFim(id);
+    // Revisão 17/12: de novo depois do lembrarFim — um trecho em andamento pode ter gravado entre os dois.
+    await this.esquecerPorteiro(id);
     let estado: EstadoEscuta = mapeado;
     // O snoop pode cair antes da origem quando o visitante desliga: o `erro` chega com a chamada ainda
     // atendida e o encerramento logo atrás. Reconfere uma vez para mostrar "escuta encerrada".
@@ -435,6 +474,15 @@ export class InterfoneEscutaService {
 
   private async terminou(id: number): Promise<boolean> {
     return (await this.estadoComp.obter(chaveFim(id))) !== null;
+  }
+
+  /** Apaga o estado da escuta do porteiro; erro no banco não impede o fim (o estado vence em 10 min). */
+  private async esquecerPorteiro(id: number): Promise<void> {
+    try {
+      await this.estadoComp.remover(chavePorteiro(id));
+    } catch {
+      this.logger.warn(`escuta porteiro chamada=${id} estado não removido`);
+    }
   }
 
   private lembrarFim(id: number): Promise<void> {

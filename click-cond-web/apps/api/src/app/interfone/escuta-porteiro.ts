@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { cpfValido } from '../common/documento.util';
 import { PRENOMES } from './dados/nomes-brasil.dados';
 import { cpfNaFala, nomeNaFala, palavraForaDoNome, sequenciasNumericas } from './fala-escutada';
@@ -261,4 +262,38 @@ export function ouvirFala(anterior: EstadoEscutaPorteiro, fala: string, agora: n
     r.cpf = cpf;
   }
   return r;
+}
+
+/**
+ * Revisão 17/12: marca curta de uma fala (sha256, 16 hex) para reconhecer a janela já ouvida sem guardar o
+ * texto. Fica só no estado da chamada; nunca vai a log.
+ */
+export function marcaDaFala(fala: string): string {
+  return createHash('sha256').update(String(fala ?? '').replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
+}
+
+/**
+ * Revisão 17/12: de qual linha em diante a janela `nova` (marcas das falas, em ordem) traz falas que a chamada
+ * ainda não ouviu, comparando com a última janela processada (`guardada`):
+ * - sem guardada (primeiro trecho): todas (0);
+ * - o fim da guardada é o começo da nova (janela deslizante, inclusive com POSTs perdidos no meio): o que
+ *   vem depois da sobreposição; reenvio idêntico: nada;
+ * - a nova termina dentro da guardada (trecho atrasado ou fora de ordem): nada;
+ * - nenhuma sobreposição (perdeu mais que a janela): todas.
+ * Devolve o índice da primeira fala nova (`nova.length` = nada novo).
+ */
+export function inicioDasFalasNovas(guardada: readonly string[] | null, nova: readonly string[]): number {
+  if (!guardada) return 0;
+  for (let k = Math.min(guardada.length, nova.length); k > 0; k--) {
+    let igual = true;
+    for (let i = 0; i < k && igual; i++) igual = guardada[guardada.length - k + i] === nova[i];
+    if (igual) return k;
+  }
+  for (let p = guardada.length - 1; p >= 0; p--) {
+    const m = Math.min(nova.length, p + 1);
+    let igual = true;
+    for (let i = 0; i < m && igual; i++) igual = nova[nova.length - 1 - i] === guardada[p - i];
+    if (igual) return nova.length;
+  }
+  return 0;
 }

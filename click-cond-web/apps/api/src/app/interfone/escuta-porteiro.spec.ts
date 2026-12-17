@@ -1,4 +1,4 @@
-import { CPF_JANELA_MS, escutaPorteiroVazia, nomeSemGatilho, ouvirFala, SOBRENOME_JANELA_MS, type EstadoEscutaPorteiro } from './escuta-porteiro';
+import { CPF_JANELA_MS, escutaPorteiroVazia, inicioDasFalasNovas, marcaDaFala, nomeSemGatilho, ouvirFala, SOBRENOME_JANELA_MS, type EstadoEscutaPorteiro } from './escuta-porteiro';
 
 /** Ouve as falas em sequência (uma por segundo, ou nos instantes dados) e devolve o estado e o que foi emitido. */
 function ouvir(falas: (string | [string, number])[], estado: EstadoEscutaPorteiro = escutaPorteiroVazia()) {
@@ -183,5 +183,31 @@ describe('escuta do porteiro — CPF ao longo de várias falas (17/12)', () => {
   it('o mesmo CPF ouvido de novo não é emitido de novo', () => {
     const { emitidos } = ouvir(['meu cpf é 529.982.247-25', 'é 529.982.247-25']);
     expect(emitidos).toEqual([{ cpf: '52998224725' }, {}]);
+  });
+});
+
+describe('escuta do porteiro — falas novas da janela (revisão 17/12)', () => {
+  it('marca curta (16 hex), igual para a mesma fala (espaços não contam)', () => {
+    expect(marcaDaFala('meu nome é Ana')).toMatch(/^[0-9a-f]{16}$/);
+    expect(marcaDaFala(' meu  nome é Ana ')).toBe(marcaDaFala('meu nome é Ana'));
+    expect(marcaDaFala('meu nome é Ana')).not.toBe(marcaDaFala('meu nome é Ano'));
+  });
+
+  it('primeiro trecho, janela deslizante, reenvio, POST perdido, atrasado e fora de ordem', () => {
+    expect(inicioDasFalasNovas(null, ['a', 'b'])).toBe(0);
+    expect(inicioDasFalasNovas(['a'], ['a', 'b'])).toBe(1);
+    expect(inicioDasFalasNovas(['a', 'b', 'c'], ['b', 'c', 'd'])).toBe(2);
+    expect(inicioDasFalasNovas(['a', 'b', 'c'], ['a', 'b', 'c'])).toBe(3); // reenvio
+    expect(inicioDasFalasNovas(['a', 'b', 'c'], ['c', 'd', 'e'])).toBe(1); // um POST perdido
+    expect(inicioDasFalasNovas(['a', 'b', 'c'], ['d', 'e', 'f'])).toBe(0); // perdeu a janela inteira
+    expect(inicioDasFalasNovas(['a', 'b', 'c'], ['a', 'b'])).toBe(2); // atrasado
+    expect(inicioDasFalasNovas(['c', 'd', 'e'], ['b', 'c', 'd'])).toBe(3); // fora de ordem
+    expect(inicioDasFalasNovas(['b', 'c'], ['a', 'b', 'c'])).toBe(3);
+  });
+
+  it('fala repetida ("sim", "sim") não confunde a sobreposição', () => {
+    expect(inicioDasFalasNovas(['x', 'sim'], ['x', 'sim', 'sim'])).toBe(2);
+    expect(inicioDasFalasNovas(['sim', 'x', 'sim'], ['x', 'sim', 'sim'])).toBe(2);
+    expect(inicioDasFalasNovas(['a', 'sim', 'b'], ['x', 'y', 'sim'])).toBe(0);
   });
 });

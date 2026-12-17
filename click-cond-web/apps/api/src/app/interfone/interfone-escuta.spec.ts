@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneEscutaInternoController } from './interfone-escuta-interno.controller';
-import { escutaPermitida, InterfoneEscutaService, TRECHO_MAX } from './interfone-escuta.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { escutaPermitida, InterfoneEscutaService, PORTEIRO_ESTADO_TTL_MS, TRECHO_MAX } from './interfone-escuta.service';
 import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
 
 /**
@@ -750,6 +751,172 @@ describe('InterfoneEscutaService — escuta do porteiro fala a fala (17/12)', ()
     } finally {
       for (const e of espias) e.mockRestore();
     }
+  });
+});
+
+describe('InterfoneEscutaService — escuta do porteiro: janela, concorrência e fim (revisão 17/12)', () => {
+  const CPF_A = 'cento e onze, quatrocentos e quarenta e quatro';
+  const CPF_B = 'setecentos e setenta e sete';
+  const CPF_C = 'trinta e cinco';
+  /** O serviço com um EstadoCompartilhado (em memória) à vista do teste. */
+  function montarCom(ec = new EstadoCompartilhado(null)) {
+    const nucleo = { carregar: jest.fn(async (id: number) => (id === 9 ? base() : null)), estadoComp: ec };
+    const rt = { emitirPorteiro: jest.fn(), emitirPortaria: jest.fn(), emitToCondominio: jest.fn(), emitirCentral: jest.fn() };
+    const s = new InterfoneEscutaService(nucleo as any, rt as any);
+    s.reconferirErroMs = 0;
+    let agora = 7_000_000;
+    s.agora = () => (agora += 1_000);
+    return { s, rt, ec };
+  }
+  const sugestoes = (rt: { emitirPorteiro: jest.Mock }) =>
+    rt.emitirPorteiro.mock.calls.filter((c) => c[1] === 'interfone:sugestao').map((c) => c[2]);
+
+  it('reenvio do mesmo trecho não soma os dígitos de novo', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    await s.trecho(9, CPF_A);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('POST perdido: as falas novas da janela entram todas, em ordem', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    // O trecho com CPF_B se perdeu; o seguinte traz as duas falas novas.
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('trecho atrasado (contido no que já foi ouvido) é ignorado', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, `bom dia\n${CPF_A}\n${CPF_B}`);
+    await s.trecho(9, `bom dia\n${CPF_A}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('fora de ordem: a janela mais nova chega antes; a mais velha não reprocessa nada', async () => {
+    const { s, rt } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, `oi\nbom dia\n${CPF_A}`);
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`); // chegou antes
+    await s.trecho(9, `bom dia\n${CPF_A}\n${CPF_B}`); // atrasado
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+  });
+
+  it('primeiro trecho cria o estado com criarSeAusente; os seguintes trocam com substituirSe; TTL de 10 min', async () => {
+    const { s, ec } = montarCom();
+    const criar = jest.spyOn(ec, 'criarSeAusente');
+    const trocar = jest.spyOn(ec, 'substituirSe');
+    const definir = jest.spyOn(ec, 'definir');
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    expect(criar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), PORTEIRO_ESTADO_TTL_MS);
+    await s.trecho(9, 'meu nome é Vinícius\nRufini');
+    expect(trocar).toHaveBeenCalledWith('interfone:escuta:porteiro:9', expect.anything(), expect.anything(), PORTEIRO_ESTADO_TTL_MS);
+    expect(definir.mock.calls.filter((c) => String(c[0]).includes('porteiro'))).toHaveLength(0);
+    expect(PORTEIRO_ESTADO_TTL_MS).toBe(10 * 60_000);
+  });
+
+  it('conflito (outra instância gravou no meio): relê e reprocessa sobre o que a outra gravou', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, CPF_A);
+    const outro = montarCom(ec);
+    const original = EstadoCompartilhado.prototype.substituirSe;
+    let primeira = true;
+    const trocar = jest.spyOn(ec, 'substituirSe').mockImplementation(async (...args: any[]) => {
+      if (primeira) {
+        primeira = false;
+        // A outra instância ouviu CPF_B e gravou antes desta.
+        await outro.s.trecho(9, `${CPF_A}\n${CPF_B}`);
+        return false;
+      }
+      return (original as any).apply(ec, args);
+    });
+    await s.trecho(9, `${CPF_A}\n${CPF_B}\n${CPF_C}`);
+    expect(trocar.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(sugestoes(rt)).toEqual([{ id: 9, cpf: '11144477735' }]);
+    expect(sugestoes(outro.rt)).toEqual([]);
+  });
+
+  it('estado num formato antigo (sem a janela) é trocado: a escuta segue', async () => {
+    const { s, rt, ec } = montarCom();
+    await s.inicio(9);
+    await ec.definir('interfone:escuta:porteiro:9', { nome: 'Velho', nome_em: 0, sobrenome_aberto: false, cpf: null, digitos: [], digitos_em: 0 }, 60_000);
+    await s.trecho(9, 'meu nome é Ana Souza');
+    expect(sugestoes(rt)).toEqual([{ id: 9, nome: 'Ana Souza' }]);
+    expect((await ec.obter<{ janela: string[] }>('interfone:escuta:porteiro:9'))?.valor.janela).toHaveLength(1);
+  });
+
+  it('conflito 3 vezes seguidas: desiste sem emitir e loga só metadados', async () => {
+    const espias = (['log', 'warn', 'error'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
+    try {
+      const { s, rt, ec } = montarCom();
+      await s.inicio(9);
+      await s.trecho(9, CPF_A);
+      const trocar = jest.spyOn(ec, 'substituirSe').mockResolvedValue(false);
+      await s.trecho(9, `${CPF_A}\nmeu nome é Ana Souza`);
+      expect(trocar).toHaveBeenCalledTimes(3);
+      expect(sugestoes(rt)).toEqual([]);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      expect(linhas.some((l) => l.includes('conflito'))).toBe(true);
+      for (const l of linhas) expect(l).not.toMatch(/Ana|Souza|cento|[0-9a-f]{12}/i);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+
+  it('os hashes das falas ficam só no estado e nunca vão a log', async () => {
+    const espias = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
+    try {
+      const { s, ec } = montarCom();
+      await s.inicio(9);
+      await s.trecho(9, `bom dia\n${CPF_A}`);
+      const guardado = (await ec.obter<{ janela: string[] }>('interfone:escuta:porteiro:9'))?.valor;
+      expect(guardado?.janela).toHaveLength(2);
+      for (const h of guardado?.janela ?? []) expect(h).toMatch(/^[0-9a-f]{16}$/);
+      const linhas = espias.flatMap((e) => e.mock.calls.map((a) => JSON.stringify(a)));
+      for (const h of guardado?.janela ?? []) for (const l of linhas) expect(l).not.toContain(h);
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+
+  it('fim: remove o estado depois de lembrar o fim; erro ao remover não impede o fim', async () => {
+    const { s, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    const ordem: string[] = [];
+    jest.spyOn(ec, 'definir').mockImplementation(async (chave: string) => void ordem.push(`definir ${chave}`));
+    const remover = jest.spyOn(ec, 'remover').mockImplementation(async (chave: string) => {
+      ordem.push(`remover ${chave}`);
+      throw new Error('banco fora');
+    });
+    await expect(s.fim(9, 'porteiro')).resolves.toEqual({ ok: true });
+    expect(ordem).toContain('definir interfone:escuta:fim:9');
+    expect(ordem.lastIndexOf('remover interfone:escuta:porteiro:9')).toBeGreaterThan(ordem.indexOf('definir interfone:escuta:fim:9'));
+    remover.mockRestore();
+  });
+
+  it('fim: trecho que regravou o estado no meio do fim some com a remoção depois do lembrarFim', async () => {
+    const { s, ec } = montarCom();
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é Vinícius');
+    const lembrar = jest.spyOn(ec, 'definir');
+    lembrar.mockImplementation(async function (chave: string, valor: unknown, ttl: number) {
+      // Um trecho de outra instância grava o estado entre a 1ª remoção e o lembrarFim.
+      await EstadoCompartilhado.prototype.criarSeAusente.call(ec, 'interfone:escuta:porteiro:9', { qualquer: 1 }, 60_000);
+      return EstadoCompartilhado.prototype.definir.call(ec, chave, valor, ttl);
+    });
+    await s.fim(9, 'porteiro');
+    lembrar.mockRestore();
+    expect(await ec.obter('interfone:escuta:porteiro:9')).toBeNull();
   });
 });
 
