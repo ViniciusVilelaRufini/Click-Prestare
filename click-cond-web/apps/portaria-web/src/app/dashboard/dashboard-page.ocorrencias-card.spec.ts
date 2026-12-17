@@ -37,6 +37,13 @@ describe('DashboardPageComponent — cartão de ocorrências e eventos de dispos
     return el.querySelector('a[href="/ocorrencias"].ps-kpi') as HTMLElement;
   }
 
+  it('a Saúde do condomínio saiu do Dashboard; fica só a faixa amarela no fim dos KPIs', () => {
+    const el = render({}).nativeElement as HTMLElement;
+    expect(el.querySelector('app-saude-resumo')).toBeNull();
+    expect(el.textContent).not.toContain('Saúde do condomínio');
+    expect(el.querySelector('[data-faixa-kpis]')).not.toBeNull();
+  });
+
   it('abertas sem urgência: mostra só a contagem, sem o selo "urgente"', () => {
     const el = render({ ocorrenciasPendentes: 3, ocorrenciasUrgentes: 0 }).nativeElement as HTMLElement;
     const c = cartao(el);

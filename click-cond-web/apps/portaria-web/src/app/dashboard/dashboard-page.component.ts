@@ -36,11 +36,10 @@ import { rotuloUnidade } from '../shared/bloco-label.util';
 import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.component';
 
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
-import { SaudeResumoComponent } from '../saude/saude-resumo.component';
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent, FotoVereditoComponent, SaudeResumoComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent, FotoVereditoComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'
