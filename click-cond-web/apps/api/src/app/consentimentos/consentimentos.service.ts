@@ -84,6 +84,17 @@ export class ConsentimentosService {
     @Optional() private readonly storage?: StorageService,
   ) {}
 
+  /** Avisa a coleção de rostos que o morador saiu (sem lançar; dublês antigos do FacialService não têm o método). */
+  private avisarColecaoRemover(idMorador: number): void {
+    try {
+      if (typeof this.facial?.avisarPessoaMudou === 'function') {
+        this.facial.avisarPessoaMudou('morador', Number(idMorador), { excluido: true });
+      }
+    } catch (e: any) {
+      this.logger.warn(`Coleção de rostos não avisada da revogação do morador ${idMorador}: ${e?.name ?? 'Error'}`);
+    }
+  }
+
   /** Expõe o PrismaService para os controllers do módulo quando necessário */
   get prismaClient(): PrismaService {
     return this.prisma;
@@ -375,6 +386,9 @@ export class ConsentimentosService {
         // Foto guardada mas nunca enrolada (sem face_id): sai do banco também.
         await this.prisma.moradores.update({ where: { id: m.id }, data: { foto_pessoa: null } });
       }
+      // I1a (revisão final da Entrega C): a coleção de rostos não depende de face_id (indexa pela varredura e pelos
+      // sync, mesmo sem o rosto ter chegado ao terminal). Sem unsync, ninguém a avisaria: remove na hora.
+      this.avisarColecaoRemover(m.id);
       return true;
     };
     // A marca vai ANTES da remoção (Q1): um sync em voo da mesma pessoa relê a linha antes de

@@ -24,7 +24,7 @@ import { TOLERANCIA_JANELA_MS } from '../../common/janela-visita';
 import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
 import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
 import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-qualidade.service';
-import { MotivoRosto } from '../../interfone/foto-rosto';
+import { MotivoRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { EnviosService, quandoBrasilia, refFoto } from '../envios.service';
 import { comPrazo, Resultado } from '../com-prazo';
@@ -1015,8 +1015,11 @@ export class FichaPessoa implements Ficha {
     if (!pRostos || !colecao) return [];
     const r = await pRostos;
     if (!r.ok) {
-      verificacoes.push(verif('rosto_duplicado', 'Possível cadastro duplicado', 'nao_verificado',
-        textoFalha(r, 'conferir se o rosto aparece em outro cadastro')));
+      // T6 Minor 1: só avisa que não deu para conferir onde a coleção está em uso (varredura ligada).
+      if (await this.varreduraLigada(idCondominio)) {
+        verificacoes.push(verif('rosto_duplicado', 'Possível cadastro duplicado', 'nao_verificado',
+          textoFalha(r, 'conferir se o rosto aparece em outro cadastro')));
+      }
       return [];
     }
     const eOAlvo = (c: CadastroDoAchado | null) => !!c && c.tipo === alvo.tipo && c.id === alvo.id;
@@ -1039,9 +1042,12 @@ export class FichaPessoa implements Ficha {
       });
     }
     for (const x of trocados) {
+      // m2: abaixo do limiar a Amazon não devolve par (a semelhança vira 0): sem percentual, nunca "0% parecida".
+      const comparacao = Number(x.semelhanca) < SEMELHANCA_MIN_MESMA_PESSOA
+        ? 'A foto do cadastro não parece ser da mesma pessoa da foto aprovada no interfone.'
+        : `A foto do cadastro não bate com a foto aprovada no interfone (${porcento(x.semelhanca)}% parecida).`;
       verificacoes.push(verif('rosto_trocado', 'Foto de outra pessoa', 'alerta',
-        `A foto do cadastro não bate com a foto aprovada no interfone (${porcento(x.semelhanca)}% parecida). ` +
-          'Pode ser a foto de outra pessoa no cadastro.'));
+        `${comparacao} Pode ser a foto de outra pessoa no cadastro.`));
       correcoes.push({
         codigo: `descartar_trocado:${x.id}`,
         titulo: 'A foto está certa (tirar o aviso)',
@@ -1050,6 +1056,15 @@ export class FichaPessoa implements Ficha {
       });
     }
     return correcoes;
+  }
+
+  /** A conferência noturna (e com ela a coleção de rostos) está ligada no condomínio? Erro ou prazo → false. */
+  private async varreduraLigada(idCondominio: number): Promise<boolean> {
+    const r = await comPrazo(
+      () => this.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { saude_varredura: true } }),
+      PRAZO_CONSULTA_MS,
+    );
+    return r.ok && Number((r.valor as { saude_varredura?: unknown } | null)?.saude_varredura ?? 1) === 1;
   }
 
   /** Nome do condomínio para o título do push ("<Condomínio>: …"). */

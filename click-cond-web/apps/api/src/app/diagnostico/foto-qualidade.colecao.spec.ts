@@ -27,6 +27,9 @@ function estadoFalso(iniciais: Record<string, number> = {}) {
       valores.set(chave, total);
       return total;
     }),
+    obter: jest.fn(async (chave: string) =>
+      valores.has(chave) ? { valor: valores.get(chave), expiraEm: new Date(AGORA.getTime() + 1e9), consumidoEm: null } : null,
+    ),
     listarPorPrefixo: jest.fn(async (prefixo: string) =>
       [...valores.entries()]
         .filter(([k]) => k.startsWith(prefixo))
@@ -148,5 +151,25 @@ describe('FotoQualidadeService: coleção de rostos (Entrega C)', () => {
     // Storage que lança também vira null.
     const quebrado = montar(estadoFalso(), { lerArquivoBytes: jest.fn(async () => Promise.reject(new Error('x'))) });
     await expect(quebrado.svc.lerJpeg('https://bucket/f.jpg')).resolves.toBeNull();
+  });
+  it('m3: temTetoColecao(2) só lê os contadores (colecao e global): cabe → true; não cabe → false; nada é reservado', async () => {
+    const { svc, estado } = montar(estadoFalso({ [CHAVE_COLECAO]: 998, [CHAVE_GLOBAL]: 10 }));
+    await expect(svc.temTetoColecao(2)).resolves.toBe(true);
+    await expect(svc.temTetoColecao(3)).resolves.toBe(false);
+    estado.valores.set(CHAVE_COLECAO, 0);
+    estado.valores.set(CHAVE_GLOBAL, 2999);
+    await expect(svc.temTetoColecao(1)).resolves.toBe(true);
+    await expect(svc.temTetoColecao(2)).resolves.toBe(false);
+    // Sem contador ainda (primeira do dia) → cabe.
+    await expect(montar().svc.temTetoColecao(2)).resolves.toBe(true);
+    expect(estado.incrementarSeAbaixo).not.toHaveBeenCalled();
+    expect(estado.valores.get(CHAVE_COLECAO)).toBe(0);
+    expect(estado.valores.get(CHAVE_GLOBAL)).toBe(2999);
+  });
+
+  it('m3: temTetoColecao com o estado falhando → true (quem decide é a reserva) e nunca lança', async () => {
+    const estado = estadoFalso();
+    estado.obter.mockRejectedValue(new Error('banco caiu'));
+    await expect(montar(estado).svc.temTetoColecao(2)).resolves.toBe(true);
   });
 });

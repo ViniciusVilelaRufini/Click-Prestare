@@ -5,6 +5,7 @@ import { refFoto } from '../envios.service';
 import { REVOGADO_PELO_OPERADOR } from '../../consentimentos/consentimentos.service';
 import { PASTA_FOTO_REGISTRO } from '../../common/foto-registro.util';
 import { ComparadorColecao } from './colecao-rekognition';
+import { reiniciarAvisoAmbiente } from './ambiente-colecao';
 
 const FOTO = (n: number | string) => `https://arquivos/cadastro/${n}.jpg`;
 const PEDIDO_FOTO = (n: number | string) => `https://arquivos/interfone/rosto/${n}.jpg`;
@@ -117,6 +118,11 @@ function montar(d: Partial<Record<string, any[]>> = {}) {
     rostos_Colecao: tabela(d.rostos_Colecao ?? []),
     rostos_Achados: tabela(d.rostos_Achados ?? []),
     interfone_Pedidos: tabela(d.interfone_Pedidos ?? []),
+    // I1b: só entra na coleção condomínio com facial ativo (o mesmo filtro da varredura).
+    facial_Devices: tabela(d.facial_Devices ?? [
+      { id: 1, id_condominio: 1, ativo: 1, tipo: 'facial' },
+      { id: 2, id_condominio: 2, ativo: 1, tipo: 'facial' },
+    ]),
   };
   // Relação `rostosColecao: { some: {} }` avaliada à mão.
   const findManyCond = prisma.condominios.findMany.getMockImplementation();
@@ -138,6 +144,7 @@ function montar(d: Partial<Record<string, any[]>> = {}) {
   const comparador = { semelhanca: jest.fn(async () => 99) };
   const fotos: any = {
     reservarColecao: jest.fn(async () => true),
+    temTetoColecao: jest.fn(async () => true),
     contarUso: jest.fn(async () => undefined),
     lerJpeg: jest.fn(async (f: string) => Buffer.from(`bytes:${f}`)),
   };
@@ -153,7 +160,15 @@ const linhasDe = (prisma: any, tipo: string, id: number) =>
 
 describe('RostosColecaoService', () => {
   beforeAll(() => Logger.overrideLogger(false));
-  afterEach(() => jest.useRealTimers());
+  // C1 + I4: o lado Amazon só roda em produção (--xray ou PRESTARE_AMBIENTE=producao); os testes simulam produção.
+  beforeEach(() => {
+    process.env['PRESTARE_AMBIENTE'] = 'producao';
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    delete process.env['PRESTARE_AMBIENTE'];
+    reiniciarAvisoAmbiente();
+  });
 
   describe('conferirPessoa — coleção e duplicado', () => {
     it('morador com aceite e foto nova: busca ANTES de indexar, grava vínculo com a ref, conta buscar 1 e indexar 1 → "indexada"', async () => {
@@ -837,6 +852,180 @@ describe('RostosColecaoService', () => {
       await svc.conferirPessoa('pessoa', 1);
       expect(comparador.semelhanca).toHaveBeenCalledTimes(2);
       expect(linhasDe(prisma, 'pessoa', 1)[0].comparado_pedido_id).toBe(40);
+    });
+  });
+  describe('onda final (revisão final da Entrega C)', () => {
+    const girar = async (vezes = 5) => {
+      for (let i = 0; i < vezes; i++) await new Promise((r) => setImmediate(r));
+    };
+
+    it('C1/I4: fora de produção nada vai à Amazon nem é apagado (conferir, trocado, remover, apagarColecao, ticks e reconciliar)', async () => {
+      delete process.env['PRESTARE_AMBIENTE'];
+      const { svc, prisma, cliente, comparador, fotos } = montar({
+        moradores: [morador(1)], consentimentos: [aceite(1001)],
+        pessoas: [pessoa(2)], visitas: [visita(2)],
+        interfone_Pedidos: [{ id: 31, id_condominio: 1, consentimento_rosto: 1, id_visita: 502, foto: PEDIDO_FOTO('novo') }],
+        condominios: [{ id: 1, ativo: 1, saude_varredura: 1 }, { id: 2, ativo: 1, saude_varredura: 0 }],
+        rostos_Colecao: [
+          vinculo('pessoa', 2, 'face-2', refFoto(FOTO('p2'))),
+          vinculo('morador', 9, 'face-9', 'r9'),
+          vinculo('morador', 6, 'face-6', 'r6', { apagar: 1 }),
+          vinculo('morador', 5, 'face-5', 'r5', { id_condominio: 2 }),
+        ],
+        rostos_Achados: [{ id: 1, id_condominio: 1, tipo: 'duplicado', par: 'x', a_tipo: 'morador', a_id: 9, b_tipo: 'morador', b_id: 8, estado: 'aberto' }],
+      });
+      cliente.listarColecoes.mockResolvedValue(['prestare-cond-1', 'prestare-cond-77']);
+      const linhas = JSON.stringify(prisma.rostos_Colecao.linhas);
+      const achados = JSON.stringify(prisma.rostos_Achados.linhas);
+
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+      await expect(svc.conferirPessoa('pessoa', 2)).resolves.toBe('falhou');
+      await expect(svc.remover('morador', 9, 1)).resolves.toBeUndefined();
+      await expect(svc.apagarColecao(1)).resolves.toBe(false);
+      await expect(svc.tickPendentes()).resolves.toBeUndefined();
+      await expect(svc.tickColecoesSoltas()).resolves.toBeUndefined();
+      await expect(svc.reconciliar(1)).resolves.toEqual({ removidas: 0, orfas: 0 });
+      svc.aoMudar({ tipo: 'morador', id: 9, excluido: true });
+      await girar();
+
+      for (const f of Object.values(cliente)) expect(f).not.toHaveBeenCalled();
+      expect(comparador.semelhanca).not.toHaveBeenCalled();
+      expect(fotos.lerJpeg).not.toHaveBeenCalled();
+      expect(fotos.reservarColecao).not.toHaveBeenCalled();
+      expect(JSON.stringify(prisma.rostos_Colecao.linhas)).toBe(linhas);
+      expect(JSON.stringify(prisma.rostos_Achados.linhas)).toBe(achados);
+    });
+
+    it('C1/I4: liberado com --xray (sem PRESTARE_AMBIENTE) → confere normalmente', async () => {
+      delete process.env['PRESTARE_AMBIENTE'];
+      const argv = process.argv;
+      process.argv = [...argv, '--xray'];
+      try {
+        const { svc, cliente } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+        await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('indexada');
+        expect(cliente.indexar).toHaveBeenCalledTimes(1);
+      } finally {
+        process.argv = argv;
+      }
+    });
+
+    it('I1b: condomínio sem facial ativo → "removida": não indexa e tira o vínculo que houver', async () => {
+      const semFacial: any[][] = [
+        [],
+        [{ id: 1, id_condominio: 1, ativo: 0, tipo: 'facial' }],
+        [{ id: 2, id_condominio: 1, ativo: 1, tipo: 'catraca' }],
+        [{ id: 3, id_condominio: 2, ativo: 1, tipo: 'facial' }],
+      ];
+      for (const devices of semFacial) {
+        const { svc, prisma, cliente } = montar({
+          moradores: [morador(1)], consentimentos: [aceite(1001)], facial_Devices: devices,
+          rostos_Colecao: [vinculo('morador', 1, 'face-1', 'r1')],
+        });
+        await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('removida');
+        expect(cliente.buscar).not.toHaveBeenCalled();
+        expect(cliente.indexar).not.toHaveBeenCalled();
+        expect(cliente.apagarRostos).toHaveBeenCalledWith('prestare-cond-1', ['face-1']);
+        expect(linhasDe(prisma, 'morador', 1)).toEqual([]);
+      }
+    });
+
+    it('I2: no máximo 3 conferências ao mesmo tempo; as outras esperam na fila e nenhuma é descartada', async () => {
+      const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+      const { svc, cliente, fotos } = montar({ moradores: ids.map((i) => morador(i)), consentimentos: ids.map((i) => aceite(1000 + i)) });
+      let emVoo = 0;
+      let maximo = 0;
+      const soltar: Array<() => void> = [];
+      fotos.lerJpeg.mockImplementation(async (f: string) => {
+        emVoo++;
+        maximo = Math.max(maximo, emVoo);
+        return Buffer.from(`bytes:${f}`);
+      });
+      cliente.buscar.mockImplementation(
+        () => new Promise((res) => soltar.push(() => {
+          emVoo--;
+          res([]);
+        })),
+      );
+      const ps = ids.map((i) => svc.conferirPessoa('morador', i));
+      await girar();
+      expect(soltar).toHaveLength(3);
+      expect(fotos.lerJpeg).toHaveBeenCalledTimes(3);
+      while (soltar.length) {
+        soltar.shift()!();
+        await girar();
+        expect(emVoo).toBeLessThanOrEqual(3);
+      }
+      await expect(Promise.all(ps)).resolves.toEqual(ids.map(() => 'indexada'));
+      expect(maximo).toBe(3);
+      expect(cliente.indexar).toHaveBeenCalledTimes(10);
+    });
+
+    it('I2: o limite vale também para os eventos do facial (aoMudar), sem perder nenhum', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      const ids = [1, 2, 3, 4, 5];
+      const { svc, cliente } = montar({ moradores: ids.map((i) => morador(i)), consentimentos: ids.map((i) => aceite(1000 + i)) });
+      const soltar: Array<() => void> = [];
+      cliente.buscar.mockImplementation(() => new Promise((res) => soltar.push(() => res([]))));
+      for (const i of ids) svc.aoMudar({ tipo: 'morador', id: i });
+      await jest.advanceTimersByTimeAsync(ATRASO_CONFERIR_MS);
+      await girar();
+      expect(soltar).toHaveLength(3);
+      while (soltar.length) {
+        soltar.shift()!();
+        await girar();
+      }
+      expect(cliente.indexar).toHaveBeenCalledTimes(5);
+    });
+
+    it('A: REKOGNITION_REGIAO fora de sa-east-1 → nem a conferência nem o trocado reservam teto (nem leem a foto)', async () => {
+      const antes = process.env['REKOGNITION_REGIAO'];
+      process.env['REKOGNITION_REGIAO'] = 'us-east-1';
+      try {
+        const t = montar({
+          pessoas: [pessoa(1)], visitas: [visita(1)],
+          rostos_Colecao: [vinculo('pessoa', 1, 'face-1', refFoto(FOTO('p1')))],
+          interfone_Pedidos: [{ id: 31, id_condominio: 1, consentimento_rosto: 1, id_visita: 501, foto: PEDIDO_FOTO('novo') }],
+        });
+        await expect(t.svc.conferirPessoa('pessoa', 1)).resolves.toBe('igual');
+        expect(t.fotos.reservarColecao).not.toHaveBeenCalled();
+        expect(t.comparador.semelhanca).not.toHaveBeenCalled();
+
+        const c = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+        await expect(c.svc.conferirPessoa('morador', 1)).resolves.toBe('falhou');
+        expect(c.fotos.reservarColecao).not.toHaveBeenCalled();
+        expect(c.fotos.lerJpeg).not.toHaveBeenCalled();
+        for (const f of Object.values(c.cliente)) expect(f).not.toHaveBeenCalled();
+      } finally {
+        if (antes === undefined) delete process.env['REKOGNITION_REGIAO'];
+        else process.env['REKOGNITION_REGIAO'] = antes;
+      }
+    });
+
+    it('m3: sem teto do dia (só a leitura do contador) → "teto" sem ler a foto no S3 nem reservar', async () => {
+      const { svc, fotos, cliente } = montar({ moradores: [morador(1)], consentimentos: [aceite(1001)] });
+      fotos.temTetoColecao.mockResolvedValue(false);
+      await expect(svc.conferirPessoa('morador', 1)).resolves.toBe('teto');
+      expect(fotos.temTetoColecao).toHaveBeenCalledWith(2);
+      expect(fotos.lerJpeg).not.toHaveBeenCalled();
+      expect(fotos.reservarColecao).not.toHaveBeenCalled();
+      for (const f of Object.values(cliente)) expect(f).not.toHaveBeenCalled();
+    });
+
+    it('T6 Minor 3: descartarAchado que tirou o aviso avisa quem escuta (o painel Saúde) com o condomínio; sem efeito não avisa', async () => {
+      const { svc } = montar({
+        rostos_Achados: [{ id: 1, id_condominio: 1, tipo: 'duplicado', par: 'x', a_tipo: 'morador', a_id: 1, b_tipo: 'morador', b_id: 2, estado: 'aberto' }],
+      });
+      const ouvinte = jest.fn();
+      const quebrado = jest.fn(() => {
+        throw new Error('ouvinte quebrado');
+      });
+      svc.aoDescartarAchado(quebrado);
+      svc.aoDescartarAchado(ouvinte);
+      await expect(svc.descartarAchado(2, 1)).resolves.toMatchObject({ ok: false });
+      expect(ouvinte).not.toHaveBeenCalled();
+      await expect(svc.descartarAchado(1, 1)).resolves.toMatchObject({ ok: true });
+      expect(ouvinte).toHaveBeenCalledWith(1);
+      expect(quebrado).toHaveBeenCalledWith(1);
     });
   });
 });

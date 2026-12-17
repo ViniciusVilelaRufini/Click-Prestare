@@ -2516,6 +2516,16 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Unsync facial pessoa removida (${faceId}): ${err?.message ?? err}`),
         );
     }
+    // m4 (revisão final da Entrega C): o unsync acima vai com id 0 (a coleção ignora); avisa por visitante apagado.
+    for (const id of ids) {
+      try {
+        if (typeof this.facial?.avisarPessoaMudou === 'function') {
+          this.facial.avisarPessoaMudou('visitante', Number(id), { excluido: true });
+        }
+      } catch (err: any) {
+        this.logger.warn(`Coleção de rostos não avisada da exclusão do visitante ${id}: ${err?.name ?? 'Error'}`);
+      }
+    }
 
     // C10 (12/12): os arquivos saíam do alcance junto com as linhas. Só o que nada mais referencia.
     await apagarFotosSemReferencia(

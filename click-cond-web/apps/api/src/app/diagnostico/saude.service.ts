@@ -184,6 +184,10 @@ export class SaudeService {
     @Optional() private readonly colecao?: RostosColecaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
+    // T6 Minor 3: aviso de rosto tirado pelo chat some do painel na hora (o cache desta instância é esquecido).
+    if (typeof this.colecao?.aoDescartarAchado === 'function') {
+      this.colecao.aoDescartarAchado((idCondominio) => this.limparCache(idCondominio));
+    }
   }
 
   /** Interruptor da varredura (R16) e a última passada terminada. */

@@ -1391,6 +1391,15 @@ export class FacialService {
     this.ouvintesPessoa.push(fn);
   }
 
+  /**
+   * I1 (revisão final da Entrega C): avisa a coleção de rostos numa limpeza de foto ou cadastro que não passa pelo
+   * `unsync*` (revogação de morador sem `face_id`, exclusão legada de visitante). `excluido` remove na hora. Nunca
+   * lança; id inválido não emite.
+   */
+  avisarPessoaMudou(tipo: EventoPessoaFacial['tipo'], id: number, opts: { excluido?: boolean } = {}): void {
+    this.emitirPessoa({ tipo, id: Number(id), ...(opts.excluido ? { excluido: true } : {}) });
+  }
+
   private emitirPessoa(e: EventoPessoaFacial): void {
     if (!Number.isSafeInteger(e.id) || e.id <= 0) return;
     // `?? []`: specs antigas montam o serviço com Object.create(prototype), sem os campos da instância.

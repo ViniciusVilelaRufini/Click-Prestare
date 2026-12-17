@@ -56,4 +56,26 @@ describe('ConsentimentosService.revogarBiometria — foto do rosto', () => {
       data: { profile_image: null },
     });
   });
+  it('I1a (revisão final): morador sem face_id avisa a coleção de rostos para remover (excluido), mesmo sem passar pelo unsync', async () => {
+    const { svc, prisma } = build();
+    const facial: any = (svc as any).facial;
+    facial.avisarPessoaMudou = jest.fn();
+    await svc.revogarBiometria(7);
+    expect(facial.unsyncMorador).toHaveBeenCalledWith(1, 'x', 1);
+    expect(facial.avisarPessoaMudou).toHaveBeenCalledWith('morador', 2, { excluido: true });
+    // O de face_id sai pelo unsync (que já avisa a coleção).
+    expect(facial.avisarPessoaMudou).not.toHaveBeenCalledWith('morador', 1, expect.anything());
+    // O aviso vem depois de a foto sair do banco.
+    const fotoFora = prisma.moradores.update.mock.invocationCallOrder[prisma.moradores.update.mock.calls.findIndex((c: any[]) => c[0].where.id === 2)];
+    expect(facial.avisarPessoaMudou.mock.invocationCallOrder[0]).toBeGreaterThan(fotoFora);
+  });
+
+  it('I1a: aviso à coleção que lança não derruba a revogação', async () => {
+    const { svc, moradores } = build();
+    (svc as any).facial.avisarPessoaMudou = jest.fn(() => {
+      throw new Error('ouvinte quebrado');
+    });
+    await expect(svc.revogarBiometria(7)).resolves.toBeDefined();
+    expect(moradores[1].foto_pessoa).toBeNull();
+  });
 });

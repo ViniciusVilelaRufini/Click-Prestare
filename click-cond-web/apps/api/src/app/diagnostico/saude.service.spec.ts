@@ -775,4 +775,24 @@ describe('SaudeService: rosto duplicado e trocado (Entrega C)', () => {
     for (const proibido of ['12345678900', '98765432100', '"doc"', '97.31', '97%', '41.5', '41%']) expect(json).not.toContain(proibido);
     expect(json).not.toMatch(/\d+(?:[.,]\d+)?\s*%/);
   });
+  it('T6 Minor 3: aviso tirado pelo chat (descartarAchado) limpa o cache de 60 s do painel daquele condomínio na hora', async () => {
+    let achados: any[] = [dup(7, ana, carla)];
+    const ouvintes: Array<(id: number) => void> = [];
+    const colecao = {
+      achadosValidos: jest.fn(async () => achados),
+      apagarColecao: jest.fn(async () => true),
+      aoDescartarAchado: jest.fn((fn: (id: number) => void) => ouvintes.push(fn)),
+    };
+    const { svc } = montar({}, estadoSuporte(), colecao);
+    expect(colecao.aoDescartarAchado).toHaveBeenCalledTimes(1);
+    expect(grupo(await svc.levantar(1), 'rosto_duplicado')!.total).toBe(1);
+    achados = [];
+    // Ainda no cache.
+    expect(grupo(await svc.levantar(1), 'rosto_duplicado')!.total).toBe(1);
+    // Descarte de outro condomínio não mexe neste.
+    for (const fn of ouvintes) fn(2);
+    expect(grupo(await svc.levantar(1), 'rosto_duplicado')!.total).toBe(1);
+    for (const fn of ouvintes) fn(1);
+    expect(grupo(await svc.levantar(1), 'rosto_duplicado')).toBeUndefined();
+  });
 });

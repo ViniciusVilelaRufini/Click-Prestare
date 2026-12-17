@@ -20,6 +20,7 @@ import {
   MAX_ROSTOS_BUSCA,
   nomeColecao,
 } from './colecao-rekognition';
+import { reiniciarAvisoAmbiente } from './ambiente-colecao';
 
 /** Cliente falso: grava cada comando (nome da classe e input) e responde pela fila ou pela função. */
 function clienteFalso(responder: (nome: string, input: any) => any) {
@@ -37,6 +38,15 @@ const erro = (name: string) => Object.assign(new Error(name), { name });
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]);
 
 describe('colecao-rekognition', () => {
+  // C1 + I4: o lado Amazon só fala com a Amazon em produção (--xray ou PRESTARE_AMBIENTE=producao).
+  beforeEach(() => {
+    process.env['PRESTARE_AMBIENTE'] = 'producao';
+  });
+  afterEach(() => {
+    delete process.env['PRESTARE_AMBIENTE'];
+    reiniciarAvisoAmbiente();
+  });
+
   it('nomeColecao(12) = "prestare-cond-12"; idExterno("pessoa", 7) = "pessoa:7"; lerIdExterno("x:1") = null; lerIdExterno("visitante:9") = { tipo: "visitante", id: 9 }', () => {
     expect(nomeColecao(12)).toBe('prestare-cond-12');
     expect(idExterno('pessoa', 7)).toBe('pessoa:7');
@@ -279,5 +289,47 @@ describe('colecao-rekognition', () => {
       expect(construidos).toHaveLength(1);
       expect(construidos[0]).toMatchObject({ region: 'sa-east-1', maxAttempts: 1 });
     });
+  });
+  it('C1/I4: fora de produção (sem --xray nem PRESTARE_AMBIENTE=producao) toda ação lança ColecaoDesligada sem falar com a Amazon nem criar cliente', async () => {
+    delete process.env['PRESTARE_AMBIENTE'];
+    await comRegiao(undefined, async () => {
+      construidos.length = 0;
+      const injetado = clienteFalso(() => ({}));
+      const c = new ColecaoRekognition(injetado as any);
+      for (const acao of [
+        () => c.garantirColecao('c'),
+        () => c.buscar('c', JPEG),
+        () => c.indexar('c', JPEG, 'pessoa:1'),
+        () => c.apagarRostos('c', ['f1']),
+        () => c.apagarColecao('c'),
+        () => c.listarRostos('c'),
+        () => c.listarColecoes(),
+      ]) {
+        await expect(acao()).rejects.toMatchObject({ name: 'ColecaoDesligada' });
+      }
+      expect(injetado.send).not.toHaveBeenCalled();
+      await expect(new ColecaoRekognition().listarColecoes()).rejects.toMatchObject({ name: 'ColecaoDesligada' });
+      const comp = clienteFalso(() => ({ FaceMatches: [{ Similarity: 99 }] }));
+      await expect(new ComparadorColecao(comp as any).semelhanca(JPEG, JPEG)).rejects.toMatchObject({ name: 'ColecaoDesligada' });
+      await expect(new ComparadorColecao().semelhanca(JPEG, JPEG)).rejects.toMatchObject({ name: 'ColecaoDesligada' });
+      expect(comp.send).not.toHaveBeenCalled();
+      expect(construidos).toHaveLength(0);
+    });
+  });
+
+  it('C1/I4: liberado com --xray na linha de comando (sem PRESTARE_AMBIENTE)', async () => {
+    delete process.env['PRESTARE_AMBIENTE'];
+    const argv = process.argv;
+    process.argv = [...argv, '--xray'];
+    try {
+      await comRegiao(undefined, async () => {
+        const injetado = clienteFalso(() => ({ CollectionIds: ['prestare-cond-1'] }));
+        await expect(new ColecaoRekognition(injetado as any).listarColecoes()).resolves.toEqual(['prestare-cond-1']);
+        const comp = clienteFalso(() => ({ FaceMatches: [{ Similarity: 96 }] }));
+        await expect(new ComparadorColecao(comp as any).semelhanca(JPEG, JPEG)).resolves.toBe(96);
+      });
+    } finally {
+      process.argv = argv;
+    }
   });
 });

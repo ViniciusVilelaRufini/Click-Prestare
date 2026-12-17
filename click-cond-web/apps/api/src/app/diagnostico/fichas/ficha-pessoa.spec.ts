@@ -1158,12 +1158,40 @@ describe('FichaPessoa — rosto duplicado ou trocado (Entrega C)', () => {
     const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
     expect(v(r, 'rosto_trocado')).toMatchObject({
       estado: 'alerta',
-      texto: 'A foto do cadastro não bate com a foto aprovada no interfone (41% parecida). Pode ser a foto de outra pessoa no cadastro.',
+      texto: 'A foto do cadastro não parece ser da mesma pessoa da foto aprovada no interfone. Pode ser a foto de outra pessoa no cadastro.',
     });
     const [c] = descartar(r, 'descartar_trocado');
     expect(c).toMatchObject({ titulo: 'A foto está certa (tirar o aviso)', autonomia: 'confirmar' });
     await c.executar!(ia);
     expect(colecao.descartarAchado).toHaveBeenCalledWith(1, 40);
+  });
+
+  it('m2: trocado abaixo do limiar (a Amazon devolve 0) não mostra percentual — nunca "0% parecida"', async () => {
+    for (const semelhanca of [0, 41.9, 89.99]) {
+      const { ficha } = montar({
+        pessoa: pessoaBase(),
+        achados: [{ id: 40, tipo: 'trocado', a: carla, b: null, semelhanca, criadoEm: new Date('2026-12-15T03:00:00Z') }],
+      });
+      const r = await ficha.conferir(ctx, { tipo: 'pessoa', id: 2000001 });
+      expect(v(r, 'rosto_trocado').texto).toContain('não parece ser da mesma pessoa');
+      expect(v(r, 'rosto_trocado').texto).not.toMatch(/\d\s*%/);
+    }
+  });
+
+  it('T6 Minor 1: leitura da coleção falhando com a varredura desligada (coleção fora de uso) → nenhuma verificação rosto_*', async () => {
+    for (const cond of [{ nome: 'Residencial Sol', saude_varredura: 0 }, new Error('banco fora')]) {
+      const { ficha, prisma } = montar({ achados: new Error('banco fora') });
+      prisma.condominios.findUnique.mockImplementation(async () => {
+        if (cond instanceof Error) throw cond;
+        return cond;
+      });
+      const r = await ficha.conferir(ctx, alvo);
+      expect(r.verificacoes.map((x) => x.codigo)).toEqual(base);
+    }
+    // Ligada: continua avisando que não deu para conferir.
+    const { ficha, prisma } = montar({ achados: new Error('banco fora') });
+    prisma.condominios.findUnique.mockImplementation(async () => ({ nome: 'Residencial Sol', saude_varredura: 1 }));
+    expect(v(await ficha.conferir(ctx, alvo), 'rosto_duplicado').estado).toBe('nao_verificado');
   });
 
   it('sem achado ou sem colecao: nenhuma verificação rosto_* (ficha igual à de hoje)', async () => {

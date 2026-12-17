@@ -23,8 +23,10 @@ import {
   LIMIAR_DUPLICADO,
   lerIdExterno,
   nomeColecao,
+  regiaoColecaoOk,
   TipoPessoaColecao,
 } from './colecao-rekognition';
+import { ladoAmazonLiberadoComAviso } from './ambiente-colecao';
 import { CadastroRosto, chavePar, lerCadastros, saoMesmaPessoa } from './vinculo-cadastros';
 
 /** `fora` = condomínio inativo ou com a varredura desligada (ou tipo que nunca entra, como funcionário). */
@@ -67,6 +69,35 @@ const MEMORIA_LEITURA_MS = 6 * HORA;
 const MEMORIA_ERRO_TROCADO_MS = DIA_MS;
 /** Erros da Amazon que dizem respeito à imagem (tentar de novo com a mesma foto não adianta). */
 const ERROS_DA_IMAGEM = new Set(['InvalidImageFormatException', 'ImageTooLargeException', 'InvalidParameterException']);
+
+/**
+ * I2 (revisão final): conferências da coleção ao mesmo tempo nesta instância (S3 + sharp + Rekognition). Uma carga
+ * em massa (terminal novo, religar a varredura) não dispara centenas de chamadas juntas: as outras esperam na fila.
+ */
+export const MAX_CONFERENCIAS_SIMULTANEAS = 3;
+
+/** Semáforo simples (FIFO): quem passa do limite espera a vez; ninguém é descartado. */
+class Semaforo {
+  private livres: number;
+  private readonly fila: Array<() => void> = [];
+
+  constructor(limite: number) {
+    this.livres = limite;
+  }
+
+  async rodar<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.livres > 0) this.livres--;
+    else await new Promise<void>((entrar) => this.fila.push(entrar));
+    try {
+      return await fn();
+    } finally {
+      const proximo = this.fila.shift();
+      // A vaga passa direto para o próximo da fila (sem devolver ao contador).
+      if (proximo) proximo();
+      else this.livres++;
+    }
+  }
+}
 
 /** O que a memória de falha guarda para a foto. */
 type FalhaGuardada = 'sem_rosto' | 'falhou';
@@ -120,6 +151,10 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
   private readonly emVoo = new Map<string, Promise<unknown>>();
   /** Memória das fotos que falharam (I1, M10), compartilhada entre as instâncias. */
   private readonly memoria: EstadoCompartilhado;
+  /** I2: limite de conferências ao mesmo tempo nesta instância. */
+  private readonly semaforo = new Semaforo(MAX_CONFERENCIAS_SIMULTANEAS);
+  /** T6 Minor 3: quem quer saber que um aviso foi tirado (o painel Saúde limpa o cache do condomínio). */
+  private readonly ouvintesDescarte: Array<(idCondominio: number) => void> = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -198,9 +233,17 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Confere a pessoa contra a verdade do banco. Nunca lança. A da mesma pessoa espera a anterior. */
+  /**
+   * Confere a pessoa contra a verdade do banco. Nunca lança. A da mesma pessoa espera a anterior; no máximo
+   * MAX_CONFERENCIAS_SIMULTANEAS rodam ao mesmo tempo (I2), as outras esperam a vez.
+   */
   conferirPessoa(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
-    return this.naFila(tipo, id, () => this.conferirAgora(tipo, id));
+    return this.naFila(tipo, id, () => this.semaforo.rodar(() => this.conferirAgora(tipo, id)));
+  }
+
+  /** T6 Minor 3: inscreve quem quer saber que um aviso foi tirado (recebe o condomínio). Erro do ouvinte é ignorado. */
+  aoDescartarAchado(fn: (idCondominio: number) => void): void {
+    this.ouvintesDescarte.push(fn);
   }
 
   /**
@@ -243,6 +286,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
 
   private async conferirAgora(tipo: TipoPessoaColecao, id: number): Promise<ResultadoColecao> {
     if (!TIPOS.has(tipo) || !Number.isSafeInteger(id) || id <= 0) return 'fora';
+    // C1/I4: fora de produção a coleção fica parada (nada lido, reservado, indexado nem apagado).
+    if (!ladoAmazonLiberadoComAviso()) return 'falhou';
     try {
       const el = await this.elegibilidade(tipo, id, new Date());
       if (el.estado === 'sumiu') {
@@ -273,6 +318,13 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         if (guardada === 'sem_rosto' && atual.length) await this.removerAgora(tipo, id, idCondominio);
         return guardada;
       }
+      // A: região mal configurada não lê a foto nem gasta teto (a Amazon recusaria depois).
+      if (!regiaoColecaoOk()) {
+        this.logger.warn(`Coleção: ${tipo} ${id} não conferido (RegiaoRekognitionProibida).`);
+        return 'falhou';
+      }
+      // m3: teto do dia já cheio (só a leitura do contador) → nem lê a foto no storage nem converte.
+      if (!(await this.fotos.temTetoColecao(2))) return 'teto';
       // I1: ler antes de reservar: foto ausente ou ilegível não gasta teto.
       const jpeg = await this.fotos.lerJpeg(foto);
       if (!jpeg) {
@@ -330,7 +382,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Quem entra na coleção (Global Constraints): cadastro vigente, foto que serve de rosto, base de consentimento e
-   * condomínio ativo com a varredura ligada. A consulta de base (e das visitas) tem prazo de 4 s: falhou → nada muda.
+   * condomínio ativo com a varredura ligada e facial ativo (I1b). A consulta de base (e das visitas) tem prazo de 4 s:
+   * falhou → nada muda.
    */
   private async elegibilidade(tipo: TipoPessoaColecao, id: number, agora: Date): Promise<Elegibilidade> {
     const linha = await this.lerLinha(tipo, id);
@@ -338,6 +391,10 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     const idCondominio = Number(linha.id_condominio);
     const cond = await this.db.condominios.findFirst({ where: { id: idCondominio }, select: { ativo: true, saude_varredura: true } });
     if (!cond || Number(cond.ativo) !== 1 || Number(cond.saude_varredura) !== 1) return { estado: 'fora', idCondominio };
+    // I1b: só entra quem tem a reconciliação noturna, que só roda em condomínio com facial ativo (o mesmo filtro do
+    // `escolher` da varredura). Sem facial → 'nao' (remove), para nenhum rosto ficar na Amazon sem quem o tire.
+    const faciais = await this.db.facial_Devices.count({ where: { id_condominio: idCondominio, ativo: 1, tipo: 'facial' } });
+    if (!faciais) return { estado: 'nao', idCondominio };
     if (!serveDeRosto(linha.foto_pessoa)) return { estado: 'nao', idCondominio };
     // M4: a tabela Moradores também guarda funcionário (o facial o trata como funcionário); funcionário nunca entra.
     if (tipo === 'morador' && String(linha.tipo ?? '').trim().toLowerCase() === 'funcionario') return { estado: 'nao', idCondominio };
@@ -529,6 +586,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
         // A ficha nasceu da foto aprovada: é a mesma imagem, sem chamar a Amazon.
         semelhanca = 100;
       } else {
+        // C1/I4 e A: fora de produção ou com a região errada não reserva teto (a comparação seria recusada).
+        if (!ladoAmazonLiberadoComAviso() || !regiaoColecaoOk()) return;
         if (!(await this.fotos.reservarColecao(1))) return;
         try {
           semelhanca = await this.comparador.semelhanca(meu, dele);
@@ -601,6 +660,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * e refs): a Pessoa recorrente que volta com a mesma foto não reabre o aviso que o síndico tirou.
    */
   private async removerAgora(tipo: TipoPessoaColecao, id: number, idCondominio?: number): Promise<void> {
+    // C1/I4: fora de produção nada é marcado nem apagado.
+    if (!ladoAmazonLiberadoComAviso()) return;
     const linhas: Array<{ id: number; id_condominio: number; face_id: string }> = await this.db.rostos_Colecao.findMany({
       where: { pessoa_tipo: tipo, pessoa_id: id },
       select: { id: true, id_condominio: true, face_id: true },
@@ -622,6 +683,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * a coleção de novo.
    */
   async apagarColecao(idCondominio: number): Promise<boolean> {
+    // C1/I4: fora de produção nada é marcado nem apagado (como uma falha da Amazon: false).
+    if (!ladoAmazonLiberadoComAviso()) return false;
     await this.db.rostos_Colecao.updateMany({ where: { id_condominio: idCondominio }, data: { apagar: 1 } });
     try {
       await this.cliente.apagarColecao(nomeColecao(idCondominio));
@@ -640,6 +703,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * por uma conferência em voo já tem linha quando o banco é lido).
    */
   async reconciliar(idCondominio: number): Promise<{ removidas: number; orfas: number }> {
+    // C1/I4: fora de produção não remove nem apaga "órfãos" (que seriam os rostos de produção).
+    if (!ladoAmazonLiberadoComAviso()) return { removidas: 0, orfas: 0 };
     let removidas = 0;
     let orfas = 0;
     const agora = new Date();
@@ -692,6 +757,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * as linhas `apagar = 1` são apagadas na Amazon e no banco.
    */
   async tickPendentes(): Promise<void> {
+    // C1/I4: fora de produção não apaga coleção nem rosto (seriam os de produção).
+    if (!ladoAmazonLiberadoComAviso()) return;
     let conds: Array<{ id: number; saude_varredura: number }>;
     try {
       conds = await this.db.condominios.findMany({
@@ -726,6 +793,8 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * Nunca lança.
    */
   async tickColecoesSoltas(): Promise<void> {
+    // C1: roda em produção (--xray do EB); fora dela não lista nem apaga coleção nenhuma.
+    if (!ladoAmazonLiberadoComAviso()) return;
     let soltas: number[];
     try {
       const ids = [...new Set((await this.cliente.listarColecoes()).map(condominioDaColecao).filter((x): x is number => x != null))];
@@ -810,6 +879,14 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       where: { id, id_condominio: idCondominio, estado: 'aberto' },
       data: { estado: 'descartado', descartado_em: agora, atualizado_em: agora },
     });
-    return r?.count ? { ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' } : { ok: false, texto: 'Esse aviso já tinha saído.' };
+    if (!r?.count) return { ok: false, texto: 'Esse aviso já tinha saído.' };
+    for (const fn of this.ouvintesDescarte) {
+      try {
+        fn(idCondominio);
+      } catch (e) {
+        this.logger.warn(`Coleção: ouvinte do descarte falhou (${nomeDoErro(e)}).`);
+      }
+    }
+    return { ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' };
   }
 }

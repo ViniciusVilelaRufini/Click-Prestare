@@ -109,7 +109,7 @@ export class FotoQualidadeService {
   /** Injetável (testes); padrão criado sob demanda. */
   detector: DetectorRostos | null = null;
   /** Tetos e contadores do Rekognition entre instâncias (injetável nos testes). */
-  estado: Pick<EstadoCompartilhado, 'incrementarSeAbaixo' | 'decrementar' | 'somar' | 'listarPorPrefixo'>;
+  estado: Pick<EstadoCompartilhado, 'incrementarSeAbaixo' | 'decrementar' | 'somar' | 'listarPorPrefixo' | 'obter'>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -321,6 +321,27 @@ export class FotoQualidadeService {
         .catch((e: unknown) => this.logger.warn(`teto da coleção não devolvido: ${(e as Error)?.name ?? 'Error'}`));
     }
     return false;
+  }
+
+  /**
+   * m3 (revisão final da Entrega C): ainda cabem `imagens` no teto `colecao` e no global do dia? Só lê os contadores
+   * (não reserva): quem confere sai cedo, sem ler a foto no storage nem converter, depois do teto. A reserva continua
+   * sendo quem decide. Nunca lança (erro = true).
+   */
+  async temTetoColecao(imagens: number): Promise<boolean> {
+    const n = Math.max(1, Math.floor(Number(imagens) || 0));
+    const dia = diaBrasilia();
+    try {
+      const [colecao, global] = await Promise.all([
+        this.estado.obter<number>(`rekognition:teto:${dia}:colecao`),
+        this.estado.obter<number>(`rekognition:teto:${dia}`),
+      ]);
+      const usado = (e: { valor: number } | null) => Number(e?.valor) || 0;
+      return usado(colecao) + n <= TETOS_REKOGNITION.colecaoDia && usado(global) + n <= TETOS_REKOGNITION.dia;
+    } catch (e) {
+      this.logger.warn(`teto da coleção ilegível: ${(e as Error)?.name ?? 'Error'}`);
+      return true;
+    }
   }
 
   /** Conta `imagens` mandadas à coleção (placar) em `rekognition:uso:<dia>:<origem>`. Falha não lança. */

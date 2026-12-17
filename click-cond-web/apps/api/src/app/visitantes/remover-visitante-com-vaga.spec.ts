@@ -111,6 +111,29 @@ describe('VisitantesService — remover visitante que ocupa vaga', () => {
     });
   });
 
+  describe('removerPessoa — coleção de rostos (m4 da revisão final da Entrega C)', () => {
+    it('caminho legado avisa a coleção (excluido) de cada visitante apagado, com ou sem face_id', async () => {
+      const { svc } = build([
+        { id: 10, face_id: 'face-10', id_condominio: 1, doc_identificacao: VISITANTE.doc_identificacao, nome: VISITANTE.nome },
+        { id: 11, face_id: null, id_condominio: 1, doc_identificacao: VISITANTE.doc_identificacao, nome: VISITANTE.nome },
+      ]);
+      const facial: any = (svc as any).facial;
+      facial.avisarPessoaMudou = jest.fn();
+      await svc.removerPessoa(1, 10);
+      expect(facial.avisarPessoaMudou).toHaveBeenCalledWith('visitante', 10, { excluido: true });
+      expect(facial.avisarPessoaMudou).toHaveBeenCalledWith('visitante', 11, { excluido: true });
+      expect(facial.avisarPessoaMudou).toHaveBeenCalledTimes(2);
+    });
+
+    it('aviso à coleção que lança não derruba a exclusão', async () => {
+      const { svc } = build();
+      (svc as any).facial.avisarPessoaMudou = jest.fn(() => {
+        throw new Error('ouvinte quebrado');
+      });
+      await expect(svc.removerPessoa(1, 10)).resolves.toMatchObject({ ok: true });
+    });
+  });
+
   describe('remove (uma visita só)', () => {
     it('também solta a vaga', async () => {
       const { svc, chamadas } = build();

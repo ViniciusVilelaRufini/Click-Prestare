@@ -5,6 +5,7 @@ import {
   PRAZO_REKOGNITION_MS,
   regiaoRekognition,
 } from '../../interfone/foto-rosto';
+import { ladoAmazonLiberadoComAviso } from './ambiente-colecao';
 
 /**
  * Entrega C (17/12): coleção de rostos do Rekognition por condomínio (`prestare-cond-<id>`, sa-east-1, role da
@@ -34,9 +35,20 @@ const MAX_PAGINAS_LISTAR = 200;
  */
 export const REGIAO_COLECAO = 'sa-east-1';
 
-/** Lança `RegiaoRekognitionProibida` se `REKOGNITION_REGIAO` não for sa-east-1 (antes de qualquer envio). */
-function exigirRegiaoColecao(): void {
-  if (regiaoRekognition() !== REGIAO_COLECAO) {
+/** `REKOGNITION_REGIAO` é sa-east-1 (a única região em que a coleção e a comparação operam). Nunca lança. */
+export function regiaoColecaoOk(): boolean {
+  return regiaoRekognition() === REGIAO_COLECAO;
+}
+
+/**
+ * Antes de qualquer envio (e antes de criar o cliente): fora de produção (C1/I4, ver `ambiente-colecao.ts`) lança
+ * `ColecaoDesligada`; `REKOGNITION_REGIAO` fora de sa-east-1 lança `RegiaoRekognitionProibida`.
+ */
+function exigirColecaoLiberada(): void {
+  if (!ladoAmazonLiberadoComAviso()) {
+    throw Object.assign(new Error('Coleção de rostos desligada neste ambiente'), { name: 'ColecaoDesligada' });
+  }
+  if (!regiaoColecaoOk()) {
     throw Object.assign(new Error('A coleção de rostos só opera em sa-east-1'), { name: 'RegiaoRekognitionProibida' });
   }
 }
@@ -114,7 +126,7 @@ export class ColecaoRekognition implements ClienteColecao {
   }
 
   private async sdk() {
-    exigirRegiaoColecao();
+    exigirColecaoLiberada();
     const sdk = await import('@aws-sdk/client-rekognition');
     this.cliente ??= new sdk.RekognitionClient({
       ...opcoesClienteRekognition(),
@@ -274,7 +286,7 @@ export class ComparadorColecao implements ComparadorRostos {
   }
 
   async semelhanca(origem: Buffer, alvo: Buffer): Promise<number> {
-    exigirRegiaoColecao();
+    exigirColecaoLiberada();
     if (!this.interno) {
       const sdk = await import('@aws-sdk/client-rekognition');
       const cliente = new sdk.RekognitionClient({ ...opcoesClienteRekognition(), region: REGIAO_COLECAO });

@@ -45,6 +45,16 @@ describe('FacialService — ouvinte da pessoa', () => {
     expect(eventos).toEqual([{ tipo: 'morador', id: 5 }]);
   });
 
+  it('I1 (revisão final): avisarPessoaMudou emite o evento para limpeza de foto que não passa pelo unsync; id inválido não emite', async () => {
+    const { svc, eventos } = build();
+    svc.avisarPessoaMudou('morador', 5, { excluido: true });
+    svc.avisarPessoaMudou('visitante', 9);
+    svc.avisarPessoaMudou('visitante', 0, { excluido: true });
+    svc.avisarPessoaMudou('pessoa', -1);
+    await esvaziar();
+    expect(eventos).toEqual([{ tipo: 'morador', id: 5, excluido: true }, { tipo: 'visitante', id: 9 }]);
+  });
+
   it('sem banco conectado não emite', async () => {
     const { svc, prisma, eventos } = build();
     prisma.isConnected = false;
