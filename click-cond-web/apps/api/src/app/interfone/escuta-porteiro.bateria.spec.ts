@@ -20,6 +20,13 @@ interface Cenario {
   nome: string;
   falas: Fala[];
   esperado: { nome: string | null; cpf: string | null };
+  /**
+   * Revisão final 17/12: a SEQUÊNCIA de nomes sugeridos ao porteiro, na ordem. Sem ela, espera-se só o nome final
+   * (ou nenhum): nada de sugestão intermediária errada que depois é trocada.
+   */
+  nomes?: string[];
+  /** A sequência de CPFs sugeridos; sem ela, só o final (ou nenhum). */
+  cpfs?: string[];
 }
 
 // CPFs de teste (dígitos verificadores calculados).
@@ -88,23 +95,37 @@ const CENARIOS: Record<string, Cenario[]> = {
     { nome: 'com nome já dado, outro nome solto não troca', falas: [[0, 'Ana Clara'], [3, 'Marcos Souza']], esperado: so('Ana Clara') },
   ],
   sobrenome: [
-    { nome: '"meu nome é Vinícius" + "Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'Rufini']], esperado: so('Vinícius Rufini') },
-    { nome: 'sobrenome em 2 falas: "Vilela", "Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'Vilela'], [6, 'Rufini']], esperado: so('Vinícius Vilela Rufini') },
-    { nome: 'sobrenome de 2 palavras numa fala', falas: [[0, 'me chamo Vinícius'], [4, 'Vilela Rufini']], esperado: so('Vinícius Vilela Rufini') },
+    { nome: '"meu nome é Vinícius" + "Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
+    { nome: 'sobrenome em 2 falas: "Vilela", "Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'Vilela'], [6, 'Rufini']], esperado: so('Vinícius Vilela Rufini'), nomes: ['Vinícius', 'Vinícius Vilela', 'Vinícius Vilela Rufini'] },
+    { nome: 'sobrenome de 2 palavras numa fala', falas: [[0, 'me chamo Vinícius'], [4, 'Vilela Rufini']], esperado: so('Vinícius Vilela Rufini'), nomes: ['Vinícius', 'Vinícius Vilela Rufini'] },
     { nome: 'sobrenome fora da janela de 30 s não entra', falas: [[0, 'meu nome é Vinícius'], [35, 'Rufini']], esperado: so('Vinícius') },
-    { nome: 'sobrenome no limite (29 s) entra', falas: [[0, 'meu nome é Vinícius'], [29, 'Rufini']], esperado: so('Vinícius Rufini') },
-    { nome: 'porteiro pergunta "qual é o sobrenome" no meio', falas: [[0, 'meu nome é Vinícius'], [2, 'qual é o sobrenome'], [5, 'Rufini']], esperado: so('Vinícius Rufini') },
-    { nome: 'sobrenome que repete o nome ("Vinícius Rufini")', falas: [[0, 'meu nome é Vinícius'], [4, 'Vinícius Rufini']], esperado: so('Vinícius Rufini') },
+    { nome: 'sobrenome no limite (29 s) entra', falas: [[0, 'meu nome é Vinícius'], [29, 'Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
+    { nome: 'porteiro pergunta "qual é o sobrenome" no meio', falas: [[0, 'meu nome é Vinícius'], [2, 'qual é o sobrenome'], [5, 'Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
+    { nome: 'sobrenome que repete o nome ("Vinícius Rufini")', falas: [[0, 'meu nome é Vinícius'], [4, 'Vinícius Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
     { nome: 'repetição do nome fora da janela não entra', falas: [[0, 'meu nome é Vinícius'], [40, 'Vinícius Rufini']], esperado: so('Vinícius') },
-    { nome: '"dos Santos" depois de "me chamo João"', falas: [[0, 'me chamo João'], [3, 'dos Santos']], esperado: so('João dos Santos') },
-    { nome: '"meu nome é Thaís" + "Souza"', falas: [[0, 'meu nome é Thaís'], [2, 'Souza']], esperado: so('Thaís Souza') },
-    { nome: 'nome composto aos poucos: Luiz, Henrique, Souza', falas: [[0, 'meu nome é Luiz'], [2, 'Henrique'], [4, 'Souza']], esperado: so('Luiz Henrique Souza') },
-    { nome: 'nome de 2 palavras completado pela repetição', falas: [[0, 'meu nome é João Pedro'], [5, 'João Pedro dos Santos']], esperado: so('João Pedro dos Santos') },
+    { nome: '"dos Santos" depois de "me chamo João"', falas: [[0, 'me chamo João'], [3, 'dos Santos']], esperado: so('João dos Santos'), nomes: ['João', 'João dos Santos'] },
+    { nome: '"meu nome é Thaís" + "Souza"', falas: [[0, 'meu nome é Thaís'], [2, 'Souza']], esperado: so('Thaís Souza'), nomes: ['Thaís', 'Thaís Souza'] },
+    { nome: 'nome composto aos poucos: Luiz, Henrique, Souza', falas: [[0, 'meu nome é Luiz'], [2, 'Henrique'], [4, 'Souza']], esperado: so('Luiz Henrique Souza'), nomes: ['Luiz', 'Luiz Henrique', 'Luiz Henrique Souza'] },
+    { nome: 'nome de 2 palavras completado pela repetição', falas: [[0, 'meu nome é João Pedro'], [5, 'João Pedro dos Santos']], esperado: so('João Pedro dos Santos'), nomes: ['João Pedro', 'João Pedro dos Santos'] },
     { nome: 'repetição com 4 palavras novas não entra', falas: [[0, 'meu nome é Ana'], [3, 'Ana Maria Souza Lima Costa']], esperado: so('Ana') },
-    { nome: '2º sobrenome depois de 30 s do 1º não entra', falas: [[0, 'meu nome é Vinícius'], [3, 'Vilela'], [40, 'Rufini']], esperado: so('Vinícius Vilela') },
+    { nome: '2º sobrenome depois de 30 s do 1º não entra', falas: [[0, 'meu nome é Vinícius'], [3, 'Vilela'], [40, 'Rufini']], esperado: so('Vinícius Vilela'), nomes: ['Vinícius', 'Vinícius Vilela'] },
     { nome: 'o nome dito de novo não muda nada', falas: [[0, 'meu nome é Vinícius'], [2, 'Vinícius']], esperado: so('Vinícius') },
-    { nome: 'nome de 3 palavras fecha: o nome do morador depois não entra', falas: [[0, 'meu nome é Vinícius'], [2, 'Vilela Rufini'], [4, 'Maria']], esperado: so('Vinícius Vilela Rufini') },
-    { nome: 'sobrenome depois de "Maria de Fátima" sem gatilho (nome de 3 palavras aceita)', falas: [[0, 'Maria de Fátima'], [3, 'Souza']], esperado: so('Maria de Fátima Souza') },
+    { nome: 'nome de 3 palavras fecha: o nome do morador depois não entra', falas: [[0, 'meu nome é Vinícius'], [2, 'Vilela Rufini'], [4, 'Maria']], esperado: so('Vinícius Vilela Rufini'), nomes: ['Vinícius', 'Vinícius Vilela Rufini'] },
+    { nome: 'sobrenome depois de "Maria de Fátima" sem gatilho (nome de 3 palavras aceita)', falas: [[0, 'Maria de Fátima'], [3, 'Souza']], esperado: so('Maria de Fátima Souza'), nomes: ['Maria de Fátima', 'Maria de Fátima Souza'] },
+  ],
+  'revisão final 17/12': [
+    { nome: 'I-1 "Quem é?" + "Igor Ferreira"', falas: [[0, 'Quem é?'], [2, 'Igor Ferreira']], esperado: so('Igor Ferreira') },
+    { nome: 'I-1 "Quem é?" + "É o Igor"', falas: [[0, 'Quem é?'], [2, 'É o Igor']], esperado: so('Igor') },
+    { nome: 'I-1 "Com quem eu falo?" + "Ana Souza"', falas: [[0, 'Com quem eu falo?'], [2, 'Ana Souza']], esperado: so('Ana Souza') },
+    { nome: 'I-1 "Qual o nome do morador?" + "Marcos Souza" não vira nome', falas: [[0, 'Qual o nome do morador?'], [2, 'Marcos Souza']], esperado: nada },
+    { nome: 'I-1 "Vai falar com quem?" + "Marcos Souza" não vira nome', falas: [[0, 'Vai falar com quem?'], [2, 'Marcos Souza']], esperado: nada },
+    { nome: 'I-2 "Ótimo", "Joia", "Legal" depois de "meu nome é Ana"', falas: [[0, 'meu nome é Ana'], [2, 'Ótimo'], [3, 'Joia'], [4, 'Legal']], esperado: so('Ana') },
+    { nome: 'I-2 "Sedex", "Keeta", "Shein", "Pizza" depois de "meu nome é Ana"', falas: [[0, 'meu nome é Ana'], [2, 'Sedex'], [3, 'Keeta'], [4, 'Shein'], [5, 'Pizza']], esperado: so('Ana') },
+    { nome: 'I-2 "Ana." + "Sedex." não vira nome', falas: [[0, 'Ana.'], [2, 'Sedex.']], esperado: nada },
+    { nome: 'm-1 "meu nome é Antônio" + "Neto"', falas: [[0, 'meu nome é Antônio'], [2, 'Neto']], esperado: so('Antônio Neto'), nomes: ['Antônio', 'Antônio Neto'] },
+    { nome: 'm-1 "Camila." + "Dias."', falas: [[0, 'Camila.'], [2, 'Dias.']], esperado: so('Camila Dias') },
+    { nome: 'm-5 "meu CPF é" sozinho recomeça a contagem', falas: [[0, 'dois dois'], [2, 'meu CPF é'], [4, dig('529982')], [6, dig('24725')]], esperado: so(null, CPF.B) },
+    { nome: 'm-6 "É o entregador, o nome é Carlos"', falas: [[0, 'É o entregador, o nome é Carlos']], esperado: so('Carlos') },
   ],
   'bancada de voz 17/12': [
     { nome: '"Lucas Schmidt" + "Três Oito Cinco" (dígitos não viram sobrenome)', falas: [[0, 'Lucas Schmidt.'], [3, 'Três Oito Cinco.']], esperado: so('Lucas Schmidt') },
@@ -119,9 +140,9 @@ const CENARIOS: Record<string, Cenario[]> = {
       falas: [[0, 'Márcio Rinaldi.'], [3, 'Noventa.'], [5, 'Três, oito, cinco.'], [7, 'Um, dois, três.'], [9, 'Quatro, um, oito.']],
       esperado: so('Márcio Rinaldi', '90385123418'),
     },
-    { nome: '"Meu nome é José Carlos." + "Dos Santos."', falas: [[0, 'Meu nome é José Carlos.'], [3, 'Dos Santos.']], esperado: so('José Carlos dos Santos') },
-    { nome: '"José Carlos" + "dos Santos" + "Souza": até 3 palavras de nome, fecha', falas: [[0, 'Meu nome é José Carlos.'], [3, 'Dos Santos.'], [5, 'Souza']], esperado: so('José Carlos dos Santos') },
-    { nome: 'nome de 2 palavras + sobrenome de 1 palavra', falas: [[0, 'meu nome é Ana Clara'], [3, 'Souza']], esperado: so('Ana Clara Souza') },
+    { nome: '"Meu nome é José Carlos." + "Dos Santos."', falas: [[0, 'Meu nome é José Carlos.'], [3, 'Dos Santos.']], esperado: so('José Carlos dos Santos'), nomes: ['José Carlos', 'José Carlos dos Santos'] },
+    { nome: '"José Carlos" + "dos Santos" + "Souza": até 3 palavras de nome, fecha', falas: [[0, 'Meu nome é José Carlos.'], [3, 'Dos Santos.'], [5, 'Souza']], esperado: so('José Carlos dos Santos'), nomes: ['José Carlos', 'José Carlos dos Santos'] },
+    { nome: 'nome de 2 palavras + sobrenome de 1 palavra', falas: [[0, 'meu nome é Ana Clara'], [3, 'Souza']], esperado: so('Ana Clara Souza'), nomes: ['Ana Clara', 'Ana Clara Souza'] },
     { nome: 'nome de 2 palavras + outro nome de 2 palavras não entra', falas: [[0, 'meu nome é Ana Clara'], [3, 'Marcos Souza']], esperado: so('Ana Clara') },
     { nome: '"Camila." → "Zanetti." (prenome pendente + sobrenome)', falas: [[0, 'Camila.'], [3, 'Zanetti.']], esperado: so('Camila Zanetti') },
     { nome: '"Aline." → "Pereira." (sobrenome comum que também é prenome)', falas: [[0, 'Aline.'], [3, 'Pereira.']], esperado: so('Aline Pereira') },
@@ -130,10 +151,10 @@ const CENARIOS: Record<string, Cenario[]> = {
     { nome: '"Marcos" → sobrenome depois de 30 s não vira nome', falas: [[0, 'Marcos'], [35, 'Zanetti']], esperado: nada },
     { nome: '"pra quem?" → "Marcos" → "Zanetti" não vira nome', falas: [[0, 'pra quem?'], [2, 'Marcos'], [4, 'Zanetti']], esperado: nada },
     { nome: '"Aline" → "dos Santos" e CPF', falas: [[0, 'Aline'], [2, 'dos Santos'], [5, `cpf ${dig(CPF.B)}`]], esperado: so('Aline dos Santos', CPF.B) },
-    { nome: '"Meu nome é Mariana." + "Mayana Hoffmann." (prenome mal ouvido na repetição)', falas: [[0, 'Meu nome é Mariana.'], [3, 'Mayana Hoffmann.']], esperado: so('Mariana Hoffmann') },
-    { nome: '"Thaís" + "Taís Mendes"', falas: [[0, 'meu nome é Thaís'], [3, 'Taís Mendes']], esperado: so('Thaís Mendes') },
-    { nome: '"Gabriela" + "Gabi Souza" (mesmo começo)', falas: [[0, 'meu nome é Gabriela'], [3, 'Gabi Souza']], esperado: so('Gabriela Souza') },
-    { nome: '"Mariana Souza" + "Mayana Hoffmann" substitui', falas: [[0, 'meu nome é Mariana Souza'], [3, 'Mayana Hoffmann']], esperado: so('Mariana Hoffmann') },
+    { nome: '"Meu nome é Mariana." + "Mayana Hoffmann." (prenome mal ouvido na repetição)', falas: [[0, 'Meu nome é Mariana.'], [3, 'Mayana Hoffmann.']], esperado: so('Mariana Hoffmann'), nomes: ['Mariana', 'Mariana Hoffmann'] },
+    { nome: '"Thaís" + "Taís Mendes"', falas: [[0, 'meu nome é Thaís'], [3, 'Taís Mendes']], esperado: so('Thaís Mendes'), nomes: ['Thaís', 'Thaís Mendes'] },
+    { nome: '"Gabriela" + "Gabi Souza" (mesmo começo)', falas: [[0, 'meu nome é Gabriela'], [3, 'Gabi Souza']], esperado: so('Gabriela Souza'), nomes: ['Gabriela', 'Gabriela Souza'] },
+    { nome: '"Mariana Souza" + "Mayana Hoffmann" substitui', falas: [[0, 'meu nome é Mariana Souza'], [3, 'Mayana Hoffmann']], esperado: so('Mariana Hoffmann'), nomes: ['Mariana Souza', 'Mariana Hoffmann'] },
     { nome: '"Rodrigo." + "Rodrigo Fontana."', falas: [[0, 'Rodrigo.'], [3, 'Rodrigo Fontana.']], esperado: so('Rodrigo Fontana') },
     { nome: '"Mariana" + "Mayana Hoffmann" depois de 30 s não entra', falas: [[0, 'Meu nome é Mariana.'], [40, 'Mayana Hoffmann.']], esperado: so('Mariana') },
     { nome: '"Ana Clara" + "Marcos Vinícius" (prenomes diferentes) não entra', falas: [[0, 'meu nome é Ana Clara'], [3, 'Marcos Vinícius']], esperado: so('Ana Clara') },
@@ -142,12 +163,12 @@ const CENARIOS: Record<string, Cenario[]> = {
     { nome: '"é o apartamento 106", "é a entrega", "é o Fulano" não são nome', falas: [[0, 'é o apartamento 106'], [2, 'é a entrega'], [4, 'é o Fulano']], esperado: nada },
   ],
   'correção do nome': [
-    { nome: '"não, meu nome é Vinícius Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'não, meu nome é Vinícius Rufini']], esperado: so('Vinícius Rufini') },
-    { nome: '"não, meu nome é Márcio"', falas: [[0, 'meu nome é Marcos'], [3, 'não, meu nome é Márcio']], esperado: so('Márcio') },
-    { nome: 'nome solto corrigido por gatilho', falas: [[0, 'Ana Souza'], [3, 'não, me chamo Ana Paula Souza']], esperado: so('Ana Paula Souza') },
-    { nome: '"desculpa, o nome é João Souza"', falas: [[0, 'meu nome é João Silva'], [4, 'desculpa, o nome é João Souza']], esperado: so('João Souza') },
-    { nome: 'correção depois do sobrenome', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini'], [5, 'não, meu nome é Pedro Lima']], esperado: so('Pedro Lima') },
-    { nome: 'correção bem depois (fora da janela) também vale', falas: [[0, 'meu nome é Vinícius'], [60, 'não, meu nome é Vinícius Rufini']], esperado: so('Vinícius Rufini') },
+    { nome: '"não, meu nome é Vinícius Rufini"', falas: [[0, 'meu nome é Vinícius'], [3, 'não, meu nome é Vinícius Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
+    { nome: '"não, meu nome é Márcio"', falas: [[0, 'meu nome é Marcos'], [3, 'não, meu nome é Márcio']], esperado: so('Márcio'), nomes: ['Marcos', 'Márcio'] },
+    { nome: 'nome solto corrigido por gatilho', falas: [[0, 'Ana Souza'], [3, 'não, me chamo Ana Paula Souza']], esperado: so('Ana Paula Souza'), nomes: ['Ana Souza', 'Ana Paula Souza'] },
+    { nome: '"desculpa, o nome é João Souza"', falas: [[0, 'meu nome é João Silva'], [4, 'desculpa, o nome é João Souza']], esperado: so('João Souza'), nomes: ['João Silva', 'João Souza'] },
+    { nome: 'correção depois do sobrenome', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini'], [5, 'não, meu nome é Pedro Lima']], esperado: so('Pedro Lima'), nomes: ['Vinícius', 'Vinícius Rufini', 'Pedro Lima'] },
+    { nome: 'correção bem depois (fora da janela) também vale', falas: [[0, 'meu nome é Vinícius'], [60, 'não, meu nome é Vinícius Rufini']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
   ],
   'ruído que nunca vira nome': [
     { nome: 'saudações', falas: [[0, 'bom dia'], [2, 'boa tarde'], [4, 'oi'], [6, 'olá'], [8, 'tudo bem?']], esperado: nada },
@@ -255,8 +276,8 @@ const CENARIOS: Record<string, Cenario[]> = {
       esperado: so(null, CPF.A),
     },
     { nome: 'POST perdido no meio do CPF', falas: [[0, dig('123')], [2, dig('456'), 'perdida'], [4, dig('78909')]], esperado: so(null, CPF.C) },
-    { nome: 'sobrenome fora de ordem', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini', 'atrasada'], [4, 'bom dia']], esperado: so('Vinícius Rufini') },
-    { nome: 'sobrenome reenviado', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini', 'repetida']], esperado: so('Vinícius Rufini') },
+    { nome: 'sobrenome fora de ordem', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini', 'atrasada'], [4, 'bom dia']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
+    { nome: 'sobrenome reenviado', falas: [[0, 'meu nome é Vinícius'], [2, 'Rufini', 'repetida']], esperado: so('Vinícius Rufini'), nomes: ['Vinícius', 'Vinícius Rufini'] },
     { nome: 'POST do nome perdido', falas: [[0, 'bom dia'], [2, 'meu nome é Thaís Souza', 'perdida'], [4, 'pode abrir']], esperado: so('Thaís Souza') },
     {
       nome: 'primeiros POSTs perdidos: o primeiro trecho traz tudo',
@@ -279,6 +300,7 @@ const CENARIOS: Record<string, Cenario[]> = {
       nome: 'entrega: boa noite, iFood pro 106, nome e sobrenome',
       falas: [[0, 'boa noite'], [2, 'é entrega do iFood'], [4, 'pro 106'], [6, 'meu nome é Carlos'], [8, 'Souza']],
       esperado: so('Carlos Souza'),
+      nomes: ['Carlos', 'Carlos Souza'],
     },
     {
       nome: 'prestador: profissão, nome e CPF ditado',
@@ -289,6 +311,7 @@ const CENARIOS: Record<string, Cenario[]> = {
       nome: 'visita: morador, nome, sobrenome, pergunta do CPF e CPF',
       falas: [[0, 'oi, vim visitar a Ana do 32'], [3, 'meu nome é Juliana'], [5, 'Mendes'], [7, 'qual seu CPF'], [10, dig(CPF.N, true)]],
       esperado: so('Juliana Mendes', CPF.N),
+      nomes: ['Juliana', 'Juliana Mendes'],
     },
     {
       nome: 'visita com "pra quem?" no meio',
@@ -304,6 +327,7 @@ const CENARIOS: Record<string, Cenario[]> = {
       nome: 'porteiro confirma tudo em eco',
       falas: [[0, 'meu nome é Vinícius'], [2, 'Vinícius'], [3, 'Rufini'], [5, 'perfeito'], [7, `cpf ${dig(CPF.B)}`], [9, 'anotado'], [11, 'liberado']],
       esperado: so('Vinícius Rufini', CPF.B),
+      nomes: ['Vinícius', 'Vinícius Rufini'],
     },
     {
       nome: 'entregador com nome composto sem gatilho e CPF por algarismos',
@@ -314,6 +338,7 @@ const CENARIOS: Record<string, Cenario[]> = {
       nome: 'diarista: correção do nome e CPF em 2 falas com "meia"',
       falas: [[0, 'sou a diarista'], [2, 'meu nome é Conceição'], [4, 'não, meu nome é Conceição Aparecida'], [6, dig('860413', true)], [8, dig('29886', true)]],
       esperado: so('Conceição Aparecida', CPF.M),
+      nomes: ['Conceição', 'Conceição Aparecida'],
     },
     {
       nome: 'visita com saudações, "tudo bem" e o nome dito duas vezes',
@@ -354,7 +379,7 @@ function entregas(falas: Fala[]): { t: number; janela: string }[] {
   return saida;
 }
 
-async function rodar(c: Cenario): Promise<{ nome: string | null; cpf: string | null }> {
+async function rodar(c: Cenario): Promise<{ nome: string | null; cpf: string | null; nomes: string[]; cpfs: string[] }> {
   const chamada = {
     id: 9,
     id_condominio: 1,
@@ -374,16 +399,31 @@ async function rodar(c: Cenario): Promise<{ nome: string | null; cpf: string | n
     agora = 50_000_000 + e.t * 1_000;
     await s.trecho(9, e.janela);
   }
-  const final = { nome: null as string | null, cpf: null as string | null };
+  const r = { nome: null as string | null, cpf: null as string | null, nomes: [] as string[], cpfs: [] as string[] };
   for (const [, evento, dados] of rt.emitirPorteiro.mock.calls) {
     if (evento !== 'interfone:sugestao') continue;
-    if (dados.nome) final.nome = dados.nome;
-    if (dados.cpf) final.cpf = dados.cpf;
+    if (dados.nome) {
+      r.nome = dados.nome;
+      r.nomes.push(dados.nome);
+    }
+    if (dados.cpf) {
+      r.cpf = dados.cpf;
+      r.cpfs.push(dados.cpf);
+    }
   }
-  return final;
+  return r;
 }
 
-const resultados: { grupo: string; nome: string; certo: boolean }[] = [];
+/** O esperado completo de um cenário: o final e as sequências (as dadas ou só o final). */
+function esperadoCompleto(c: Cenario) {
+  return {
+    ...c.esperado,
+    nomes: c.nomes ?? (c.esperado.nome ? [c.esperado.nome] : []),
+    cpfs: c.cpfs ?? (c.esperado.cpf ? [c.esperado.cpf] : []),
+  };
+}
+
+const resultados: { grupo: string; nome: string; certo: boolean; obtido?: string }[] = [];
 let espias: jest.SpyInstance[] = [];
 beforeAll(() => {
   process.env['IA_PORTAO_CONDOMINIOS'] = '1';
@@ -392,7 +432,7 @@ beforeAll(() => {
 afterAll(() => {
   for (const e of espias) e.mockRestore();
   const certos = resultados.filter((r) => r.certo).length;
-  const errados = resultados.filter((r) => !r.certo).map((r) => `  - ${r.grupo}: ${r.nome}`);
+  const errados = resultados.filter((r) => !r.certo).map((r) => `  - ${r.grupo}: ${r.nome} (obtido ${r.obtido})`);
   // Taxa de acerto da bateria (os cenários também aparecem um a um no relatório do jest).
   process.stdout.write(`\nBateria da escuta do porteiro: ${certos}/${resultados.length} cenários certos.\n${errados.join('\n')}${errados.length ? '\n' : ''}`);
 });
@@ -408,9 +448,10 @@ describe('bateria da escuta do porteiro (17/12)', () => {
         const fim = `nome=${c.esperado.nome ?? '∅'} cpf=${c.esperado.cpf ? 'ok' : '∅'}`;
         it(`${c.nome} → ${fim}`, async () => {
           const obtido = await rodar(c);
-          const certo = obtido.nome === c.esperado.nome && obtido.cpf === c.esperado.cpf;
-          resultados.push({ grupo, nome: c.nome, certo });
-          expect(obtido).toEqual(c.esperado);
+          const esperado = esperadoCompleto(c);
+          const certo = JSON.stringify(obtido) === JSON.stringify(esperado);
+          resultados.push({ grupo, nome: c.nome, certo, obtido: `nomes=${JSON.stringify(obtido.nomes)} cpfs=${obtido.cpfs.length}` });
+          expect(obtido).toEqual(esperado);
         });
       }
     });
