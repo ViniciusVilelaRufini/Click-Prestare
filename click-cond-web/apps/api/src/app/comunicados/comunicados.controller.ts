@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put,
+  Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Put,
 } from '@nestjs/common';
 import { ComunicadosService, CreateComunicadoDto } from './comunicados.service';
 import { ReqUser } from '../auth/req-user.decorator';
@@ -24,6 +24,14 @@ export class ComunicadosController {
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     return this.service.findOne(id, user);
+  }
+
+  // "Li e estou ciente" do morador. A própria linha de leitura é o registro.
+  @SkipAudit()
+  @Post(':id/ciencia')
+  @HttpCode(200)
+  ciencia(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.service.registrarCiencia(id, user);
   }
 
   @SkipAudit()

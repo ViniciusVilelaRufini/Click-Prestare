@@ -12,11 +12,20 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { TenantAccessService } from '../auth/tenant-access.service';
-import { assertStaff } from '../auth/tenant.util';
+import { assertStaff, isOperador } from '../auth/tenant.util';
 import { avisarMoradoresDoCondominio } from './avisar-moradores.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { MSG_ARQUIVO_INVALIDO, StorageService } from '../common/storage/storage.service';
-import { type Alvo, normalizarBloco } from './destinatarios.util';
+import {
+  type Alvo,
+  type Destino,
+  type Unidade,
+  normalizarBloco,
+  resumoDestinos,
+  unidadesDestinatarias,
+  unidadesDoUsuarioNoRecorte,
+} from './destinatarios.util';
+import { textoUnidade } from '../common/rotulo-bloco.util';
 // Util puro (só bytes → tipo), sem dependência do módulo do chat.
 import { detectarMime } from '../chat-ia/anexo-ia';
 
@@ -68,6 +77,29 @@ interface Recorte {
   destinos: { bloco: string | null; id_apto: number | null }[];
   /** undefined em 'todos' (push de hoje, sem filtro). */
   idsApto?: number[];
+}
+
+/**
+ * Staff vê todo comunicado do condomínio e a contagem de leitura: síndico,
+ * funcionário e porteiro do console (isOperador). Sessão de morador é sempre
+ * morador, mesmo com flag de funcionário no objeto do token.
+ */
+function ehStaff(user?: JwtPayload): boolean {
+  const tipo = (user?.typeAccess ?? user?.user?.typeAccess ?? '').toString().toLowerCase();
+  if (tipo === 'morador') return false;
+  return isOperador(user);
+}
+
+/** Quem é o morador logado neste condomínio: unidades (Apartamentos_Users, por id) e a ficha. */
+interface ContaMorador {
+  idUser: number | null;
+  unidades: Unidade[];
+  ficha: { nome: string | null; bloco: string | null; apartamento: string | null } | null;
+}
+
+/** 'blocos'/'unidades' como gravado; qualquer outro valor é 'todos' (regra do util). */
+function alvoDe(c: { alvo?: string | null }): Alvo {
+  return c.alvo === 'blocos' || c.alvo === 'unidades' ? c.alvo : 'todos';
 }
 
 /** true/1/'1'/'true' → 1; o resto → 0. */
@@ -325,19 +357,216 @@ export class ComunicadosService {
     }
   }
 
+  /** Unidades do condomínio no formato do util de destinatário. */
+  private async unidadesDoCondominio(idCondominio: number): Promise<Unidade[]> {
+    const aptos = await this.prisma.apartamentos.findMany({
+      where: { id_condominio: idCondominio },
+      select: { id: true, bloco: true, apto: true },
+    });
+    return aptos.map((a) => ({ id_apto: a.id, bloco: a.bloco, apto: a.apto }));
+  }
+
+  /**
+   * Unidades da conta neste condomínio (vínculo em Apartamentos_Users, na ordem
+   * do vínculo) e a ficha de morador, se houver. Sem Users.id: nenhuma.
+   */
+  private async contaMorador(idCondominio: number, user?: JwtPayload, comFicha = false): Promise<ContaMorador> {
+    const idUser = idUsuarioDoToken(user);
+    if (!idUser) return { idUser: null, unidades: [], ficha: null };
+    const vinculos = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: idUser, apartamento: { id_condominio: idCondominio } },
+      orderBy: { id: 'asc' },
+      select: { id_apto: true, apartamento: { select: { bloco: true, apto: true } } },
+    });
+    const unidades = vinculos.map((v) => ({ id_apto: v.id_apto, bloco: v.apartamento.bloco, apto: v.apartamento.apto }));
+    const ficha = comFicha
+      ? await this.prisma.moradores.findFirst({
+          where: { id_user: idUser, id_condominio: idCondominio },
+          orderBy: { id: 'asc' },
+          select: { nome: true, bloco: true, apartamento: true },
+        })
+      : null;
+    return { idUser, unidades, ficha };
+  }
+
+  /**
+   * Morador vê 'todos' sempre (como hoje: o tenant já conferiu o condomínio,
+   * vale também quem só tem ficha em Moradores) e bloco/unidade só com
+   * vínculo a uma unidade do recorte.
+   */
+  private minhasNoRecorte(c: { alvo?: string | null }, destinos: Destino[], conta: ContaMorador): Unidade[] {
+    return unidadesDoUsuarioNoRecorte(alvoDe(c), destinos, conta.unidades);
+  }
+
+  private moradorVe(c: { alvo?: string | null }, destinos: Destino[], conta: ContaMorador): boolean {
+    return alvoDe(c) === 'todos' || this.minhasNoRecorte(c, destinos, conta).length > 0;
+  }
+
+  /** Unidades destinatárias × unidades com leitura / com ciência (leitura de unidade fora do recorte não conta). */
+  private contagemLeitura(
+    c: { alvo?: string | null },
+    destinos: Destino[],
+    leituras: { id_apto: number | null; ciente_em: Date | null }[],
+    unidades: Unidade[],
+  ) {
+    const alvo = new Set(unidadesDestinatarias(alvoDe(c), destinos, unidades).map((u) => u.id_apto));
+    const leram = new Set<number>();
+    const cientes = new Set<number>();
+    for (const l of leituras) {
+      if (l.id_apto == null || !alvo.has(l.id_apto)) continue;
+      leram.add(l.id_apto);
+      if (l.ciente_em) cientes.add(l.id_apto);
+    }
+    return { unidades_total: alvo.size, unidades_leram: leram.size, unidades_cientes: cientes.size };
+  }
+
+  /** Colunas do comunicado sem as relações carregadas (destinos/leituras não saem cruas). */
+  private colunas(c: any) {
+    const { destinos: _d, leituras: _l, ...resto } = c;
+    return resto;
+  }
+
   async findAll(idCondominio: number, user?: JwtPayload) {
     await this.tenant.assertCondominio(idCondominio, user);
-    return this.prisma.comunicados.findMany({
+    const staff = ehStaff(user);
+    const conta = staff ? null : await this.contaMorador(idCondominio, user);
+    const lista: any[] = await this.prisma.comunicados.findMany({
       where: { id_condominio: idCondominio },
       orderBy: { created_at: 'desc' },
+      include: {
+        destinos: { select: { bloco: true, id_apto: true } },
+        // Staff: leituras para a contagem; morador: só a dele (lido/ciente). Sem Users.id: nenhuma.
+        leituras: staff
+          ? { select: { id_apto: true, ciente_em: true } }
+          : { where: { id_user: conta?.idUser ?? -1 }, select: { lido_em: true, ciente_em: true } },
+      },
     });
+    const unidades = await this.unidadesDoCondominio(idCondominio);
+    const saida: any[] = [];
+    for (const c of lista) {
+      const destinos: Destino[] = c.destinos ?? [];
+      const base = { ...this.colunas(c), destinos_resumo: resumoDestinos(alvoDe(c), destinos, unidades) };
+      if (staff) {
+        saida.push({ ...base, leitura: this.contagemLeitura(c, destinos, c.leituras ?? [], unidades) });
+        continue;
+      }
+      if (!this.moradorVe(c, destinos, conta!)) continue;
+      const minha = (c.leituras ?? [])[0];
+      saida.push({ ...base, lido: !!minha, ciente: !!minha?.ciente_em });
+    }
+    return saida;
   }
 
   async findOne(id: number, user?: JwtPayload) {
-    const c = await this.prisma.comunicados.findUnique({ where: { id } });
+    const staff = ehStaff(user);
+    const c: any = await this.prisma.comunicados.findUnique({
+      where: { id },
+      include: {
+        destinos: { select: { bloco: true, id_apto: true } },
+        ...(staff ? { leituras: { select: { id_apto: true, ciente_em: true } } } : {}),
+      },
+    });
     if (!c) throw new NotFoundException(`Comunicado ${id} não encontrado`);
     await this.tenant.assertEntidade(c.id_condominio, user, `comunicado #${id}`);
-    return c;
+    const destinos: Destino[] = c.destinos ?? [];
+    const unidades = await this.unidadesDoCondominio(c.id_condominio);
+    const base = { ...this.colunas(c), destinos_resumo: resumoDestinos(alvoDe(c), destinos, unidades) };
+
+    if (staff) {
+      // Staff não grava leitura; leva o recorte para a tela de edição.
+      return {
+        ...base,
+        leitura: this.contagemLeitura(c, destinos, c.leituras ?? [], unidades),
+        blocos: destinos.filter((d) => d.bloco != null).map((d) => d.bloco as string),
+        unidades: destinos.filter((d) => d.id_apto != null).map((d) => d.id_apto as number),
+      };
+    }
+
+    const conta = await this.contaMorador(c.id_condominio, user, true);
+    // Fora do recorte: mesmo 404 de id inexistente (não revela que existe).
+    if (!this.moradorVe(c, destinos, conta)) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    if (!conta.idUser) return { ...base, lido: false, ciente: false };
+    const leitura = await this.garantirLeitura(c, destinos, conta, user, null);
+    return { ...base, lido: true, ciente: !!leitura?.ciente_em };
+  }
+
+  /**
+   * Leitura da pessoa (uma por comunicado + Users.id). Já existe: devolve a
+   * linha. Não existe: grava com o retrato do leitor — nome, unidade e rótulo
+   * da primeira unidade dele no recorte (em 'todos' sem vínculo, o rótulo da
+   * ficha). Corrida (P2002): a outra gravação venceu, relê.
+   */
+  private async garantirLeitura(
+    c: { id: number; alvo?: string | null },
+    destinos: Destino[],
+    conta: ContaMorador,
+    user: JwtPayload | undefined,
+    cienteEm: Date | null,
+  ): Promise<{ ciente_em: Date | null } | null> {
+    const chave = { id_comunicado_id_user: { id_comunicado: c.id, id_user: conta.idUser! } };
+    const existente = await this.prisma.comunicados_Leituras.findUnique({ where: chave });
+    if (existente) return existente;
+
+    const unidade = this.minhasNoRecorte(c, destinos, conta)[0] ?? null;
+    const nomeFicha = conta.ficha?.nome?.trim();
+    let nome = nomeFicha || '';
+    if (!nome) {
+      const u = await this.prisma.users.findUnique({ where: { id: conta.idUser! }, select: { name: true } });
+      nome = u?.name?.trim() || String(user?.nome ?? '').trim() || 'Morador';
+    }
+    let rotulo: string | null = null;
+    if (unidade) rotulo = textoUnidade(unidade.apto, unidade.bloco);
+    else if (conta.ficha?.apartamento?.trim()) rotulo = textoUnidade(conta.ficha.apartamento, conta.ficha.bloco);
+    const agora = new Date();
+    const dados = {
+      id_comunicado: c.id,
+      id_user: conta.idUser!,
+      id_apto: unidade?.id_apto ?? null,
+      nome_leitor: nome.slice(0, 255),
+      rotulo_unidade: rotulo ? rotulo.slice(0, 120) : null,
+      lido_em: agora,
+      ciente_em: cienteEm,
+    };
+    try {
+      await this.prisma.comunicados_Leituras.create({ data: dados });
+      return dados;
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e;
+      return this.prisma.comunicados_Leituras.findUnique({ where: chave });
+    }
+  }
+
+  /**
+   * "Li e estou ciente": só destinatário (staff só se tiver unidade no
+   * recorte; em 'todos', unidade ou ficha no condomínio) e só em comunicado
+   * que pede ciência. Repetir não muda o ciente_em gravado.
+   */
+  async registrarCiencia(id: number, user?: JwtPayload): Promise<{ ok: true }> {
+    const c: any = await this.prisma.comunicados.findUnique({
+      where: { id },
+      include: { destinos: { select: { bloco: true, id_apto: true } } },
+    });
+    if (!c) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    await this.tenant.assertEntidade(c.id_condominio, user, `comunicado #${id}`);
+    const destinos: Destino[] = c.destinos ?? [];
+    const conta = await this.contaMorador(c.id_condominio, user, true);
+    const destinatario =
+      !!conta.idUser &&
+      (ehStaff(user)
+        ? this.minhasNoRecorte(c, destinos, conta).length > 0 || (alvoDe(c) === 'todos' && !!conta.ficha)
+        : this.moradorVe(c, destinos, conta));
+    if (!destinatario) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    if (c.exige_ciencia !== 1) throw new BadRequestException('Este comunicado não pede ciência.');
+
+    const agora = new Date();
+    const leitura = await this.garantirLeitura(c, destinos, conta, user, agora);
+    if (leitura && !leitura.ciente_em) {
+      await this.prisma.comunicados_Leituras.update({
+        where: { id_comunicado_id_user: { id_comunicado: c.id, id_user: conta.idUser! } },
+        data: { ciente_em: agora },
+      });
+    }
+    return { ok: true };
   }
 
   async create(dto: CreateComunicadoDto, operador?: JwtPayload) {
