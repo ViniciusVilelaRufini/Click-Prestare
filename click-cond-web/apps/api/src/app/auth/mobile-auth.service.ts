@@ -2907,6 +2907,12 @@ export class MobileAuthService {
         where: { id_usuario: idUser, OR: [{ tipo: null }, { NOT: { tipo: 'D' } }] },
         data: { id_usuario: null },
       }),
+      // LGPD: a leitura de comunicado continua contando para a unidade, mas sem o nome da pessoa
+      // (a FK id_user vira NULL no DELETE; o nome_leitor é o retrato que ficaria para sempre).
+      this.prisma.comunicados_Leituras.updateMany({
+        where: { id_user: idUser },
+        data: { nome_leitor: 'Conta excluída' },
+      }),
       this.prisma.$executeRaw`DELETE FROM Users WHERE id = ${idUser}`,
     ]);
     if (planoRevogacao && this.revogador) {

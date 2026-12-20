@@ -209,6 +209,20 @@ describe('ComunicadosService — leitura ao abrir', () => {
     expect(prisma.comunicados_Leituras.findUnique).not.toHaveBeenCalled();
   });
 
+  it('findOne de staff que também mora no recorte grava a leitura da própria unidade e segue vendo tudo', async () => {
+    const { service, prisma, db } = bancoFalso();
+    db.vinculos.push({ id: 9, id_apto: 1, id_user: 1 });
+    const r: any = await service.findOne(11, sindico);
+    expect(prisma.comunicados_Leituras.create).toHaveBeenCalledTimes(1);
+    expect(db.leituras[0]).toMatchObject({ id_comunicado: 11, id_user: 1, id_apto: 1 });
+    // Staff continua com a visão de staff (contagem e recorte), não a de morador.
+    expect(r.leitura).toBeDefined();
+    expect(r.lido).toBeUndefined();
+    // Unidade fora do recorte: não grava.
+    await service.findOne(12, sindico);
+    expect(db.leituras).toHaveLength(1);
+  });
+
   it('findAll não grava leitura e mostra lido/ciente de quem pergunta', async () => {
     const { service, prisma, db } = bancoFalso();
     db.leituras.push({ id_comunicado: 14, id_user: 40, id_apto: 3, nome_leitor: 'B', lido_em: new Date(), ciente_em: new Date() });

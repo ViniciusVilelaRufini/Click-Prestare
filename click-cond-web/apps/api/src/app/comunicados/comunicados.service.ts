@@ -687,7 +687,13 @@ export class ComunicadosService {
     const base = { ...this.colunas(c), destinos_resumo: resumoDestinos(alvoDe(c), destinos, unidades) };
 
     if (staff) {
-      // Staff não grava leitura; leva o recorte para a tela de edição.
+      // Staff que também mora no recorte conta como leitor da própria unidade
+      // (só grava; o que ele vê continua sendo a visão de staff). Sem unidade: nada.
+      const minha = await this.contaMorador(c.id_condominio, user);
+      if (minha.idUser && this.minhasNoRecorte(c, destinos, minha).length > 0) {
+        await this.garantirLeitura(c, destinos, minha, user, null);
+      }
+      // Leva o recorte para a tela de edição.
       return {
         ...base,
         leitura: this.contagemLeitura(c, destinos, c.leituras ?? [], unidades),

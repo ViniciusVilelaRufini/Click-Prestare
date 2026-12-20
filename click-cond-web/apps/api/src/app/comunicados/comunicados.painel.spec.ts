@@ -98,6 +98,7 @@ function bancoFalso() {
         return { count: alvo.length };
       }),
     },
+    apartamentos_Users: { findMany: jest.fn(async () => []) },
     apartamentos: {
       findMany: jest.fn(async (a: any) =>
         db.aptos.filter((x) => x.id_condominio === a.where.id_condominio).map(({ id, bloco, apto: n }) => ({ id, bloco, apto: n })),

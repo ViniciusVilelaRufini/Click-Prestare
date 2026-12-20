@@ -3,6 +3,7 @@ import { UsuarioAppGuard } from '../auth/usuario-app.guard';
 import { ComunicadosService, exigirIdValido } from './comunicados.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
+import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 
 // Horário de Brasília: o servidor roda em UTC e o app mostra a string como está.
@@ -72,6 +73,7 @@ export class ComunicadosMobileController {
     return paraApp(c, true);
   }
 
+  @SkipAudit()
   @Post('insert')
   @HttpCode(200)
   create(@Body() body: any, @ReqUser() payload: JwtPayload) {
@@ -85,6 +87,7 @@ export class ComunicadosMobileController {
     }, payload);
   }
 
+  @SkipAudit()
   @Post('update')
   @HttpCode(200)
   update(@Body() body: any, @ReqUser() payload: JwtPayload) {
@@ -99,6 +102,7 @@ export class ComunicadosMobileController {
 
   // "Li e estou ciente" do morador (o app não manda id_condominio: o service
   // resolve o condomínio pelo registro, como em `get`).
+  @SkipAudit()
   @Post('ciencia')
   @HttpCode(200)
   async ciencia(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
@@ -112,6 +116,7 @@ export class ComunicadosMobileController {
     return this.service.leituras(idCondominio, idComunicado, payload);
   }
 
+  @SkipAudit()
   @Post('lembrete')
   @HttpCode(200)
   async lembrete(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {

@@ -21,6 +21,7 @@ describe('MobileAuthService.deleteAccount — rosto nos terminais', () => {
         ]),
       },
       financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+      comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
       $executeRaw: jest.fn(async () => {
         // FK RESTRICT (ex.: fk_vaga_benef antes de 2026-11-24-vagas-fk-set-null.sql) recusa o DELETE.
         if (opts.deleteFalha) throw Object.assign(new Error('Foreign key constraint failed'), { code: 'P2003' });

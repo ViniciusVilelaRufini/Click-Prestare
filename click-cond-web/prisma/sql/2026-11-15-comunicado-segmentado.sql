@@ -29,7 +29,7 @@
 --
 -- Idempotente: cada passo confere o information_schema (colunas) ou usa
 -- CREATE TABLE IF NOT EXISTS (tabelas, FKs e índices vão dentro do CREATE).
--- Rodar numa única sessão (usa variáveis @sql). Compatível com MySQL 8.4.
+-- Rodar numa única sessão (usa variáveis @sql). Compatível com MySQL 8.4 (ADD COLUMN no fim sai INSTANT sozinho; não declarar ALGORITHM/LOCK, que dá erro 1221).
 
 SET SESSION lock_wait_timeout = 10;
 
@@ -38,7 +38,7 @@ SET SESSION lock_wait_timeout = 10;
 SET @sql = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Comunicados' AND COLUMN_NAME = 'alvo') = 0,
-  'ALTER TABLE `Comunicados` ADD COLUMN `alvo` VARCHAR(10) NOT NULL DEFAULT ''todos'', ALGORITHM=INSTANT, LOCK=NONE',
+  'ALTER TABLE `Comunicados` ADD COLUMN `alvo` VARCHAR(10) NOT NULL DEFAULT ''todos''',
   'SELECT ''Comunicados.alvo: ja existe'' AS passo_1');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
@@ -47,7 +47,7 @@ DEALLOCATE PREPARE stmt;
 SET @sql = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Comunicados' AND COLUMN_NAME = 'exige_ciencia') = 0,
-  'ALTER TABLE `Comunicados` ADD COLUMN `exige_ciencia` TINYINT NOT NULL DEFAULT 0, ALGORITHM=INSTANT, LOCK=NONE',
+  'ALTER TABLE `Comunicados` ADD COLUMN `exige_ciencia` TINYINT NOT NULL DEFAULT 0',
   'SELECT ''Comunicados.exige_ciencia: ja existe'' AS passo_2');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
@@ -56,7 +56,7 @@ DEALLOCATE PREPARE stmt;
 SET @sql = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Comunicados' AND COLUMN_NAME = 'anexos') = 0,
-  'ALTER TABLE `Comunicados` ADD COLUMN `anexos` TEXT NULL, ALGORITHM=INSTANT, LOCK=NONE',
+  'ALTER TABLE `Comunicados` ADD COLUMN `anexos` TEXT NULL',
   'SELECT ''Comunicados.anexos: ja existe'' AS passo_3');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
@@ -65,7 +65,7 @@ DEALLOCATE PREPARE stmt;
 SET @sql = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Comunicados' AND COLUMN_NAME = 'lembrete_em') = 0,
-  'ALTER TABLE `Comunicados` ADD COLUMN `lembrete_em` DATETIME NULL, ALGORITHM=INSTANT, LOCK=NONE',
+  'ALTER TABLE `Comunicados` ADD COLUMN `lembrete_em` DATETIME NULL',
   'SELECT ''Comunicados.lembrete_em: ja existe'' AS passo_4');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;

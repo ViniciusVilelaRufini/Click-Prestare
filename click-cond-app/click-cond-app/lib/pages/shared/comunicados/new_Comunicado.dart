@@ -91,6 +91,7 @@ class _NewComunicadoPageState extends State<NewComunicado> {
   Future<void> load() async {
     _setLoading(true);
     final obj = await apiGetDetails("comunicados", widget.myId!);
+    if (!mounted) return;
     if (obj != null) {
       txtTitulo.text = obj["titulo"] ?? '';
       txtDescricao.text = obj["descricao"] ?? '';
