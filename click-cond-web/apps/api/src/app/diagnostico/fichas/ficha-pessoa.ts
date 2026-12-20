@@ -23,12 +23,13 @@ import { calcularIdade, temTermoResponsavel } from '../../common/idade.util';
 import { TOLERANCIA_JANELA_MS } from '../../common/janela-visita';
 import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
 import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
+import { usuarioTemVinculoEmOutroCondominio } from '../../common/vinculos-usuario.util';
 import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-qualidade.service';
 import { MotivoRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { EnviosService, quandoBrasilia, refFoto } from '../envios.service';
 import { comPrazo, Resultado } from '../com-prazo';
-import { AchadoValido, CadastroDoAchado, RostosColecaoService } from '../rostos/rostos-colecao.service';
+import { AchadoValido, CadastroDoAchado, RostosColecaoService, podeTirarFoto } from '../rostos/rostos-colecao.service';
 import {
   Alvo, ContextoFicha, CorrecaoOferecida, EstadoVerificacao, Ficha, QuemAge, ResultadoFicha, TipoAlvo, Verificacao,
 } from '../diagnostico.tipos';
@@ -127,6 +128,17 @@ export function rotuloDoCadastro(c: Pick<CadastroDoAchado, 'tipo' | 'nome' | 'bl
   const a = String(c.apartamento ?? '').trim();
   const u = !a && !b ? '' : b ? `${b}-${a}` : a;
   return u ? `${nome} — ${u}` : nome;
+}
+
+/**
+ * 17/12: onde abrir a ficha no console (nome do menu). A busca da lista (`?search=`) é por nome: o caminho vai no
+ * texto da verificação ("em Moradores, busque ..."), que é o que a mensagem de diagnóstico já mostra.
+ */
+export function menuDoCadastro(c: Pick<CadastroDoAchado, 'tipo' | 'tipoTexto'>): string {
+  if (c.tipo === 'morador') return 'Moradores';
+  // Prestadores_servico é a tela "Funcionários" (/prestadores/cadastro).
+  if (c.tipo === 'prestador') return 'Funcionários';
+  return c.tipoTexto === 'prestador' ? 'Prestadores' : 'Visitantes';
 }
 
 /** Semelhança do achado em % inteiro, para baixo (89,9 não vira "90%" no trocado). */
@@ -1004,6 +1016,9 @@ export class FichaPessoa implements Ficha {
    * Entrega C: uma verificação `alerta` e uma correção "tirar o aviso" (`confirmar`) por achado válido do alvo. O
    * código da correção leva o id do achado (`descartar_duplicado:<id>`): com dois achados os botões não se confundem,
    * e a correção reconstruída depois só age no mesmo achado. Nunca bloqueia nem junta nada.
+   * 17/12: no duplicado, também "Tirar a foto de <nome>" (`tirar_foto:<achado>:<tipo>:<id>`, `confirmar`) para cada
+   * um dos dois cadastros (quando é a mesma pessoa, o porteiro escolhe o errado) e, no texto, onde abrir as duas
+   * fichas no console. O visitante da tabela antiga com a migração de Pessoas ligada fica sem o botão (podeTirarFoto).
    */
   private async rostosNaColecao(
     pRostos: Promise<Resultado<AchadoValido[]>> | null,
@@ -1028,18 +1043,55 @@ export class FichaPessoa implements Ficha {
       .map((x) => ({ x, outro: (eOAlvo(x.a) ? x.b : x.a) as CadastroDoAchado }));
     const trocados = r.valor.filter((x) => x.tipo === 'trocado' && eOAlvo(x.a));
     const correcoes: CorrecaoOferecida[] = [];
+    // 17/12: "Tirar a foto" uma vez por cadastro (o do alvo pode estar em mais de um achado) e sem dois botões iguais.
+    const fotoOferecida = new Set<string>();
+    const titulos = new Set<string>();
+    // M3: morador cuja conta também é de outro condomínio (ou sem como conferir): a foto do perfil da conta fica e
+    // pode voltar pelo app, então a confirmação não promete "a foto não volta".
+    const contaFora = new Set<number>();
+    const contas = [...new Set(duplicados.flatMap(({ x }) => [x.a, x.b])
+      .filter((c): c is CadastroDoAchado => !!c && c.tipo === 'morador' && Number(c.idUser) > 0)
+      .map((c) => Number(c.idUser)))];
+    await Promise.all(contas.map(async (idUser) => {
+      const r = await comPrazo(() => usuarioTemVinculoEmOutroCondominio(this.prisma as any, idUser, idCondominio), PRAZO_CONSULTA_MS);
+      if (!r.ok || r.valor) contaFora.add(idUser);
+    }));
+    const tirarFoto = (idAchado: number, c: CadastroDoAchado) => {
+      const chave = `${c.tipo}:${c.id}`;
+      if (fotoOferecida.has(chave) || !podeTirarFoto(c.tipo, this.prisma)) return;
+      fotoOferecida.add(chave);
+      let titulo = `Tirar a foto de ${rotuloDoCadastro(c)}`;
+      if (titulos.has(titulo)) titulo = `${titulo} (${c.tipoTexto})`;
+      titulos.add(titulo);
+      const nome = String(c.nome ?? '').trim() || 'a pessoa';
+      const fim = c.tipo === 'morador' && contaFora.has(Number(c.idUser)) ? 'A foto sai deste condomínio.' : 'A foto não volta.';
+      correcoes.push({
+        codigo: `tirar_foto:${idAchado}:${c.tipo}:${c.id}`,
+        titulo,
+        autonomia: 'confirmar',
+        // M5: sem rosto, nem a saída pelo facial (quem está dentro sai pela portaria).
+        confirmacao: `A foto de ${nome} sai do cadastro e o rosto sai dos faciais. O cadastro continua, mas sem entrar pelo ` +
+          `rosto (nem para sair, se já estiver dentro). ${fim}`,
+        executar: (q: QuemAge) => colecao.tirarFotoDoAchado(idCondominio, idAchado, { tipo: c.tipo, id: c.id }, q),
+      });
+    };
     for (const { x, outro } of duplicados) {
       const quem = rotuloDoCadastro(outro);
+      const este = (eOAlvo(x.a) ? x.a : x.b) as CadastroDoAchado;
+      const busca = (c: CadastroDoAchado) => `em ${menuDoCadastro(c)}, busque "${String(c.nome ?? '').trim()}"`;
       verificacoes.push(verif('rosto_duplicado', 'Possível cadastro duplicado', 'alerta',
         `O rosto deste cadastro é ${porcento(x.semelhanca)}% parecido com o de ${quem} (${outro.tipoTexto}). ` +
           'Pode ser a mesma pessoa com dois cadastros ou a foto errada num deles. Compare as duas fichas antes de ' +
-          'mudar qualquer coisa; nada foi bloqueado nem juntado.'));
+          `mudar qualquer coisa; nada foi bloqueado nem juntado. Para comparar: ${busca(este)}; ${busca(outro)}.`));
       correcoes.push({
         codigo: `descartar_duplicado:${x.id}`,
         titulo: duplicados.length > 1 ? `Não é a mesma pessoa que ${quem} (tirar o aviso)` : 'Não é a mesma pessoa (tirar o aviso)',
         autonomia: 'confirmar',
         executar: () => colecao.descartarAchado(idCondominio, x.id),
       });
+      // É a mesma pessoa: o porteiro escolhe qual cadastro está com a foto errada.
+      tirarFoto(x.id, este);
+      tirarFoto(x.id, outro);
     }
     for (const x of trocados) {
       // m2: abaixo do limiar a Amazon não devolve par (a semelhança vira 0): sem percentual, nunca "0% parecida".

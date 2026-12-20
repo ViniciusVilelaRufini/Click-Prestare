@@ -303,9 +303,11 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   corrigir(c: CorrecaoDiag): void {
     const id = this.selecionada();
     if (id === null || this.estadoCorrecao()[c.id]) return;
+    // I1: ação que não se desfaz pede confirmação (a API recusa sem `confirmado`).
+    if (c.confirmacao && !confirm(`${c.titulo}\n\n${c.confirmacao}`)) return;
     const por = (e: { fase: 'enviando' | 'feito' | 'falhou'; texto: string }) => this.estadoCorrecao.update((m) => ({ ...m, [c.id]: e }));
     por({ fase: 'enviando', texto: 'Aplicando…' });
-    this.api.atendimentoCorrigir(id, c.id).subscribe({
+    (c.confirmacao ? this.api.atendimentoCorrigir(id, c.id, true) : this.api.atendimentoCorrigir(id, c.id)).subscribe({
       next: (r) => {
         por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });
         this.atualizar();

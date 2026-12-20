@@ -408,6 +408,29 @@ describe('CrmAtendimentoComponent', () => {
       expect(el.querySelector('[data-diagnostico]')).not.toBeNull();
     });
 
+    it('I1 (20/12): correção com texto de confirmação pede confirmação; recusada não chama a API, aceita manda confirmado', () => {
+      const confirmacao = 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais.';
+      const { el, fixture } = comDiag({
+        ...EXEC,
+        correcoes: [{ id: 'c9', codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar', soSindico: false, estado: 'oferecida', confirmacao }],
+      });
+      const confirmar = jest.spyOn(window, 'confirm').mockReturnValueOnce(false);
+      try {
+        el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+        fixture.detectChanges();
+        expect(confirmar).toHaveBeenCalledWith(expect.stringContaining(confirmacao));
+        expect(confirmar).toHaveBeenCalledWith(expect.stringContaining('Tirar a foto de Carla Dias'));
+        expect(api['atendimentoCorrigir']).not.toHaveBeenCalled();
+        expect(el.querySelector('[data-correcao]')).not.toBeNull();
+        confirmar.mockReturnValueOnce(true);
+        el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+        fixture.detectChanges();
+        expect(api['atendimentoCorrigir']).toHaveBeenCalledWith(2, 'c9', true);
+      } finally {
+        confirmar.mockRestore();
+      }
+    });
+
     it('confirmar chama o endpoint do CRM sem clique duplo; operadora vê soSindico', () => {
       const { el, fixture } = comDiag(EXEC);
       const botoes = Array.from(el.querySelectorAll<HTMLButtonElement>('[data-correcao]'));

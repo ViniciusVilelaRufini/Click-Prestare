@@ -74,7 +74,13 @@ export class CrmAtendimentoController {
   /** A operadora confirma a correção no condomínio da conversa (inclui as que só o síndico confirma). */
   @SkipAudit()
   @Post('conversas/:id/correcoes/:idCorrecao')
-  async corrigir(@Param('id', ParseIntPipe) id: number, @Param('idCorrecao') idCorrecao: string, @ReqUser() user: JwtPayload) {
+  async corrigir(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idCorrecao') idCorrecao: string,
+    @ReqUser() user: JwtPayload,
+    /** I1: `confirmado: true` só depois da caixa de confirmação do CRM (correção que não se desfaz). */
+    @Body() body?: { confirmado?: unknown },
+  ) {
     const conversa = await this.conversa(id);
     // A portaria arquivou a conversa: nenhuma correção sai dela (o console já não mostra os botões).
     if (conversa.arquivada_em) throw new ConflictException('Conversa arquivada pela portaria.');
@@ -87,6 +93,7 @@ export class CrmAtendimentoController {
       idCondominio: conversa.id_condominio,
       idConversa: id,
       quem: { tipo: 'operadora', id: op.id, nome: op.nome },
+      ...(body?.confirmado === true ? { confirmado: true } : {}),
     });
     await this.servico.gravarSistema(id, r.texto);
     this.servico.avisarConsole(conversa);

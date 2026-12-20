@@ -99,6 +99,7 @@ export const TITULO_CORRECAO: Record<string, string> = {
   destravar_login: 'Destravar o login do porteiro',
   descartar_duplicado: 'Não é a mesma pessoa (tirar o aviso)',
   descartar_trocado: 'A foto está certa (tirar o aviso)',
+  tirar_foto: 'Tirar a foto do cadastro duplicado',
 };
 
 const PAGINA = 2_000;

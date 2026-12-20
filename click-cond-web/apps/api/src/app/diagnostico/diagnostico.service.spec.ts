@@ -1,5 +1,5 @@
 import { ForbiddenException, Logger } from '@nestjs/common';
-import { DiagnosticoService } from './diagnostico.service';
+import { DiagnosticoService, TEXTO_PRECISA_CONFIRMAR } from './diagnostico.service';
 import { ContextoFicha, Ficha, QuemAge } from './diagnostico.tipos';
 
 const AGORA = new Date('2026-12-16T12:00:00.000Z');
@@ -85,6 +85,34 @@ describe('DiagnosticoService', () => {
     await expect(servico.corrigir(ex.correcoes[1].id, ctx(porteiro))).rejects.toBeInstanceOf(ForbiddenException);
     expect(executar).not.toHaveBeenCalled();
     expect((await servico.corrigir(ex.correcoes[1].id, ctx(sindico))).ok).toBe(true);
+  });
+
+  it('I1 (20/12): correção com texto de confirmação só roda com `confirmado`; sem ele não executa nem marca falhou', async () => {
+    const executar = jest.fn(async () => ({ ok: true, texto: 'Foto tirada.' }));
+    const tabela = { create: jest.fn(async ({ data }: any) => data), updateMany: jest.fn(async () => ({ count: 1 })) };
+    const servico = new DiagnosticoService({ diagnostico_Execucoes: tabela } as any, { registrar: jest.fn(async () => undefined) } as any);
+    servico.registrar({
+      id: 'pessoa', alvos: ['morador'],
+      conferir: async () => ({
+        rotulo: 'x', verificacoes: [], achados: [],
+        correcoes: [{ codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla', autonomia: 'confirmar', confirmacao: 'A foto sai.', executar }],
+      }),
+    });
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    const id = ex.correcoes[0].id;
+    await expect(servico.corrigir(id, ctx())).resolves.toEqual({ ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: 'oferecida' });
+    await expect(servico.corrigir(id, { ...ctx(), confirmado: false })).resolves.toMatchObject({ ok: false, estado: 'oferecida' });
+    expect(executar).not.toHaveBeenCalled();
+    expect(tabela.updateMany).not.toHaveBeenCalled();
+    await expect(servico.corrigir(id, { ...ctx(), confirmado: true })).resolves.toEqual({ ok: true, texto: 'Foto tirada.', estado: 'aplicada' });
+    expect(executar).toHaveBeenCalledWith(porteiro);
+  });
+
+  it('correção sem texto de confirmação continua rodando sem `confirmado`', async () => {
+    const { servico, executar } = montar();
+    const ex = await servico.executar('pessoa', ctx(), alvo);
+    expect((await servico.corrigir(ex.correcoes[0].id, ctx())).ok).toBe(true);
+    expect(executar).toHaveBeenCalledTimes(1);
   });
 
   it('clique duplo executa 1 vez', async () => {
@@ -279,7 +307,7 @@ describe('DiagnosticoService', () => {
       return { linhas, tabela, prisma: { diagnostico_Execucoes: tabela } as any };
     }
 
-    type Corr = { codigo: string; autonomia: 'confirmar' | 'guia'; soSindico?: boolean; titulo?: string };
+    type Corr = { codigo: string; autonomia: 'confirmar' | 'guia'; soSindico?: boolean; titulo?: string; confirmacao?: string };
     const PADRAO: Corr[] = [
       { codigo: 'reenviar', autonomia: 'confirmar' },
       { codigo: 'so_sind', autonomia: 'confirmar', soSindico: true },
@@ -297,6 +325,7 @@ describe('DiagnosticoService', () => {
         achados: [],
         correcoes: (opcoes.correcoes ?? PADRAO).map((c) => ({
           codigo: c.codigo, titulo: c.titulo ?? c.codigo, autonomia: c.autonomia, soSindico: c.soSindico,
+          ...(c.confirmacao ? { confirmacao: c.confirmacao } : {}),
           ...(c.autonomia === 'guia' ? { roteiroId: 'r1' } : { executar }),
         })),
       }));
@@ -398,6 +427,21 @@ describe('DiagnosticoService', () => {
       const { ex, depois } = await diagnosticarEReiniciar({ correcoes: [{ codigo: 'reenviar', autonomia: 'confirmar', soSindico: true }] });
       await expect(depois.servico.corrigir(ex.correcoes[0].id, ctx(porteiro))).rejects.toBeInstanceOf(ForbiddenException);
       expect(depois.executar).not.toHaveBeenCalled();
+    });
+
+    it('I1: na reconstrução, correção com confirmação sem `confirmado` responde "recarregue" sem conferir a ficha nem executar', async () => {
+      const COM: Corr[] = [{ codigo: 'tirar_foto:31:pessoa:40', autonomia: 'confirmar', confirmacao: 'A foto sai.' }];
+      const b = banco();
+      const antes = servicoCom(b.prisma, { correcoes: COM });
+      const ex = await antes.servico.executar('pessoa', ctx(), alvo);
+      const depois = servicoCom(b.prisma, { correcoes: COM });
+      const id = ex.correcoes[0].id;
+      await expect(depois.servico.corrigir(id, ctx())).resolves.toEqual({ ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: 'oferecida' });
+      expect(depois.conferir).not.toHaveBeenCalled();
+      expect(depois.executar).not.toHaveBeenCalled();
+      expect(estadoNaLinha(b.linhas, ex.id, 'tirar_foto:31:pessoa:40').estado).toBe('oferecida');
+      await expect(depois.servico.corrigir(id, { ...ctx(), confirmado: true })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
+      expect(depois.executar).toHaveBeenCalledTimes(1);
     });
 
     it('já aplicada antes do reinício: responde aplicada sem conferir nem executar', async () => {

@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { DiagnosticoService } from '../diagnostico/diagnostico.service';
+import { DiagnosticoService, TEXTO_PRECISA_CONFIRMAR } from '../diagnostico/diagnostico.service';
 import { SuporteConversasController } from './suporte-conversas.controller';
 
 const porteiro: any = { sub: 5, nome: 'Carlos', id_condominio: 3, tipo_sub: 'funcionario_portaria', typeAccess: 'Funcionario' };
@@ -77,5 +77,44 @@ describe('SuporteConversasController: correções e "Resolveu?"', () => {
     expect(diagnostico.corrigir).not.toHaveBeenCalled();
     expect(diagnostico.marcarResolveu).not.toHaveBeenCalled();
     expect(servico.gravarSistema).not.toHaveBeenCalled();
+  });
+});
+
+describe('SuporteConversasController: correção que pede confirmação (I1, 20/12)', () => {
+  /** Motor real (prisma falso) com uma ficha que oferece "Tirar a foto" com texto de confirmação. */
+  async function comMotorReal() {
+    const tabela = { create: jest.fn(async ({ data }: any) => data), updateMany: jest.fn(async () => ({ count: 1 })) };
+    const motor = new DiagnosticoService({ diagnostico_Execucoes: tabela } as any, { registrar: jest.fn(async () => undefined) } as any);
+    const tirarFotoDoAchado = jest.fn(async () => ({ ok: true, texto: 'Pronto: a foto saiu.' }));
+    motor.registrar({
+      id: 'pessoa', alvos: ['morador'],
+      conferir: async () => ({
+        rotulo: 'Ana', verificacoes: [], achados: [],
+        correcoes: [{
+          codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar',
+          confirmacao: 'A foto de Carla Dias sai do cadastro.', executar: (q: any) => tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 40 }, q),
+        }],
+      }),
+    });
+    jest.spyOn(motor, 'execucaoDaConversa').mockResolvedValue(true);
+    const ex = await motor.executar('pessoa', { idCondominio: 3, quem: { tipo: 'porteiro', id: 5, nome: 'Carlos' }, idConversa: 1 }, { tipo: 'morador', id: 7 });
+    const servico: any = { porId: jest.fn(async () => conv()), gravarSistema: jest.fn(async () => ({ id: 1 })), avisarConsole: jest.fn() };
+    const ctrl = new SuporteConversasController(servico, { registrar: jest.fn() } as any, motor);
+    return { ctrl, tirarFotoDoAchado, idCorrecao: ex.correcoes[0].id };
+  }
+
+  it('POST sem `confirmado` (aba antiga do console) não tira a foto e pede para recarregar', async () => {
+    const { ctrl, tirarFotoDoAchado, idCorrecao } = await comMotorReal();
+    const r = await ctrl.corrigir(3, 1, idCorrecao, porteiro);
+    expect(r).toEqual({ ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: 'oferecida' });
+    const r2 = await ctrl.corrigir(3, 1, idCorrecao, porteiro, { confirmado: 'true' } as any);
+    expect(r2.ok).toBe(false);
+    expect(tirarFotoDoAchado).not.toHaveBeenCalled();
+  });
+
+  it('POST com `confirmado: true` (depois da caixa) tira a foto', async () => {
+    const { ctrl, tirarFotoDoAchado, idCorrecao } = await comMotorReal();
+    await expect(ctrl.corrigir(3, 1, idCorrecao, porteiro, { confirmado: true })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
+    expect(tirarFotoDoAchado).toHaveBeenCalledWith(1, 31, { tipo: 'pessoa', id: 40 }, { tipo: 'porteiro', id: 5, nome: 'Carlos' });
   });
 });
