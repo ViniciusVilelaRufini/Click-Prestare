@@ -3,7 +3,7 @@ description: Click - Gestão inteligente de condomínios. Controle de acesso, vi
 
 publish_to: 'none'
 
-version: 1.2.61+116
+version: 1.2.62+117
 
 environment:
   # O pubspec.lock exige Flutter >= 3.41.0 / Dart >= 3.11 (camera_avfoundation
