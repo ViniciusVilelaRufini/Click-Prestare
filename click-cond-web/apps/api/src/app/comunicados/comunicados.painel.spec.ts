@@ -91,7 +91,10 @@ function bancoFalso() {
       ),
       updateMany: jest.fn(async (a: any) => {
         const alvo = db.comunicados.filter((c) => c.id === a.where.id && casaLembrete(c, a.where));
-        alvo.forEach((c) => Object.assign(c, a.data));
+        // lembrete_em é DateTime(0): o banco guarda sem milissegundos.
+        const dados = { ...a.data };
+        if (dados.lembrete_em instanceof Date) dados.lembrete_em = new Date(Math.floor(+dados.lembrete_em / 1000) * 1000);
+        alvo.forEach((c) => Object.assign(c, dados));
         return { count: alvo.length };
       }),
     },
@@ -131,10 +134,15 @@ function bancoFalso() {
       if (payload.permissoes?.comunicados !== 1) throw new ForbiddenException('Acesso negado: sem permissão.');
     }),
   };
-  const notifications = { sendPushNotification: jest.fn(async () => null) };
+  const notifications = { sendPushNotification: jest.fn(async (): Promise<string | null> => 'msg-id') };
   const auditoria = { registrar: jest.fn(async () => undefined) };
   const service = new ComunicadosService(prisma, auditoria as any, tenant, notifications as any);
   return { service, prisma, db, notifications, tenant, auditoria };
+}
+
+/** Deixa o envio em segundo plano do lembrete terminar. */
+async function esvaziar() {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 }
 
 const sindico: any = { sub: 1, nome: 'Síndico', typeAccess: 'Sindico', user: { id: 1 } };
@@ -244,12 +252,15 @@ describe('ComunicadosService — painel de leitura', () => {
 });
 
 describe('ComunicadosService — lembrete', () => {
+  afterEach(() => jest.useRealTimers());
+
   it('avisa só as contas das unidades que faltam, com "Você ainda não leu: <título>", e grava lembrete_em', async () => {
     const { service, db, notifications, auditoria } = bancoFalso();
     const antes = Date.now();
     const r = await service.lembrar(1, 20, sindico);
     // Falta só o 102: 42 recebe; 43 sem token; o síndico (mora no 102) não; 41 (já leu) e 44 (bloco B) não.
     expect(r).toEqual({ enviados: 1 });
+    await esvaziar();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
     const [token, , corpo, data] = (notifications.sendPushNotification as jest.Mock).mock.calls[0];
     expect(token).toBe('t42');
@@ -263,17 +274,33 @@ describe('ComunicadosService — lembrete', () => {
     expect(auditoria.registrar).toHaveBeenCalledTimes(1);
   });
 
+  it('responde sem esperar os pushes (contagem das contas) e audita quando o envio termina', async () => {
+    const { service, notifications, auditoria } = bancoFalso();
+    let soltar!: (v: string) => void;
+    notifications.sendPushNotification.mockImplementation(() => new Promise<string>((r) => (soltar = r)));
+    await expect(service.lembrar(1, 20, sindico)).resolves.toEqual({ enviados: 1 });
+    await esvaziar();
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+    soltar('msg-id');
+    await esvaziar();
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+  });
+
   it('segundo lembrete antes de 24 h → 409 sem novo push', async () => {
     const { service, notifications } = bancoFalso();
     await service.lembrar(1, 20, sindico);
+    await esvaziar();
     await expect(service.lembrar(1, 20, sindico)).rejects.toThrow(ConflictException);
     await expect(service.lembrar(1, 20, sindico)).rejects.toThrow('Já foi enviado um lembrete nas últimas 24 horas.');
+    await esvaziar();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
   });
 
   it('dois cliques ao mesmo tempo mandam um lembrete só', async () => {
     const { service, notifications } = bancoFalso();
     const r = await Promise.allSettled([service.lembrar(1, 20, sindico), service.lembrar(1, 20, sindico)]);
+    await esvaziar();
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
   });
@@ -285,6 +312,7 @@ describe('ComunicadosService — lembrete', () => {
     await expect(service.lembrar(1, 20, sindico)).rejects.toThrow(ConflictException);
     c.lembrete_em = new Date(Date.now() - 25 * H);
     await expect(service.lembrar(1, 20, sindico)).resolves.toEqual({ enviados: 1 });
+    await esvaziar();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
     expect(+c.lembrete_em).toBeGreaterThan(Date.now() - H);
   });
@@ -303,12 +331,46 @@ describe('ComunicadosService — lembrete', () => {
     await expect(service.lembrar(1, 23, sindico)).rejects.toThrow('Todas as unidades já leram.');
   });
 
-  it('nenhum push saiu (ninguém com token) → lembrete_em volta ao que era e outro clique pode tentar', async () => {
-    const { service, db, notifications } = bancoFalso();
+  it('nenhuma conta das unidades que faltam com app e notificações → 400 e nem reserva', async () => {
+    const { service, db, prisma, notifications } = bancoFalso();
     db.users.find((u) => u.id === 42)!.fcm_token = null;
-    await expect(service.lembrar(1, 20, sindico)).resolves.toEqual({ enviados: 0 });
-    expect(db.comunicados.find((x) => x.id === 20).lembrete_em).toBeNull();
+    await expect(service.lembrar(1, 20, sindico)).rejects.toThrow(BadRequestException);
+    await expect(service.lembrar(1, 20, sindico)).rejects.toThrow(
+      'Ninguém para lembrar: as unidades que faltam não têm o app com notificações ligadas.',
+    );
+    expect(prisma.comunicados.updateMany).not.toHaveBeenCalled();
     expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+  });
+
+  it('nenhum push saiu de fato (FCM devolve null) → reserva desfeita, sem auditoria, outro clique pode tentar', async () => {
+    const { service, db, notifications, auditoria } = bancoFalso();
+    notifications.sendPushNotification.mockResolvedValue(null);
+    await expect(service.lembrar(1, 20, sindico)).resolves.toEqual({ enviados: 1 });
+    await esvaziar();
+    expect(db.comunicados.find((x) => x.id === 20).lembrete_em).toBeNull();
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+    notifications.sendPushNotification.mockResolvedValue('msg-id');
+    await expect(service.lembrar(1, 20, sindico)).resolves.toEqual({ enviados: 1 });
+  });
+
+  it('DateTime(0): agora com milissegundos — o rollback casa com o valor gravado em segundos', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-20T12:00:00.789Z'),
+      doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    const { service, db, prisma, notifications } = bancoFalso();
+    const c = db.comunicados.find((x) => x.id === 20);
+    const anterior = new Date('2026-12-18T09:00:00.000Z');
+    c.lembrete_em = anterior;
+    notifications.sendPushNotification.mockResolvedValue(null);
+    await service.lembrar(1, 20, sindico);
+    const reserva = prisma.comunicados.updateMany.mock.calls[0][0];
+    expect(reserva.data.lembrete_em).toEqual(new Date('2026-12-20T12:00:00.000Z'));
+    expect(reserva.where.OR[1].lembrete_em.lt).toEqual(new Date('2026-12-19T12:00:00.000Z'));
+    await esvaziar();
+    const desfaz = prisma.comunicados.updateMany.mock.calls[1][0];
+    expect(desfaz.where.lembrete_em).toEqual(new Date('2026-12-20T12:00:00.000Z'));
+    expect(c.lembrete_em).toEqual(anterior);
   });
 });
 

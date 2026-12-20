@@ -14,7 +14,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { assertStaff, isOperador } from '../auth/tenant.util';
-import { avisarMoradoresDoCondominio } from './avisar-moradores.util';
+import { avisarMoradoresDoCondominio, destinatariosDoAviso, enviarAvisoMoradores } from './avisar-moradores.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { MSG_ARQUIVO_INVALIDO, StorageService } from '../common/storage/storage.service';
 import {
@@ -530,14 +530,28 @@ export class ComunicadosService {
    * Push "Você ainda não leu: <título>" só às contas das unidades que faltam,
    * no máximo um a cada 24 h. A janela é reservada num updateMany condicionado
    * (lembrete_em null ou mais antigo que 24 h): dois cliques ao mesmo tempo,
-   * só um passa. Se nenhum push sair, a reserva é desfeita — lembrete_em fica
-   * gravado só quando um lembrete foi de fato enviado.
+   * só um passa. A resposta sai logo depois da reserva, com o número de contas
+   * que vão receber; o envio segue em segundo plano. Se nenhum push sair de
+   * fato, a reserva é desfeita (lembrete_em só fica gravado com lembrete enviado)
+   * e nada vai para a auditoria.
    */
   async lembrar(idCondominio: number, id: number, user?: JwtPayload): Promise<{ enviados: number }> {
     const { c, faltam } = await this.comunicadoDoPainel(idCondominio, id, user, 'enviar lembrete de comunicado');
     if (faltam.length === 0) throw new BadRequestException('Todas as unidades já leram.');
 
-    const agora = new Date();
+    const deps = { prisma: this.prisma, notifications: this.notifications, logger: this.logger };
+    // Mesmo critério do envio: unidades que faltam, token e preferência ligada, menos quem pediu.
+    const contas = await destinatariosDoAviso(deps, c.id_condominio, {
+      excluirUserId: idUsuarioDoToken(user),
+      idsApto: faltam.map((u) => u.id_apto),
+    });
+    if (contas.length === 0) {
+      throw new BadRequestException('Ninguém para lembrar: as unidades que faltam não têm o app com notificações ligadas.');
+    }
+
+    // lembrete_em é DateTime(0): sem milissegundos, o valor gravado é este mesmo
+    // (o rollback compara por igualdade).
+    const agora = new Date(Math.floor(Date.now() / 1000) * 1000);
     // updated_at explícito: o lembrete não conta como edição do comunicado.
     const reserva = await this.prisma.comunicados.updateMany({
       where: {
@@ -548,37 +562,49 @@ export class ComunicadosService {
     });
     if (reserva.count === 0) throw new ConflictException('Já foi enviado um lembrete nas últimas 24 horas.');
 
-    const enviados = await avisarMoradoresDoCondominio(
-      { prisma: this.prisma, notifications: this.notifications, logger: this.logger },
-      c.id_condominio,
-      {
-        titulo: 'Lembrete de comunicado',
-        corpo: `Você ainda não leu: ${c.titulo}`,
-        data: { type: 'comunicado', id: String(c.id) },
-        excluirUserId: idUsuarioDoToken(user),
-        idsApto: faltam.map((u) => u.id_apto),
-      },
-    );
+    void this.enviarLembrete(c, agora, contas, faltam.length, user?.nome ?? 'Portaria');
+    return { enviados: contas.length };
+  }
 
-    if (enviados === 0) {
-      // Só desfaz a própria reserva (outra gravação depois dela fica).
-      await this.prisma.comunicados.updateMany({
-        where: { id: c.id, lembrete_em: agora },
-        data: { lembrete_em: c.lembrete_em ?? null, updated_at: c.updated_at },
+  /** Segundo plano do lembrete: envia, e desfaz a reserva ou audita. Nunca lança. */
+  private async enviarLembrete(
+    c: any,
+    reservadoEm: Date,
+    contas: Array<{ fcm_token: string }>,
+    unidadesFaltando: number,
+    quemPediu: string,
+  ): Promise<void> {
+    try {
+      const enviados = await enviarAvisoMoradores(
+        { prisma: this.prisma, notifications: this.notifications, logger: this.logger },
+        c.id_condominio,
+        {
+          titulo: 'Lembrete de comunicado',
+          corpo: `Você ainda não leu: ${c.titulo}`,
+          data: { type: 'comunicado', id: String(c.id) },
+        },
+        contas,
+      );
+      if (enviados === 0) {
+        // Só desfaz a própria reserva (outra gravação depois dela fica).
+        await this.prisma.comunicados.updateMany({
+          where: { id: c.id, lembrete_em: reservadoEm },
+          data: { lembrete_em: c.lembrete_em ?? null, updated_at: c.updated_at },
+        });
+        return;
+      }
+      await this.auditoria.registrar({
+        id_condominio: c.id_condominio,
+        usuario_nome: quemPediu,
+        acao: 'STATUS',
+        modulo: 'comunicados',
+        entidade_id: c.id,
+        descricao: `Enviou lembrete do comunicado "${c.titulo}"`,
+        detalhes: { unidades_faltando: unidadesFaltando, contas: contas.length, enviados },
       });
-      return { enviados: 0 };
+    } catch (e: any) {
+      this.logger.error(`[comunicados.lembrete] ${e?.message ?? e}`);
     }
-
-    await this.auditoria.registrar({
-      id_condominio: c.id_condominio,
-      usuario_nome: user?.nome ?? 'Portaria',
-      acao: 'STATUS',
-      modulo: 'comunicados',
-      entidade_id: c.id,
-      descricao: `Enviou lembrete do comunicado "${c.titulo}"`,
-      detalhes: { unidades_faltando: faltam.length, enviados },
-    });
-    return { enviados };
   }
 
   /** Colunas do comunicado sem as relações carregadas (destinos/leituras não saem cruas). */

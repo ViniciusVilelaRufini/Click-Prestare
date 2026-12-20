@@ -15,6 +15,11 @@ describe('avisarMoradoresDoCondominio', () => {
   }
   const aviso = { titulo: 'Novo comunicado', corpo: 'X', data: { type: 'comunicado', id: '1' } };
 
+  it('conta como enviado só push com retorno não nulo e sem erro (FCM desligado devolve null)', async () => {
+    const d = deps(4, async (t) => (t === 't0' ? 'id-0' : t === 't1' ? null : t === 't2' ? Promise.reject(new Error('x')) : 'id-3'));
+    await expect(avisarMoradoresDoCondominio(d, 1, aviso)).resolves.toBe(2);
+  });
+
   it('exclui o autor da consulta', async () => {
     const d = deps(0, async () => 'ok');
     await avisarMoradoresDoCondominio(d, 1, { ...aviso, excluirUserId: 42 });
