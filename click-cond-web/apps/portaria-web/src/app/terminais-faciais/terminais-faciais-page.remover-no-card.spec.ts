@@ -55,6 +55,9 @@ function build(extra: Record<string, unknown> = {}) {
     ],
   });
   const f = TestBed.createComponent(TerminaisFaciaisPageComponent);
+  // O "facial principal" do relato está desativado: com os desativados à
+  // mostra (o padrão é escondê-los — ver esconder-desativados.spec).
+  f.componentInstance.mostrarDesativados.set(true);
   f.detectChanges();
   const el = f.nativeElement as HTMLElement;
   const card = (id: number) => el.querySelector(`[data-terminal="${id}"]`) as HTMLElement | null;

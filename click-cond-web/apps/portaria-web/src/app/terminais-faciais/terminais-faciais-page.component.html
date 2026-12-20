@@ -694,8 +694,41 @@
       </div>
     </div>
   } @else {
+    <!-- Desativados escondidos por padrão (decisão de 17/12); o aviso curto
+         substitui o card de quem acabou de ser desativado. -->
+    @if (terminaisDesativados().length > 0 || avisoLista()) {
+      <div class="flex items-center gap-3 flex-wrap">
+        @if (avisoLista(); as aviso) {
+          <div
+            role="status"
+            data-aviso-lista
+            class="px-3 py-2 rounded-xl text-xs font-medium bg-green-550/10 border border-green-550/20 text-green-600 dark:text-green-400"
+          >
+            {{ aviso }}
+          </div>
+        }
+        @if (terminaisDesativados().length > 0) {
+          <button
+            type="button"
+            data-alternar-desativados
+            (click)="alternarMostrarDesativados()"
+            [attr.aria-pressed]="mostrarDesativados()"
+            class="ml-auto px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-500/10 hover:bg-slate-500/15 border border-slate-500/20 transition"
+          >
+            {{ mostrarDesativados() ? 'Esconder desativados' : 'Mostrar desativados (' + terminaisDesativados().length + ')' }}
+          </button>
+        }
+      </div>
+    }
+    @if (terminaisDaLista().length === 0) {
+      <div
+        class="p-8 rounded-2xl bg-slate-50 dark:bg-graphite-200 border border-slate-200/60 dark:border-white/5 text-center text-sm font-semibold text-slate-600 dark:text-slate-400"
+      >
+        Todos os dispositivos estão desativados.
+      </div>
+    }
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      @for (t of terminais(); track t.id) {
+      @for (t of terminaisDaLista(); track t.id) {
         <div
           [attr.data-terminal]="t.id"
           class="p-5 rounded-2xl bg-slate-50 dark:bg-graphite-200 border border-slate-200/60 dark:border-white/5 space-y-4 shadow-sm dark:shadow-none"

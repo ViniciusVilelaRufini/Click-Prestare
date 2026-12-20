@@ -280,6 +280,22 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * despercebida e parecia que a ação "rodava em segundo plano".
    */
   readonly resultadoAcao = signal<Record<number, { ok: boolean; mensagem: string }>>({});
+  /**
+   * Decisão do dono (17/12): desativados ficam fora da lista de gestão por
+   * padrão (terminal com histórico não pode ser excluído; desativar é o jeito
+   * de "tirar"). Só a lista de cards usa isto — painéis de agente/sincronização
+   * seguem com `terminais()`.
+   */
+  readonly mostrarDesativados = signal(false);
+  readonly terminaisDesativados = computed(() => this.terminais().filter((t) => t.ativo === 0));
+  readonly terminaisDaLista = computed(() =>
+    this.mostrarDesativados() ? this.terminais() : this.terminais().filter((t) => t.ativo !== 0),
+  );
+  /**
+   * Aviso curto acima dos cards quando o card de quem acabou de ser desativado
+   * some (desativados escondidos): o resultado no card se perderia com ele.
+   */
+  readonly avisoLista = signal<string | null>(null);
   /** Card com Remover/Desativar/Reativar esperando a API (a limpeza dos rostos pode demorar). */
   readonly acaoEmAndamento = signal<{ id: number; acao: 'remover' | 'desativar' | 'reativar' } | null>(null);
 
@@ -1665,13 +1681,18 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
     this.api.update(t.id, { ativo: desativar ? 0 : 1 }).subscribe({
       next: () => {
         this.encerrarAcaoNoCard(t.id);
-        this.mostrarResultadoAcao(
-          t.id,
-          true,
-          desativar
-            ? 'Dispositivo desativado: saiu de operação e o histórico de acessos foi mantido.'
-            : 'Dispositivo reativado.',
-        );
+        if (desativar && !this.mostrarDesativados()) {
+          // O card sai da lista no load(): o aviso fica acima dos cards.
+          this.mostrarAvisoLista(`${t.nome} desativado. Veja em "Mostrar desativados".`);
+        } else {
+          this.mostrarResultadoAcao(
+            t.id,
+            true,
+            desativar
+              ? 'Dispositivo desativado: saiu de operação e o histórico de acessos foi mantido.'
+              : 'Dispositivo reativado.',
+          );
+        }
         this.load();
       },
       error: (err) => {
@@ -1711,6 +1732,18 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
         if (this.resultadoAcao()[id]?.mensagem === mensagem) this.limparResultadoAcao(id);
       }, 6000);
     }
+  }
+
+  private mostrarAvisoLista(mensagem: string) {
+    this.avisoLista.set(mensagem);
+    setTimeout(() => {
+      if (this.avisoLista() === mensagem) this.avisoLista.set(null);
+    }, 8000);
+  }
+
+  alternarMostrarDesativados() {
+    this.mostrarDesativados.update((v) => !v);
+    this.avisoLista.set(null);
   }
 
   private limparResultadoAcao(id: number) {
