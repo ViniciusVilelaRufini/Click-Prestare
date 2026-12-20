@@ -130,6 +130,25 @@ describe('ComunicadosService — recorte por bloco ou unidade', () => {
     expect(prisma.comunicados.create).not.toHaveBeenCalled();
   });
 
+  it('"unidades" acima de 2000 (sem contar repetidas) → 400 sem consultar o banco', async () => {
+    const { service, prisma } = build();
+    const muitas = Array.from({ length: 2001 }, (_, i) => i + 1);
+    await expect(
+      service.create({ titulo: 'Obra', alvo: 'unidades', unidades: muitas, id_condominio: 1 } as any, sindico),
+    ).rejects.toThrow(new BadRequestException('Escolha no máximo 2000 unidades.'));
+    expect(prisma.apartamentos.findMany).not.toHaveBeenCalled();
+  });
+
+  it('"unidades" com 2000 distintas e repetidas passa do teto (repetidas não contam)', async () => {
+    const { service, prisma } = build();
+    const ids = [...Array.from({ length: 2000 }, (_, i) => i + 1), 1, 2, 3];
+    // Nenhuma é do condomínio no mock além de 1-4: o erro esperado é de pertença, não de teto.
+    await expect(
+      service.create({ titulo: 'Obra', alvo: 'unidades', unidades: ids, id_condominio: 1 } as any, sindico),
+    ).rejects.toThrow(new BadRequestException('Unidade não pertence a este condomínio.'));
+    expect(prisma.apartamentos.findMany.mock.calls[0][0].where.id.in).toHaveLength(2000);
+  });
+
   it('"unidades" grava os destinos na criação e o push leva os idsApto do recorte', async () => {
     const { service, prisma } = build();
     await service.create(

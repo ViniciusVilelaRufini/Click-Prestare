@@ -17,6 +17,8 @@ import { avisarMoradoresDoCondominio } from './avisar-moradores.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { MSG_ARQUIVO_INVALIDO, StorageService } from '../common/storage/storage.service';
 import { type Alvo, normalizarBloco } from './destinatarios.util';
+// Util puro (só bytes → tipo), sem dependência do módulo do chat.
+import { detectarMime } from '../chat-ia/anexo-ia';
 
 /** Texto sem espaços nas pontas; vazio/só espaços → 400 com a mensagem dada. */
 function textoObrigatorio(valor: unknown, mensagem: string): string {
@@ -44,17 +46,21 @@ const PASTA_ANEXOS = 'comunicados';
 const PREFIXOS_ANEXOS: readonly string[] = [`${PASTA_ANEXOS}/`];
 const MAX_ANEXOS = 5;
 const MAX_BYTES_ANEXO = 10 * 1024 * 1024;
-/** PDF ou imagem que o StorageService aceita (SVG fica de fora: é XSS no domínio do bucket). */
-const TIPOS_ANEXO = new Set([
-  'application/pdf',
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'image/heic',
-  'image/heif',
-]);
+/**
+ * Tipos do spec (PDF, JPEG, PNG, WEBP), com o tipo canônico que o conteúdo
+ * precisa ter (detectarMime). image/jpg é apelido de jpeg. GIF/HEIC ficam de
+ * fora: HEIC não abre no console nem em boa parte dos Android, e nenhum dos
+ * dois é conferido pelo conteúdo.
+ */
+const TIPOS_ANEXO: Record<string, string> = {
+  'application/pdf': 'application/pdf',
+  'image/jpeg': 'image/jpeg',
+  'image/jpg': 'image/jpeg',
+  'image/png': 'image/png',
+  'image/webp': 'image/webp',
+};
+/** Teto de unidades distintas num recorte (cabe com folga no maior condomínio). */
+const MAX_UNIDADES = 2000;
 
 /** Recorte já conferido: o que vai para Comunicados_Destinos e quem recebe o push. */
 interface Recorte {
@@ -131,12 +137,15 @@ export class ComunicadosService {
     // 'unidades'
     const brutos = Array.isArray(dto.unidades) ? dto.unidades : [];
     if (brutos.length === 0) throw new BadRequestException('Escolha pelo menos uma unidade.');
-    const ids: number[] = [];
+    // Set (ordem de chegada) e teto: lista enorme não trava o laço nem vai inteira ao IN.
+    const vistos = new Set<number>();
     for (const v of brutos) {
       const id = typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v)) ? Number(v) : NaN;
       if (!Number.isSafeInteger(id) || id <= 0) throw new BadRequestException('Unidade não pertence a este condomínio.');
-      if (!ids.includes(id)) ids.push(id);
+      vistos.add(id);
+      if (vistos.size > MAX_UNIDADES) throw new BadRequestException(`Escolha no máximo ${MAX_UNIDADES} unidades.`);
     }
+    const ids = [...vistos];
     const doCondominio = await this.prisma.apartamentos.findMany({
       where: { id: { in: ids }, id_condominio: idCondominio },
       select: { id: true },
@@ -172,11 +181,16 @@ export class ComunicadosService {
       if (item.startsWith('data:')) {
         const i = item.indexOf(';base64,');
         const tipo = i > 0 ? item.slice(5, i).split(';')[0].trim().toLowerCase() : '';
-        if (!TIPOS_ANEXO.has(tipo)) throw new BadRequestException('Anexo deve ser PDF ou imagem.');
+        const esperado = Object.prototype.hasOwnProperty.call(TIPOS_ANEXO, tipo) ? TIPOS_ANEXO[tipo] : null;
+        if (!esperado) throw new BadRequestException('Anexo deve ser PDF ou imagem.');
         const base64 = item.slice(i + 8);
         // Só base64 depois da vírgula: nada de "data:...;<URL do bucket>" colado.
         if (!/^[A-Za-z0-9+/=\s]*$/.test(base64)) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
         if (bytesDaDataUrl(base64) > MAX_BYTES_ANEXO) throw new BadRequestException('Anexo acima de 10 MB.');
+        // O conteúdo manda, não o rótulo: HTML/SVG com "image/png" (ou vazio)
+        // viraria objeto lixo servido pelo link assinado. Os primeiros bytes bastam.
+        const cabecalho = Buffer.from(base64.replace(/\s+/g, '').slice(0, 32), 'base64');
+        if (detectarMime(cabecalho) !== esperado) throw new BadRequestException('Anexo deve ser PDF ou imagem.');
         out.push(item);
         continue;
       }
@@ -187,7 +201,9 @@ export class ComunicadosService {
       }
       if (item.includes(';')) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
       // Forma canônica (sem assinatura): o link assinado que o cliente reenvia expira.
-      out.push(storage!.urlPublicaDaChave(storage!.chaveDoArquivo(item)!));
+      // O mesmo anexo repetido na lista entra uma vez só.
+      const canonica = storage!.urlPublicaDaChave(storage!.chaveDoArquivo(item)!);
+      if (!out.includes(canonica)) out.push(canonica);
     }
     return out;
   }

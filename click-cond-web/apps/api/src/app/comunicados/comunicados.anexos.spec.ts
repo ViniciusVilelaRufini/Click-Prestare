@@ -98,6 +98,48 @@ describe('ComunicadosService — anexos', () => {
     expect(prisma.comunicados.create).not.toHaveBeenCalled();
   });
 
+  const dataUrl = (mime: string, bytes: Buffer | string) =>
+    `data:${mime};base64,${Buffer.from(bytes as any).toString('base64')}`;
+  const BYTES_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const BYTES_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46]);
+  const BYTES_WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x24, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
+  const BYTES_PDF = Buffer.from('%PDF-1.7 %...');
+
+  it.each([
+    ['PNG com bytes de HTML', dataUrl('image/png', '<html><script>alert(1)</script></html>')],
+    ['JPEG com SVG', dataUrl('image/jpeg', '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>')],
+    ['PNG com bytes de PDF', dataUrl('image/png', BYTES_PDF)],
+    ['PDF com bytes de PNG', dataUrl('application/pdf', BYTES_PNG)],
+    ['data URL vazia', 'data:application/pdf;base64,'],
+    ['image/gif (fora da lista)', dataUrl('image/gif', Buffer.from('GIF89a......'))],
+    ['image/heic (fora da lista)', dataUrl('image/heic', Buffer.from('....ftypheic'))],
+  ])('conteúdo conferido: %s → 400 sem upload', async (_nome, anexo) => {
+    const { service, prisma, storage } = build();
+    await expect(service.create({ titulo: 'Obra', anexos: [anexo], id_condominio: 1 } as any, sindico)).rejects.toThrow(
+      new BadRequestException('Anexo deve ser PDF ou imagem.'),
+    );
+    expect(storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(prisma.comunicados.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image/png', BYTES_PNG],
+    ['image/jpeg', BYTES_JPEG],
+    ['image/jpg', BYTES_JPEG],
+    ['image/webp', BYTES_WEBP],
+    ['application/pdf', BYTES_PDF],
+  ])('%s com cabeçalho real → aceito', async (mime, bytes) => {
+    const { service, storage } = build();
+    await service.create({ titulo: 'Obra', anexos: [dataUrl(mime, bytes)], id_condominio: 1 } as any, sindico);
+    expect(storage.uploadDataUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('anexo já gravado repetido na edição entra uma vez só', async () => {
+    const { service, prisma } = build();
+    await service.update(11, { anexos: [GRAVADO, `${GRAVADO}?X-Amz-Signature=x`] } as any, sindico);
+    expect(prisma.comunicados.update.mock.calls[0][0].data.anexos).toBe(GRAVADO);
+  });
+
   it('anexo acima de 10 MB → 400', async () => {
     const { service, storage } = build();
     const grande = `data:application/pdf;base64,${'A'.repeat(Math.ceil((10 * 1024 * 1024 * 4) / 3) + 8)}`;
