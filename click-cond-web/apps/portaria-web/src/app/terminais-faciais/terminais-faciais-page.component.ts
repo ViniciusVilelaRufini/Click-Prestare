@@ -273,6 +273,35 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
   readonly diagnosticos = signal<
     Record<number, { ok: boolean; motivo: MotivoTesteConexao | null; mensagem: string; detalhe: string | null }>
   >({});
+  /**
+   * Resultado do último Remover/Desativar/Reativar de cada dispositivo, no card
+   * dele. O aviso do topo fica várias telas acima da lista: a recusa da API
+   * (409 — histórico de acessos, agente offline com rostos gravados) passava
+   * despercebida e parecia que a ação "rodava em segundo plano".
+   */
+  readonly resultadoAcao = signal<Record<number, { ok: boolean; mensagem: string }>>({});
+  /**
+   * Decisão do dono (17/12): desativados ficam fora da lista de gestão por
+   * padrão (terminal com histórico não pode ser excluído; desativar é o jeito
+   * de "tirar"). Só a lista de cards usa isto — painéis de agente/sincronização
+   * seguem com `terminais()`.
+   */
+  readonly mostrarDesativados = signal(false);
+  readonly terminaisDesativados = computed(() => this.terminais().filter((t) => t.ativo === 0));
+  readonly terminaisDaLista = computed(() =>
+    this.mostrarDesativados() ? this.terminais() : this.terminais().filter((t) => t.ativo !== 0),
+  );
+  /**
+   * Aviso curto acima dos cards quando o card de quem acabou de ser desativado
+   * some (desativados escondidos): o resultado no card se perderia com ele.
+   */
+  readonly avisoLista = signal<string | null>(null);
+  /**
+   * Cards com Remover/Desativar/Reativar esperando a API (a limpeza dos rostos
+   * pode demorar), por id: Remover em A e Desativar em B ficam em voo juntos
+   * sem um liberar o botão do outro.
+   */
+  readonly acaoEmAndamento = signal<Record<number, 'remover' | 'desativar' | 'reativar'>>({});
 
   // Sincronização em massa de rostos (back-fill)
   readonly syncing = signal(false);
@@ -1605,6 +1634,8 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
         if (id != null) {
           // O que o teste anterior disse pode não valer mais (senha/marca/IP mudaram).
           this.limparDiagnostico(id);
+          // Nem a recusa antiga do Remover/Desativar (a edição pode ter resolvido o motivo).
+          this.limparResultadoAcao(id);
         } else if (payload.tipo === 'facial' && salvo?.id != null) {
           // Terminal facial novo: testa na hora, para o operador saber se a
           // senha e a marca estão certas. Vem depois de fechar o modal: o
@@ -1620,20 +1651,24 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
   }
 
   remove(t: TerminalFacial) {
+    if (this.acaoEmAndamento()[t.id]) return;
     if (!confirm(`Remover o dispositivo "${t.nome}"?`)) return;
+    this.iniciarAcaoNoCard(t.id, 'remover');
     this.api.remove(t.id).subscribe({
       next: () => {
-        this.successMessage.set('Dispositivo removido.');
+        this.encerrarAcaoNoCard(t.id);
+        this.limparResultadoAcao(t.id);
+        this.successMessage.set(`Dispositivo "${t.nome}" removido.`);
         setTimeout(() => this.successMessage.set(null), 4000);
         this.load();
       },
-      error: (err) =>
-        this.errorMessage.set(
-          // Guarita: o 409 da API diz o motivo (ex.: ainda há tags ou operações nele).
-          err?.status === 409 && t.tipo !== TIPO_DEVICE_GUARITA
-            ? `"${t.nome}" tem acessos registrados e não pode ser excluído (o histórico precisa ser preservado). Use "Desativar" para tirá-lo de operação.`
-            : (err?.error?.message ?? 'Falha ao remover.'),
-        ),
+      error: (err) => {
+        this.encerrarAcaoNoCard(t.id);
+        // A API diz o motivo de cada 409 (histórico de acessos, agente offline
+        // com rostos gravados, entregas no portão, Guarita com tags): o texto
+        // fixo "tem acessos registrados" mentia nos outros casos.
+        this.mostrarResultadoAcao(t.id, false, this.mensagemDeErro(err, t));
+      },
     });
   }
 
@@ -1642,20 +1677,92 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * tira de operação sem apagar o log — o agente para de falar com ele.
    */
   alternarAtivo(t: TerminalFacial) {
+    if (this.acaoEmAndamento()[t.id]) return;
     const desativar = t.ativo !== 0;
     const pergunta = desativar
       ? `Desativar "${t.nome}"? O agente para de usar este terminal; o histórico de acessos é mantido.`
       : `Reativar "${t.nome}"?`;
     if (!confirm(pergunta)) return;
+    this.iniciarAcaoNoCard(t.id, desativar ? 'desativar' : 'reativar');
     this.api.update(t.id, { ativo: desativar ? 0 : 1 }).subscribe({
       next: () => {
-        this.errorMessage.set(null);
-        this.successMessage.set(desativar ? 'Dispositivo desativado.' : 'Dispositivo reativado.');
-        setTimeout(() => this.successMessage.set(null), 4000);
+        this.encerrarAcaoNoCard(t.id);
+        if (desativar && !this.mostrarDesativados()) {
+          // O card sai da lista no load(): o aviso fica acima dos cards.
+          this.mostrarAvisoLista(`${t.nome} desativado. Veja em "Mostrar desativados".`);
+        } else {
+          this.mostrarResultadoAcao(
+            t.id,
+            true,
+            desativar
+              ? 'Dispositivo desativado: saiu de operação e o histórico de acessos foi mantido.'
+              : 'Dispositivo reativado.',
+          );
+        }
         this.load();
       },
-      error: (err) =>
-        this.errorMessage.set(err?.error?.message ?? 'Falha ao alterar o status do dispositivo.'),
+      error: (err) => {
+        this.encerrarAcaoNoCard(t.id);
+        this.mostrarResultadoAcao(
+          t.id,
+          false,
+          err?.error?.message ?? 'Falha ao alterar o status do dispositivo.',
+        );
+      },
+    });
+  }
+
+  private mensagemDeErro(err: any, t: TerminalFacial): string {
+    const daApi = err?.error?.message;
+    if (typeof daApi === 'string' && daApi.trim()) return daApi;
+    if (err?.status === 409 && t.tipo !== TIPO_DEVICE_GUARITA) {
+      return `"${t.nome}" tem acessos registrados e não pode ser excluído (o histórico precisa ser preservado). Use "Desativar" para tirá-lo de operação.`;
+    }
+    return 'Falha ao remover.';
+  }
+
+  private iniciarAcaoNoCard(id: number, acao: 'remover' | 'desativar' | 'reativar') {
+    this.limparResultadoAcao(id);
+    this.acaoEmAndamento.update((a) => ({ ...a, [id]: acao }));
+  }
+
+  private encerrarAcaoNoCard(id: number) {
+    if (!this.acaoEmAndamento()[id]) return;
+    this.acaoEmAndamento.update((a) => {
+      const next = { ...a };
+      delete next[id];
+      return next;
+    });
+  }
+
+  private mostrarResultadoAcao(id: number, ok: boolean, mensagem: string) {
+    this.resultadoAcao.update((r) => ({ ...r, [id]: { ok, mensagem } }));
+    // Sucesso some sozinho; recusa fica até a próxima ação no card.
+    if (ok) {
+      setTimeout(() => {
+        if (this.resultadoAcao()[id]?.mensagem === mensagem) this.limparResultadoAcao(id);
+      }, 6000);
+    }
+  }
+
+  private mostrarAvisoLista(mensagem: string) {
+    this.avisoLista.set(mensagem);
+    setTimeout(() => {
+      if (this.avisoLista() === mensagem) this.avisoLista.set(null);
+    }, 8000);
+  }
+
+  alternarMostrarDesativados() {
+    this.mostrarDesativados.update((v) => !v);
+    this.avisoLista.set(null);
+  }
+
+  private limparResultadoAcao(id: number) {
+    if (!(id in this.resultadoAcao())) return;
+    this.resultadoAcao.update((r) => {
+      const next = { ...r };
+      delete next[id];
+      return next;
     });
   }
 
@@ -1695,6 +1802,9 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
         // o selo dele não vira "Offline" — fica como estava sem teste.
         const naoConsultado = motivo === 'agente_offline' || motivo === 'marca_sem_http';
         this.statusMap.update((m) => ({ ...m, [t.id]: naoConsultado ? null : r.online }));
+        // Aparelho respondeu (o agente fala com ele): a recusa antiga do
+        // Remover/Desativar, ex. "agente offline", pode não valer mais.
+        if (r.online) this.limparResultadoAcao(t.id);
         this.diagnosticos.update((d) => ({
           ...d,
           [t.id]: {

@@ -2,9 +2,11 @@ import { ConflictException } from '@nestjs/common';
 import { FacialService } from './facial.service';
 
 describe('FacialService.removeDevice — recusa quando o terminal tem histórico de acessos', () => {
-  function build(totalAcessos: number, totalPedidosPortao = 0) {
+  function build(totalAcessos: number, totalPedidosPortao = 0, ativo?: number) {
     const device = {
       id: 9,
+      // Sem `ativo`: o fluxo antigo (sem limpeza de rostos) dos testes de exclusão.
+      ...(ativo !== undefined && { ativo }),
       id_condominio: 1,
       nome: 'Portaria Principal',
       tipo: 'facial',
@@ -59,11 +61,29 @@ describe('FacialService.removeDevice — recusa quando o terminal tem histórico
     expect(prisma.facial_Devices.delete).not.toHaveBeenCalled();
   });
 
-  it('a mensagem de recusa cita a contagem e orienta a desativar (ativo=0) em vez de excluir', async () => {
-    const { svc } = build(12);
+  it('a mensagem de recusa cita a contagem e orienta a usar "Desativar" em vez de excluir', async () => {
+    const { svc } = build(12, 0, 1);
 
     await expect(svc.removeDevice(9)).rejects.toThrow(/12/);
-    await expect(svc.removeDevice(9)).rejects.toThrow(/ativo/i);
+    await expect(svc.removeDevice(9)).rejects.toThrow(/"Desativar"/);
+  });
+
+  // Relato de 17/12: o texto vai para o card do console, lido pelo síndico.
+  it('a mensagem não traz jargão de banco ("ativo = 0")', async () => {
+    const { svc } = build(12, 0, 1);
+    await expect(svc.removeDevice(9)).rejects.toThrow(
+      expect.objectContaining({ message: expect.not.stringMatching(/ativo\s*=\s*0/) }),
+    );
+  });
+
+  it('terminal JÁ desativado: diz que ele já está fora de operação, sem mandar desativar de novo', async () => {
+    const { svc, prisma } = build(12, 0, 0);
+    const erro: any = await svc.removeDevice(9).catch((e) => e);
+    expect(erro).toBeInstanceOf(ConflictException);
+    expect(erro.message).toMatch(/12 acesso/);
+    expect(erro.message).toMatch(/já está desativado/);
+    expect(erro.message).not.toMatch(/"Desativar"/);
+    expect(prisma.facial_Devices.delete).not.toHaveBeenCalled();
   });
 
   it('registra a tentativa recusada na auditoria', async () => {
