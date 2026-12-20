@@ -11,6 +11,26 @@ function formatCreatedAt(date: Date | string | null | undefined): string {
   return formatarDataHoraBrasilia(new Date(date));
 }
 
+/** Os quatro campos que o app publicado (1.2.61) lê, no formato de sempre. */
+function camposAntigos(c: any) {
+  return {
+    id: c.id,
+    titulo: c.titulo,
+    descricao: c.descricao ?? '',
+    created_at: formatCreatedAt(c.created_at),
+  };
+}
+
+/** Campos novos do corpo; só vão adiante os que o app mandou (app antigo não manda nenhum). `docs` é o nome do app para anexos. */
+function camposNovos(data: any) {
+  const out: Record<string, unknown> = {};
+  for (const k of ['alvo', 'blocos', 'unidades', 'exige_ciencia'])
+    if (data[k] !== undefined) out[k] = data[k];
+  if (data.docs !== undefined) out['anexos'] = data.docs;
+  else if (data.anexos !== undefined) out['anexos'] = data.anexos;
+  return out;
+}
+
 // Rotas do app: o `sub` só é Users.id em token de usuário do app. O do
 // porteiro (Funcionarios_Portaria.id) e o do CRM agiam como o usuário de
 // mesmo número. Rotas @Public continuam abertas.
@@ -22,23 +42,14 @@ export class ComunicadosMobileController {
   @Get('get-all')
   async getAll(@Query('id_condominio') idCondominio: string, @ReqUser() payload: JwtPayload) {
     const list = await this.service.findAll(Number(idCondominio), payload);
-    return list.map(c => ({
-      id: c.id,
-      titulo: c.titulo,
-      descricao: c.descricao ?? '',
-      created_at: formatCreatedAt(c.created_at),
-    }));
+    // Os quatro campos de sempre (mesmo formato de data) + os campos do recorte, ciência e leitura.
+    return list.map(c => ({ ...c, ...camposAntigos(c) }));
   }
 
   @Get('get')
   async getOne(@Query('id') id: string, @ReqUser() payload: JwtPayload) {
     const c = await this.service.findOne(Number(id), payload);
-    return {
-      id: c.id,
-      titulo: c.titulo,
-      descricao: c.descricao ?? '',
-      created_at: formatCreatedAt(c.created_at),
-    };
+    return { ...c, ...camposAntigos(c) };
   }
 
   @Post('insert')
@@ -50,6 +61,7 @@ export class ComunicadosMobileController {
       id_condominio: idCondominio,
       titulo: data.titulo,
       descricao: data.descricao,
+      ...camposNovos(data),
     }, payload);
   }
 
@@ -61,7 +73,36 @@ export class ComunicadosMobileController {
     return this.service.update(id, {
       titulo: data.titulo,
       descricao: data.descricao,
+      ...camposNovos(data),
     }, payload);
+  }
+
+  // "Li e estou ciente" do morador (o app não manda id_condominio: o service
+  // resolve o condomínio pelo registro, como em `get`).
+  @Post('ciencia')
+  @HttpCode(200)
+  ciencia(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
+    return this.service.registrarCiencia(Number(body.id), payload);
+  }
+
+  @Get('leituras')
+  async leituras(@Query('id') id: string, @ReqUser() payload: JwtPayload) {
+    const idComunicado = Number(id);
+    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado);
+    return this.service.leituras(idCondominio, idComunicado, payload);
+  }
+
+  @Post('lembrete')
+  @HttpCode(200)
+  async lembrete(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
+    const idComunicado = Number(body.id);
+    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado);
+    return this.service.lembrar(idCondominio, idComunicado, payload);
+  }
+
+  @Get('destinos')
+  destinos(@Query('id_condominio') idCondominio: string, @ReqUser() payload: JwtPayload) {
+    return this.service.destinosDisponiveis(Number(idCondominio), payload);
   }
 
   @Post('remove')

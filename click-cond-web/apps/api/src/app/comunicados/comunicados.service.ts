@@ -473,6 +473,13 @@ export class ComunicadosService {
     return { c, porUnidade, faltam };
   }
 
+  /** Condomínio do comunicado, para as rotas do app que só recebem o id dele (404 se não existe). */
+  async idCondominioDoComunicado(id: number): Promise<number> {
+    const c = await this.prisma.comunicados.findUnique({ where: { id }, select: { id_condominio: true } });
+    if (!c) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    return c.id_condominio;
+  }
+
   /** Blocos e unidades do condomínio para o seletor de destinatários do console. */
   async destinosDisponiveis(
     idCondominio: number,
