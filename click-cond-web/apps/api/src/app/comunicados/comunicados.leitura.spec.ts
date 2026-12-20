@@ -118,7 +118,13 @@ function bancoFalso() {
         Object.assign(l, a.data);
         return l;
       }),
-      updateMany: jest.fn(async () => ({ count: 0 })),
+      updateMany: jest.fn(async (a: any) => {
+        const alvo = db.leituras.filter(
+          (l) => l.id_comunicado === a.where.id_comunicado && l.id_user === a.where.id_user && (a.where.ciente_em !== null || l.ciente_em == null),
+        );
+        alvo.forEach((l) => Object.assign(l, a.data));
+        return { count: alvo.length };
+      }),
     },
   };
   const tenant: any = {
@@ -251,7 +257,7 @@ describe('ComunicadosService.registrarCiencia', () => {
     expect(ciente).toBeInstanceOf(Date);
     await expect(service.registrarCiencia(14, morador(40))).resolves.toEqual({ ok: true });
     expect(db.leituras[0].ciente_em).toBe(ciente);
-    expect(prisma.comunicados_Leituras.update).toHaveBeenCalledTimes(1);
+    expect(prisma.comunicados_Leituras.updateMany).toHaveBeenCalledTimes(1);
     expect(db.leituras).toHaveLength(1);
   });
 
@@ -261,6 +267,53 @@ describe('ComunicadosService.registrarCiencia', () => {
     const user = morador(40);
     await expect((ctrl as any).ciencia(14, user)).resolves.toEqual({ ok: true });
     expect(service.registrarCiencia).toHaveBeenCalledWith(14, user);
+  });
+});
+
+describe('ComunicadosService — fix round 1', () => {
+  it('I-1: recorte trocado de Bloco A para Bloco B — reabrir move a leitura para a unidade que ficou, sem mexer nas datas', async () => {
+    const { service, db } = bancoFalso();
+    // 44 tem X = apto 1 (Bloco A) e Y = apto 3 (Bloco B). Lê o comunicado do Bloco A.
+    await service.findOne(11, morador(44));
+    expect(db.leituras[0]).toMatchObject({ id_apto: 1, rotulo_unidade: 'Apto 101 Bloco A' });
+    const lido = new Date('2026-12-01T10:00:00Z');
+    const ciente = new Date('2026-12-01T10:05:00Z');
+    Object.assign(db.leituras[0], { lido_em: lido, ciente_em: ciente });
+    // Síndico troca o recorte para o Bloco B.
+    db.destinos.find((d) => d.id_comunicado === 11)!.bloco = 'B';
+    const det: any = await service.findOne(11, morador(44));
+    expect(det).toMatchObject({ lido: true, ciente: true });
+    expect(db.leituras).toHaveLength(1);
+    expect(db.leituras[0]).toMatchObject({ id_apto: 3, rotulo_unidade: 'Apto 201 Bloco B' });
+    expect(db.leituras[0].lido_em).toBe(lido);
+    expect(db.leituras[0].ciente_em).toBe(ciente);
+    const lista: any[] = await service.findAll(1, sindico);
+    expect(lista.find((c) => c.id === 11).leitura).toEqual({ unidades_total: 1, unidades_leram: 1, unidades_cientes: 1 });
+  });
+
+  it("I-1: leitura de 'todos' sem unidade ganha a unidade quando o recorte passa a incluí-la", async () => {
+    const { service, prisma, db } = bancoFalso();
+    db.leituras.push({ id_comunicado: 12, id_user: 40, id_apto: null, nome_leitor: 'B', rotulo_unidade: null, lido_em: new Date(), ciente_em: null });
+    await service.findOne(12, morador(40));
+    expect(db.leituras[0]).toMatchObject({ id_apto: 3, rotulo_unidade: 'Apto 201 Bloco B' });
+    expect(prisma.comunicados_Leituras.create).not.toHaveBeenCalled();
+  });
+
+  it('I-1: unidade gravada ainda no recorte não é regravada', async () => {
+    const { service, prisma } = bancoFalso();
+    await service.findOne(11, morador(41));
+    await service.findOne(11, morador(41));
+    expect(prisma.comunicados_Leituras.update).not.toHaveBeenCalled();
+  });
+
+  it('M-1: ciência grava com updateMany condicionado a ciente_em null (não regrava)', async () => {
+    const { service, prisma } = bancoFalso();
+    await service.findOne(14, morador(40));
+    await service.registrarCiencia(14, morador(40));
+    expect(prisma.comunicados_Leituras.updateMany).toHaveBeenCalledTimes(1);
+    const arg = prisma.comunicados_Leituras.updateMany.mock.calls[0][0];
+    expect(arg.where).toEqual({ id_comunicado: 14, id_user: 40, ciente_em: null });
+    expect(arg.data.ciente_em).toBeInstanceOf(Date);
   });
 });
 

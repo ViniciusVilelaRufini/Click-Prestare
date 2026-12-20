@@ -23,8 +23,8 @@ import {
   normalizarBloco,
   resumoDestinos,
   unidadesDestinatarias,
-  unidadesDoUsuarioNoRecorte,
 } from './destinatarios.util';
+import { alvoDe, contaVeComunicado, unidadesDaContaNoRecorte } from './visibilidade';
 import { textoUnidade } from '../common/rotulo-bloco.util';
 // Util puro (só bytes → tipo), sem dependência do módulo do chat.
 import { detectarMime } from '../chat-ia/anexo-ia';
@@ -95,11 +95,6 @@ interface ContaMorador {
   idUser: number | null;
   unidades: Unidade[];
   ficha: { nome: string | null; bloco: string | null; apartamento: string | null } | null;
-}
-
-/** 'blocos'/'unidades' como gravado; qualquer outro valor é 'todos' (regra do util). */
-function alvoDe(c: { alvo?: string | null }): Alvo {
-  return c.alvo === 'blocos' || c.alvo === 'unidades' ? c.alvo : 'todos';
 }
 
 /** true/1/'1'/'true' → 1; o resto → 0. */
@@ -395,11 +390,11 @@ export class ComunicadosService {
    * vínculo a uma unidade do recorte.
    */
   private minhasNoRecorte(c: { alvo?: string | null }, destinos: Destino[], conta: ContaMorador): Unidade[] {
-    return unidadesDoUsuarioNoRecorte(alvoDe(c), destinos, conta.unidades);
+    return unidadesDaContaNoRecorte(c, destinos, conta.unidades);
   }
 
   private moradorVe(c: { alvo?: string | null }, destinos: Destino[], conta: ContaMorador): boolean {
-    return alvoDe(c) === 'todos' || this.minhasNoRecorte(c, destinos, conta).length > 0;
+    return contaVeComunicado(c, destinos, conta.unidades);
   }
 
   /** Unidades destinatárias × unidades com leitura / com ciência (leitura de unidade fora do recorte não conta). */
@@ -505,9 +500,23 @@ export class ComunicadosService {
   ): Promise<{ ciente_em: Date | null } | null> {
     const chave = { id_comunicado_id_user: { id_comunicado: c.id, id_user: conta.idUser! } };
     const existente = await this.prisma.comunicados_Leituras.findUnique({ where: chave });
-    if (existente) return existente;
+    const noRecorte = this.minhasNoRecorte(c, destinos, conta);
+    const unidade = noRecorte[0] ?? null;
+    if (existente) {
+      // Recorte editado: a unidade gravada saiu (ou era null em 'todos') e a
+      // conta tem outra dentro → a leitura passa a contar para ela. Datas não mudam.
+      const gravadaDentro = noRecorte.some((u) => u.id_apto === existente.id_apto);
+      if (unidade && !gravadaDentro) {
+        const mudanca = {
+          id_apto: unidade.id_apto,
+          rotulo_unidade: textoUnidade(unidade.apto, unidade.bloco).slice(0, 120),
+        };
+        await this.prisma.comunicados_Leituras.update({ where: chave, data: mudanca });
+        return { ...existente, ...mudanca };
+      }
+      return existente;
+    }
 
-    const unidade = this.minhasNoRecorte(c, destinos, conta)[0] ?? null;
     const nomeFicha = conta.ficha?.nome?.trim();
     let nome = nomeFicha || '';
     if (!nome) {
@@ -561,8 +570,9 @@ export class ComunicadosService {
     const agora = new Date();
     const leitura = await this.garantirLeitura(c, destinos, conta, user, agora);
     if (leitura && !leitura.ciente_em) {
-      await this.prisma.comunicados_Leituras.update({
-        where: { id_comunicado_id_user: { id_comunicado: c.id, id_user: conta.idUser! } },
+      // Condicionado a ciente_em null: dois toques simultâneos não regravam o horário.
+      await this.prisma.comunicados_Leituras.updateMany({
+        where: { id_comunicado: c.id, id_user: conta.idUser!, ciente_em: null },
         data: { ciente_em: agora },
       });
     }
