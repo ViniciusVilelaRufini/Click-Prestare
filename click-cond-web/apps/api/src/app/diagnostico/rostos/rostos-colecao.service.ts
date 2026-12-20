@@ -111,6 +111,9 @@ type FalhaGuardada = 'sem_rosto' | 'falhou';
 export const TEXTO_AVISO_RESOLVIDO = 'Esse aviso já foi resolvido ou mudou; peça o diagnóstico de novo.';
 export const TEXTO_FOTO_MUDOU = 'A foto desse cadastro mudou depois do aviso; peça o diagnóstico de novo.';
 const TEXTO_SEM_CAMINHO = 'Não dá para tirar a foto desse cadastro por aqui; chame um atendente.';
+export const TEXTO_JA_RESOLVENDO = 'Esse aviso já está sendo resolvido.';
+/** M1 (20/12): aviso reservado por um "tirar a foto" em andamento (cabe no VARCHAR(10) da coluna; sem SQL). */
+const ESTADO_RESOLVENDO = 'resolvendo';
 /**
  * Quanto o "tirar a foto" espera o sync do facial (que tira o rosto dos terminais). Passou disso, a resposta sai
  * como "algum facial não respondeu" e o sync segue sozinho (o pendente fica para o tickSyncRetry).
@@ -973,13 +976,48 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     if (!linha) return { ok: false, texto: TEXTO_AVISO_RESOLVIDO };
     const foto = linha.foto_pessoa;
     if (!foto || refFoto(foto) !== refDoAviso) return { ok: false, texto: TEXTO_FOTO_MUDOU };
-    const gravou = await this.db[tabela].updateMany({
-      where: { id: idPessoa, id_condominio: idCondominio, foto_pessoa: foto },
-      data: { foto_pessoa: null },
+
+    // M1: reserva o aviso (aberto → resolvendo) antes de tocar na foto: os dois botões do mesmo aviso, em qualquer
+    // instância, nunca tiram as duas fotos. `resolvendo` não aparece no painel nem na ficha (só `aberto`).
+    const reserva = await this.db.rostos_Achados.updateMany({
+      where: { id, id_condominio: idCondominio, tipo: 'duplicado', estado: 'aberto' },
+      data: { estado: ESTADO_RESOLVENDO, atualizado_em: new Date() },
     });
-    if (!gravou?.count) return { ok: false, texto: TEXTO_FOTO_MUDOU };
+    if (reserva?.count !== 1) return { ok: false, texto: TEXTO_JA_RESOLVENDO };
+    const devolverAviso = () =>
+      this.db.rostos_Achados
+        .updateMany({ where: { id, id_condominio: idCondominio, estado: ESTADO_RESOLVENDO }, data: { estado: 'aberto' } })
+        .catch((e: unknown) => this.logger.warn(`Coleção: aviso ${id} não voltou a aberto (${nomeDoErro(e)}).`));
+    let gravou: { count?: number } | null;
+    try {
+      gravou = await this.db[tabela].updateMany({
+        where: { id: idPessoa, id_condominio: idCondominio, foto_pessoa: foto },
+        data: { foto_pessoa: null },
+      });
+    } catch (e) {
+      await devolverAviso();
+      throw e;
+    }
+    if (!gravou?.count) {
+      await devolverAviso();
+      return { ok: false, texto: TEXTO_FOTO_MUDOU };
+    }
     const nome = String(linha.nome ?? '').trim() || 'a pessoa';
     this.logger.log(`Coleção: foto de ${tipo} ${idPessoa} tirada pelo aviso ${id} do condomínio ${idCondominio} (${quem?.tipo ?? 'sem autor'}).`);
+
+    // M2: a auditoria do cadastro sai já (se o processo cair no meio do resto, a foto não sai sem registro).
+    await this.auditoria?.registrar({
+      id_condominio: idCondominio,
+      usuario_nome: quem?.nome || 'Portaria',
+      acao: 'UPDATE',
+      modulo,
+      entidade_id: idPessoa,
+      descricao: `Tirou a foto de "${nome}" pelo aviso de possível cadastro duplicado (o rosto sai dos faciais; o cadastro continua)`,
+      detalhes: {
+        achado: id, cadastro: { tipo, id: idPessoa }, pedida_por: quem?.tipo ?? null, faciais: 'em_andamento',
+        changes: { foto_pessoa: { de: '(anterior)', para: null } },
+      },
+    });
 
     // Morador: a foto do cadastro também é a do perfil da conta (o console mostra a da conta quando o cadastro está
     // sem foto). Sai da conta só a mesma URL, e só se a conta não é de outro condomínio nem outra linha daqui a usa.
@@ -1002,19 +1040,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     // Faciais: o sync de sempre do tipo; sem foto, ele tira o rosto dos terminais.
     const r = await comPrazo(() => this.sincronizarSemFoto(tipo, idPessoa), PRAZO_TIRAR_DOS_FACIAIS_MS);
     const pendente = !r.ok || this.ficouPendente(r.valor);
-
-    await this.auditoria?.registrar({
-      id_condominio: idCondominio,
-      usuario_nome: quem?.nome || 'Portaria',
-      acao: 'UPDATE',
-      modulo,
-      entidade_id: idPessoa,
-      descricao: `Tirou a foto de "${nome}" pelo aviso de possível cadastro duplicado (o rosto sai dos faciais; o cadastro continua)`,
-      detalhes: {
-        achado: id, cadastro: { tipo, id: idPessoa }, pedida_por: quem?.tipo ?? null, faciais: pendente ? 'pendente' : 'ok',
-        changes: { foto_pessoa: { de: '(anterior)', para: null } },
-      },
-    });
+    this.logger.log(`Coleção: ${tipo} ${idPessoa} sem foto; faciais ${pendente ? 'pendentes (o retry termina)' : 'ok'}.`);
 
     return pendente
       ? { ok: true, texto: `A foto de ${nome} saiu do cadastro. Algum facial não respondeu agora; o sistema tira o rosto de lá sozinho. O cadastro continua.` }

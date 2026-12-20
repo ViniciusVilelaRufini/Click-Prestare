@@ -16,6 +16,8 @@ const TETO_FICHA_MS = 30_000;
 const VALIDADE_CORRECAO_MS = 15 * 60_000;
 const TEXTO_EXPIROU = 'Essa correção expirou; peça o diagnóstico de novo.';
 const TEXTO_MUDOU = 'A situação mudou; peça o diagnóstico de novo.';
+/** I1 (20/12): correção com texto de confirmação pedida sem a caixa (aba antiga do console, CRM antigo). */
+export const TEXTO_PRECISA_CONFIRMAR = 'Recarregue a página (F5) e tente de novo — essa ação precisa de confirmação.';
 /** Folga para relógio do banco um pouco à frente do da API (criada_em no "futuro" além disso = linha suspeita). */
 const FOLGA_RELOGIO_MS = 2 * 60_000;
 const DIA_MS = 86_400_000;
@@ -368,6 +370,10 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     if (e.publica.estado === 'aplicada') {
       return { ok: true, texto: e.publica.texto ?? 'Essa correção já foi aplicada.', estado: 'aplicada' };
     }
+    // I1: ação que não se desfaz só com a caixa de confirmação (não executa e não marca falhou).
+    if (e.publica.confirmacao && ctx.confirmado !== true) {
+      return { ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: e.publica.estado };
+    }
     const { autonomia } = e.publica;
     if (autonomia === 'guia' || autonomia === 'escalar' || !e.oferecida.executar) {
       return { ok: false, texto: 'Essa correção não é aplicada automaticamente.', estado: e.publica.estado };
@@ -471,6 +477,10 @@ export class DiagnosticoService implements OnModuleInit, OnModuleDestroy {
     }
     if (antiga.autonomia === 'guia' || antiga.autonomia === 'escalar') {
       return { resposta: { ok: false, texto: 'Essa correção não é aplicada automaticamente.', estado: antiga.estado } };
+    }
+    // I1: sem a caixa de confirmação, nem confere a ficha de novo.
+    if (antiga.confirmacao && ctx.confirmado !== true) {
+      return { resposta: { ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: antiga.estado } };
     }
 
     // Outro clique terminou a reconstrução enquanto esta lia o banco.

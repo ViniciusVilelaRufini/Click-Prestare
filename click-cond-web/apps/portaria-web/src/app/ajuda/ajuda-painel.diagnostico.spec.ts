@@ -114,7 +114,10 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     ask.mockResolvedValueOnce(true);
     q<HTMLButtonElement>('ajuda-correcao')!.click();
     await assentar();
-    req('POST', /conversas\/5\/correcoes\/ex1\.tirar_foto%3A31%3Apessoa%3A40$/).flush({ ok: true, texto: 'Pronto.', estado: 'aplicada' });
+    const post = req('POST', /conversas\/5\/correcoes\/ex1\.tirar_foto%3A31%3Apessoa%3A40$/);
+    // I1: a API só aplica com a confirmação no corpo.
+    expect(post.request.body).toEqual({ confirmado: true });
+    post.flush({ ok: true, texto: 'Pronto.', estado: 'aplicada' });
     await assentar();
     expect(ask).toHaveBeenCalledTimes(2);
   });
@@ -125,7 +128,9 @@ describe('Ajuda — mensagem de diagnóstico', () => {
     q<HTMLButtonElement>('ajuda-correcao')!.click();
     await assentar();
     expect(ask).not.toHaveBeenCalled();
-    req('POST', /conversas\/5\/correcoes\/ex1\.reenviar$/).flush({ ok: true, texto: 'ok', estado: 'aplicada' });
+    const post = req('POST', /conversas\/5\/correcoes\/ex1\.reenviar$/);
+    expect(post.request.body).toEqual({});
+    post.flush({ ok: true, texto: 'ok', estado: 'aplicada' });
   });
 
   it('guia: "Mostrar na tela" chama GuiaService.iniciar e fecha o painel', async () => {

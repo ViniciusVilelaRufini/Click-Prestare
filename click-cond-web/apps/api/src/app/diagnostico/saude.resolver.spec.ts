@@ -274,8 +274,11 @@ describe('SaudeService.resolver (R6)', () => {
     // A IA não confirma por ninguém.
     await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: { tipo: 'ia', id: null, nome: 'IA' } })).rejects.toThrow();
     expect(tirar).not.toHaveBeenCalled();
-    // O porteiro (e o síndico) confirmam.
-    await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: porteiro })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
+    // Sem a confirmação da caixa (aba antiga, CRM antigo): não roda (I1).
+    await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: porteiro })).resolves.toMatchObject({ ok: false, estado: 'oferecida' });
+    expect(tirar).not.toHaveBeenCalled();
+    // O porteiro (e o síndico) confirmam na caixa.
+    await expect(m.diagnostico.corrigir(c.id, { idCondominio: 3, quem: porteiro, confirmado: true })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
     expect(tirar).toHaveBeenCalledWith(porteiro);
     expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
       acao: 'SUPORTE_IA', usuario_nome: 'Carlos', detalhes: expect.objectContaining({ codigo: 'tirar_foto:31:pessoa:40', alvo }),

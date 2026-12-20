@@ -19,6 +19,11 @@ export interface ContextoFicha {
   origem?: OrigemDiagnostico;
   /** Chamado automático (Ocorrencias.id) que pediu o diagnóstico. */
   idOcorrencia?: number | null;
+  /**
+   * I1 (20/12): quem clicou passou pela caixa de confirmação (`body.confirmado === true` no POST da correção).
+   * Correção com `confirmacao` só roda com isto (aba antiga do console e CRM antigo não mandam).
+   */
+  confirmado?: boolean;
 }
 /** `alvo`: quando a ficha diagnosticou outro tipo de cadastro que o pedido (ex.: visitante → pessoa), o alvo efetivo. */
 export interface ResultadoFicha { alvo?: Alvo; rotulo: string; verificacoes: Verificacao[]; achados: string[]; correcoes: CorrecaoOferecida[] }

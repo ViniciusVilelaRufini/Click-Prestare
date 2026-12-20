@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { CrmAtendimentoController } from './crm-atendimento.controller';
+import { DiagnosticoService, TEXTO_PRECISA_CONFIRMAR } from '../diagnostico/diagnostico.service';
 
 const ADMIN: any = { sub: 7, nome: 'Ana Operadora', role: 'crm_admin' };
 const CONVERSA = { id: 5, id_condominio: 3, status: 'aberta' };
@@ -48,5 +49,39 @@ describe('CrmAtendimentoController: confirmar correção', () => {
     await expect(ctl.corrigir(5, 'abc.reenviar', ADMIN)).rejects.toBeInstanceOf(ConflictException);
     expect(diagnostico.corrigir).not.toHaveBeenCalled();
     expect(servico.gravarSistema).not.toHaveBeenCalled();
+  });
+});
+
+describe('CrmAtendimentoController: correção que pede confirmação (I1, 20/12)', () => {
+  async function comMotorReal() {
+    const tabela = { create: jest.fn(async ({ data }: any) => data), updateMany: jest.fn(async () => ({ count: 1 })) };
+    const motor = new DiagnosticoService({ diagnostico_Execucoes: tabela } as any, { registrar: jest.fn(async () => undefined) } as any);
+    const tirarFotoDoAchado = jest.fn(async () => ({ ok: true, texto: 'Pronto: a foto saiu.' }));
+    motor.registrar({
+      id: 'pessoa', alvos: ['morador'],
+      conferir: async () => ({
+        rotulo: 'Ana', verificacoes: [], achados: [],
+        correcoes: [{
+          codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar',
+          confirmacao: 'A foto de Carla Dias sai do cadastro.', executar: (q: any) => tirarFotoDoAchado(3, 31, { tipo: 'pessoa', id: 40 }, q),
+        }],
+      }),
+    });
+    jest.spyOn(motor, 'execucaoDaConversa').mockResolvedValue(true);
+    const ex = await motor.executar('pessoa', { idCondominio: 3, quem: { tipo: 'porteiro', id: 5, nome: 'Carlos' }, idConversa: 5 }, { tipo: 'morador', id: 7 });
+    const servico: any = { porId: jest.fn(async () => CONVERSA), gravarSistema: jest.fn(async () => ({ id: 1 })), avisarConsole: jest.fn() };
+    return { ctl: new CrmAtendimentoController(servico, { registrar: jest.fn() } as any, motor), tirarFotoDoAchado, idCorrecao: ex.correcoes[0].id };
+  }
+
+  it('operadora sem `confirmado` (CRM antigo) não tira a foto', async () => {
+    const { ctl, tirarFotoDoAchado, idCorrecao } = await comMotorReal();
+    await expect(ctl.corrigir(5, idCorrecao, ADMIN)).resolves.toEqual({ ok: false, texto: TEXTO_PRECISA_CONFIRMAR, estado: 'oferecida' });
+    expect(tirarFotoDoAchado).not.toHaveBeenCalled();
+  });
+
+  it('operadora com `confirmado: true` tira a foto', async () => {
+    const { ctl, tirarFotoDoAchado, idCorrecao } = await comMotorReal();
+    await expect(ctl.corrigir(5, idCorrecao, ADMIN, { confirmado: true })).resolves.toMatchObject({ ok: true, estado: 'aplicada' });
+    expect(tirarFotoDoAchado).toHaveBeenCalledWith(3, 31, { tipo: 'pessoa', id: 40 }, { tipo: 'operadora', id: 7, nome: 'Ana Operadora' });
   });
 });

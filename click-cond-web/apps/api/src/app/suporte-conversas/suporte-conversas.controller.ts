@@ -268,6 +268,8 @@ export class SuporteConversasController {
     @Param('id', ParseIntPipe) id: number,
     @Param('idCorrecao') idCorrecao: string,
     @ReqUser() user: JwtPayload,
+    /** I1: `confirmado: true` só depois da caixa de confirmação do console (correção que não se desfaz). */
+    @Body() body?: { confirmado?: unknown },
   ) {
     const quem = this.abridor(idCondominio, user);
     const conversa = await this.minha(idCondominio, id, quem);
@@ -277,6 +279,7 @@ export class SuporteConversasController {
       idCondominio,
       idConversa: id,
       quem: { tipo: quem.tipo === 'sindico' ? 'sindico' : 'porteiro', id: quem.id, nome: quem.nome },
+      ...(body?.confirmado === true ? { confirmado: true } : {}),
     });
     await this.servico.gravarSistema(id, r.texto);
     this.servico.avisarConsole(conversa);

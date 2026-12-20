@@ -375,7 +375,11 @@ export class AjudaService {
     por({ fase: 'enviando', texto: 'Aplicando…' });
     try {
       const r = await firstValueFrom(
-        this.http.post<{ ok: boolean; texto: string }>(`${base}/${conv.id}/correcoes/${encodeURIComponent(c.id)}`, {}),
+        // I1: a API só aplica a correção com confirmação quando o corpo diz que a caixa foi aceita.
+        this.http.post<{ ok: boolean; texto: string }>(
+          `${base}/${conv.id}/correcoes/${encodeURIComponent(c.id)}`,
+          c.confirmacao ? { confirmado: true } : {},
+        ),
       );
       if (g !== this.geracao) return;
       por({ fase: r?.ok ? 'feito' : 'falhou', texto: r?.texto || (r?.ok ? 'Feito.' : 'Não consegui aplicar.') });

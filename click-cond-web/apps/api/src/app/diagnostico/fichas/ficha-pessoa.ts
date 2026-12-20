@@ -23,6 +23,7 @@ import { calcularIdade, temTermoResponsavel } from '../../common/idade.util';
 import { TOLERANCIA_JANELA_MS } from '../../common/janela-visita';
 import { ehFotoSoDeRegistro } from '../../common/foto-registro.util';
 import { pessoasMigrationEnabled } from '../../common/pessoas-migration.util';
+import { usuarioTemVinculoEmOutroCondominio } from '../../common/vinculos-usuario.util';
 import { FotoQualidadeService, TEXTO_MOTIVO_FOTO, VereditoFoto } from '../foto-qualidade.service';
 import { MotivoRosto, SEMELHANCA_MIN_MESMA_PESSOA } from '../../interfone/foto-rosto';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -1045,6 +1046,16 @@ export class FichaPessoa implements Ficha {
     // 17/12: "Tirar a foto" uma vez por cadastro (o do alvo pode estar em mais de um achado) e sem dois botões iguais.
     const fotoOferecida = new Set<string>();
     const titulos = new Set<string>();
+    // M3: morador cuja conta também é de outro condomínio (ou sem como conferir): a foto do perfil da conta fica e
+    // pode voltar pelo app, então a confirmação não promete "a foto não volta".
+    const contaFora = new Set<number>();
+    const contas = [...new Set(duplicados.flatMap(({ x }) => [x.a, x.b])
+      .filter((c): c is CadastroDoAchado => !!c && c.tipo === 'morador' && Number(c.idUser) > 0)
+      .map((c) => Number(c.idUser)))];
+    await Promise.all(contas.map(async (idUser) => {
+      const r = await comPrazo(() => usuarioTemVinculoEmOutroCondominio(this.prisma as any, idUser, idCondominio), PRAZO_CONSULTA_MS);
+      if (!r.ok || r.valor) contaFora.add(idUser);
+    }));
     const tirarFoto = (idAchado: number, c: CadastroDoAchado) => {
       const chave = `${c.tipo}:${c.id}`;
       if (fotoOferecida.has(chave) || !podeTirarFoto(c.tipo, this.prisma)) return;
@@ -1053,11 +1064,14 @@ export class FichaPessoa implements Ficha {
       if (titulos.has(titulo)) titulo = `${titulo} (${c.tipoTexto})`;
       titulos.add(titulo);
       const nome = String(c.nome ?? '').trim() || 'a pessoa';
+      const fim = c.tipo === 'morador' && contaFora.has(Number(c.idUser)) ? 'A foto sai deste condomínio.' : 'A foto não volta.';
       correcoes.push({
         codigo: `tirar_foto:${idAchado}:${c.tipo}:${c.id}`,
         titulo,
         autonomia: 'confirmar',
-        confirmacao: `A foto de ${nome} sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.`,
+        // M5: sem rosto, nem a saída pelo facial (quem está dentro sai pela portaria).
+        confirmacao: `A foto de ${nome} sai do cadastro e o rosto sai dos faciais. O cadastro continua, mas sem entrar pelo ` +
+          `rosto (nem para sair, se já estiver dentro). ${fim}`,
         executar: (q: QuemAge) => colecao.tirarFotoDoAchado(idCondominio, idAchado, { tipo: c.tipo, id: c.id }, q),
       });
     };

@@ -342,8 +342,12 @@ export class CrmApi {
     return this.http.post(`${this.base}/suporte/conversas/${id}/assumir`, {});
   }
 
-  atendimentoCorrigir(id: number, idCorrecao: string): Observable<{ ok: boolean; texto: string; estado: string }> {
-    return this.http.post<{ ok: boolean; texto: string; estado: string }>(`${this.base}/suporte/conversas/${id}/correcoes/${encodeURIComponent(idCorrecao)}`, {});
+  /** `confirmado`: a operadora aceitou a caixa de confirmação (a API exige para as correções que não se desfazem). */
+  atendimentoCorrigir(id: number, idCorrecao: string, confirmado = false): Observable<{ ok: boolean; texto: string; estado: string }> {
+    return this.http.post<{ ok: boolean; texto: string; estado: string }>(
+      `${this.base}/suporte/conversas/${id}/correcoes/${encodeURIComponent(idCorrecao)}`,
+      confirmado ? { confirmado: true } : {},
+    );
   }
 
   atendimentoResolver(id: number, dto: { causa: string; como_resolveu: string }): Observable<unknown> {

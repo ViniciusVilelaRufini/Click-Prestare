@@ -1203,6 +1203,65 @@ describe('RostosColecaoService', () => {
       await expect(t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).resolves.toEqual({ ok: false, texto: MUDOU });
       expect(t.prisma.pessoas.linhas[0].foto_pessoa).toBe('https://arquivos/visitantes/nova.jpg');
       expect(t.facial.syncPessoa).not.toHaveBeenCalled();
+      // M1: a reserva do aviso é desfeita (ele volta a aparecer no painel).
+      expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('aberto');
+      expect(t.auditoria.registrar).not.toHaveBeenCalled();
+    });
+
+    it('M1: os dois botões do mesmo aviso ao mesmo tempo — só um tira a foto; o outro ouve "já está sendo resolvido"', async () => {
+      const t = cenario();
+      const [ra, rb] = await Promise.all([
+        t.svc.tirarFotoDoAchado(1, 31, { tipo: 'morador', id: 1 }, porteiro),
+        t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro),
+      ]);
+      const respostas = [ra, rb];
+      expect(respostas.filter((r) => r.ok)).toHaveLength(1);
+      expect(respostas.filter((r) => !r.ok).map((r) => r.texto)).toEqual(['Esse aviso já está sendo resolvido.']);
+      const fotos = [t.prisma.moradores.linhas[0].foto_pessoa, t.prisma.pessoas.linhas[0].foto_pessoa];
+      expect(fotos.filter((f) => f === null)).toHaveLength(1);
+      expect(t.facial.syncMorador.mock.calls.length + t.facial.syncPessoa.mock.calls.length).toBe(1);
+    });
+
+    it('M1: a reserva troca aberto → resolvendo antes de tocar na foto; erro na escrita da foto devolve o aviso a aberto', async () => {
+      const t = cenario();
+      t.prisma.pessoas.updateMany.mockImplementationOnce(async () => {
+        expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('resolvendo');
+        throw new Error('banco caiu');
+      });
+      await expect(t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).rejects.toThrow('banco caiu');
+      expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('aberto');
+      expect(t.prisma.pessoas.linhas[0].foto_pessoa).toBe(FP);
+      expect(t.facial.syncPessoa).not.toHaveBeenCalled();
+    });
+
+    it('M2: a auditoria do cadastro sai logo depois da escrita da foto, antes da coleção, do arquivo e do sync', async () => {
+      const t = cenario();
+      let liberar!: () => void;
+      t.facial.syncPessoa.mockImplementation(() => new Promise((res) => { liberar = () => res({ ok: true, syncState: 'revoked' }); }));
+      const p = t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro);
+      for (let i = 0; i < 50 && !liberar; i++) await Promise.resolve().then(() => new Promise((r) => setImmediate(r)));
+      // O sync ainda não terminou (o processo poderia cair aqui) e a auditoria já está gravada.
+      expect(t.auditoria.registrar).toHaveBeenCalledTimes(1);
+      expect(t.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+        modulo: 'visitantes', entidade_id: 2, detalhes: expect.objectContaining({ faciais: 'em_andamento' }),
+      }));
+      const ordemAuditoria = t.auditoria.registrar.mock.invocationCallOrder[0];
+      expect(ordemAuditoria).toBeLessThan(t.cliente.apagarRostos.mock.invocationCallOrder[0]);
+      expect(ordemAuditoria).toBeLessThan(t.storage.deleteUrl.mock.invocationCallOrder[0]);
+      expect(ordemAuditoria).toBeLessThan(t.facial.syncPessoa.mock.invocationCallOrder[0]);
+      liberar();
+      await expect(p).resolves.toMatchObject({ ok: true });
+    });
+
+    it('M6: foto compartilhada com outro cadastro — a linha do outro e o arquivo ficam', async () => {
+      const t = cenario({
+        visitantes: [{ id: 8, id_condominio: 1, nome: 'Carla (cadastro antigo)', foto_pessoa: FP, bloqueado: 0 }],
+      });
+      await expect(t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).resolves.toMatchObject({ ok: true });
+      expect(t.prisma.pessoas.linhas[0].foto_pessoa).toBeNull();
+      expect(t.prisma.visitantes.linhas[0].foto_pessoa).toBe(FP);
+      expect(t.storage.deleteUrl).not.toHaveBeenCalled();
+      expect(t.facial.syncVisitante).not.toHaveBeenCalled();
     });
 
     it('algum facial não respondeu (remoção pendente, erro ou demora): a foto já saiu e o texto diz que o sistema termina sozinho', async () => {

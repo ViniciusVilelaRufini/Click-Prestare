@@ -38,6 +38,8 @@ interface Opcoes {
   fotoPedidaRef?: string;
   /** Entrega C: achados válidos do alvo (ausente = sem `colecao` injetado). */
   achados?: any[] | Error;
+  /** 20/12: a conta do morador também tem vínculo em outro condomínio (Error = consulta falhou). */
+  contaEmOutroCondominio?: boolean | Error;
 }
 
 const moradorBase = () => ({
@@ -82,12 +84,21 @@ function montar(o: Opcoes = {}) {
       }
       : {}),
     condominios: { findUnique: jest.fn(async () => ({ nome: 'Residencial Sol' })) },
-    moradores: { findFirst: jest.fn(async () => morador) },
+    moradores: {
+      findFirst: jest.fn(async () => morador),
+      // Vínculo da conta em outro condomínio (texto da confirmação do "tirar a foto").
+      count: jest.fn(async () => {
+        if (o.contaEmOutroCondominio instanceof Error) throw o.contaEmOutroCondominio;
+        return o.contaEmOutroCondominio ? 1 : 0;
+      }),
+    },
+    sindicos_Condominios: { count: jest.fn(async () => 0) },
+    funcionarios: { count: jest.fn(async () => 0) },
     visitantes: { findFirst: jest.fn(async () => o.visitante ?? null) },
     pessoas: { findFirst: jest.fn(async () => o.pessoa ?? null) },
     visitas: {},
     prestadores_servico: { findFirst: jest.fn(async () => o.prestador ?? null) },
-    apartamentos_Users: { findFirst: jest.fn(async () => ('vinculo' in o ? o.vinculo : { id_apto: 3 })) },
+    apartamentos_Users: { findFirst: jest.fn(async () => ('vinculo' in o ? o.vinculo : { id_apto: 3 })), count: jest.fn(async () => 0) },
     consentimentos: { findMany: jest.fn(async () => o.ultimosConsentimentos ?? []) },
     acessos_Facial: {
       // tipo_pessoa 'desconhecido' = contagem dos não identificados; o resto = histórico de terceiro.
@@ -1231,15 +1242,28 @@ describe('FichaPessoa — rosto duplicado ou trocado (Entrega C)', () => {
       expect(semExecutar(tirar(r))).toEqual([
         {
           codigo: 'tirar_foto:31:morador:812', titulo: 'Tirar a foto de Ana Souza — A-204', autonomia: 'confirmar',
-          confirmacao: 'A foto de Ana Souza sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.',
+          confirmacao: 'A foto de Ana Souza sai do cadastro e o rosto sai dos faciais. O cadastro continua, mas sem entrar pelo ' +
+            'rosto (nem para sair, se já estiver dentro). A foto não volta.',
         },
         {
           codigo: 'tirar_foto:31:pessoa:2000001', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar',
-          confirmacao: 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais. O cadastro continua; a foto não volta.',
+          confirmacao: 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais. O cadastro continua, mas sem entrar pelo ' +
+            'rosto (nem para sair, se já estiver dentro). A foto não volta.',
         },
       ]);
       // Tirar o aviso, as duas fotos e o atendente por último.
       expect(codigos(r).slice(-4)).toEqual(['descartar_duplicado:31', 'tirar_foto:31:morador:812', 'tirar_foto:31:pessoa:2000001', 'escalar']);
+    });
+
+    it('M3: morador com a conta também em outro condomínio (ou sem como conferir) não promete "a foto não volta"', async () => {
+      for (const contaEmOutroCondominio of [true, new Error('banco fora')]) {
+        const { ficha } = montar({ achados: [duplicado(31, ana, carla)], contaEmOutroCondominio });
+        const r = await ficha.conferir(ctx, alvo);
+        const [daAna, daCarla] = tirar(r);
+        expect(daAna.confirmacao).toBe('A foto de Ana Souza sai do cadastro e o rosto sai dos faciais. O cadastro continua, mas sem ' +
+          'entrar pelo rosto (nem para sair, se já estiver dentro). A foto sai deste condomínio.');
+        expect(daCarla.confirmacao).toMatch(/A foto não volta\.$/);
+      }
     });
 
     it('executar chama tirarFotoDoAchado(idCondominio, achado, cadastro escolhido, quem clicou) e devolve o resultado', async () => {

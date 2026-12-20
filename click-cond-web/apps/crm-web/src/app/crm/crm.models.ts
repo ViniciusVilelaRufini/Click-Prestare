@@ -258,6 +258,8 @@ export interface CorrecaoDiag {
   autonomia: 'sozinha' | 'confirmar' | 'guia' | 'escalar';
   soSindico: boolean;
   roteiroId?: string;
+  /** Texto da confirmação antes de aplicar (ação que não se desfaz, ex.: tirar a foto). A API exige `confirmado`. */
+  confirmacao?: string;
   estado: 'oferecida' | 'aplicada' | 'falhou';
   texto?: string;
 }
