@@ -178,7 +178,8 @@ describe('TerminaisFaciaisPageComponent — cadastro do Módulo Guarita', () => 
     const conf = jest.spyOn(window, 'confirm').mockReturnValue(true);
     const { tela } = build([guarita], { remove: jest.fn(() => throwError(() => ({ status: 409, error: { message: msg } }))) });
     tela.remove(guarita);
-    expect(tela.errorMessage()).toBe(msg);
+    // No card do Guarita (o aviso do topo fica fora da vista de quem clicou).
+    expect(tela.resultadoAcao()[guarita.id]).toEqual({ ok: false, mensagem: msg });
     conf.mockRestore();
     tela.ngOnDestroy();
   });

@@ -2681,9 +2681,13 @@ export class FacialService {
         descricao: `Tentativa de remover dispositivo "${device.nome}" recusada: ${totalAcessos} acesso(s) registrado(s)`,
         detalhes: { tipo: device.tipo, ip: device.ip, totalAcessos },
       });
+      // O texto vai direto para o card do console: sem jargão de banco, e sem
+      // mandar desativar um terminal que já está desativado.
       throw new ConflictException(
         `Este terminal tem ${totalAcessos} acesso(s) registrado(s) e não pode ser excluído, pois o histórico de acessos deve ser preservado. ` +
-          'Para tirá-lo de operação, desative-o (ativo = 0) em vez de excluí-lo — isso remove o terminal do uso sem apagar o log.',
+          (device.ativo === 0
+            ? 'Ele já está desativado: fora de operação, o agente não fala mais com ele, e o cadastro fica na lista só para guardar o histórico.'
+            : 'Para tirá-lo de operação, use "Desativar": o terminal sai de uso sem apagar o histórico.'),
       );
     }
 

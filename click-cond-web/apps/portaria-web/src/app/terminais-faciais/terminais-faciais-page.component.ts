@@ -273,6 +273,15 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
   readonly diagnosticos = signal<
     Record<number, { ok: boolean; motivo: MotivoTesteConexao | null; mensagem: string; detalhe: string | null }>
   >({});
+  /**
+   * Resultado do último Remover/Desativar/Reativar de cada dispositivo, no card
+   * dele. O aviso do topo fica várias telas acima da lista: a recusa da API
+   * (409 — histórico de acessos, agente offline com rostos gravados) passava
+   * despercebida e parecia que a ação "rodava em segundo plano".
+   */
+  readonly resultadoAcao = signal<Record<number, { ok: boolean; mensagem: string }>>({});
+  /** Card com Remover/Desativar/Reativar esperando a API (a limpeza dos rostos pode demorar). */
+  readonly acaoEmAndamento = signal<{ id: number; acao: 'remover' | 'desativar' | 'reativar' } | null>(null);
 
   // Sincronização em massa de rostos (back-fill)
   readonly syncing = signal(false);
@@ -1620,20 +1629,24 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
   }
 
   remove(t: TerminalFacial) {
+    if (this.acaoEmAndamento()?.id === t.id) return;
     if (!confirm(`Remover o dispositivo "${t.nome}"?`)) return;
+    this.iniciarAcaoNoCard(t.id, 'remover');
     this.api.remove(t.id).subscribe({
       next: () => {
-        this.successMessage.set('Dispositivo removido.');
+        this.encerrarAcaoNoCard(t.id);
+        this.limparResultadoAcao(t.id);
+        this.successMessage.set(`Dispositivo "${t.nome}" removido.`);
         setTimeout(() => this.successMessage.set(null), 4000);
         this.load();
       },
-      error: (err) =>
-        this.errorMessage.set(
-          // Guarita: o 409 da API diz o motivo (ex.: ainda há tags ou operações nele).
-          err?.status === 409 && t.tipo !== TIPO_DEVICE_GUARITA
-            ? `"${t.nome}" tem acessos registrados e não pode ser excluído (o histórico precisa ser preservado). Use "Desativar" para tirá-lo de operação.`
-            : (err?.error?.message ?? 'Falha ao remover.'),
-        ),
+      error: (err) => {
+        this.encerrarAcaoNoCard(t.id);
+        // A API diz o motivo de cada 409 (histórico de acessos, agente offline
+        // com rostos gravados, entregas no portão, Guarita com tags): o texto
+        // fixo "tem acessos registrados" mentia nos outros casos.
+        this.mostrarResultadoAcao(t.id, false, this.mensagemDeErro(err, t));
+      },
     });
   }
 
@@ -1642,20 +1655,70 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * tira de operação sem apagar o log — o agente para de falar com ele.
    */
   alternarAtivo(t: TerminalFacial) {
+    if (this.acaoEmAndamento()?.id === t.id) return;
     const desativar = t.ativo !== 0;
     const pergunta = desativar
       ? `Desativar "${t.nome}"? O agente para de usar este terminal; o histórico de acessos é mantido.`
       : `Reativar "${t.nome}"?`;
     if (!confirm(pergunta)) return;
+    this.iniciarAcaoNoCard(t.id, desativar ? 'desativar' : 'reativar');
     this.api.update(t.id, { ativo: desativar ? 0 : 1 }).subscribe({
       next: () => {
-        this.errorMessage.set(null);
-        this.successMessage.set(desativar ? 'Dispositivo desativado.' : 'Dispositivo reativado.');
-        setTimeout(() => this.successMessage.set(null), 4000);
+        this.encerrarAcaoNoCard(t.id);
+        this.mostrarResultadoAcao(
+          t.id,
+          true,
+          desativar
+            ? 'Dispositivo desativado: saiu de operação e o histórico de acessos foi mantido.'
+            : 'Dispositivo reativado.',
+        );
         this.load();
       },
-      error: (err) =>
-        this.errorMessage.set(err?.error?.message ?? 'Falha ao alterar o status do dispositivo.'),
+      error: (err) => {
+        this.encerrarAcaoNoCard(t.id);
+        this.mostrarResultadoAcao(
+          t.id,
+          false,
+          err?.error?.message ?? 'Falha ao alterar o status do dispositivo.',
+        );
+      },
+    });
+  }
+
+  private mensagemDeErro(err: any, t: TerminalFacial): string {
+    const daApi = err?.error?.message;
+    if (typeof daApi === 'string' && daApi.trim()) return daApi;
+    if (err?.status === 409 && t.tipo !== TIPO_DEVICE_GUARITA) {
+      return `"${t.nome}" tem acessos registrados e não pode ser excluído (o histórico precisa ser preservado). Use "Desativar" para tirá-lo de operação.`;
+    }
+    return 'Falha ao remover.';
+  }
+
+  private iniciarAcaoNoCard(id: number, acao: 'remover' | 'desativar' | 'reativar') {
+    this.limparResultadoAcao(id);
+    this.acaoEmAndamento.set({ id, acao });
+  }
+
+  private encerrarAcaoNoCard(id: number) {
+    if (this.acaoEmAndamento()?.id === id) this.acaoEmAndamento.set(null);
+  }
+
+  private mostrarResultadoAcao(id: number, ok: boolean, mensagem: string) {
+    this.resultadoAcao.update((r) => ({ ...r, [id]: { ok, mensagem } }));
+    // Sucesso some sozinho; recusa fica até a próxima ação no card.
+    if (ok) {
+      setTimeout(() => {
+        if (this.resultadoAcao()[id]?.mensagem === mensagem) this.limparResultadoAcao(id);
+      }, 6000);
+    }
+  }
+
+  private limparResultadoAcao(id: number) {
+    if (!(id in this.resultadoAcao())) return;
+    this.resultadoAcao.update((r) => {
+      const next = { ...r };
+      delete next[id];
+      return next;
     });
   }
 

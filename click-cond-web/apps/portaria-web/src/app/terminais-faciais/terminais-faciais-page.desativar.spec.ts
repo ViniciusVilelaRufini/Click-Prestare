@@ -48,9 +48,15 @@ describe('TerminaisFaciaisPageComponent — desativar terminal', () => {
     expect(api.update).toHaveBeenLastCalledWith(1, { ativo: 1 });
   });
 
-  it('remover terminal com histórico (409) orienta a usar "Desativar"', () => {
+  it('remover terminal com histórico (409) mostra no card o motivo que a API deu', () => {
     const { tela } = build();
     tela.remove(terminal);
-    expect(tela.errorMessage()).toContain('Desativar');
+    expect(tela.resultadoAcao()[1]).toEqual({ ok: false, mensagem: 'x' });
+  });
+
+  it('409 sem texto da API: orienta a usar "Desativar"', () => {
+    const { tela } = build({ remove: jest.fn(() => throwError(() => ({ status: 409, error: {} }))) });
+    tela.remove(terminal);
+    expect(tela.resultadoAcao()[1]?.mensagem).toContain('Desativar');
   });
 });
