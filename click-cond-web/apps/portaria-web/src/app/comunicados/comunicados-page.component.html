@@ -4,7 +4,7 @@
   <div class="ps-phead">
     <div class="ps-phead-t">
       <h1 class="ps-h1">Comunicados</h1>
-      <p class="text-sm">Avisos do síndico e administração — visíveis para todos os moradores</p>
+      <p class="text-sm">Avisos do síndico e administração — para todo o condomínio, blocos ou unidades</p>
     </div>
     @if (!showForm && podePublicar()) {
       <button (click)="abrirNovo()" class="ps-btn" data-guia="comunicados-novo">
@@ -61,6 +61,104 @@
           <textarea data-guia="comunicado-descricao" [(ngModel)]="form.descricao" rows="8" placeholder="Detalhes do comunicado..."
             class="w-full px-3 py-2.5 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition resize-y"></textarea>
         </label>
+
+        <!-- Para quem -->
+        <div data-guia="comunicado-destino">
+          <span class="ps-label mb-1.5 block">Para quem</span>
+          <div class="ps-seg w-full" role="group" aria-label="Para quem">
+            <button type="button" class="flex-1" (click)="escolherAlvo('todos')"
+                    [class.bg-accent]="alvo() === 'todos'" [class.on]="alvo() === 'todos'" [attr.aria-pressed]="alvo() === 'todos'">Todo o condomínio</button>
+            <button type="button" class="flex-1" (click)="escolherAlvo('blocos')"
+                    [class.bg-accent]="alvo() === 'blocos'" [class.on]="alvo() === 'blocos'" [attr.aria-pressed]="alvo() === 'blocos'">Blocos</button>
+            <button type="button" class="flex-1" (click)="escolherAlvo('unidades')"
+                    [class.bg-accent]="alvo() === 'unidades'" [class.on]="alvo() === 'unidades'" [attr.aria-pressed]="alvo() === 'unidades'">Unidades</button>
+          </div>
+
+          @if (alvo() !== 'todos') {
+            <div class="mt-3">
+              @if (carregandoDestinos() || carregandoRecorte()) {
+                <p class="text-xs text-slate-500">Carregando...</p>
+              } @else if (destinosErro()) {
+                <p class="text-xs text-red-400" role="alert">{{ destinosErro() }}</p>
+              } @else if (alvo() === 'blocos') {
+                @if ((destinos()?.blocos ?? []).length === 0) {
+                  <p class="text-xs text-slate-500">Nenhum bloco cadastrado neste condomínio.</p>
+                } @else {
+                  <div class="flex flex-wrap gap-2" role="group" aria-label="Blocos">
+                    @for (b of destinos()!.blocos; track b) {
+                      <button type="button" class="ps-dia-chip" (click)="alternarBloco(b)"
+                              [attr.aria-pressed]="blocosSel().includes(b)">{{ b }}</button>
+                    }
+                  </div>
+                  <p class="text-[10px] text-slate-500 mt-1.5">{{ blocosSel().length }} bloco(s) escolhido(s)</p>
+                }
+              } @else {
+                @if ((destinos()?.unidades ?? []).length === 0) {
+                  <p class="text-xs text-slate-500">Nenhuma unidade cadastrada neste condomínio.</p>
+                } @else {
+                  <input [ngModel]="filtroUnidade()" (ngModelChange)="filtroUnidade.set($event)" placeholder="Buscar unidade"
+                         aria-label="Buscar unidade"
+                         class="w-full h-9 px-3 mb-2 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition" />
+                  <div class="max-h-56 overflow-y-auto border border-slate-300 divide-y divide-slate-300/40">
+                    @for (u of unidadesFiltradas(); track u.id_apto) {
+                      <label class="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-[var(--accent-ghost)]">
+                        <input type="checkbox" [attr.data-unidade]="u.id_apto"
+                               [checked]="unidadesSel().includes(u.id_apto)" (change)="alternarUnidade(u.id_apto)"
+                               class="rounded border-white/10 text-accent focus:ring-0 w-4 h-4 bg-slate-950" />
+                        <span class="text-sm text-slate-300">{{ u.rotulo }}</span>
+                      </label>
+                    } @empty {
+                      <p class="px-3 py-2 text-xs text-slate-500">Nenhuma unidade encontrada.</p>
+                    }
+                  </div>
+                  <p class="text-[10px] text-slate-500 mt-1.5">{{ unidadesSel().length }} unidade(s) escolhida(s)</p>
+                }
+              }
+            </div>
+          }
+        </div>
+
+        <label class="flex items-center gap-3 p-3 border border-slate-300 cursor-pointer">
+          <input type="checkbox" [checked]="exigeCiencia()" (change)="alternarCiencia($any($event.target).checked)"
+                 data-guia="comunicado-ciencia"
+                 class="rounded border-white/10 text-accent focus:ring-0 w-4 h-4 bg-slate-950" />
+          <span class="text-xs text-slate-300 font-medium">Pedir "Li e estou ciente" aos moradores</span>
+        </label>
+
+        <!-- Anexos -->
+        <div>
+          <span class="ps-label mb-1.5 block">Anexos</span>
+          @if (anexos().length > 0) {
+            <ul class="mb-2 border border-slate-300 divide-y divide-slate-300/40">
+              @for (a of anexos(); track a.id; let i = $index) {
+                <li class="flex items-center gap-3 px-3 py-2">
+                  <svg class="w-4 h-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>
+                  </svg>
+                  <span class="flex-1 min-w-0 truncate text-sm text-slate-300">{{ a.nome }}</span>
+                  <span class="text-[10px] text-slate-500 font-mono shrink-0">
+                    {{ a.url ? 'Já anexado' : (a.dataUrl ? tamanhoLegivel(a.tamanho) : 'Carregando...') }}
+                  </span>
+                  <button type="button" class="ps-ibtn hover:!text-red-400" (click)="removerAnexo(i)"
+                          [attr.aria-label]="'Remover anexo ' + a.nome" [title]="'Remover anexo ' + a.nome">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @if (podeAnexar()) {
+            <div class="border-2 border-dashed border-line-200 p-4 text-center space-y-1 hover:border-ink-muted transition cursor-pointer relative" data-guia="comunicado-anexos">
+              <input type="file" multiple
+                     accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                     aria-label="Anexar arquivos"
+                     (change)="onArquivosSelecionados($event)"
+                     class="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+              <p class="text-xs font-medium text-slate-300">Clique ou arraste PDF ou imagem aqui</p>
+              <p class="text-[10px] text-slate-500">Até 5 arquivos (PDF, JPG, PNG ou WEBP), 10 MB cada e 25 MB por envio</p>
+            </div>
+          }
+        </div>
       </div>
 
       <!-- Erro ao salvar dentro do drawer: o aviso do corpo fica atrás do scrim. -->
@@ -78,6 +176,87 @@
             <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
           }
           {{ editingId ? 'Salvar alterações' : 'Publicar' }}
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- Painel de leituras -->
+  @if (leiturasDe(); as lc) {
+    <div class="ps-scrim on" (click)="fecharLeituras()"></div>
+    <div class="ps-drawer on !w-[min(560px,100%)]" data-painel-leituras role="dialog" aria-label="Leituras do comunicado">
+      <div class="ps-drawer-head gap-3">
+        <div class="min-w-0">
+          <h2 class="ps-h2">Leituras</h2>
+          <p class="text-xs text-slate-500 truncate">{{ lc.titulo }}</p>
+        </div>
+        <button type="button" (click)="fecharLeituras()" class="ps-ibtn" aria-label="Fechar leituras" title="Fechar leituras">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="ps-drawer-body">
+        @if (painelCarregando()) {
+          <div class="p-8 text-center">
+            <div class="inline-block w-6 h-6 border-2 border-slate-300 border-t-[var(--ink)] rounded-full animate-spin"></div>
+          </div>
+        } @else if (painelErro()) {
+          <p class="px-3 py-2 border border-slate-300 text-xs text-red-400" role="alert">{{ painelErro() }}</p>
+        } @else if (painel(); as p) {
+          <p class="text-sm text-slate-300">
+            Lido por {{ p.unidades_leram }} de {{ p.unidades_total }} {{ p.unidades_total === 1 ? 'unidade' : 'unidades' }}@if (pedeCiencia(lc)) { · {{ p.unidades_cientes }} {{ p.unidades_cientes === 1 ? 'ciente' : 'cientes' }}}
+          </p>
+
+          <section>
+            <h3 class="ps-label mb-1.5">Leram ({{ p.leram.length }})</h3>
+            @if (p.leram.length === 0) {
+              <p class="text-xs text-slate-500">Ninguém leu ainda.</p>
+            } @else {
+              <ul class="border border-slate-300 divide-y divide-slate-300/40">
+                @for (l of p.leram; track $index) {
+                  <li class="px-3 py-2">
+                    <div class="flex items-center justify-between gap-3">
+                      <span class="text-sm text-slate-300 truncate">{{ l.unidade }}</span>
+                      <span class="text-[10px] text-slate-500 font-mono shrink-0">{{ l.lido_em }}</span>
+                    </div>
+                    <p class="text-xs text-slate-500">
+                      {{ l.leitor || 'Morador' }}@if (l.ciente_em) { · ciente em {{ l.ciente_em }}}
+                    </p>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+
+          <section>
+            <h3 class="ps-label mb-1.5">Faltam ({{ p.faltam.length }})</h3>
+            @if (p.faltam.length === 0) {
+              <p class="text-xs text-slate-500">Todas as unidades leram.</p>
+            } @else {
+              <ul class="border border-slate-300 divide-y divide-slate-300/40">
+                @for (f of p.faltam; track f.id_apto) {
+                  <li class="px-3 py-2 text-sm text-slate-300">{{ f.unidade }}</li>
+                }
+              </ul>
+            }
+          </section>
+        }
+      </div>
+
+      @if (lembreteErro()) {
+        <p class="mx-6 mb-3 px-3 py-2 border border-slate-300 text-xs text-red-400" role="alert">{{ lembreteErro() }}</p>
+      }
+      @if (lembreteMsg()) {
+        <p class="mx-6 mb-3 px-3 py-2 border border-slate-300 text-xs text-slate-300" role="status">{{ lembreteMsg() }}</p>
+      }
+      <div class="ps-drawer-foot">
+        <button type="button" (click)="fecharLeituras()" class="ps-btn ps-btn-sec">Fechar</button>
+        <button type="button" (click)="lembrar()" [disabled]="lembrando() || !painel()"
+                class="ps-btn disabled:opacity-50" data-guia="comunicado-lembrete">
+          @if (lembrando()) {
+            <div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
+          }
+          Lembrar quem não leu
         </button>
       </div>
     </div>
@@ -154,6 +333,37 @@
                 <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-line">{{ c.descricao }}</p>
               } @else {
                 <p class="text-xs text-slate-500 italic">Sem descrição</p>
+              }
+              @if (anexosDe(c); as arqs) {
+                @if (arqs.length > 0) {
+                  <div class="flex items-center gap-x-3 gap-y-1 flex-wrap mt-3" data-clipe>
+                    <svg class="w-4 h-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" role="img" aria-label="Anexos">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>
+                    </svg>
+                    @for (a of arqs; track a.url) {
+                      <a [href]="a.url" target="_blank" rel="noopener noreferrer"
+                         class="text-xs text-slate-300 underline underline-offset-2 hover:text-white truncate max-w-[16rem]">{{ a.nome }}</a>
+                    }
+                  </div>
+                }
+              }
+              @if (c.destinos_resumo || c.leitura) {
+                <div class="flex items-center gap-x-3 gap-y-2 flex-wrap mt-3 text-xs text-slate-500">
+                  @if (c.destinos_resumo) {
+                    <span class="ps-tag">{{ c.destinos_resumo }}</span>
+                  }
+                  @if (pedeCiencia(c)) {
+                    <span class="ps-tag">Pede ciência</span>
+                  }
+                  @if (c.leitura; as l) {
+                    <span>
+                      Lido por {{ l.unidades_leram }} de {{ l.unidades_total }} {{ l.unidades_total === 1 ? 'unidade' : 'unidades' }}@if (pedeCiencia(c)) { · {{ l.unidades_cientes }} {{ l.unidades_cientes === 1 ? 'ciente' : 'cientes' }}}
+                    </span>
+                    @if (podePublicar()) {
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="abrirLeituras(c)" data-guia="comunicado-leituras">Ver leituras</button>
+                    }
+                  }
+                </div>
               }
             </div>
           </div>
