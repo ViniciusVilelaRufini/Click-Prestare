@@ -56,9 +56,10 @@ const ROTAS_HARDWARE = [
  */
 const ROTAS_UPLOAD = [
   // superfície mobile (mobile-auth) e controllers globais
-  /^\/api\/(sindico|moradores|funcionarios|condominio|ocorrencias|encomendas|visitantes|prestadores|convites|documentos|assembleias|financeiro|areasSociais|areas-sociais|chat-ia|delivery)(\/|$)/,
+  /^\/api\/(sindico|moradores|funcionarios|condominio|ocorrencias|encomendas|visitantes|prestadores|convites|documentos|assembleias|financeiro|areasSociais|areas-sociais|chat-ia|delivery|comunicados)(\/|$)/,
   // REST da portaria-web, por condomínio
-  /^\/api\/condominios\/[^/]+\/(moradores|visitantes|prestadores|pessoas|encomendas|ocorrencias|documento)(\/|$)/,
+  // comunicados: anexos (PDF/imagem, até 10 MB cada) em data URL na publicação.
+  /^\/api\/condominios\/[^/]+\/(moradores|visitantes|prestadores|pessoas|encomendas|ocorrencias|documento|comunicados)(\/|$)/,
 ];
 
 function bearer(req: any): string | null {

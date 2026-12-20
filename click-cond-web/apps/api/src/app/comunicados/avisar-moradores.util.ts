@@ -35,24 +35,33 @@ export async function avisarMoradoresDoCondominio(
     excluirUserId?: number | null;
     /** Só quem tem vínculo de proprietário (enquete/pauta em que inquilino e membro não votam). */
     somenteProprietarios?: boolean;
+    /**
+     * Comunicado por bloco ou unidade: só contas com vínculo numa destas
+     * unidades (Apartamentos.id). Ausente = condomínio inteiro, como sempre.
+     */
+    idsApto?: number[];
   },
 ): Promise<void> {
   if (!deps.notifications) return;
+  if (aviso.idsApto && aviso.idsApto.length === 0) return;
   try {
     // Morador atual = vínculo com uma unidade do condomínio (Apartamentos_Users,
     // o mesmo critério do assertCondominio). A linha em Moradores sobrevive à
     // exclusão da unidade (só perde bloco/apto), e o ex-morador seguia avisado.
+    const vinculo = aviso.idsApto
+      ? { id_apto: { in: aviso.idsApto }, apartamento: { id_condominio: idCondominio } }
+      : { apartamento: { id_condominio: idCondominio } };
     const users = await deps.prisma.users.findMany({
       where: {
         notif_comunicados: 1,
         fcm_token: { not: null },
-        apartamentosUsers: { some: { apartamento: { id_condominio: idCondominio } } },
+        apartamentosUsers: { some: vinculo },
         ...(aviso.excluirUserId ? { id: { not: aviso.excluirUserId } } : {}),
       },
       select: {
         fcm_token: true,
         ...(aviso.somenteProprietarios
-          ? { apartamentosUsers: { where: { apartamento: { id_condominio: idCondominio } }, select: { tipo: true } } }
+          ? { apartamentosUsers: { where: vinculo, select: { tipo: true } } }
           : {}),
       },
     });

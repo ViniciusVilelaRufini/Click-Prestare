@@ -1,4 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -7,6 +15,8 @@ import { TenantAccessService } from '../auth/tenant-access.service';
 import { assertStaff } from '../auth/tenant.util';
 import { avisarMoradoresDoCondominio } from './avisar-moradores.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
+import { MSG_ARQUIVO_INVALIDO, StorageService } from '../common/storage/storage.service';
+import { type Alvo, normalizarBloco } from './destinatarios.util';
 
 /** Texto sem espaços nas pontas; vazio/só espaços → 400 com a mensagem dada. */
 function textoObrigatorio(valor: unknown, mensagem: string): string {
@@ -19,6 +29,51 @@ export interface CreateComunicadoDto {
   titulo: string;
   descricao?: string;
   id_condominio: number;
+  /** Ausente = 'todos' (app 1.2.61 e console antigo só mandam título/descrição). */
+  alvo?: Alvo;
+  blocos?: string[];
+  unidades?: number[];
+  exige_ciencia?: boolean | 0 | 1;
+  /** Cada item: data URL nova (PDF/imagem) ou URL de anexo já gravado no comunicado. */
+  anexos?: string[];
+}
+
+const ALVOS: readonly Alvo[] = ['todos', 'blocos', 'unidades'];
+/** Pasta do bucket dos anexos de comunicado (upload, conferência e exclusão). */
+const PASTA_ANEXOS = 'comunicados';
+const PREFIXOS_ANEXOS: readonly string[] = [`${PASTA_ANEXOS}/`];
+const MAX_ANEXOS = 5;
+const MAX_BYTES_ANEXO = 10 * 1024 * 1024;
+/** PDF ou imagem que o StorageService aceita (SVG fica de fora: é XSS no domínio do bucket). */
+const TIPOS_ANEXO = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
+/** Recorte já conferido: o que vai para Comunicados_Destinos e quem recebe o push. */
+interface Recorte {
+  alvo: Alvo;
+  destinos: { bloco: string | null; id_apto: number | null }[];
+  /** undefined em 'todos' (push de hoje, sem filtro). */
+  idsApto?: number[];
+}
+
+/** true/1/'1'/'true' → 1; o resto → 0. */
+function flagCiencia(v: unknown): 0 | 1 {
+  return v === true || v === 1 || v === '1' || v === 'true' ? 1 : 0;
+}
+
+/** Bytes decodificados de uma data URL base64 (sem decodificar). */
+function bytesDaDataUrl(base64: string): number {
+  const limpo = base64.replace(/\s+/g, '');
+  const padding = limpo.endsWith('==') ? 2 : limpo.endsWith('=') ? 1 : 0;
+  return Math.floor((limpo.length * 3) / 4) - padding;
 }
 
 @Injectable()
@@ -30,13 +85,154 @@ export class ComunicadosService {
     private readonly auditoria: AuditoriaService,
     private readonly tenant: TenantAccessService,
     private readonly notifications: NotificationsService,
+    // Opcional só para os specs antigos (construtor com 4 argumentos); no Nest
+    // vem do StorageModule global.
+    @Optional() private readonly storage?: StorageService,
   ) {}
+
+  /**
+   * Confere o recorte pedido contra as unidades do condomínio. `alvo` fora de
+   * todos|blocos|unidades é recusado aqui: o util de destinatário trata
+   * desconhecido como 'todos' (fail-open) e um erro de digitação viraria
+   * comunicado para o condomínio inteiro.
+   */
+  private async resolverRecorte(idCondominio: number, dto: Partial<CreateComunicadoDto>): Promise<Recorte> {
+    const alvo = (dto.alvo ?? 'todos') as Alvo;
+    if (typeof alvo !== 'string' || !ALVOS.includes(alvo)) throw new BadRequestException('Destinatário inválido.');
+    if (alvo === 'todos') return { alvo, destinos: [] };
+
+    if (alvo === 'blocos') {
+      // Texto como o síndico mandou (aparado); repetido pela forma normalizada sai.
+      const pedidos = new Map<string, string>();
+      for (const b of Array.isArray(dto.blocos) ? dto.blocos : []) {
+        const texto = typeof b === 'string' ? b.trim() : '';
+        const chave = normalizarBloco(texto);
+        if (chave && !pedidos.has(chave)) pedidos.set(chave, texto);
+      }
+      if (pedidos.size === 0) throw new BadRequestException('Escolha pelo menos um bloco.');
+      const unidades = await this.prisma.apartamentos.findMany({
+        where: { id_condominio: idCondominio },
+        select: { id: true, bloco: true },
+      });
+      const existentes = new Set(unidades.map((u) => normalizarBloco(u.bloco)).filter(Boolean));
+      for (const [chave, texto] of pedidos) {
+        // Coluna bloco é VARCHAR(50), como Apartamentos.bloco.
+        if (!existentes.has(chave) || texto.length > 50) {
+          throw new BadRequestException('Bloco não encontrado neste condomínio.');
+        }
+      }
+      return {
+        alvo,
+        destinos: [...pedidos.values()].map((bloco) => ({ bloco, id_apto: null })),
+        idsApto: unidades.filter((u) => pedidos.has(normalizarBloco(u.bloco))).map((u) => u.id),
+      };
+    }
+
+    // 'unidades'
+    const brutos = Array.isArray(dto.unidades) ? dto.unidades : [];
+    if (brutos.length === 0) throw new BadRequestException('Escolha pelo menos uma unidade.');
+    const ids: number[] = [];
+    for (const v of brutos) {
+      const id = typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v)) ? Number(v) : NaN;
+      if (!Number.isSafeInteger(id) || id <= 0) throw new BadRequestException('Unidade não pertence a este condomínio.');
+      if (!ids.includes(id)) ids.push(id);
+    }
+    const doCondominio = await this.prisma.apartamentos.findMany({
+      where: { id: { in: ids }, id_condominio: idCondominio },
+      select: { id: true },
+    });
+    if (doCondominio.length !== ids.length) throw new BadRequestException('Unidade não pertence a este condomínio.');
+    return { alvo, destinos: ids.map((id_apto) => ({ bloco: null, id_apto })), idsApto: ids };
+  }
+
+  /** Anexos gravados no comunicado que são do bucket, na pasta comunicados/. */
+  private anexosDaColuna(anexos: string | null | undefined): string[] {
+    return (anexos ?? '')
+      .split(';')
+      .map((parte) => parte.trim())
+      .filter((parte) => (this.storage?.chaveDoArquivo(parte) ?? '').startsWith(PREFIXOS_ANEXOS[0]));
+  }
+
+  /**
+   * Confere a lista de anexos ANTES de subir qualquer coisa: no máximo 5; data
+   * URL só PDF/imagem até 10 MB; o resto tem de ser anexo já gravado neste
+   * comunicado (StorageService.exigirArquivoDoRegistro — a API assina toda URL
+   * do bucket que devolve, então aceitar outra seria dar link novo para
+   * arquivo alheio). URL fora do bucket também é recusada.
+   */
+  private async conferirAnexos(anexos: unknown, gravados: string[]): Promise<string[]> {
+    if (!Array.isArray(anexos)) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
+    const itens = anexos.map((a) => (typeof a === 'string' ? a.trim() : a)).filter((a) => a !== '' && a != null);
+    if (itens.length > MAX_ANEXOS) throw new BadRequestException(`Anexe no máximo ${MAX_ANEXOS} arquivos.`);
+    const storage = this.storage;
+    if (itens.length > 0 && !storage) throw new ServiceUnavailableException('Não foi possível enviar o anexo. Tente de novo.');
+    const out: string[] = [];
+    for (const item of itens) {
+      if (typeof item !== 'string') throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
+      if (item.startsWith('data:')) {
+        const i = item.indexOf(';base64,');
+        const tipo = i > 0 ? item.slice(5, i).split(';')[0].trim().toLowerCase() : '';
+        if (!TIPOS_ANEXO.has(tipo)) throw new BadRequestException('Anexo deve ser PDF ou imagem.');
+        const base64 = item.slice(i + 8);
+        // Só base64 depois da vírgula: nada de "data:...;<URL do bucket>" colado.
+        if (!/^[A-Za-z0-9+/=\s]*$/.test(base64)) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
+        if (bytesDaDataUrl(base64) > MAX_BYTES_ANEXO) throw new BadRequestException('Anexo acima de 10 MB.');
+        out.push(item);
+        continue;
+      }
+      // A coluna é gravada com join(';'): cada parte é conferida.
+      for (const parte of item.split(';').map((p) => p.trim())) {
+        await storage!.exigirArquivoDoRegistro(parte, gravados);
+        if (!storage!.ehArquivoDoBucket(parte)) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
+      }
+      if (item.includes(';')) throw new BadRequestException(MSG_ARQUIVO_INVALIDO);
+      // Forma canônica (sem assinatura): o link assinado que o cliente reenvia expira.
+      out.push(storage!.urlPublicaDaChave(storage!.chaveDoArquivo(item)!));
+    }
+    return out;
+  }
+
+  /**
+   * Sobe as data URLs (pasta comunicados/) e devolve a lista final + o que
+   * esta chamada enviou. Upload que não devolve URL do bucket (o storage
+   * devolve a própria data URL quando o S3 falha) aborta e apaga o que já subiu.
+   */
+  private async subirAnexos(conferidos: string[]): Promise<{ urls: string[]; enviados: string[] }> {
+    const urls: string[] = [];
+    const enviados: string[] = [];
+    for (const item of conferidos) {
+      if (!this.storage!.isDataUrl(item)) {
+        urls.push(item);
+        continue;
+      }
+      const url = await this.storage!.uploadDataUrl(item, PASTA_ANEXOS);
+      if (!url || !this.storage!.ehArquivoDoBucket(url)) {
+        await this.apagarAnexos(enviados);
+        throw new ServiceUnavailableException('Não foi possível enviar o anexo. Tente de novo.');
+      }
+      enviados.push(url);
+      urls.push(url);
+    }
+    return { urls, enviados };
+  }
+
+  /** Best-effort: deleteUrl não lança e só apaga dentro de comunicados/. */
+  private async apagarAnexos(urls: string[]) {
+    if (!this.storage) return;
+    for (const url of urls) await this.storage.deleteUrl(url, PREFIXOS_ANEXOS);
+  }
 
   /**
    * Push "Novo comunicado" para os moradores do condomínio que deixaram a
    * preferência ligada. Fire-and-forget: falha no FCM não desfaz a publicação.
    */
-  private async notificarMoradores(idCondominio: number, titulo: string, id: number, idAutor: number | null) {
+  private async notificarMoradores(
+    idCondominio: number,
+    titulo: string,
+    id: number,
+    idAutor: number | null,
+    idsApto?: number[],
+  ) {
     await avisarMoradoresDoCondominio(
       { prisma: this.prisma, notifications: this.notifications, logger: this.logger },
       idCondominio,
@@ -46,6 +242,8 @@ export class ComunicadosService {
         data: { type: 'comunicado', id: String(id) },
         // O síndico que publica e mora no condomínio não recebe o próprio aviso.
         excluirUserId: idAutor,
+        // Recorte por bloco/unidade: só essas unidades. 'todos': como sempre (sem filtro).
+        ...(idsApto ? { idsApto } : {}),
       },
     );
   }
@@ -58,9 +256,13 @@ export class ComunicadosService {
   private async carregarContextoComunicado(idComunicado: number) {
     const c = await this.prisma.comunicados.findUnique({
       where: { id: idComunicado },
-      include: { criadoPor: { select: { id: true, name: true, email: true } } },
+      include: {
+        criadoPor: { select: { id: true, name: true, email: true } },
+        _count: { select: { destinos: true } },
+      },
     });
     if (!c) return null;
+    const cc: any = c;
 
     const fmtDate = (d: Date | null) =>
       d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }) : null;
@@ -71,6 +273,13 @@ export class ComunicadosService {
         titulo: c.titulo,
         descricao: c.descricao,
         tamanhoConteudo: c.descricao?.length ?? 0,
+      },
+      // Recorte e anexos em quantidade — nunca o conteúdo nem as URLs dos arquivos.
+      recorte: {
+        alvo: cc.alvo ?? 'todos',
+        destinos: cc._count?.destinos ?? 0,
+        anexos: (cc.anexos ?? '').split(';').filter((p: string) => p.trim()).length,
+        exige_ciencia: cc.exige_ciencia === 1,
       },
       autor: c.criadoPor
         ? { id: c.criadoPor.id, nome: c.criadoPor.name, email: c.criadoPor.email }
@@ -126,14 +335,32 @@ export class ComunicadosService {
     const titulo = textoObrigatorio(dto.titulo, 'Informe o título do comunicado.');
     // Descrição é opcional (a portaria-web manda '' quando vazia): grava null.
     const descricao = String(dto.descricao ?? '').trim() || null;
-    const criado = await this.prisma.comunicados.create({
-      data: {
-        titulo,
-        descricao,
-        id_condominio: dto.id_condominio,
-        user: operador?.sub ?? null,
-      },
-    });
+    // Tudo conferido antes de subir arquivo: erro de recorte não deixa anexo no bucket.
+    const recorte = await this.resolverRecorte(dto.id_condominio, dto);
+    // Comunicado novo não tem anexo gravado: só data URL passa.
+    const conferidos = dto.anexos !== undefined && dto.anexos !== null ? await this.conferirAnexos(dto.anexos, []) : [];
+    const { urls, enviados } = conferidos.length ? await this.subirAnexos(conferidos) : { urls: [], enviados: [] };
+
+    let criado;
+    try {
+      // Destinos no create aninhado: o Prisma grava comunicado e destinos numa
+      // transação só (comunicado sem o recorte nunca fica visível).
+      criado = await this.prisma.comunicados.create({
+        data: {
+          titulo,
+          descricao,
+          id_condominio: dto.id_condominio,
+          user: operador?.sub ?? null,
+          alvo: recorte.alvo,
+          exige_ciencia: flagCiencia(dto.exige_ciencia),
+          anexos: urls.length ? urls.join(';') : null,
+          ...(recorte.destinos.length ? { destinos: { create: recorte.destinos } } : {}),
+        },
+      });
+    } catch (e) {
+      await this.apagarAnexos(enviados);
+      throw e;
+    }
     const ctx = await this.carregarContextoComunicado(criado.id);
     await this.auditoria.registrar({
       id_condominio: dto.id_condominio,
@@ -142,9 +369,23 @@ export class ComunicadosService {
       modulo: 'comunicados',
       entidade_id: criado.id,
       descricao: `Publicou comunicado "${criado.titulo}"`,
-      detalhes: ctx ?? undefined,
+      detalhes: {
+        ...(ctx ?? {}),
+        recorte: {
+          alvo: recorte.alvo,
+          destinos: recorte.destinos.length,
+          anexos: urls.length,
+          exige_ciencia: flagCiencia(dto.exige_ciencia) === 1,
+        },
+      },
     });
-    void this.notificarMoradores(dto.id_condominio, criado.titulo, criado.id, idUsuarioDoToken(operador));
+    void this.notificarMoradores(
+      dto.id_condominio,
+      criado.titulo,
+      criado.id,
+      idUsuarioDoToken(operador),
+      recorte.idsApto,
+    );
     return criado;
   }
 
@@ -161,44 +402,79 @@ export class ComunicadosService {
       dto.descricao !== undefined
         ? String(dto.descricao ?? '').trim() || null
         : undefined;
+    // Recorte só muda quando `alvo` vem no corpo (null/ausente = não mexe;
+    // blocos/unidades sem alvo são ignorados). Mudar o recorte troca os destinos; as leituras ficam.
+    const recorte = dto.alvo != null ? await this.resolverRecorte(antes.id_condominio, dto) : undefined;
+    const exigeCiencia = dto.exige_ciencia != null ? flagCiencia(dto.exige_ciencia) : undefined;
+    const anexosAntes = this.anexosDaColuna((antes as any).anexos);
+    const conferidos =
+      dto.anexos !== undefined && dto.anexos !== null ? await this.conferirAnexos(dto.anexos, anexosAntes) : undefined;
+    const subida = conferidos?.length ? await this.subirAnexos(conferidos) : { urls: [] as string[], enviados: [] as string[] };
+    const anexos = conferidos !== undefined ? (subida.urls.length ? subida.urls.join(';') : null) : undefined;
 
+    let atualizado;
     try {
-      const atualizado = await this.prisma.comunicados.update({
+      atualizado = await this.prisma.comunicados.update({
         where: { id },
         data: {
           ...(titulo !== undefined && { titulo }),
           ...(descricao !== undefined && { descricao }),
+          ...(exigeCiencia !== undefined && { exige_ciencia: exigeCiencia }),
+          ...(anexos !== undefined && { anexos }),
+          ...(recorte && {
+            alvo: recorte.alvo,
+            // Update aninhado: troca os destinos na mesma transação do comunicado.
+            destinos: { deleteMany: {}, ...(recorte.destinos.length ? { create: recorte.destinos } : {}) },
+          }),
         },
       });
-
-      // Diff: registra titulo e tamanho do conteúdo (não o conteúdo inteiro
-      // pra não inflar o log com megabytes de HTML).
-      const changes: Record<string, any> = {};
-      if (dto.titulo !== undefined && antes.titulo !== atualizado.titulo) {
-        changes['titulo'] = { de: antes.titulo, para: atualizado.titulo };
-      }
-      if (dto.descricao !== undefined && antes.descricao !== atualizado.descricao) {
-        changes['descricao_tamanho'] = {
-          de: antes.descricao?.length ?? 0,
-          para: atualizado.descricao?.length ?? 0,
-        };
-      }
-
-      const ctx = await this.carregarContextoComunicado(atualizado.id);
-      await this.auditoria.registrar({
-        id_condominio: atualizado.id_condominio,
-        usuario_nome: operador?.nome ?? 'Portaria',
-        acao: 'UPDATE',
-        modulo: 'comunicados',
-        entidade_id: atualizado.id,
-        descricao: `Editou comunicado "${atualizado.titulo}"`,
-        detalhes: { contexto: ctx, changes },
-      });
-
-      return atualizado;
     } catch {
+      // Anexo que ESTA chamada subiu sai do bucket.
+      await this.apagarAnexos(subida.enviados);
       throw new NotFoundException(`Comunicado ${id} não encontrado`);
     }
+
+    // Anexo que saiu da lista: apagado do bucket depois de gravar (best-effort).
+    if (conferidos !== undefined) {
+      const ficou = new Set(subida.urls.map((u) => this.storage?.chaveDoArquivo(u)));
+      await this.apagarAnexos(anexosAntes.filter((u) => !ficou.has(this.storage?.chaveDoArquivo(u))));
+    }
+
+    // Diff: registra titulo e tamanho do conteúdo (não o conteúdo inteiro
+    // pra não inflar o log com megabytes de HTML). Anexos e destinos em quantidade.
+    const changes: Record<string, any> = {};
+    if (dto.titulo !== undefined && antes.titulo !== atualizado.titulo) {
+      changes['titulo'] = { de: antes.titulo, para: atualizado.titulo };
+    }
+    if (dto.descricao !== undefined && antes.descricao !== atualizado.descricao) {
+      changes['descricao_tamanho'] = {
+        de: antes.descricao?.length ?? 0,
+        para: atualizado.descricao?.length ?? 0,
+      };
+    }
+    if (recorte) {
+      changes['recorte'] = { de: (antes as any).alvo ?? 'todos', para: recorte.alvo, destinos: recorte.destinos.length };
+    }
+    if (exigeCiencia !== undefined && ((antes as any).exige_ciencia ?? 0) !== exigeCiencia) {
+      changes['exige_ciencia'] = { de: (antes as any).exige_ciencia === 1, para: exigeCiencia === 1 };
+    }
+    if (conferidos !== undefined) {
+      changes['anexos'] = { de: anexosAntes.length, para: subida.urls.length };
+    }
+
+    const ctx = await this.carregarContextoComunicado(atualizado.id);
+    await this.auditoria.registrar({
+      id_condominio: atualizado.id_condominio,
+      usuario_nome: operador?.nome ?? 'Portaria',
+      acao: 'UPDATE',
+      modulo: 'comunicados',
+      entidade_id: atualizado.id,
+      descricao: `Editou comunicado "${atualizado.titulo}"`,
+      detalhes: { contexto: ctx, changes },
+    });
+
+    // Editar não reenvia push (regra de sempre).
+    return atualizado;
   }
 
   async remove(id: number, operador?: JwtPayload) {
@@ -206,26 +482,27 @@ export class ComunicadosService {
     const ctx = await this.carregarContextoComunicado(id);
     const existing = await this.prisma.comunicados.findUnique({
       where: { id },
-      select: { id_condominio: true, titulo: true },
+      select: { id_condominio: true, titulo: true, anexos: true },
     });
     if (!existing) throw new NotFoundException(`Comunicado ${id} não encontrado`);
     await this.tenant.assertEntidade(existing.id_condominio, operador, `comunicado #${id}`);
     await this.tenant.assertPermissaoFuncionario(existing.id_condominio, 'comunicados', operador);
     try {
+      // Destinos e leituras saem em cascata (FK ON DELETE CASCADE).
       await this.prisma.comunicados.delete({ where: { id } });
-      if (existing) {
-        await this.auditoria.registrar({
-          id_condominio: existing.id_condominio,
-          usuario_nome: operador?.nome ?? 'Portaria',
-          acao: 'DELETE',
-          modulo: 'comunicados',
-          entidade_id: id,
-          descricao: `Removeu comunicado "${existing.titulo}"`,
-          detalhes: ctx ?? undefined,
-        });
-      }
     } catch {
       throw new NotFoundException(`Comunicado ${id} não encontrado`);
     }
+    // Arquivos do comunicado apagado: fora do bucket depois do delete (best-effort).
+    await this.apagarAnexos(this.anexosDaColuna(existing.anexos));
+    await this.auditoria.registrar({
+      id_condominio: existing.id_condominio,
+      usuario_nome: operador?.nome ?? 'Portaria',
+      acao: 'DELETE',
+      modulo: 'comunicados',
+      entidade_id: id,
+      descricao: `Removeu comunicado "${existing.titulo}"`,
+      detalhes: ctx ?? undefined,
+    });
   }
 }

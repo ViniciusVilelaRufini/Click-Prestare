@@ -35,6 +35,21 @@ describe('avisarMoradoresDoCondominio', () => {
     expect(d.prisma.users.findMany.mock.calls[0][0].where.id).toBeUndefined();
   });
 
+  it('idsApto: só contas com vínculo nessas unidades (comunicado por bloco ou unidade)', async () => {
+    const d = deps(0, async () => 'ok');
+    await avisarMoradoresDoCondominio(d, 1, { ...aviso, idsApto: [3, 7] });
+    expect(d.prisma.users.findMany.mock.calls[0][0].where.apartamentosUsers).toEqual({
+      some: { id_apto: { in: [3, 7] }, apartamento: { id_condominio: 1 } },
+    });
+  });
+
+  it('idsApto vazio não avisa ninguém (nem consulta)', async () => {
+    const d = deps(2, async () => 'ok');
+    await avisarMoradoresDoCondominio(d, 1, { ...aviso, idsApto: [] });
+    expect(d.prisma.users.findMany).not.toHaveBeenCalled();
+    expect(d.notifications.sendPushNotification).not.toHaveBeenCalled();
+  });
+
   it('somenteProprietarios: inquilino e membro (vínculo mais alto) não recebem; sem tipo conta como proprietário', async () => {
     const users = [
       { fcm_token: 'prop', apartamentosUsers: [{ tipo: 'Proprietário' }] },
