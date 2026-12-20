@@ -166,4 +166,69 @@ describe('TerminaisFaciaisPageComponent — Remover/Desativar respondem no card'
     expect(aviso(7)?.textContent).not.toContain(MSG_HISTORICO);
     tela.ngOnDestroy();
   });
+
+  // Revisão de beec39c6.
+  it('Remover em A e Desativar em B ao mesmo tempo: A segue "Removendo…" e não reenvia quando B termina', () => {
+    const remocao = new Subject<{ ok: boolean }>();
+    const desativacao = new Subject<any>();
+    const { f, tela, api, card, botao } = build({
+      remove: jest.fn(() => remocao.asObservable()),
+      update: jest.fn(() => desativacao.asObservable()),
+    });
+    botao(card(7), 'Remover')?.click();
+    botao(card(8), 'Desativar')?.click();
+    f.detectChanges();
+    expect(botao(card(7), 'Removendo')?.disabled).toBe(true);
+    expect(botao(card(8), 'Desativando')?.disabled).toBe(true);
+    tela.remove(facial);
+    expect(api.remove).toHaveBeenCalledTimes(1);
+    // B termina; A continua em voo.
+    desativacao.error({ status: 409, error: { message: MSG_AGENTE } });
+    f.detectChanges();
+    expect(botao(card(8), 'Desativar')?.disabled).toBe(false);
+    expect(botao(card(7), 'Removendo')?.disabled).toBe(true);
+    tela.remove(facial);
+    expect(api.remove).toHaveBeenCalledTimes(1);
+    remocao.error({ status: 409, error: { message: MSG_HISTORICO } });
+    f.detectChanges();
+    expect(botao(card(7), 'Remover')?.disabled).toBe(false);
+    tela.ngOnDestroy();
+  });
+
+  it('falha de rede (status 0) no Remover: botão liberado e aviso no card', () => {
+    const { f, tela, card, aviso, botao } = build({
+      remove: jest.fn(() => throwError(() => ({ status: 0, error: new ProgressEvent('error') }))),
+    });
+    botao(card(7), 'Remover')?.click();
+    f.detectChanges();
+    expect(aviso(7)?.getAttribute('data-resultado-acao')).toBe('falha');
+    expect(aviso(7)?.textContent).toContain('Falha ao remover.');
+    expect(botao(card(7), 'Remover')?.disabled).toBe(false);
+    tela.ngOnDestroy();
+  });
+
+  it('recusa antiga some quando o card é editado com sucesso', () => {
+    const { f, tela, aviso } = build();
+    tela.remove(facial);
+    f.detectChanges();
+    expect(aviso(7)).not.toBeNull();
+    tela.openEdit(facial);
+    tela.save();
+    f.detectChanges();
+    expect(aviso(7)).toBeNull();
+    tela.ngOnDestroy();
+  });
+
+  it('recusa antiga some quando o Testar Conexão do card dá certo (ex.: agente religado)', () => {
+    const { f, tela, aviso } = build({
+      test: jest.fn(() => of({ online: true, motivo: null, mensagem: 'Conexão OK.' })),
+    });
+    tela.remove(facial);
+    f.detectChanges();
+    expect(aviso(7)).not.toBeNull();
+    tela.test(facial);
+    f.detectChanges();
+    expect(aviso(7)).toBeNull();
+    tela.ngOnDestroy();
+  });
 });

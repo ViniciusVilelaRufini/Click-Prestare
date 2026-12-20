@@ -296,8 +296,12 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * some (desativados escondidos): o resultado no card se perderia com ele.
    */
   readonly avisoLista = signal<string | null>(null);
-  /** Card com Remover/Desativar/Reativar esperando a API (a limpeza dos rostos pode demorar). */
-  readonly acaoEmAndamento = signal<{ id: number; acao: 'remover' | 'desativar' | 'reativar' } | null>(null);
+  /**
+   * Cards com Remover/Desativar/Reativar esperando a API (a limpeza dos rostos
+   * pode demorar), por id: Remover em A e Desativar em B ficam em voo juntos
+   * sem um liberar o botão do outro.
+   */
+  readonly acaoEmAndamento = signal<Record<number, 'remover' | 'desativar' | 'reativar'>>({});
 
   // Sincronização em massa de rostos (back-fill)
   readonly syncing = signal(false);
@@ -1630,6 +1634,8 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
         if (id != null) {
           // O que o teste anterior disse pode não valer mais (senha/marca/IP mudaram).
           this.limparDiagnostico(id);
+          // Nem a recusa antiga do Remover/Desativar (a edição pode ter resolvido o motivo).
+          this.limparResultadoAcao(id);
         } else if (payload.tipo === 'facial' && salvo?.id != null) {
           // Terminal facial novo: testa na hora, para o operador saber se a
           // senha e a marca estão certas. Vem depois de fechar o modal: o
@@ -1645,7 +1651,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
   }
 
   remove(t: TerminalFacial) {
-    if (this.acaoEmAndamento()?.id === t.id) return;
+    if (this.acaoEmAndamento()[t.id]) return;
     if (!confirm(`Remover o dispositivo "${t.nome}"?`)) return;
     this.iniciarAcaoNoCard(t.id, 'remover');
     this.api.remove(t.id).subscribe({
@@ -1671,7 +1677,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * tira de operação sem apagar o log — o agente para de falar com ele.
    */
   alternarAtivo(t: TerminalFacial) {
-    if (this.acaoEmAndamento()?.id === t.id) return;
+    if (this.acaoEmAndamento()[t.id]) return;
     const desativar = t.ativo !== 0;
     const pergunta = desativar
       ? `Desativar "${t.nome}"? O agente para de usar este terminal; o histórico de acessos é mantido.`
@@ -1717,11 +1723,16 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
 
   private iniciarAcaoNoCard(id: number, acao: 'remover' | 'desativar' | 'reativar') {
     this.limparResultadoAcao(id);
-    this.acaoEmAndamento.set({ id, acao });
+    this.acaoEmAndamento.update((a) => ({ ...a, [id]: acao }));
   }
 
   private encerrarAcaoNoCard(id: number) {
-    if (this.acaoEmAndamento()?.id === id) this.acaoEmAndamento.set(null);
+    if (!this.acaoEmAndamento()[id]) return;
+    this.acaoEmAndamento.update((a) => {
+      const next = { ...a };
+      delete next[id];
+      return next;
+    });
   }
 
   private mostrarResultadoAcao(id: number, ok: boolean, mensagem: string) {
@@ -1791,6 +1802,9 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
         // o selo dele não vira "Offline" — fica como estava sem teste.
         const naoConsultado = motivo === 'agente_offline' || motivo === 'marca_sem_http';
         this.statusMap.update((m) => ({ ...m, [t.id]: naoConsultado ? null : r.online }));
+        // Aparelho respondeu (o agente fala com ele): a recusa antiga do
+        // Remover/Desativar, ex. "agente offline", pode não valer mais.
+        if (r.online) this.limparResultadoAcao(t.id);
         this.diagnosticos.update((d) => ({
           ...d,
           [t.id]: {

@@ -1230,7 +1230,7 @@
             >
               Editar
             </button>
-            @let emAndamento = acaoEmAndamento()?.id === t.id ? acaoEmAndamento()!.acao : null;
+            @let emAndamento = acaoEmAndamento()[t.id] ?? null;
             <button
               data-guia="terminal-desativar" (click)="alternarAtivo(t)"
               [disabled]="emAndamento !== null"
