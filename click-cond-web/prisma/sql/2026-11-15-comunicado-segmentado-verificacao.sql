@@ -2,7 +2,7 @@
 -- Esperado: cada linha com ok = 1. Todo ok sai 0 ou 1, nunca NULL.
 
 -- 1 a 4. Comunicados: colunas novas.
-SELECT 'Comunicados.alvo VARCHAR(10) NOT NULL DEFAULT 'todos'' AS item,
+SELECT 'Comunicados.alvo VARCHAR(10) NOT NULL DEFAULT ''todos''' AS item,
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Comunicados' AND COLUMN_NAME = 'alvo'
       AND DATA_TYPE = 'varchar' AND CHARACTER_MAXIMUM_LENGTH = 10 AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT = 'todos') AS ok;
