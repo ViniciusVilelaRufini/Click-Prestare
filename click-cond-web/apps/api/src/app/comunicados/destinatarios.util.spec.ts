@@ -19,6 +19,7 @@ describe('normalizarBloco', () => {
     expect(normalizarBloco(null)).toBe('');
     expect(normalizarBloco(undefined)).toBe('');
     expect(normalizarBloco('   ')).toBe('');
+    expect(normalizarBloco('Bloco   A')).toBe('bloco a');
   });
 });
 
@@ -37,6 +38,21 @@ describe('unidadesDestinatarias', () => {
   });
   it("'blocos' não casa unidade sem bloco", () => {
     expect(ids(unidadesDestinatarias('blocos', [dBloco('')], unidades))).toEqual([]);
+  });
+});
+
+describe('recortes vazios', () => {
+  it("'blocos' sem destinos ou só com bloco vazio não tem destinatárias", () => {
+    expect(unidadesDestinatarias('blocos', [], unidades)).toEqual([]);
+    expect(unidadesDestinatarias('blocos', [dBloco('')], unidades)).toEqual([]);
+    expect(resumoDestinos('blocos', [], unidades)).toBe('Nenhum bloco');
+    expect(resumoDestinos('blocos', [dBloco('')], unidades)).toBe('Nenhum bloco');
+  });
+  it("'unidades' com 0 existentes", () => {
+    expect(resumoDestinos('unidades', [dApto(99)], unidades)).toBe('0 unidades');
+  });
+  it('usuário sem unidade no recorte devolve []', () => {
+    expect(unidadesDoUsuarioNoRecorte('blocos', [dBloco('A')], [U(3, 'B')])).toEqual([]);
   });
 });
 

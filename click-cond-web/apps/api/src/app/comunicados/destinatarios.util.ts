@@ -4,7 +4,7 @@ export type Destino = { bloco: string | null; id_apto: number | null };
 export type Unidade = { id_apto: number; bloco: string | null; apto: string | null };
 
 export function normalizarBloco(b: string | null | undefined): string {
-  return (b ?? '').trim().toLowerCase();
+  return (b ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 /** Unidades do condomínio que recebem o comunicado. alvo 'todos' (ou desconhecido) → todas. */
@@ -36,7 +36,7 @@ export function resumoDestinos(alvo: Alvo, destinos: Destino[], unidades: Unidad
       vistos.set(chave, (cadastrado ?? d.bloco).trim());
     }
     const nomes = [...vistos.values()];
-    if (nomes.length === 0) return 'Todo o condomínio';
+    if (nomes.length === 0) return 'Nenhum bloco';
     return nomes.length === 1 ? `Bloco ${nomes[0]}` : `Blocos ${nomes.join(', ')}`;
   }
   if (alvo === 'unidades') {
