@@ -21,9 +21,36 @@ export class ComunicadosController {
     return this.service.acesso(idCondominio, user);
   }
 
+  // Antes de ':id', pelo mesmo motivo de 'acesso'.
+  @Get('destinos')
+  destinos(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+    return this.service.destinosDisponiveis(idCondominio, user);
+  }
+
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     return this.service.findOne(id, user);
+  }
+
+  @Get(':id/leituras')
+  painelLeituras(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    return this.service.leituras(idCondominio, id, user);
+  }
+
+  // O service registra na auditoria só o lembrete que saiu.
+  @SkipAudit()
+  @Post(':id/lembrete')
+  @HttpCode(200)
+  lembrete(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    return this.service.lembrar(idCondominio, id, user);
   }
 
   // "Li e estou ciente" do morador. A própria linha de leitura é o registro.

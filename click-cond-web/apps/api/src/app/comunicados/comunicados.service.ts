@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -26,6 +27,7 @@ import {
 } from './destinatarios.util';
 import { alvoDe, contaVeComunicado, unidadesDaContaNoRecorte } from './visibilidade';
 import { textoUnidade } from '../common/rotulo-bloco.util';
+import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 // Util puro (só bytes → tipo), sem dependência do módulo do chat.
 import { detectarMime } from '../chat-ia/anexo-ia';
 
@@ -68,6 +70,19 @@ const TIPOS_ANEXO: Record<string, string> = {
   'image/png': 'image/png',
   'image/webp': 'image/webp',
 };
+/** Intervalo mínimo entre dois lembretes do mesmo comunicado. */
+const INTERVALO_LEMBRETE_MS = 24 * 60 * 60 * 1000;
+
+/** Ordem de exibição das unidades: bloco (sem bloco primeiro) e apto, com números em ordem numérica. */
+function compararUnidades(a: Unidade, b: Unidade): number {
+  const opts = { numeric: true, sensitivity: 'base' } as const;
+  return (
+    normalizarBloco(a.bloco).localeCompare(normalizarBloco(b.bloco), 'pt-BR', opts) ||
+    (a.apto ?? '').trim().localeCompare((b.apto ?? '').trim(), 'pt-BR', opts) ||
+    a.id_apto - b.id_apto
+  );
+}
+
 /** Teto de unidades distintas num recorte (cabe com folga no maior condomínio). */
 const MAX_UNIDADES = 2000;
 
@@ -397,14 +412,19 @@ export class ComunicadosService {
     return contaVeComunicado(c, destinos, conta.unidades);
   }
 
-  /** Unidades destinatárias × unidades com leitura / com ciência (leitura de unidade fora do recorte não conta). */
-  private contagemLeitura(
+  /**
+   * Unidades destinatárias e, delas, as que têm leitura / ciência (leitura de
+   * unidade fora do recorte não conta). Base da contagem `leitura` da lista e
+   * do detalhe, do painel e do lembrete — os números batem nos três.
+   */
+  private leituraPorUnidade(
     c: { alvo?: string | null },
     destinos: Destino[],
     leituras: { id_apto: number | null; ciente_em: Date | null }[],
     unidades: Unidade[],
   ) {
-    const alvo = new Set(unidadesDestinatarias(alvoDe(c), destinos, unidades).map((u) => u.id_apto));
+    const destinatarias = unidadesDestinatarias(alvoDe(c), destinos, unidades);
+    const alvo = new Set(destinatarias.map((u) => u.id_apto));
     const leram = new Set<number>();
     const cientes = new Set<number>();
     for (const l of leituras) {
@@ -412,7 +432,153 @@ export class ComunicadosService {
       leram.add(l.id_apto);
       if (l.ciente_em) cientes.add(l.id_apto);
     }
-    return { unidades_total: alvo.size, unidades_leram: leram.size, unidades_cientes: cientes.size };
+    return { destinatarias, leram, cientes };
+  }
+
+  /** Unidades destinatárias × unidades com leitura / com ciência. */
+  private contagemLeitura(
+    c: { alvo?: string | null },
+    destinos: Destino[],
+    leituras: { id_apto: number | null; ciente_em: Date | null }[],
+    unidades: Unidade[],
+  ) {
+    const { destinatarias, leram, cientes } = this.leituraPorUnidade(c, destinos, leituras, unidades);
+    return { unidades_total: destinatarias.length, unidades_leram: leram.size, unidades_cientes: cientes.size };
+  }
+
+  /**
+   * Painel e lembrete: staff com a flag `comunicados` (a mesma regra de quem
+   * publica; morador e porteiro do console → 403) e comunicado deste
+   * condomínio (id da URL diferente do gravado → 404, como id inexistente).
+   */
+  private async comunicadoDoPainel(idCondominio: number, id: number, user: JwtPayload | undefined, contexto: string) {
+    assertStaff(user, contexto);
+    const c: any = await this.prisma.comunicados.findUnique({
+      where: { id },
+      include: {
+        destinos: { select: { bloco: true, id_apto: true } },
+        leituras: {
+          select: { id_apto: true, nome_leitor: true, rotulo_unidade: true, lido_em: true, ciente_em: true },
+        },
+      },
+    });
+    if (!c) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    await this.tenant.assertEntidade(c.id_condominio, user, `comunicado #${id}`);
+    if (Number(c.id_condominio) !== Number(idCondominio)) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    await this.tenant.assertPermissaoFuncionario(c.id_condominio, 'comunicados', user);
+    const destinos: Destino[] = c.destinos ?? [];
+    const unidades = await this.unidadesDoCondominio(c.id_condominio);
+    const porUnidade = this.leituraPorUnidade(c, destinos, c.leituras ?? [], unidades);
+    const faltam = porUnidade.destinatarias.filter((u) => !porUnidade.leram.has(u.id_apto)).sort(compararUnidades);
+    return { c, porUnidade, faltam };
+  }
+
+  /** Blocos e unidades do condomínio para o seletor de destinatários do console. */
+  async destinosDisponiveis(
+    idCondominio: number,
+    user?: JwtPayload,
+  ): Promise<{ blocos: string[]; unidades: Array<{ id_apto: number; rotulo: string; bloco: string | null }> }> {
+    assertStaff(user, 'escolher destinatários de comunicado');
+    await this.tenant.assertCondominio(idCondominio, user);
+    await this.tenant.assertPermissaoFuncionario(idCondominio, 'comunicados', user);
+    const unidades = (await this.unidadesDoCondominio(idCondominio)).sort(compararUnidades);
+    // Um bloco por forma normalizada (a mesma do recorte), com o texto do primeiro cadastro.
+    const blocos = new Map<string, string>();
+    for (const u of [...unidades].sort((a, b) => a.id_apto - b.id_apto)) {
+      const chave = normalizarBloco(u.bloco);
+      if (chave && !blocos.has(chave)) blocos.set(chave, (u.bloco ?? '').trim().replace(/\s+/g, ' '));
+    }
+    return {
+      blocos: [...blocos.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' }))
+        .map(([, texto]) => texto),
+      unidades: unidades.map((u) => ({
+        id_apto: u.id_apto,
+        rotulo: textoUnidade(u.apto, u.bloco),
+        bloco: (u.bloco ?? '').trim() || null,
+      })),
+    };
+  }
+
+  /**
+   * Quem leu (cada leitura gravada, com o retrato do leitor — inclusive de
+   * unidade apagada ou que saiu do recorte) e quais unidades destinatárias
+   * ainda não leram. Os números são os mesmos da contagem `leitura`.
+   */
+  async leituras(idCondominio: number, id: number, user?: JwtPayload) {
+    const { c, porUnidade, faltam } = await this.comunicadoDoPainel(idCondominio, id, user, 'ver leituras de comunicado');
+    const rotuloAtual = new Map(porUnidade.destinatarias.map((u) => [u.id_apto, textoUnidade(u.apto, u.bloco)]));
+    const leram = [...(c.leituras ?? [])]
+      .sort((a: any, b: any) => +new Date(b.lido_em) - +new Date(a.lido_em))
+      .map((l: any) => ({
+        id_apto: l.id_apto ?? null,
+        unidade: l.rotulo_unidade?.trim() || (l.id_apto != null ? rotuloAtual.get(l.id_apto) : undefined) || 'Sem unidade',
+        leitor: l.nome_leitor,
+        lido_em: formatarDataHoraBrasilia(l.lido_em),
+        ciente_em: l.ciente_em ? formatarDataHoraBrasilia(l.ciente_em) : null,
+      }));
+    return {
+      unidades_total: porUnidade.destinatarias.length,
+      unidades_leram: porUnidade.leram.size,
+      unidades_cientes: porUnidade.cientes.size,
+      leram,
+      faltam: faltam.map((u) => ({ id_apto: u.id_apto, unidade: textoUnidade(u.apto, u.bloco) })),
+    };
+  }
+
+  /**
+   * Push "Você ainda não leu: <título>" só às contas das unidades que faltam,
+   * no máximo um a cada 24 h. A janela é reservada num updateMany condicionado
+   * (lembrete_em null ou mais antigo que 24 h): dois cliques ao mesmo tempo,
+   * só um passa. Se nenhum push sair, a reserva é desfeita — lembrete_em fica
+   * gravado só quando um lembrete foi de fato enviado.
+   */
+  async lembrar(idCondominio: number, id: number, user?: JwtPayload): Promise<{ enviados: number }> {
+    const { c, faltam } = await this.comunicadoDoPainel(idCondominio, id, user, 'enviar lembrete de comunicado');
+    if (faltam.length === 0) throw new BadRequestException('Todas as unidades já leram.');
+
+    const agora = new Date();
+    // updated_at explícito: o lembrete não conta como edição do comunicado.
+    const reserva = await this.prisma.comunicados.updateMany({
+      where: {
+        id: c.id,
+        OR: [{ lembrete_em: null }, { lembrete_em: { lt: new Date(agora.getTime() - INTERVALO_LEMBRETE_MS) } }],
+      },
+      data: { lembrete_em: agora, updated_at: c.updated_at },
+    });
+    if (reserva.count === 0) throw new ConflictException('Já foi enviado um lembrete nas últimas 24 horas.');
+
+    const enviados = await avisarMoradoresDoCondominio(
+      { prisma: this.prisma, notifications: this.notifications, logger: this.logger },
+      c.id_condominio,
+      {
+        titulo: 'Lembrete de comunicado',
+        corpo: `Você ainda não leu: ${c.titulo}`,
+        data: { type: 'comunicado', id: String(c.id) },
+        excluirUserId: idUsuarioDoToken(user),
+        idsApto: faltam.map((u) => u.id_apto),
+      },
+    );
+
+    if (enviados === 0) {
+      // Só desfaz a própria reserva (outra gravação depois dela fica).
+      await this.prisma.comunicados.updateMany({
+        where: { id: c.id, lembrete_em: agora },
+        data: { lembrete_em: c.lembrete_em ?? null, updated_at: c.updated_at },
+      });
+      return { enviados: 0 };
+    }
+
+    await this.auditoria.registrar({
+      id_condominio: c.id_condominio,
+      usuario_nome: user?.nome ?? 'Portaria',
+      acao: 'STATUS',
+      modulo: 'comunicados',
+      entidade_id: c.id,
+      descricao: `Enviou lembrete do comunicado "${c.titulo}"`,
+      detalhes: { unidades_faltando: faltam.length, enviados },
+    });
+    return { enviados };
   }
 
   /** Colunas do comunicado sem as relações carregadas (destinos/leituras não saem cruas). */

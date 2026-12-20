@@ -23,6 +23,7 @@ const limitarPushAvisos = limitarConcorrencia('push-avisos-condominio', 5, {
  *
  * Nunca lança: o chamador grava primeiro e chama isto depois, sem esperar
  * (`void`). Falha no FCM ou na consulta só vai para o log — a gravação fica.
+ * Devolve quantos pushes saíram sem erro (o lembrete do comunicado mostra o número).
  */
 export async function avisarMoradoresDoCondominio(
   deps: { prisma: PrismaService; notifications?: NotificationsService | null; logger: Logger },
@@ -41,9 +42,9 @@ export async function avisarMoradoresDoCondominio(
      */
     idsApto?: number[];
   },
-): Promise<void> {
-  if (!deps.notifications) return;
-  if (aviso.idsApto && aviso.idsApto.length === 0) return;
+): Promise<number> {
+  if (!deps.notifications) return 0;
+  if (aviso.idsApto && aviso.idsApto.length === 0) return 0;
   try {
     // Morador atual = vínculo com uma unidade do condomínio (Apartamentos_Users,
     // o mesmo critério do assertCondominio). A linha em Moradores sobrevive à
@@ -73,14 +74,20 @@ export async function avisarMoradoresDoCondominio(
     // id_condominio no data: o app abre o detalhe no condomínio certo quando
     // o push chega com o app fechado (ou noutro condomínio).
     const data = { ...aviso.data, id_condominio: String(idCondominio) };
-    await Promise.all(
+    const enviados = await Promise.all(
       destinatarios.map((u) =>
-        limitarPushAvisos(() => notifications.sendPushNotification(u.fcm_token!, aviso.titulo, aviso.corpo, data)).catch(
-          (e: any) => deps.logger.error(`[push.${aviso.data['type'] ?? 'aviso'}] ${e?.message ?? e}`),
+        limitarPushAvisos(() => notifications.sendPushNotification(u.fcm_token!, aviso.titulo, aviso.corpo, data)).then(
+          () => 1,
+          (e: any) => {
+            deps.logger.error(`[push.${aviso.data['type'] ?? 'aviso'}] ${e?.message ?? e}`);
+            return 0;
+          },
         ),
       ),
     );
+    return enviados.reduce((a: number, b: number) => a + b, 0);
   } catch (e: any) {
     deps.logger.error(`[push.${aviso.data['type'] ?? 'aviso'}] ${e?.message ?? e}`);
+    return 0;
   }
 }
