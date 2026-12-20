@@ -112,6 +112,11 @@ interface ContaMorador {
   ficha: { nome: string | null; bloco: string | null; apartamento: string | null } | null;
 }
 
+/** id de comunicado: inteiro positivo; o resto é 400 (e não NaN no where do Prisma). */
+export function exigirIdValido(id: unknown): asserts id is number {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new BadRequestException('id inválido');
+}
+
 /** true/1/'1'/'true' → 1; o resto → 0. */
 function flagCiencia(v: unknown): 0 | 1 {
   return v === true || v === 1 || v === '1' || v === 'true' ? 1 : 0;
@@ -473,10 +478,24 @@ export class ComunicadosService {
     return { c, porUnidade, faltam };
   }
 
-  /** Condomínio do comunicado, para as rotas do app que só recebem o id dele (404 se não existe). */
-  async idCondominioDoComunicado(id: number): Promise<number> {
+  /**
+   * Condomínio do comunicado, para as rotas do app que só recebem o id dele.
+   * Quem não é staff, id inexistente, condomínio alheio e staff sem a flag
+   * `comunicados` recebem o mesmo 404 (nada de oráculo de existência).
+   */
+  async idCondominioDoComunicado(id: number, user?: JwtPayload): Promise<number> {
+    exigirIdValido(id);
+    const naoEncontrado = () => new NotFoundException(`Comunicado ${id} não encontrado`);
+    if (!ehStaff(user)) throw naoEncontrado();
     const c = await this.prisma.comunicados.findUnique({ where: { id }, select: { id_condominio: true } });
-    if (!c) throw new NotFoundException(`Comunicado ${id} não encontrado`);
+    if (!c) throw naoEncontrado();
+    try {
+      await this.tenant.assertEntidade(c.id_condominio, user, `comunicado #${id}`);
+      await this.tenant.assertPermissaoFuncionario(c.id_condominio, 'comunicados', user);
+    } catch (e) {
+      if (e instanceof ForbiddenException) throw naoEncontrado();
+      throw e;
+    }
     return c.id_condominio;
   }
 
@@ -652,6 +671,7 @@ export class ComunicadosService {
   }
 
   async findOne(id: number, user?: JwtPayload) {
+    exigirIdValido(id);
     const staff = ehStaff(user);
     const c: any = await this.prisma.comunicados.findUnique({
       where: { id },
@@ -750,6 +770,7 @@ export class ComunicadosService {
    * que pede ciência. Repetir não muda o ciente_em gravado.
    */
   async registrarCiencia(id: number, user?: JwtPayload): Promise<{ ok: true }> {
+    exigirIdValido(id);
     const c: any = await this.prisma.comunicados.findUnique({
       where: { id },
       include: { destinos: { select: { bloco: true, id_apto: true } } },

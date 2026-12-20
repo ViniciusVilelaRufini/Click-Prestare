@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
 import { UsuarioAppGuard } from '../auth/usuario-app.guard';
-import { ComunicadosService } from './comunicados.service';
+import { ComunicadosService, exigirIdValido } from './comunicados.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
@@ -11,14 +11,34 @@ function formatCreatedAt(date: Date | string | null | undefined): string {
   return formatarDataHoraBrasilia(new Date(date));
 }
 
-/** Os quatro campos que o app publicado (1.2.61) lê, no formato de sempre. */
-function camposAntigos(c: any) {
-  return {
+const CAMPOS_APP = [
+  'alvo', 'exige_ciencia', 'anexos', 'destinos_resumo', // recorte e ciência
+  'lido', 'ciente', // morador
+  'leitura', // staff
+] as const;
+
+/**
+ * Allowlist do que o app recebe: os quatro campos de sempre (mesmo formato de
+ * data) + recorte/ciência/leitura. Colunas internas (user, id_condominio,
+ * lembrete_em, updated_at) não saem, nem as que vierem a existir.
+ */
+function paraApp(c: any, detalhe = false) {
+  const out: Record<string, unknown> = {
     id: c.id,
     titulo: c.titulo,
     descricao: c.descricao ?? '',
     created_at: formatCreatedAt(c.created_at),
   };
+  for (const k of CAMPOS_APP) if (c[k] !== undefined) out[k] = c[k];
+  if (detalhe) for (const k of ['blocos', 'unidades']) if (c[k] !== undefined) out[k] = c[k];
+  return out;
+}
+
+/** id vindo da query/corpo: inteiro positivo ou 400. */
+function idDe(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN;
+  exigirIdValido(n);
+  return n;
 }
 
 /** Campos novos do corpo; só vão adiante os que o app mandou (app antigo não manda nenhum). `docs` é o nome do app para anexos. */
@@ -43,13 +63,13 @@ export class ComunicadosMobileController {
   async getAll(@Query('id_condominio') idCondominio: string, @ReqUser() payload: JwtPayload) {
     const list = await this.service.findAll(Number(idCondominio), payload);
     // Os quatro campos de sempre (mesmo formato de data) + os campos do recorte, ciência e leitura.
-    return list.map(c => ({ ...c, ...camposAntigos(c) }));
+    return list.map(c => paraApp(c));
   }
 
   @Get('get')
   async getOne(@Query('id') id: string, @ReqUser() payload: JwtPayload) {
-    const c = await this.service.findOne(Number(id), payload);
-    return { ...c, ...camposAntigos(c) };
+    const c = await this.service.findOne(idDe(id), payload);
+    return paraApp(c, true);
   }
 
   @Post('insert')
@@ -81,22 +101,22 @@ export class ComunicadosMobileController {
   // resolve o condomínio pelo registro, como em `get`).
   @Post('ciencia')
   @HttpCode(200)
-  ciencia(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
-    return this.service.registrarCiencia(Number(body.id), payload);
+  async ciencia(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
+    return this.service.registrarCiencia(idDe(body?.id), payload);
   }
 
   @Get('leituras')
   async leituras(@Query('id') id: string, @ReqUser() payload: JwtPayload) {
-    const idComunicado = Number(id);
-    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado);
+    const idComunicado = idDe(id);
+    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado, payload);
     return this.service.leituras(idCondominio, idComunicado, payload);
   }
 
   @Post('lembrete')
   @HttpCode(200)
   async lembrete(@Body() body: { id: string | number }, @ReqUser() payload: JwtPayload) {
-    const idComunicado = Number(body.id);
-    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado);
+    const idComunicado = idDe(body?.id);
+    const idCondominio = await this.service.idCondominioDoComunicado(idComunicado, payload);
     return this.service.lembrar(idCondominio, idComunicado, payload);
   }
 
