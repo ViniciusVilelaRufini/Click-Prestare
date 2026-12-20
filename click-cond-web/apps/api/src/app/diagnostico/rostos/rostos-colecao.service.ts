@@ -115,6 +115,20 @@ export const TEXTO_JA_RESOLVENDO = 'Esse aviso já está sendo resolvido.';
 /** M1 (20/12): aviso reservado por um "tirar a foto" em andamento (cabe no VARCHAR(10) da coluna; sem SQL). */
 const ESTADO_RESOLVENDO = 'resolvendo';
 /**
+ * N1 (20/12): a reserva vence. Se a API cair entre a reserva e a escrita da foto, o aviso ficaria `resolvendo` (e
+ * escondido) para sempre; passado isto desde o `atualizado_em` da reserva, ele conta como aberto de novo (aparece,
+ * pode ser descartado e pode ser reservado outra vez). Folga larga: o fluxo depois da reserva dura no máximo ~20 s
+ * de sync mais a remoção na Amazon.
+ */
+export const RESERVA_VENCE_MS = 5 * 60_000;
+
+/** `where` do aviso que conta como aberto: `aberto`, ou `resolvendo` com a reserva vencida. */
+function estadoAberto(agora: number = Date.now()) {
+  return {
+    OR: [{ estado: 'aberto' }, { estado: ESTADO_RESOLVENDO, atualizado_em: { lt: new Date(agora - RESERVA_VENCE_MS) } }],
+  };
+}
+/**
  * Quanto o "tirar a foto" espera o sync do facial (que tira o rosto dos terminais). Passou disso, a resposta sai
  * como "algum facial não respondeu" e o sync segue sozinho (o pendente fica para o tickSyncRetry).
  */
@@ -859,8 +873,9 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
    * pessoa na `ref_a`) e que `saoMesmaPessoa` não junta agora. Com `alvo`, só os achados em que ele é `a` ou `b`.
    */
   async achadosValidos(idCondominio: number, alvo?: { tipo: string; id: number }): Promise<AchadoValido[]> {
-    const where: any = { id_condominio: idCondominio, estado: 'aberto' };
-    if (alvo) where.OR = [{ a_tipo: alvo.tipo, a_id: alvo.id }, { b_tipo: alvo.tipo, b_id: alvo.id }];
+    // N1: reserva vencida conta como aberto.
+    const where: any = { id_condominio: idCondominio, AND: [estadoAberto()] };
+    if (alvo) where.AND.push({ OR: [{ a_tipo: alvo.tipo, a_id: alvo.id }, { b_tipo: alvo.tipo, b_id: alvo.id }] });
     const achados: any[] = await this.db.rostos_Achados.findMany({ where, orderBy: { id: 'asc' } });
     if (!achados.length) return [];
 
@@ -912,7 +927,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, texto: 'Esse aviso já tinha saído.' };
     const agora = new Date();
     const r = await this.db.rostos_Achados.updateMany({
-      where: { id, id_condominio: idCondominio, estado: 'aberto' },
+      where: { id, id_condominio: idCondominio, ...estadoAberto(agora.getTime()) },
       data: { estado: 'descartado', descartado_em: agora, atualizado_em: agora },
     });
     if (!r?.count) return { ok: false, texto: 'Esse aviso já tinha saído.' };
@@ -959,7 +974,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
 
     const achado: { a_tipo: string; a_id: number; b_tipo: string | null; b_id: number | null; ref_a: string; ref_b: string | null } | null =
       await this.db.rostos_Achados.findFirst({
-        where: { id, id_condominio: idCondominio, tipo: 'duplicado', estado: 'aberto' },
+        where: { id, id_condominio: idCondominio, tipo: 'duplicado', ...estadoAberto() },
         select: { a_tipo: true, a_id: true, b_tipo: true, b_id: true, ref_a: true, ref_b: true },
       });
     const ehA = !!achado && achado.a_tipo === tipo && Number(achado.a_id) === idPessoa;
@@ -978,9 +993,10 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     if (!foto || refFoto(foto) !== refDoAviso) return { ok: false, texto: TEXTO_FOTO_MUDOU };
 
     // M1: reserva o aviso (aberto → resolvendo) antes de tocar na foto: os dois botões do mesmo aviso, em qualquer
-    // instância, nunca tiram as duas fotos. `resolvendo` não aparece no painel nem na ficha (só `aberto`).
+    // instância, nunca tiram as duas fotos. `resolvendo` não aparece no painel nem na ficha até a reserva vencer
+    // (N1: RESERVA_VENCE_MS); uma reserva vencida pode ser tomada de novo, com `atualizado_em` renovado.
     const reserva = await this.db.rostos_Achados.updateMany({
-      where: { id, id_condominio: idCondominio, tipo: 'duplicado', estado: 'aberto' },
+      where: { id, id_condominio: idCondominio, tipo: 'duplicado', ...estadoAberto() },
       data: { estado: ESTADO_RESOLVENDO, atualizado_em: new Date() },
     });
     if (reserva?.count !== 1) return { ok: false, texto: TEXTO_JA_RESOLVENDO };

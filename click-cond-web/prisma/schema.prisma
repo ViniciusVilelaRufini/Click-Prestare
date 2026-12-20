@@ -3115,7 +3115,7 @@ model Rostos_Achados {
   semelhanca    Decimal     @db.Decimal(5, 2)
   ref_a         String      @db.Char(64)
   ref_b         String?     @db.Char(64)
-  /// 'aberto' | 'descartado'
+  /// 'aberto' | 'descartado' | 'resolvendo' (reserva do "tirar a foto"; vence em 5 min: RESERVA_VENCE_MS)
   estado        String      @default("aberto") @db.VarChar(10)
   criado_em     DateTime    @db.DateTime(3)
   atualizado_em DateTime    @db.DateTime(3)

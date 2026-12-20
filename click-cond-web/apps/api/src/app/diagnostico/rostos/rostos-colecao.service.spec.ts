@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { ATRASO_CONFERIR_MS, RostosColecaoService } from './rostos-colecao.service';
+import { ATRASO_CONFERIR_MS, RESERVA_VENCE_MS, RostosColecaoService } from './rostos-colecao.service';
 import { chavePar } from './vinculo-cadastros';
 import { refFoto } from '../envios.service';
 import { REVOGADO_PELO_OPERADOR } from '../../consentimentos/consentimentos.service';
@@ -20,6 +20,10 @@ function casa(linha: any, where: any): boolean {
       if (!(cond as any[]).some((w) => casa(linha, w))) return false;
       continue;
     }
+    if (k === 'AND') {
+      if (!(cond as any[]).every((w) => casa(linha, w))) return false;
+      continue;
+    }
     const v = linha[k];
     if (cond === null) {
       if (v !== null && v !== undefined) return false;
@@ -29,6 +33,7 @@ function casa(linha: any, where: any): boolean {
       const c: any = cond;
       if ('in' in c && !c.in.includes(v)) return false;
       if ('gte' in c && !(v != null && v >= c.gte)) return false;
+      if ('lt' in c && !(v != null && v < c.lt)) return false;
       if ('contains' in c && !(typeof v === 'string' && v.includes(c.contains))) return false;
       if ('not' in c && (c.not === null ? v === null || v === undefined : v === c.not)) return false;
     } else if (v !== cond) {
@@ -1276,6 +1281,56 @@ describe('RostosColecaoService', () => {
         expect(t.prisma.pessoas.linhas[0].foto_pessoa).toBeNull();
         expect(t.prisma.rostos_Achados.linhas).toEqual([]);
       }
+    });
+
+    describe('N1: reserva "resolvendo" vence em RESERVA_VENCE_MS (a API caiu entre a reserva e a escrita da foto)', () => {
+      const recente = () => ({ estado: 'resolvendo', atualizado_em: new Date(Date.now() - 60_000) });
+      const velha = () => ({ estado: 'resolvendo', atualizado_em: new Date(Date.now() - RESERVA_VENCE_MS - 60_000) });
+
+      it('RESERVA_VENCE_MS é de 5 min', () => {
+        expect(RESERVA_VENCE_MS).toBe(5 * 60_000);
+      });
+
+      it('achadosValidos: resolvendo recente fica escondido; resolvendo velho aparece como aberto', async () => {
+        await expect(cenario({}, recente()).svc.achadosValidos(1)).resolves.toEqual([]);
+        await expect(cenario({}, recente()).svc.achadosValidos(1, { tipo: 'pessoa', id: 2 })).resolves.toEqual([]);
+        await expect(cenario({}, velha()).svc.achadosValidos(1)).resolves.toEqual([expect.objectContaining({ id: 31, tipo: 'duplicado' })]);
+        await expect(cenario({}, velha()).svc.achadosValidos(1, { tipo: 'pessoa', id: 2 })).resolves.toHaveLength(1);
+      });
+
+      it('tirarFotoDoAchado: resolvendo recente é recusado sem mexer em nada; resolvendo velho pode ser reservado e a foto sai', async () => {
+        const t = cenario({}, recente());
+        await expect(t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).resolves.toEqual({ ok: false, texto: RESOLVIDO });
+        expect(t.prisma.pessoas.linhas[0].foto_pessoa).toBe(FP);
+        expect(t.facial.syncPessoa).not.toHaveBeenCalled();
+        expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('resolvendo');
+
+        const v = cenario({}, velha());
+        await expect(v.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).resolves.toEqual({ ok: true, texto: ok('Pessoa 2') });
+        expect(v.prisma.pessoas.linhas[0].foto_pessoa).toBeNull();
+        expect(v.facial.syncPessoa).toHaveBeenCalledWith(2);
+      });
+
+      it('tirarFotoDoAchado: a reserva de um resolvendo velho renova o atualizado_em (vale de novo por 5 min)', async () => {
+        const t = cenario({}, velha());
+        t.prisma.pessoas.updateMany.mockImplementationOnce(async () => {
+          const a = t.prisma.rostos_Achados.linhas[0];
+          expect(a.estado).toBe('resolvendo');
+          expect(Date.now() - a.atualizado_em.getTime()).toBeLessThan(RESERVA_VENCE_MS);
+          throw new Error('banco caiu');
+        });
+        await expect(t.svc.tirarFotoDoAchado(1, 31, { tipo: 'pessoa', id: 2 }, porteiro)).rejects.toThrow('banco caiu');
+        expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('aberto');
+      });
+
+      it('descartarAchado: resolvendo recente não é descartado; resolvendo velho é', async () => {
+        const t = cenario({}, recente());
+        await expect(t.svc.descartarAchado(1, 31)).resolves.toEqual({ ok: false, texto: 'Esse aviso já tinha saído.' });
+        expect(t.prisma.rostos_Achados.linhas[0].estado).toBe('resolvendo');
+        const v = cenario({}, velha());
+        await expect(v.svc.descartarAchado(1, 31)).resolves.toEqual({ ok: true, texto: 'Aviso tirado. Ele volta se uma das fotos mudar.' });
+        expect(v.prisma.rostos_Achados.linhas[0].estado).toBe('descartado');
+      });
     });
   });
 });
