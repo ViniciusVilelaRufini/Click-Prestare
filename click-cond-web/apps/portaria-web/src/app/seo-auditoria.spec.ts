@@ -604,6 +604,70 @@ describe('conversão nas páginas de destino dos anúncios', () => {
   });
 });
 
+describe('seção portaria autônoma na /sobre', () => {
+  const secao = () => sobre().match(/<section id="portaria-autonoma"[\s\S]*?<\/section>/)![0];
+  it('fica entre o app do porteiro e o facial', () => {
+    const html = sobre();
+    const porteiro = html.indexOf('<section id="portaria-app"');
+    const autonoma = html.indexOf('<section id="portaria-autonoma"');
+    const facial = html.indexOf('<section id="reconhecimento-facial"');
+    expect(porteiro).toBeGreaterThan(0);
+    expect(autonoma).toBeGreaterThan(porteiro);
+    expect(facial).toBeGreaterThan(autonoma);
+  });
+  it('menu do topo e menu do celular levam à seção, entre "App do porteiro" e "Facial e LGPD"', () => {
+    const nav = sobre().match(/<nav class="main"[\s\S]*?<\/nav>/)![0];
+    expect(nav).toMatch(/href="#portaria-app">App do porteiro<\/a>\s*<a href="#portaria-autonoma">Portaria autônoma<\/a>\s*<a href="#reconhecimento-facial">/);
+    const mnav = sobre().match(/<div class="mnav">[\s\S]*?<\/div>/)![0];
+    const ordem = ['href="#portaria-app"', 'href="#portaria-autonoma"', 'href="#reconhecimento-facial"'].map((h) => mnav.indexOf(h));
+    expect(ordem[0]).toBeGreaterThan(0);
+    expect(ordem).toEqual([...ordem].sort((a, b) => a - b));
+    expect(mnav).toMatch(/href="#portaria-autonoma" data-on-click="fecharMenu">Portaria autônoma</);
+  });
+  it('título, selo, abertura, 4 passos e 3 garantias', () => {
+    const s = secao();
+    const t = texto(s);
+    expect(s).toMatch(/<h2 id="autonoma-titulo" class="h2 rv">Portaria autônoma <span>com IA<\/span><\/h2>/);
+    expect(s).toContain('<span class="selo">Módulo adicional</span>');
+    expect(t).toContain('Quando não há ninguém na portaria, a IA atende no facial do portão, conversa com o visitante, faz o pré-cadastro e pede a autorização do morador pelo app.');
+    expect(s.match(/<li class="step">/g)!.length).toBe(4);
+    expect(t).toContain('A foto só entra com o “sim” do visitante');
+    expect(t).toContain('Autorizar ou Negar');
+    expect(s.match(/<div class="card">/g)!.length).toBe(3);
+    ['responsável de plantão ou o porteiro pode assumir', 'pelo nome do morador', 'PIN', 'quem entrou, quando e quem autorizou'].forEach((f) => expect(t).toContain(f));
+  });
+  it('tela de exemplo usa dados fictícios e tem descrição acessível', () => {
+    const s = secao();
+    expect(s).toMatch(/class="fone-ia" role="img" aria-label="[^"]*Carlos Exemplo[^"]*Dados fictícios\."/);
+    expect(texto(s)).toContain('Bloco A · Apto 12');
+    expect(texto(s)).toContain('dados fictícios');
+  });
+  it('chamada de módulo adicional com o mesmo botão de orçamento', () => {
+    const s = secao();
+    expect(texto(s)).toContain('Contrate como módulo adicional');
+    expect(s).toMatch(/<a class="btn" href="#contato" data-on-click="irParaContato">Pedir orçamento /);
+  });
+  it('não promete demissão, 24h, 100% nem preço', () => {
+    const t = texto(secao()).toLowerCase();
+    ['dispense', 'demiti', 'economize', '24h', '24 horas', '100%', 'r$', 'remota'].forEach((f) => expect([f, t.includes(f)]).toEqual([f, false]));
+  });
+  it('sitelink ?ir=portaria-autonoma rola até a seção', () => {
+    expect(readFileSync(pub('sobre/pagina.js'), 'utf8')).toMatch(/const SECOES = \[[^\]]*"portaria-autonoma"/);
+  });
+  it('/precos/ cita o módulo sob consulta sem mexer na tabela, e as datas acompanham', () => {
+    const p = pagina('/precos/');
+    expect(texto(p)).toContain('Portaria autônoma: módulo adicional, sob consulta.');
+    expect(p).toContain('href="/sobre/#portaria-autonoma"');
+    const tabela = p.match(/<section id="tabela">[\s\S]*?<\/section>/)![0];
+    expect(tabela).not.toContain('autônoma');
+    const sm = readFileSync(pub('sitemap.xml'), 'utf8');
+    expect(sm).toContain('/sobre/</loc><lastmod>2026-12-21</lastmod>');
+    expect(sm).toContain('/precos/</loc><lastmod>2026-12-21</lastmod>');
+    expect(sobre()).toContain('"dateModified":"2026-12-21"');
+    expect(p).toContain('"dateModified":"2026-12-21"');
+  });
+});
+
 describe('página de controle de acesso', () => {
   const html = () => pagina('/controle-de-acesso-condominio/');
   it('title e H1 trazem o termo e não repetem o title da /sobre', () => {
