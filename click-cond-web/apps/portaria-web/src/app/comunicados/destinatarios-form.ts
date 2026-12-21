@@ -103,3 +103,39 @@ export function nomeDoAnexo(url: string, indice = 0): string {
 export function alvoDaApi(alvo: unknown): AlvoComunicado {
   return alvo === 'blocos' || alvo === 'unidades' ? alvo : 'todos';
 }
+
+/** Seleção com `ids` acrescentados (sem repetir; a ordem de quem já estava fica). */
+export function marcarUnidades(sel: number[], ids: number[]): number[] {
+  const out = [...sel];
+  const vistos = new Set(sel);
+  for (const id of ids) {
+    if (vistos.has(id)) continue;
+    vistos.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Um botão "Marcar bloco X" por bloco das unidades, na ordem em que aparecem.
+ * Bloco comparado sem caixa e sem espaço sobrando (mesma regra da API); o nome
+ * exibido é o primeiro cadastrado. Unidade sem bloco não entra.
+ */
+export function blocosDasUnidades(unidades: Array<{ id_apto: number; bloco: string | null }>): Array<{ bloco: string; ids: number[] }> {
+  const porChave = new Map<string, { bloco: string; ids: number[] }>();
+  for (const u of unidades) {
+    const nome = (u.bloco ?? '').trim().replace(/\s+/g, ' ');
+    if (!nome) continue;
+    const chave = nome.toLowerCase();
+    const g = porChave.get(chave);
+    if (g) g.ids.push(u.id_apto);
+    else porChave.set(chave, { bloco: nome, ids: [u.id_apto] });
+  }
+  return [...porChave.values()];
+}
+
+/** Rótulo do "marcar todas": com busca ativa, diz que marca só as visíveis. */
+export function rotuloMarcarTodas(visiveis: number, comBusca: boolean): string {
+  if (!comBusca) return 'Marcar todas';
+  return visiveis === 1 ? 'Marcar a 1 visível' : `Marcar as ${visiveis} visíveis`;
+}

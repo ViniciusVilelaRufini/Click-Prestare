@@ -101,6 +101,15 @@
                   <input [ngModel]="filtroUnidade()" (ngModelChange)="filtroUnidade.set($event)" placeholder="Buscar unidade"
                          aria-label="Buscar unidade"
                          class="w-full h-9 px-3 mb-2 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition" />
+                  <div class="flex flex-wrap gap-2 mb-2" role="group" aria-label="Marcar unidades">
+                    <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="marcarTodasVisiveis()"
+                            [disabled]="unidadesFiltradas().length === 0">{{ rotuloMarcarTodas() }}</button>
+                    <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="limparUnidades()"
+                            [disabled]="unidadesSel().length === 0">Limpar</button>
+                    @for (g of blocosParaMarcar(); track g.bloco) {
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="marcarBloco(g.bloco)">Marcar bloco {{ g.bloco }}</button>
+                    }
+                  </div>
                   <div class="max-h-56 overflow-y-auto border border-slate-300 divide-y divide-slate-300/40">
                     @for (u of unidadesFiltradas(); track u.id_apto) {
                       <label class="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-[var(--accent-ghost)]">

@@ -7,8 +7,8 @@ import {
   Comunicado, ComunicadosApi, CreateComunicado, DestinosComunicado, PainelLeituras,
 } from './comunicados.service';
 import {
-  AlvoComunicado, alvoDaApi, anexosDaString, conferirArquivos, conferirDestinatarios, montarDestinatarios,
-  nomeDoAnexo, tipoDoAnexo,
+  AlvoComunicado, alvoDaApi, anexosDaString, blocosDasUnidades, conferirArquivos, conferirDestinatarios,
+  marcarUnidades, montarDestinatarios, nomeDoAnexo, rotuloMarcarTodas, tipoDoAnexo,
 } from './destinatarios-form';
 
 /** Anexo no formulário: gravado (`url`) ou novo (`dataUrl` quando o FileReader termina). */
@@ -90,6 +90,11 @@ export class ComunicadosPageComponent implements OnInit {
     const f = this.filtroUnidade().trim().toLowerCase();
     return f ? todas.filter((u) => u.rotulo.toLowerCase().includes(f)) : todas;
   });
+  /** "Marcar bloco X": todas as unidades do bloco (a busca não restringe). */
+  readonly blocosParaMarcar = computed(() => blocosDasUnidades(this.destinos()?.unidades ?? []));
+  readonly rotuloMarcarTodas = computed(() =>
+    rotuloMarcarTodas(this.unidadesFiltradas().length, this.filtroUnidade().trim() !== ''),
+  );
   readonly lendoAnexos = computed(() => this.anexos().some((a) => !a.url && !a.dataUrl));
   readonly podeAnexar = computed(() => this.anexos().length < 5);
   /** Edição: só reenvia o que o síndico mexeu (ausente = a API mantém). */
@@ -297,6 +302,28 @@ export class ComunicadosPageComponent implements OnInit {
   alternarUnidade(id: number) {
     if (this.recorteIndisponivel()) return;
     this.unidadesSel.update((l) => (l.includes(id) ? l.filter((u) => u !== id) : [...l, id]));
+    this.recorteAlterado = true;
+  }
+
+  /** Marca as unidades visíveis pela busca (todas, sem busca). */
+  marcarTodasVisiveis() {
+    if (this.recorteIndisponivel()) return;
+    this.unidadesSel.update((l) => marcarUnidades(l, this.unidadesFiltradas().map((u) => u.id_apto)));
+    this.recorteAlterado = true;
+  }
+
+  marcarBloco(bloco: string) {
+    if (this.recorteIndisponivel()) return;
+    const g = this.blocosParaMarcar().find((b) => b.bloco === bloco);
+    if (!g) return;
+    this.unidadesSel.update((l) => marcarUnidades(l, g.ids));
+    this.recorteAlterado = true;
+  }
+
+  /** Desmarca todas as escolhidas (inclusive as escondidas pela busca). */
+  limparUnidades() {
+    if (this.recorteIndisponivel()) return;
+    this.unidadesSel.set([]);
     this.recorteAlterado = true;
   }
 
