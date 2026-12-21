@@ -1708,3 +1708,9 @@ td.ps-enc-celula {
   margin-top: var(--tela-faixa, 0px);
   height: calc(100vh - var(--chamada-faixa, 0px) - var(--tela-faixa, 0px));
 }
+
+/* Área de anexos do comunicado: o input real fica invisível por cima; o anel aparece na área. */
+.ps-anexo-drop:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}

@@ -28,6 +28,7 @@ function mensagemDoErro(e: any, padrao: string): string {
   if (typeof m === 'string' && m.trim()) return m;
   return e?.message ?? padrao;
 }
+import { FocoModalDirective } from './foco-modal.directive';
 import { ConfirmService } from '../shared/confirm.service';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
@@ -37,7 +38,7 @@ import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 @Component({
   selector: 'app-comunicados-page',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FocoModalDirective],
   templateUrl: './comunicados-page.component.html',
 })
 export class ComunicadosPageComponent implements OnInit {
@@ -81,6 +82,8 @@ export class ComunicadosPageComponent implements OnInit {
   readonly destinosErro = signal<string | null>(null);
   /** Edição: o recorte gravado vem do GET por id. */
   readonly carregandoRecorte = signal(false);
+  /** Edição: o GET por id falhou (mensagem). O recorte gravado não é conhecido: não deixa trocar. */
+  readonly recorteIndisponivel = signal<string | null>(null);
   readonly filtroUnidade = signal('');
   readonly unidadesFiltradas = computed(() => {
     const todas = this.destinos()?.unidades ?? [];
@@ -94,6 +97,8 @@ export class ComunicadosPageComponent implements OnInit {
   private anexosAlterados = false;
   private enviarCiencia = false;
   private seqAnexo = 0;
+  /** Só a resposta de destinos da abertura atual do formulário vale. */
+  private consultaDestinos = 0;
 
   // Painel "Ver leituras" e lembrete.
   readonly leiturasDe = signal<Comunicado | null>(null);
@@ -134,10 +139,20 @@ export class ComunicadosPageComponent implements OnInit {
   /** `?novo=true` chegou antes da resposta de `acesso`: decide quando ela chegar. */
   private novoPendente = false;
 
+  private condominioAnterior: number | null | undefined;
+
   constructor() {
     effect(() => {
-      this.idCondominio();
-      untracked(() => this.carregarAcesso());
+      const id = this.idCondominio();
+      untracked(() => {
+        // Trocou de condomínio: painel e formulário abertos eram do anterior.
+        if (this.condominioAnterior !== undefined && this.condominioAnterior !== id) {
+          this.cancelar();
+          this.fecharLeituras();
+        }
+        this.condominioAnterior = id;
+        this.carregarAcesso();
+      });
     });
     recarregarAoReconectar(() => !!this.erroLista(), () => this.carregar());
   }
@@ -235,7 +250,7 @@ export class ComunicadosPageComponent implements OnInit {
         error: (e) => {
           if (this.editingId !== c.id) return;
           this.carregandoRecorte.set(false);
-          this.error.set(mensagemDoErro(e, 'Não foi possível carregar os destinatários do comunicado.'));
+          this.recorteIndisponivel.set(mensagemDoErro(e, 'Não foi possível carregar os destinatários do comunicado.'));
         },
       });
     }
@@ -254,10 +269,12 @@ export class ComunicadosPageComponent implements OnInit {
     this.unidadesSel.set([]);
     this.exigeCiencia.set(false);
     this.anexos.set([]);
+    this.consultaDestinos++;
     this.destinos.set(null);
     this.destinosErro.set(null);
     this.carregandoDestinos.set(false);
     this.carregandoRecorte.set(false);
+    this.recorteIndisponivel.set(null);
     this.filtroUnidade.set('');
     this.recorteAlterado = false;
     this.anexosAlterados = false;
@@ -265,17 +282,20 @@ export class ComunicadosPageComponent implements OnInit {
   }
 
   escolherAlvo(alvo: AlvoComunicado) {
+    if (this.recorteIndisponivel()) return;
     this.alvo.set(alvo);
     this.recorteAlterado = true;
     if (alvo !== 'todos') this.carregarDestinos();
   }
 
   alternarBloco(bloco: string) {
+    if (this.recorteIndisponivel()) return;
     this.blocosSel.update((l) => (l.includes(bloco) ? l.filter((b) => b !== bloco) : [...l, bloco]));
     this.recorteAlterado = true;
   }
 
   alternarUnidade(id: number) {
+    if (this.recorteIndisponivel()) return;
     this.unidadesSel.update((l) => (l.includes(id) ? l.filter((u) => u !== id) : [...l, id]));
     this.recorteAlterado = true;
   }
@@ -290,9 +310,10 @@ export class ComunicadosPageComponent implements OnInit {
     if (this.destinos() || this.carregandoDestinos()) return;
     this.carregandoDestinos.set(true);
     this.destinosErro.set(null);
+    const n = ++this.consultaDestinos;
     this.api.destinos().subscribe({
       next: (d) => {
-        if (!this.showForm) return;
+        if (!this.showForm || n !== this.consultaDestinos) return;
         this.destinos.set({
           blocos: (d?.blocos ?? []).filter((b) => !!b?.trim()),
           unidades: d?.unidades ?? [],
@@ -300,6 +321,7 @@ export class ComunicadosPageComponent implements OnInit {
         this.carregandoDestinos.set(false);
       },
       error: (e) => {
+        if (!this.showForm || n !== this.consultaDestinos) return;
         this.carregandoDestinos.set(false);
         this.destinosErro.set(mensagemDoErro(e, 'Não foi possível carregar os blocos e unidades.'));
       },
@@ -361,7 +383,7 @@ export class ComunicadosPageComponent implements OnInit {
       this.error.set('Aguarde os anexos terminarem de carregar.');
       return;
     }
-    if (this.carregandoRecorte()) {
+    if (this.carregandoRecorte() && this.alvo() !== 'todos') {
       this.error.set('Aguarde os destinatários do comunicado carregarem.');
       return;
     }
@@ -440,6 +462,7 @@ export class ComunicadosPageComponent implements OnInit {
         if (this.leiturasDe()?.id !== c.id) return;
         this.painel.set({ ...r, leram: r?.leram ?? [], faltam: r?.faltam ?? [] });
         this.painelCarregando.set(false);
+        this.atualizarContagem(c.id, r);
       },
       error: (e) => {
         if (this.leiturasDe()?.id !== c.id) return;
@@ -469,12 +492,36 @@ export class ComunicadosPageComponent implements OnInit {
         if (this.leiturasDe()?.id !== c.id) return;
         this.lembrando.set(false);
         this.lembreteMsg.set(`Lembrete enviado para ${r?.enviados ?? 0} pessoa(s).`);
+        this.recarregarLeituras(c.id);
       },
       error: (e) => {
         if (this.leiturasDe()?.id !== c.id) return;
         this.lembrando.set(false);
         this.lembreteErro.set(mensagemDoErro(e, 'Não foi possível enviar o lembrete.'));
       },
+    });
+  }
+
+  /** Contagem "Lido por" do cartão acompanha o que o painel acabou de trazer. */
+  private atualizarContagem(id: number, r: PainelLeituras | null | undefined) {
+    if (!r) return;
+    const leitura = {
+      unidades_total: r.unidades_total,
+      unidades_leram: r.unidades_leram,
+      unidades_cientes: r.unidades_cientes,
+    };
+    this.comunicados.update((l) => l.map((x) => (x.id === id ? { ...x, leitura } : x)));
+  }
+
+  /** Depois do lembrete: leituras de novo, sem piscar o painel; falha aqui não atrapalha. */
+  private recarregarLeituras(id: number) {
+    this.api.leituras(id).subscribe({
+      next: (r) => {
+        if (this.leiturasDe()?.id !== id) return;
+        this.painel.set({ ...r, leram: r?.leram ?? [], faltam: r?.faltam ?? [] });
+        this.atualizarContagem(id, r);
+      },
+      error: () => undefined,
     });
   }
 

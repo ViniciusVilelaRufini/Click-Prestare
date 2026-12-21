@@ -39,7 +39,7 @@
   <!-- Form criar/editar -->
   @if (showForm) {
     <div class="ps-scrim on" (click)="cancelar()"></div>
-    <div class="ps-drawer on !w-[min(560px,100%)]">
+    <div class="ps-drawer on !w-[min(560px,100%)]" appFocoModal (fechar)="cancelar()" aria-label="Formulário de comunicado">
       <div class="ps-drawer-head gap-3">
         <h2 class="ps-h2">
           {{ editingId ? 'Editar comunicado' : 'Novo comunicado' }}
@@ -66,15 +66,17 @@
         <div data-guia="comunicado-destino">
           <span class="ps-label mb-1.5 block">Para quem</span>
           <div class="ps-seg w-full" role="group" aria-label="Para quem">
-            <button type="button" class="flex-1" (click)="escolherAlvo('todos')"
+            <button type="button" class="flex-1" (click)="escolherAlvo('todos')" [disabled]="recorteIndisponivel()"
                     [class.bg-accent]="alvo() === 'todos'" [class.on]="alvo() === 'todos'" [attr.aria-pressed]="alvo() === 'todos'">Todo o condomínio</button>
-            <button type="button" class="flex-1" (click)="escolherAlvo('blocos')"
+            <button type="button" class="flex-1" (click)="escolherAlvo('blocos')" [disabled]="recorteIndisponivel()"
                     [class.bg-accent]="alvo() === 'blocos'" [class.on]="alvo() === 'blocos'" [attr.aria-pressed]="alvo() === 'blocos'">Blocos</button>
-            <button type="button" class="flex-1" (click)="escolherAlvo('unidades')"
+            <button type="button" class="flex-1" (click)="escolherAlvo('unidades')" [disabled]="recorteIndisponivel()"
                     [class.bg-accent]="alvo() === 'unidades'" [class.on]="alvo() === 'unidades'" [attr.aria-pressed]="alvo() === 'unidades'">Unidades</button>
           </div>
 
-          @if (alvo() !== 'todos') {
+          @if (recorteIndisponivel()) {
+            <p class="mt-3 text-xs text-red-400" role="alert">{{ recorteIndisponivel() }} O recorte atual será mantido; você ainda pode alterar título, texto e anexos.</p>
+          } @else if (alvo() !== 'todos') {
             <div class="mt-3">
               @if (carregandoDestinos() || carregandoRecorte()) {
                 <p class="text-xs text-slate-500">Carregando...</p>
@@ -148,7 +150,7 @@
             </ul>
           }
           @if (podeAnexar()) {
-            <div class="border-2 border-dashed border-line-200 p-4 text-center space-y-1 hover:border-ink-muted transition cursor-pointer relative" data-guia="comunicado-anexos">
+            <div class="ps-anexo-drop border-2 border-dashed border-line-200 p-4 text-center space-y-1 hover:border-ink-muted transition cursor-pointer relative" data-guia="comunicado-anexos">
               <input type="file" multiple
                      accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
                      aria-label="Anexar arquivos"
@@ -184,7 +186,7 @@
   <!-- Painel de leituras -->
   @if (leiturasDe(); as lc) {
     <div class="ps-scrim on" (click)="fecharLeituras()"></div>
-    <div class="ps-drawer on !w-[min(560px,100%)]" data-painel-leituras role="dialog" aria-label="Leituras do comunicado">
+    <div class="ps-drawer on !w-[min(560px,100%)]" data-painel-leituras appFocoModal (fechar)="fecharLeituras()" aria-label="Leituras do comunicado">
       <div class="ps-drawer-head gap-3">
         <div class="min-w-0">
           <h2 class="ps-h2">Leituras</h2>
