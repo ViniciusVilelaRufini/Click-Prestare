@@ -590,12 +590,38 @@ ps-if{display:contents}ps-if[hidden]{display:none!important}
   .fi-pre{margin:0;padding:0;list-style:none;border-top:1px solid var(--line-100)}
   .fi-pre li{display:flex;justify-content:space-between;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line-100);font-size:13px;color:var(--ink-muted)}
   .fi-pre li b{font-weight:500;color:var(--ink);text-align:right}
+  /* Sistema do porteiro: bloco da IA no cadastro e tela de exemplo do console. */
+  .porteiro-ia{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:56px;align-items:center;margin-top:56px;padding:40px;border:1px solid var(--line-100);border-top:2px solid var(--brand);background:var(--bg-000)}
+  .porteiro-ia .h2{margin-top:20px;max-width:18ch}
+  .porteiro-ia .browser{margin-top:0}
+  .ia-lista{list-style:none;margin:28px 0 0;padding:0;display:flex;flex-direction:column;gap:16px}
+  .ia-lista li{display:flex;gap:12px;color:var(--ink-muted)}
+  .ia-lista li svg.i{width:16px;height:16px;margin-top:5px;color:var(--brand-ink)}
+  .ia-lista b{display:block;font-family:var(--font-display);font-weight:600;font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);margin-bottom:2px}
+  .cad-ia{padding:20px;display:flex;flex-direction:column;gap:18px}
+  .ci-topo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;padding-bottom:14px;border-bottom:1px solid var(--line-100)}
+  .ci-topo b{font-family:var(--font-display);font-weight:600;font-size:16px;letter-spacing:.12em;text-transform:uppercase}
+  .ci-topo>span{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-muted)}
+  .ci-corpo{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:20px}
+  .ci-campos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  .ci-campo{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .ci-valor{height:40px;display:flex;align-items:center;padding:0 12px;background:var(--bg-200);border:1px solid var(--line-200);font-size:14px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ci-campo small{font-size:12px;color:var(--brand-ink)}
+  .ci-fotos{display:flex;flex-direction:column;gap:10px}
+  .ci-foto{border:1px solid var(--line-200);background:var(--bg-200);padding:12px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .ci-foto svg{width:72px;height:72px;fill:none;stroke:var(--ink-muted);stroke-width:1.5;stroke-linecap:round}
+  .ci-foto>span{display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:1.3;color:var(--ink-muted);text-align:center}
+  .ci-btn{height:36px;display:flex;align-items:center;justify-content:center;padding:0 14px;border:1px solid var(--line-200);font-family:var(--font-display);font-weight:600;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink)}
+  .ci-acoes{display:flex;justify-content:flex-end;gap:8px;padding-top:14px;border-top:1px solid var(--line-100)}
+  .ci-salvar{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+  @media (max-width:1100px){.porteiro-ia{grid-template-columns:minmax(0,1fr);gap:40px}}
+  @media (max-width:560px){.porteiro-ia{padding:24px 16px}.ci-corpo,.ci-campos{grid-template-columns:minmax(0,1fr)}.ci-fotos{flex-direction:row;align-items:stretch}.ci-foto{flex:1}.ci-fotos .ci-btn{flex:1;height:auto}}
   .autonoma-cta{margin-top:64px;padding-top:40px;border-top:1px solid var(--line-100)}
   .autonoma-cta .lead{margin-top:12px}
   @media (max-width:900px){.autonoma{grid-template-columns:minmax(0,1fr);gap:40px}.autonoma figure{max-width:300px;width:100%;margin-inline:auto}}
   @media (max-width:560px){.autonoma .steps{grid-template-columns:minmax(0,1fr);row-gap:0}}
 
-  @media (max-width:1460px){nav.main{display:none}.menu-btn{display:inline-flex}.hbtns{margin-left:auto}}
+  @media (max-width:1500px){nav.main{display:none}.menu-btn{display:inline-flex}.hbtns{margin-left:auto}}
   @media (min-width:901px) and (max-width:1100px){:root{--fone:210px}}
   @media (max-width:1080px){.sec4{grid-template-columns:1fr 1fr}.more-mods{grid-template-columns:1fr 1fr}}
   @media (max-width:900px){
@@ -677,7 +703,7 @@ ps-if{display:contents}ps-if[hidden]{display:none!important}
       <nav class="main" aria-label="Seções">
         <a href="/sindico/">Para o síndico</a>
         <a href="#app">Para o morador</a>
-        <a href="#portaria-app">App do porteiro</a>
+        <a href="#portaria-app">Sistema do porteiro</a>
         <a href="#portaria-autonoma">Portaria autônoma</a>
         <a href="#reconhecimento-facial">Facial e LGPD</a>
         <a href="/precos/">Preços</a>
@@ -695,7 +721,7 @@ ps-if{display:contents}ps-if[hidden]{display:none!important}
     <div class="mnav">
       <a href="/sindico/" class="item" data-on-click="fecharMenu">Para o síndico<small>App, sistema web, relatórios e preço</small></a>
       <a class="item" href="#app" data-on-click="fecharMenu">Para o morador<small>Visitantes, encomendas e a conta do condomínio</small></a>
-      <a class="item" href="#portaria-app" data-on-click="fecharMenu">App do porteiro<small>Turno, mudanças, comunicados e ocorrências</small></a>
+      <a class="item" href="#portaria-app" data-on-click="fecharMenu">Sistema do porteiro<small>O console da portaria, com a IA ajudando no cadastro</small></a>
       <a class="item" href="#portaria-autonoma" data-on-click="fecharMenu">Portaria autônoma<small>A IA atende no portão e o morador autoriza pelo app</small></a>
       <a class="item" href="#reconhecimento-facial" data-on-click="fecharMenu">Facial e LGPD<small>Consentimento e alternativa a quem recusar</small></a>
       <a class="item" href="/precos/" data-on-click="fecharMenu">Preços<small>Tabela por faixa de unidades</small></a>
@@ -921,19 +947,54 @@ ps-if{display:contents}ps-if[hidden]{display:none!important}
     </div>
   </div></section>
 
-  <section id="portaria-app" class="faixa cont"><div class="wrap">
+  <section id="portaria-app" class="faixa cont" aria-labelledby="porteiro-titulo"><div class="wrap">
     <div class="split">
-      <div><div class="eyebrow">App do porteiro</div><h2 class="h2 rv">O sistema de portaria <span>no celular do porteiro</span></h2></div>
+      <div><div class="eyebrow">Sistema do porteiro</div><h2 id="porteiro-titulo" class="h2 rv">O sistema de portaria <span>no computador da portaria</span></h2></div>
       <div class="rv">
-        <p class="lead lead-top">O mesmo sistema do console, na mão de quem está no posto: o turno começa com os números do dia e segue com mudanças, comunicados e ocorrências.</p>
-        <span class="hint">Clique em um item para ver a tela e o que ela faz</span>
+        <p class="lead lead-top">O console roda no navegador do computador que já existe na portaria. Nele o porteiro libera visitante, recebe encomendas, atende o facial do portão e registra o turno.</p>
+        <span class="hint">Também no app, para quem está fora do posto: o perfil Funcionário leva portaria, ocorrências e rotinas para o celular.</span>
+      </div>
+    </div>
+    <div class="porteiro-ia rv">
+      <div>
+        <span class="selo">Com IA no cadastro</span>
+        <h3 class="h2 h2-sm">A IA preenche, <span>o porteiro confere</span></h3>
+        <ul class="ia-lista">
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>Na ligação com o facial</b>a IA escuta a conversa e preenche o nome e o CPF do visitante, com a marca “ouvido pela IA — confira”.</span></li>
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>Ler documento</b>lê o RG ou a CNH da foto e preenche nome, CPF e data de nascimento. O que o porteiro já digitou não é trocado.</span></li>
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>Câmera guiada</b>orienta a foto do rosto (chegue mais perto, centralize, falta luz) para ela servir no facial, e o sistema avisa quando a pessoa já tem cadastro.</span></li>
+        </ul>
+        <p class="lead"><strong>O porteiro confere antes de salvar.</strong> A IA sugere; quem decide o cadastro é a portaria.</p>
+      </div>
+      <div class="browser">
+        <div class="bar"><i></i><i></i><i></i><span>Console da portaria · ligação do facial</span></div>
+        <div class="cad-ia" role="img" aria-label="Tela de exemplo do console: cadastro do visitante Carlos Exemplo durante a ligação do facial, com nome e CPF marcados como ouvidos pela IA para o porteiro conferir, data de nascimento lida do documento e o botão Salvar. Dados fictícios.">
+          <div class="ci-topo"><b>Cadastro do visitante</b><span><span class="dot ok pulse"></span>IA ouvindo a ligação</span></div>
+          <div class="ci-corpo">
+            <div class="ci-campos">
+              <div class="ci-campo"><span class="label">Nome</span><span class="ci-valor">Carlos Exemplo</span><small>ouvido pela IA — confira</small></div>
+              <div class="ci-campo"><span class="label">CPF</span><span class="ci-valor">123.***.***-00</span><small>ouvido pela IA — confira</small></div>
+              <div class="ci-campo"><span class="label">Nascimento</span><span class="ci-valor">12/03/1985</span><small>lido do documento — confira</small></div>
+              <div class="ci-campo"><span class="label">Para quem</span><span class="ci-valor">Bloco A · Apto 12</span></div>
+            </div>
+            <div class="ci-fotos">
+              <div class="ci-foto"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 20V10h10M54 20V10H44M10 44v10h10M54 44v10H44"/><ellipse cx="32" cy="28" rx="9" ry="11"/><path d="M18 52c3-9 25-9 28 0"/></svg><span><span class="dot ok"></span>Foto boa para o facial</span></div>
+              <span class="ci-btn">Ler documento</span>
+            </div>
+          </div>
+          <div class="ci-acoes"><span class="ci-btn">Cancelar</span><span class="ci-btn ci-salvar">Salvar</span></div>
+        </div>
       </div>
     </div>
     <div class="sec4 rv">
-      <button type="button" data-on-click="abrirPorteiroInicio"><span class="icobox"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span><span class="h3">Início do turno</span><span class="desc">Os números do condomínio agora</span></button>
-      <button type="button" data-on-click="abrirPorteiroMudancas"><span class="icobox"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg></span><span class="h3">Agendamentos de mudança</span><span class="desc">Aceitar ou recusar em um toque</span></button>
-      <button type="button" data-on-click="abrirPorteiroComunicados"><span class="icobox"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span><span class="h3">Comunicados</span><span class="desc">O mesmo aviso que o morador vê</span></button>
-      <button type="button" data-on-click="abrirPorteiroOcorrencias"><span class="icobox"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span><span class="h3">Abertura de ocorrências</span><span class="desc">Registrada na hora, com prazo</span></button>
+      <div><h3 class="h3">Painel do dia</h3><p>O dashboard abre com o movimento do condomínio e o atalho para liberar visitante.</p></div>
+      <div><h3 class="h3">Visitantes e prestadores</h3><p>Cadastro, nova visita, entrada e saída, com o documento mascarado na lista.</p></div>
+      <div><h3 class="h3">Encomendas e delivery</h3><p>Recebimento com aviso ao morador no app, retirada registrada e a fila do delivery.</p></div>
+      <div><h3 class="h3">Interfone com o facial</h3><p>Nos condomínios com o módulo, a chamada do facial do portão toca no computador da portaria.</p></div>
+      <div><h3 class="h3">Moradores e unidades</h3><p>Moradores, apartamentos e veículos para consultar na hora de liberar.</p></div>
+      <div><h3 class="h3">Ocorrências e comunicados</h3><p>Ocorrência aberta com prazo e o comunicado que o morador vê no app.</p></div>
+      <div><h3 class="h3">Saúde do condomínio</h3><p>O que está pendente agora, como morador sem o app, com o botão Resolver quando a correção é simples.</p></div>
+      <div><h3 class="h3">Pedir ajuda</h3><p>Passo a passo das telas e conversa com o suporte sem sair do console.</p></div>
     </div>
   </div></section>
 

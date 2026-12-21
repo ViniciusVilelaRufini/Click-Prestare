@@ -615,9 +615,9 @@ describe('seção portaria autônoma na /sobre', () => {
     expect(autonoma).toBeGreaterThan(porteiro);
     expect(facial).toBeGreaterThan(autonoma);
   });
-  it('menu do topo e menu do celular levam à seção, entre "App do porteiro" e "Facial e LGPD"', () => {
+  it('menu do topo e menu do celular levam à seção, entre "Sistema do porteiro" e "Facial e LGPD"', () => {
     const nav = sobre().match(/<nav class="main"[\s\S]*?<\/nav>/)![0];
-    expect(nav).toMatch(/href="#portaria-app">App do porteiro<\/a>\s*<a href="#portaria-autonoma">Portaria autônoma<\/a>\s*<a href="#reconhecimento-facial">/);
+    expect(nav).toMatch(/href="#portaria-app">Sistema do porteiro<\/a>\s*<a href="#portaria-autonoma">Portaria autônoma<\/a>\s*<a href="#reconhecimento-facial">/);
     const mnav = sobre().match(/<div class="mnav">[\s\S]*?<\/div>/)![0];
     const ordem = ['href="#portaria-app"', 'href="#portaria-autonoma"', 'href="#reconhecimento-facial"'].map((h) => mnav.indexOf(h));
     expect(ordem[0]).toBeGreaterThan(0);
@@ -665,6 +665,45 @@ describe('seção portaria autônoma na /sobre', () => {
     expect(sm).toContain('/precos/</loc><lastmod>2026-12-21</lastmod>');
     expect(sobre()).toContain('"dateModified":"2026-12-21"');
     expect(p).toContain('"dateModified":"2026-12-21"');
+  });
+});
+
+describe('seção Sistema do porteiro na /sobre', () => {
+  // A âncora continua #portaria-app: é a dos anúncios e do ?ir=portaria-app.
+  const secao = () => sobre().match(/<section id="portaria-app"[\s\S]*?<\/section>/)![0];
+  it('título e menus dizem "Sistema do porteiro" e falam do computador da portaria', () => {
+    const s = secao();
+    expect(s).toContain('<div class="eyebrow">Sistema do porteiro</div>');
+    expect(s).toMatch(/<h2 id="porteiro-titulo" class="h2 rv">O sistema de portaria <span>no computador da portaria<\/span><\/h2>/);
+    expect(sobre()).toContain('href="#portaria-app">Sistema do porteiro</a>');
+    expect(sobre()).toMatch(/href="#portaria-app" data-on-click="fecharMenu">Sistema do porteiro</);
+    expect(texto(s)).not.toContain('no celular do porteiro');
+  });
+  it('destaca a IA no cadastro, sempre com a conferência do porteiro', () => {
+    const t = texto(secao());
+    ['a IA escuta a conversa e preenche o nome e o CPF', 'Ler documento', 'RG ou a CNH', 'data de nascimento', 'Câmera guiada', 'já tem cadastro', 'O porteiro confere antes de salvar.'].forEach((f) => expect(t).toContain(f));
+  });
+  it('os textos da tela de exemplo são os do console', () => {
+    const t = texto(secao());
+    expect(t).toContain('ouvido pela IA — confira');
+    expect(t).toContain('lido do documento — confira');
+    const cad = readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/interfone/cadastro-chamada.component.ts'), 'utf8');
+    expect(cad).toContain('ouvido pela IA — confira');
+    expect(readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/shared/leitura-documento.util.ts'), 'utf8')).toContain("'lido do documento — confira'");
+    expect(readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/shared/ler-documento.component.ts'), 'utf8')).toContain("TEXTO_LER_DOCUMENTO = 'Ler documento'");
+  });
+  it('tela de computador com dados fictícios e descrição acessível, sem as telas de celular', () => {
+    const s = secao();
+    expect(s).toMatch(/class="cad-ia" role="img" aria-label="[^"]*Carlos Exemplo[^"]*Dados fictícios\."/);
+    expect(s).toContain('123.***.***-00');
+    expect(s).not.toContain('abrirPorteiro');
+    expect(s).not.toContain('porteiro-inicio');
+  });
+  it('cita o app do funcionário numa linha', () => {
+    expect(texto(secao())).toContain('Também no app, para quem está fora do posto');
+    const perfil = readFileSync(join(process.cwd(), '../click-cond-app/click-cond-app/lib/pages/perfil_choice.dart'), 'utf8');
+    expect(perfil).toContain("titulo: 'Funcionário'");
+    expect(perfil).toContain("descricao: 'Portaria, ocorrências e rotinas'");
   });
 });
 
