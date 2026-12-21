@@ -271,75 +271,14 @@ class _NewComunicadoPageState extends State<NewComunicado> {
   void _setLoading(bool v) { if (mounted) setState(() => _isLoading = v); }
 
   Future<void> _escolherUnidades() async {
-    final escolhidas = Set<int>.from(_unidades);
-    final busca = TextEditingController();
-    final confirmou = await showModalBottomSheet<bool>(
+    final escolhidas = await showModalBottomSheet<Set<int>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          final termo = busca.text.trim().toLowerCase();
-          final visiveis = termo.isEmpty
-              ? _unidadesDisp
-              : _unidadesDisp.where((u) => u.rotulo.toLowerCase().contains(termo)).toList();
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.8,
-              child: Padding(
-                padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.sm),
-                      child: AppInput(
-                        label: 'Buscar unidade',
-                        controller: busca,
-                        prefixIcon: PhosphorIcons.magnifyingGlass,
-                        onChanged: (_) => setSheet(() {}),
-                      ),
-                    ),
-                    Expanded(
-                      child: visiveis.isEmpty
-                          ? Center(child: Text('Nenhuma unidade encontrada.', style: AppTypography.caption(ctx)))
-                          : ListView.builder(
-                              itemCount: visiveis.length,
-                              itemBuilder: (_, i) {
-                                final u = visiveis[i];
-                                return CheckboxListTile(
-                                  value: escolhidas.contains(u.idApto),
-                                  title: Text(u.rotulo, style: AppTypography.body(ctx)),
-                                  activeColor: AppColors.brand,
-                                  checkColor: AppColors.onBrand,
-                                  onChanged: (v) => setSheet(() {
-                                    if (v == true) {
-                                      escolhidas.add(u.idApto);
-                                    } else {
-                                      escolhidas.remove(u.idApto);
-                                    }
-                                  }),
-                                );
-                              },
-                            ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: AppButton(
-                        label: escolhidas.length == 1 ? 'Usar 1 unidade' : 'Usar ${escolhidas.length} unidades',
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+      builder: (_) => _EscolherUnidadesSheet(unidades: _unidadesDisp, iniciais: _unidades),
     );
-    busca.dispose();
-    if (confirmou == true && mounted) {
+    if (escolhidas != null && mounted) {
       setState(() {
         _unidades
           ..clear()
@@ -549,6 +488,118 @@ class _NewComunicadoPageState extends State<NewComunicado> {
             ],
             const SizedBox(height: AppSpacing.xl),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Folha de escolha das unidades. Dona do controller da busca: descartá-lo logo
+/// depois do `await` quebrava a animação de fechar (TextField ainda montado).
+class _EscolherUnidadesSheet extends StatefulWidget {
+  final List<UnidadeDestino> unidades;
+  final Set<int> iniciais;
+  const _EscolherUnidadesSheet({required this.unidades, required this.iniciais});
+
+  @override
+  State<_EscolherUnidadesSheet> createState() => _EscolherUnidadesSheetState();
+}
+
+class _EscolherUnidadesSheetState extends State<_EscolherUnidadesSheet> {
+  final _busca = TextEditingController();
+  late final Set<int> _escolhidas = Set<int>.from(widget.iniciais);
+
+  @override
+  void dispose() {
+    _busca.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visiveis = unidadesVisiveis(widget.unidades, _busca.text);
+    final comBusca = _busca.text.trim().isNotEmpty;
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.8,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.sm),
+                child: AppInput(
+                  label: 'Buscar unidade',
+                  controller: _busca,
+                  prefixIcon: PhosphorIcons.magnifyingGlass,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.sm),
+                child: Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    AppButton(
+                      label: rotuloMarcarTodas(visiveis.length, comBusca: comBusca),
+                      size: AppButtonSize.sm,
+                      variant: AppButtonVariant.secondary,
+                      fullWidth: false,
+                      onPressed: visiveis.isEmpty
+                          ? null
+                          : () => setState(() => _escolhidas.addAll(visiveis.map((u) => u.idApto))),
+                    ),
+                    AppButton(
+                      label: 'Limpar',
+                      size: AppButtonSize.sm,
+                      variant: AppButtonVariant.secondary,
+                      fullWidth: false,
+                      onPressed: _escolhidas.isEmpty ? null : () => setState(_escolhidas.clear),
+                    ),
+                    for (final g in blocosDasUnidades(widget.unidades))
+                      AppButton(
+                        label: 'Marcar bloco ${g.bloco}',
+                        size: AppButtonSize.sm,
+                        variant: AppButtonVariant.secondary,
+                        fullWidth: false,
+                        onPressed: () => setState(() => _escolhidas.addAll(g.ids)),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: visiveis.isEmpty
+                    ? Center(child: Text('Nenhuma unidade encontrada.', style: AppTypography.caption(context)))
+                    : ListView.builder(
+                        itemCount: visiveis.length,
+                        itemBuilder: (_, i) {
+                          final u = visiveis[i];
+                          return CheckboxListTile(
+                            value: _escolhidas.contains(u.idApto),
+                            title: Text(u.rotulo, style: AppTypography.body(context)),
+                            activeColor: AppColors.brand,
+                            checkColor: AppColors.onBrand,
+                            onChanged: (v) => setState(() {
+                              if (v == true) {
+                                _escolhidas.add(u.idApto);
+                              } else {
+                                _escolhidas.remove(u.idApto);
+                              }
+                            }),
+                          );
+                        },
+                      ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: AppButton(
+                  label: _escolhidas.length == 1 ? 'Usar 1 unidade' : 'Usar ${_escolhidas.length} unidades',
+                  onPressed: () => Navigator.of(context).pop(_escolhidas),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -298,4 +298,58 @@ void main() {
     expect(corpo['docs'], isEmpty);
     expect(find.text('Bloco não encontrado neste condomínio.'), findsOneWidget);
   });
+
+  testWidgets('novo: unidades com Marcar todas, busca (só as visíveis), Limpar e Marcar bloco', (tester) async {
+    entrarComoSindico();
+    servir({
+      '/comunicados/destinos': (_) => {
+            'blocos': ['A', 'B'],
+            'unidades': [
+              {'id_apto': 11, 'rotulo': 'A 101', 'bloco': 'A'},
+              {'id_apto': 12, 'rotulo': 'A 102', 'bloco': 'A'},
+              {'id_apto': 13, 'rotulo': 'B 201', 'bloco': 'B'},
+              {'id_apto': 14, 'rotulo': 'Casa 1', 'bloco': null},
+            ],
+          },
+      '/comunicados/insert': (_) => {'id': 5},
+    });
+    await abrir(tester, const NewComunicado(isEdit: false));
+    await tester.enterText(find.byType(TextField).at(0), 'Aviso');
+    await tester.enterText(find.byType(TextField).at(1), 'Texto');
+    await tester.tap(find.text('UNIDADES'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ESCOLHER UNIDADES'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('MARCAR TODAS'));
+    await tester.pumpAndSettle();
+    expect(find.text('USAR 4 UNIDADES'), findsOneWidget);
+    await tester.tap(find.text('LIMPAR'));
+    await tester.pumpAndSettle();
+    expect(find.text('USAR 0 UNIDADES'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, 'a 10');
+    await tester.pumpAndSettle();
+    expect(find.text('MARCAR TODAS'), findsNothing);
+    await tester.tap(find.text('MARCAR AS 2 VISÍVEIS'));
+    await tester.pumpAndSettle();
+    expect(find.text('USAR 2 UNIDADES'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MARCAR BLOCO B'));
+    await tester.pumpAndSettle();
+    expect(find.text('USAR 3 UNIDADES'), findsOneWidget);
+    await tester.tap(find.text('USAR 3 UNIDADES'));
+    await tester.pumpAndSettle();
+
+    final salvar = find.text('SALVAR');
+    await tester.ensureVisible(salvar);
+    await tester.tap(salvar);
+    await tester.pumpAndSettle();
+    final insert = pedidos.where((r) => r.url.path.endsWith('/comunicados/insert')).single;
+    final corpo = jsonDecode(insert.body)['comunicado'] as Map;
+    expect(corpo['alvo'], 'unidades');
+    expect((corpo['unidades'] as List).toSet(), {11, 12, 13});
+  });
 }

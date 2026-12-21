@@ -293,4 +293,31 @@ void main() {
       expect(req.url.path, endsWith('/comunicados/destinos'));
     });
   });
+
+  group('marcar unidades', () {
+    const unidades = [
+      UnidadeDestino(idApto: 11, rotulo: 'Bloco A - 101', bloco: 'A'),
+      UnidadeDestino(idApto: 12, rotulo: 'Bloco A - 102', bloco: ' a '),
+      UnidadeDestino(idApto: 13, rotulo: 'Bloco B - 201', bloco: 'B'),
+      UnidadeDestino(idApto: 14, rotulo: '301'),
+    ];
+
+    test('unidadesVisiveis: sem busca todas; com busca pelo rótulo, sem caixa', () {
+      expect(unidadesVisiveis(unidades, '').length, 4);
+      expect(unidadesVisiveis(unidades, '  bloco a ').map((u) => u.idApto), [11, 12]);
+    });
+
+    test('blocosDasUnidades: um por bloco (sem caixa/espaço), na ordem, sem unidade sem bloco', () {
+      final g = blocosDasUnidades(unidades);
+      expect(g.map((b) => b.bloco), ['A', 'B']);
+      expect(g.first.ids, [11, 12]);
+      expect(g.last.ids, [13]);
+    });
+
+    test('rótulo: "Marcar todas" sem busca, "Marcar as N visíveis" com busca', () {
+      expect(rotuloMarcarTodas(4, comBusca: false), 'Marcar todas');
+      expect(rotuloMarcarTodas(2, comBusca: true), 'Marcar as 2 visíveis');
+      expect(rotuloMarcarTodas(1, comBusca: true), 'Marcar a 1 visível');
+    });
+  });
 }

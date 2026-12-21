@@ -173,6 +173,35 @@ class UnidadeDestino {
   const UnidadeDestino({required this.idApto, required this.rotulo, this.bloco});
 }
 
+/// Unidades que a busca mostra (pelo rótulo, sem caixa). Busca vazia = todas.
+List<UnidadeDestino> unidadesVisiveis(List<UnidadeDestino> unidades, String busca) {
+  final termo = busca.trim().toLowerCase();
+  if (termo.isEmpty) return unidades;
+  return unidades.where((u) => u.rotulo.toLowerCase().contains(termo)).toList();
+}
+
+/// Um "Marcar bloco X" por bloco das unidades, na ordem em que aparecem. Bloco
+/// comparado sem caixa e sem espaço sobrando (mesma regra da API); o nome
+/// exibido é o primeiro cadastrado. Unidade sem bloco não entra.
+List<({String bloco, List<int> ids})> blocosDasUnidades(List<UnidadeDestino> unidades) {
+  final nomes = <String, String>{};
+  final ids = <String, List<int>>{};
+  for (final u in unidades) {
+    final nome = (u.bloco ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (nome.isEmpty) continue;
+    final chave = nome.toLowerCase();
+    nomes.putIfAbsent(chave, () => nome);
+    ids.putIfAbsent(chave, () => []).add(u.idApto);
+  }
+  return [for (final k in nomes.keys) (bloco: nomes[k]!, ids: ids[k]!)];
+}
+
+/// Rótulo do "marcar todas": com busca ativa, diz que marca só as visíveis.
+String rotuloMarcarTodas(int visiveis, {required bool comBusca}) {
+  if (!comBusca) return 'Marcar todas';
+  return visiveis == 1 ? 'Marcar a 1 visível' : 'Marcar as $visiveis visíveis';
+}
+
 // ---------------------------------------------------------------- rotas
 
 const _kFalhaConexao = 'Falha de comunicação com o servidor. Verifique sua conexão.';
