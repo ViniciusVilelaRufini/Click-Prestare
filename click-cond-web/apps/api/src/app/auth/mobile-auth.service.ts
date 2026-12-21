@@ -2674,15 +2674,24 @@ export class MobileAuthService {
         lista.push({ id_apto: v.id_apto, bloco: v.apartamento?.bloco ?? null, apto: v.apartamento?.apto ?? null });
         unidadesPorCond.set(cond, lista);
       }
-      const candidatos = await this.prisma.comunicados.findMany({
-        where: { id_condominio: { in: condIds }, created_at: { gte: cutoff } },
-        orderBy: { created_at: 'desc' },
-        take: 100,
-        include: { destinos: { select: { bloco: true, id_apto: true } } },
-      });
-      const comunicados = candidatos
-        .filter((c) => contaVeComunicado(c, c.destinos, unidadesPorCond.get(c.id_condominio) ?? []))
-        .slice(0, 20);
+      // Filtra depois de buscar: o recorte pode esconder quase tudo de uma página.
+      // Busca em páginas de 100 até juntar 20 visíveis ou acabar (teto de 5).
+      const PAGINA = 100;
+      const comunicados: any[] = [];
+      for (let pagina = 0; pagina < 5 && comunicados.length < 20; pagina++) {
+        const candidatos = await this.prisma.comunicados.findMany({
+          where: { id_condominio: { in: condIds }, created_at: { gte: cutoff } },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          skip: pagina * PAGINA,
+          take: PAGINA,
+          include: { destinos: { select: { bloco: true, id_apto: true } } },
+        });
+        for (const c of candidatos) {
+          if (contaVeComunicado(c, c.destinos, unidadesPorCond.get(c.id_condominio) ?? [])) comunicados.push(c);
+        }
+        if (candidatos.length < PAGINA) break;
+      }
+      comunicados.length = Math.min(comunicados.length, 20);
       for (const c of comunicados) {
         itens.push({
           id: `comunicado-${c.id}`,

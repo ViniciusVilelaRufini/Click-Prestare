@@ -532,6 +532,7 @@ export class ComunicadosService {
    * ainda não leram. Os números são os mesmos da contagem `leitura`.
    */
   async leituras(idCondominio: number, id: number, user?: JwtPayload) {
+    exigirIdValido(id);
     const { c, porUnidade, faltam } = await this.comunicadoDoPainel(idCondominio, id, user, 'ver leituras de comunicado');
     const rotuloAtual = new Map(porUnidade.destinatarias.map((u) => [u.id_apto, textoUnidade(u.apto, u.bloco)]));
     const leram = [...(c.leituras ?? [])]
@@ -562,6 +563,7 @@ export class ComunicadosService {
    * e nada vai para a auditoria.
    */
   async lembrar(idCondominio: number, id: number, user?: JwtPayload): Promise<{ enviados: number }> {
+    exigirIdValido(id);
     const { c, faltam } = await this.comunicadoDoPainel(idCondominio, id, user, 'enviar lembrete de comunicado');
     if (faltam.length === 0) throw new BadRequestException('Todas as unidades já leram.');
 
