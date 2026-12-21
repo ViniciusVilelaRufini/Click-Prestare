@@ -50,6 +50,7 @@ const PAGINAS = [
   'livro-de-portaria-digital/index.html',
   'reconhecimento-facial-condominio/index.html',
   'aplicativo-para-condominio/index.html',
+  'vantagens/index.html',
 ];
 try {
   const fonteCss = readFileSync(join(SAIDA, 'paginas.css'), 'utf8');

@@ -18,6 +18,7 @@ Módulo adicional de portaria autônoma com IA (sob consulta): quando não há n
 - [Livro de portaria digital](https://www.prestarecondominios.com.br/livro-de-portaria-digital/): o que fica registrado, quem altera e como exportar
 - [Reconhecimento facial e LGPD](https://www.prestarecondominios.com.br/reconhecimento-facial-condominio/): consentimento, alternativa para quem recusa e terminais
 - [Aplicativo para condomínio](https://www.prestarecondominios.com.br/aplicativo-para-condominio/): o app do morador, Prestare IA, download e dúvidas
+- [Vantagens](https://www.prestarecondominios.com.br/vantagens/): suporte que corrige pelo chat, saúde do condomínio, QR de entregas no portão, ocupação das áreas de lazer, assembleia pelo app e fotos melhores para o facial
 - [Quem somos](https://www.prestarecondominios.com.br/quem-somos/): dados da empresa e contato
 
 ## Documentos

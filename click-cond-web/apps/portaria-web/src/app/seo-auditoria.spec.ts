@@ -6,7 +6,7 @@ const sobre = () => readFileSync(pub('sobre/index.html'), 'utf8');
 const sindico = () => readFileSync(pub('sindico/index.html'), 'utf8');
 const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const jsonLd = () => JSON.parse(sobre().match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
-const NOVAS = ['/quem-somos/', '/controle-de-acesso-condominio/', '/precos/', '/controle-de-visitantes-condominio/', '/livro-de-portaria-digital/', '/reconhecimento-facial-condominio/', '/aplicativo-para-condominio/'];
+const NOVAS = ['/quem-somos/', '/controle-de-acesso-condominio/', '/precos/', '/controle-de-visitantes-condominio/', '/livro-de-portaria-digital/', '/reconhecimento-facial-condominio/', '/aplicativo-para-condominio/', '/vantagens/'];
 const pagina = (rota: string) => readFileSync(pub(rota.slice(1) + 'index.html'), 'utf8');
 const regras = () => JSON.parse(readFileSync(join(process.cwd(), '../docs/operacao/amplify-regras.json'), 'utf8')) as { source: string; target: string; status: string }[];
 
@@ -704,6 +704,58 @@ describe('seção Sistema do porteiro na /sobre', () => {
     const perfil = readFileSync(join(process.cwd(), '../click-cond-app/click-cond-app/lib/pages/perfil_choice.dart'), 'utf8');
     expect(perfil).toContain("titulo: 'Funcionário'");
     expect(perfil).toContain("descricao: 'Portaria, ocorrências e rotinas'");
+  });
+});
+
+describe('página /vantagens/', () => {
+  const html = () => pagina('/vantagens/');
+  it('SEO: title, description, canonical, H1 e data de atualização', () => {
+    const h = html();
+    expect(h.match(/<title>([^<]+)<\/title>/)![1]).toBe('Vantagens do sistema de portaria para condomínio | Prestare Gestão');
+    expect(h).toContain('<link rel="canonical" href="https://www.prestarecondominios.com.br/vantagens/">');
+    expect(h.match(/<meta name="description" content="([^"]+)"/)![1]).not.toContain('R$');
+    expect(h.match(/<h1>([^<]+)<\/h1>/)![1]).toBe('Vantagens do sistema de portaria Prestare');
+    expect(h).toMatch(/<p class="pg-data">[^<]*<time datetime="2026-12-21">/);
+    const g = JSON.parse(h.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1])['@graph'];
+    expect(g.find((n: { '@type': string }) => n['@type'] === 'WebPage').dateModified).toBe('2026-12-21');
+  });
+  it('um bloco por diferencial, cada um com H2, texto e mini-tela acessível', () => {
+    const h = html();
+    ['suporte', 'saude', 'qr-entregas', 'ocupacao', 'assembleia', 'fotos'].forEach((id) => {
+      const ini = h.indexOf(`<section id="${id}" class="pg-van">`);
+      expect([id, ini > 0]).toEqual([id, true]);
+      const sec = h.slice(ini, h.indexOf('</section>', ini));
+      expect([id, /<h2>[^<]+<\/h2>/.test(sec)]).toEqual([id, true]);
+      expect([id, /class="mt[^"]*" role="img" aria-label="[^"]*Dados fictícios\."/.test(sec)]).toEqual([id, true]);
+    });
+    const t = texto(h);
+    ['Pedir ajuda', 'Encerrar', 'desligar esse acesso direto', 'Resolver', 'QR colado no portão', 'Depende de configuração', 'recomeça todo dia à meia-noite', 'ata em PDF', 'mesmo rosto aparece em dois cadastros'].forEach((f) => expect(t).toContain(f));
+  });
+  it('fecha com Pedir orçamento e links para /sobre/ e /precos/', () => {
+    const cta = html().match(/<section class="pg-cta">[\s\S]*?<\/section>/)![0];
+    expect(cta).toContain('<a class="btn" href="/sobre/#contato">Pedir orçamento');
+    expect(cta).toContain('href="/sobre/"');
+    expect(cta).toContain('href="/precos/"');
+  });
+  it('sem dados reais nem promessas absolutas', () => {
+    const t = texto(html()).toLowerCase();
+    ['rufini', 'vinicius', 'boa vista', '100%', 'nunca falha', '24h', 'remota'].forEach((f) => expect([f, t.includes(f)]).toEqual([f, false]));
+    expect(texto(html())).toContain('Carlos Exemplo');
+  });
+  it('/sobre leva à página: área #vantagens com 6 cartões, botão, menu do celular e rodapé', () => {
+    const s = sobre();
+    const area = s.match(/<div id="vantagens">[\s\S]*?<\/div>\s*<\/div>/)![0];
+    expect(area.match(/<div class="card">/g)!.length).toBe(6);
+    expect(s).toContain('<a class="btn sec" href="/vantagens/">Ver todas as vantagens');
+    expect(s).toMatch(/<a class="item" href="\/vantagens\/" data-on-click="fecharMenu">Vantagens</);
+    expect(s).toContain('<li><a href="/vantagens/">Vantagens</a></li>');
+    const dif = s.match(/<section id="diferenciais"[\s\S]*?<\/section>/)![0];
+    expect(dif).toContain('<div id="vantagens">');
+  });
+  it('sitemap, llms.txt e build incluem a página', () => {
+    expect(readFileSync(pub('sitemap.xml'), 'utf8')).toContain('/vantagens/</loc><lastmod>2026-12-21</lastmod>');
+    expect(readFileSync(pub('llms.txt'), 'utf8')).toContain('(https://www.prestarecondominios.com.br/vantagens/)');
+    expect(readFileSync(join(process.cwd(), 'scripts/minificar-landing.mjs'), 'utf8')).toContain("'vantagens/index.html'");
   });
 });
 
