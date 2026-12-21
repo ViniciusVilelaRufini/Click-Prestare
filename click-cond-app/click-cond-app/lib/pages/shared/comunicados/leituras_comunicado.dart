@@ -56,8 +56,8 @@ class _LeiturasComunicadoState extends State<LeiturasComunicado> {
     final r = await apiLembreteComunicado(widget.id);
     if (!mounted) return;
     setState(() => _lembrando = false);
-    if (r.enviados != null) {
-      displayMessage(context, getText('alert_success'), mensagemLembrete(r.enviados!));
+    if (r.ok) {
+      displayMessage(context, getText('alert_success'), mensagemLembrete(r.enviados));
     } else {
       displayMessage(context, getText('alert_error'), r.erro ?? 'Não foi possível enviar o lembrete.');
     }

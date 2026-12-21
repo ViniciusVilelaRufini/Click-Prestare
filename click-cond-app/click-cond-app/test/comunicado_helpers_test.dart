@@ -197,7 +197,21 @@ void main() {
     });
   });
 
-  test('mensagemLembrete', () => expect(mensagemLembrete(3), 'Lembrete enviado para 3 pessoa(s).'));
+  test('mensagemLembrete', () {
+    expect(mensagemLembrete(3), 'Lembrete enviado para 3 pessoa(s).');
+    expect(mensagemLembrete(null), 'Lembrete enviado.');
+  });
+
+  group('tamanho conferido depois de ler (web sem tamanho antes)', () {
+    test('um arquivo acima de 10 MB', () {
+      expect(erroTamanhoLido(kMaxBytesAnexoComunicado + 1, 0), kMsgTamanhoAnexo);
+      expect(erroTamanhoLido(kMaxBytesAnexoComunicado, 0), isNull);
+    });
+    test('soma acima de 25 MB', () {
+      expect(erroTamanhoLido(9 * 1024 * 1024, 17 * 1024 * 1024), kMsgSomaAnexos);
+      expect(erroTamanhoLido(8 * 1024 * 1024, 17 * 1024 * 1024), isNull);
+    });
+  });
 
   group('rotas', () {
     late http.Request req;
@@ -214,15 +228,26 @@ void main() {
     test('lembrete devolve enviados', () async {
       responder(200, {'enviados': 4});
       final r = await apiLembreteComunicado(9);
+      expect(r.ok, isTrue);
       expect(r.enviados, 4);
       expect(r.erro, isNull);
       expect(req.url.path, endsWith('/comunicados/lembrete'));
       expect(jsonDecode(req.body), {'id': 9});
     });
 
+    test('lembrete 2xx sem JSON: enviado, sem número (não é falha de comunicação)', () async {
+      ApiClient.tokenProvider = () => 't';
+      ApiClient.client = MockClient((r) async => http.Response('', 204));
+      final r = await apiLembreteComunicado(9);
+      expect(r.ok, isTrue);
+      expect(r.enviados, isNull);
+      expect(r.erro, isNull);
+    });
+
     test('lembrete recusado traz a mensagem da API', () async {
       responder(409, {'statusCode': 409, 'message': 'Já foi enviado um lembrete nas últimas 24 horas.'});
       final r = await apiLembreteComunicado(9);
+      expect(r.ok, isFalse);
       expect(r.enviados, isNull);
       expect(r.erro, 'Já foi enviado um lembrete nas últimas 24 horas.');
     });

@@ -154,7 +154,17 @@ String? conferirAnexosEscolhidos(List<({String nome, int bytes})> arquivos, int 
   return null;
 }
 
-String mensagemLembrete(int enviados) => 'Lembrete enviado para $enviados pessoa(s).';
+/// Confere um anexo já lido (web, quando o seletor não deu o tamanho antes de
+/// carregar): [bytes] do arquivo e [somaAntes] dos novos já lidos. Mesmas mensagens.
+String? erroTamanhoLido(int bytes, int somaAntes) {
+  if (bytes > kMaxBytesAnexoComunicado) return kMsgTamanhoAnexo;
+  if (somaAntes + bytes > kMaxBytesEnvioComunicado) return kMsgSomaAnexos;
+  return null;
+}
+
+/// Sem número (resposta 2xx sem o JSON esperado) = só "Lembrete enviado.".
+String mensagemLembrete(int? enviados) =>
+    enviados == null ? 'Lembrete enviado.' : 'Lembrete enviado para $enviados pessoa(s).';
 
 class UnidadeDestino {
   final int idApto;
@@ -196,17 +206,24 @@ Future<({Map<String, dynamic>? dados, String? erro})> apiLeiturasComunicado(int 
 }
 
 /// Push "Você ainda não leu" a quem falta. 409/400 trazem a mensagem da API.
-Future<({int? enviados, String? erro})> apiLembreteComunicado(int id) async {
+/// `ok` com `enviados` nulo: a API respondeu 2xx sem o JSON esperado (enviado, sem número).
+Future<({bool ok, int? enviados, String? erro})> apiLembreteComunicado(int id) async {
   try {
     final res = await ApiClient.post(ApiConfig.buildUri('/comunicados/lembrete'),
         body: jsonEncode({'id': id}), encoding: utf8);
     if (res.statusCode >= 200 && res.statusCode < 300) {
-      final parsed = jsonDecode(utf8.decode(res.bodyBytes));
-      return (enviados: parsed is Map ? _int(parsed['enviados']) : 0, erro: null);
+      int? enviados;
+      try {
+        final parsed = jsonDecode(utf8.decode(res.bodyBytes));
+        if (parsed is Map && parsed['enviados'] != null) enviados = _int(parsed['enviados']);
+      } catch (_) {
+        // corpo vazio ou fora do JSON: o lembrete saiu mesmo assim
+      }
+      return (ok: true, enviados: enviados, erro: null);
     }
-    return (enviados: null, erro: _erroDe(res.statusCode, res.body));
+    return (ok: false, enviados: null, erro: _erroDe(res.statusCode, res.body));
   } catch (_) {
-    return (enviados: null, erro: _kFalhaConexao);
+    return (ok: false, enviados: null, erro: _kFalhaConexao);
   }
 }
 

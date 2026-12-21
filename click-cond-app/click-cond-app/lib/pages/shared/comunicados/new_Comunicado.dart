@@ -14,7 +14,7 @@ import 'package:click/widgets/app/app_input.dart';
 import 'package:click/widgets/app/app_scaffold.dart';
 import 'package:click/widgets/app/app_segmented_control.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -113,10 +113,22 @@ class _NewComunicadoPageState extends State<NewComunicado> {
     _setLoading(false);
   }
 
-  Future<String?> _dataUrl(PlatformFile f) async {
-    List<int>? bytes = f.bytes;
-    if (bytes == null && !kIsWeb && f.path != null) bytes = await File(f.path!).readAsBytes();
-    if (bytes == null) return null;
+  /// Bytes do arquivo escolhido: na memória, no fluxo (web) ou do disco.
+  Future<List<int>?> _lerBytes(PlatformFile f) async {
+    if (f.bytes != null) return f.bytes;
+    final fluxo = f.readStream;
+    if (fluxo != null) {
+      final todos = <int>[];
+      await for (final parte in fluxo) {
+        todos.addAll(parte);
+      }
+      return todos;
+    }
+    if (!kIsWeb && f.path != null) return File(f.path!).readAsBytes();
+    return null;
+  }
+
+  String _dataUrl(PlatformFile f, List<int> bytes) {
     final mime = detectarMime(bytes, mimeDoAnexo(f.name) ?? 'application/pdf');
     return 'data:$mime;base64,${base64Encode(bytes)}';
   }
@@ -132,7 +144,9 @@ class _NewComunicadoPageState extends State<NewComunicado> {
         type: FileType.custom,
         allowedExtensions: kExtensoesAnexoComunicado,
         allowMultiple: true,
-        withData: kIsWeb,
+        // Web: não carrega os bytes só para conferir o tamanho; lê pelo fluxo ao salvar.
+        withData: false,
+        withReadStream: kIsWeb,
       );
     } catch (_) {
       if (mounted) displayMessage(context, getText('alert_error'), 'Não foi possível abrir os arquivos.');
@@ -140,6 +154,10 @@ class _NewComunicadoPageState extends State<NewComunicado> {
     }
     if (result == null || result.files.isEmpty || !mounted) return;
     final escolhidos = result.files;
+    if (kIsWeb && escolhidos.any((f) => f.size <= 0)) {
+      // O seletor da web não deu o tamanho antes de carregar: confere depois de ler (ao salvar).
+      debugPrint('comunicado: tamanho do anexo desconhecido antes de ler; conferência adiada para o envio');
+    }
     final bytesNovos = _anexos.fold<int>(0, (s, a) => s + a.bytesNovos);
     final erro = conferirAnexosEscolhidos(
       [for (final f in escolhidos) (nome: f.name, bytes: f.size)],
@@ -185,17 +203,25 @@ class _NewComunicadoPageState extends State<NewComunicado> {
       _setLoading(true);
       final docs = <String>[];
       if (incluirAnexos) {
+        var somaLida = 0;
         for (final a in _anexos) {
           if (a.url != null) {
             docs.add(a.url!);
             continue;
           }
-          final d = await _dataUrl(a.arquivo!);
-          if (d == null) {
+          final bytes = await _lerBytes(a.arquivo!);
+          if (bytes == null) {
             if (mounted) displayMessage(context, getText('alert_error'), 'Não foi possível ler o anexo ${a.nome}.');
             return;
           }
-          docs.add(d);
+          // Cobre o arquivo cujo tamanho não veio do seletor (web): recusa com a mesma mensagem.
+          final erroTam = erroTamanhoLido(bytes.length, somaLida);
+          if (erroTam != null) {
+            if (mounted) displayMessage(context, getText('alert_ops'), erroTam);
+            return;
+          }
+          somaLida += bytes.length;
+          docs.add(_dataUrl(a.arquivo!, bytes));
         }
       }
       final payload = montarPayloadComunicado(

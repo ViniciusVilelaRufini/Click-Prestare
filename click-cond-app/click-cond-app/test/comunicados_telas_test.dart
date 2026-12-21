@@ -107,6 +107,62 @@ void main() {
     expect(find.text('VOCÊ ESTÁ CIENTE'), findsOneWidget);
   });
 
+  group('abrir anexo com link expirado', () {
+    late List<String> abertos;
+    late List<String> conferidos;
+    late int chamadasGet;
+    setUp(() {
+      abertos = [];
+      conferidos = [];
+      chamadasGet = 0;
+      DetailComunicado.abrirLink = (url, _) async => abertos.add(url);
+    });
+    tearDown(DetailComunicado.restaurarPadroes);
+
+    void servirAnexo(List<String> links, bool Function(String url) valido) {
+      entrarComoMorador();
+      DetailComunicado.conferirLink = (url) async {
+        conferidos.add(url);
+        return valido(url);
+      };
+      servir({
+        '/comunicados/get': (_) {
+          final link = links[chamadasGet.clamp(0, links.length - 1)];
+          chamadasGet++;
+          return {'id': 4, 'titulo': 'T', 'descricao': 'D', 'created_at': '', 'anexos': link};
+        },
+      });
+    }
+
+    testWidgets('link válido: abre sem recarregar', (tester) async {
+      servirAnexo(['https://b/c/a.pdf?sig=1'], (_) => true);
+      await abrir(tester, const DetailComunicado(id: 4));
+      await tester.tap(find.text('a.pdf'));
+      await tester.pumpAndSettle();
+      expect(abertos, ['https://b/c/a.pdf?sig=1']);
+      expect(chamadasGet, 1);
+    });
+
+    testWidgets('expirado: recarrega uma vez e abre o link novo', (tester) async {
+      servirAnexo(['https://b/c/a.pdf?sig=velha', 'https://b/c/a.pdf?sig=nova'], (u) => u.contains('nova'));
+      await abrir(tester, const DetailComunicado(id: 4));
+      await tester.tap(find.text('a.pdf'));
+      await tester.pumpAndSettle();
+      expect(chamadasGet, 2);
+      expect(abertos, ['https://b/c/a.pdf?sig=nova']);
+    });
+
+    testWidgets('continua recusado depois de recarregar: erro, sem abrir', (tester) async {
+      servirAnexo(['https://b/c/a.pdf?sig=1'], (_) => false);
+      await abrir(tester, const DetailComunicado(id: 4));
+      await tester.tap(find.text('a.pdf'));
+      await tester.pumpAndSettle();
+      expect(chamadasGet, 2);
+      expect(abertos, isEmpty);
+      expect(find.text(DetailComunicado.erroAbrirAnexo), findsOneWidget);
+    });
+  });
+
   testWidgets('detalhe sem exige_ciencia (API antiga) não mostra o botão', (tester) async {
     entrarComoMorador();
     servir({

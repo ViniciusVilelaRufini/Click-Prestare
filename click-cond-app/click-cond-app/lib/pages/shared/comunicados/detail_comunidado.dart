@@ -2,7 +2,9 @@ import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/comunicados/comunicado_helpers.dart';
 import 'package:click/pages/shared/comunicados/leituras_comunicado.dart';
 import 'package:click/pages/shared/comunicados/new_Comunicado.dart';
+import 'package:click/pages/shared/assembleias/assembleia_helpers.dart' show linkAtaValido;
 import 'package:click/theme/app_colors.dart';
+import 'package:click/utils/api_client.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/local_storage.dart';
@@ -17,6 +19,35 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 class DetailComunicado extends StatefulWidget {
   const DetailComunicado({super.key, required this.id});
   final int id;
+
+  /// Texto quando o anexo não abre nem depois de recarregar o link.
+  static const erroAbrirAnexo = 'Não foi possível abrir o anexo agora. Tente de novo em instantes.';
+
+  /// Confere se o link assinado ainda abre (GET de 1 byte, sem o token da
+  /// sessão). Nulo = não deu para saber. Campo para o teste trocar.
+  static Future<bool?> Function(String url) conferirLink = _conferirLinkPadrao;
+
+  /// Abre o link no navegador. Campo para o teste trocar.
+  static Future<void> Function(String url, BuildContext context) abrirLink = launchInBrowser;
+
+  /// Devolve [conferirLink] e [abrirLink] ao padrão (tearDown dos testes).
+  static void restaurarPadroes() {
+    conferirLink = _conferirLinkPadrao;
+    abrirLink = launchInBrowser;
+  }
+
+  static Future<bool?> _conferirLinkPadrao(String url) async {
+    try {
+      // Cliente cru: o S3 recusa o Authorization que o ApiClient põe.
+      final r = await ApiClient.client
+          .get(Uri.parse(url), headers: {'Range': 'bytes=0-0'})
+          .timeout(const Duration(seconds: 10));
+      return linkAtaValido(r.statusCode);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   _DetailComunicadoPageState createState() => _DetailComunicadoPageState();
 }
@@ -24,6 +55,7 @@ class DetailComunicado extends StatefulWidget {
 class _DetailComunicadoPageState extends State<DetailComunicado> {
   bool _isLoading = false;
   bool _registrandoCiencia = false;
+  bool _abrindoAnexo = false;
   dynamic obj;
 
   @override
@@ -40,6 +72,35 @@ class _DetailComunicadoPageState extends State<DetailComunicado> {
       if (mounted) displayMessage(context, getText('alert_error'), getText('alert_generic_error'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  /// Abre o anexo [indice]. Link assinado expirado (a tela ficou aberta): recarrega
+  /// o comunicado uma vez e tenta o link novo; só então mostra o erro.
+  Future<void> _abrirAnexo(int indice) async {
+    if (_abrindoAnexo) return;
+    _abrindoAnexo = true;
+    try {
+      String? linkDe() {
+        final l = obj is Map ? anexosDaString(obj['anexos']) : const <String>[];
+        return indice < l.length ? l[indice] : null;
+      }
+
+      var link = linkDe();
+      var valido = link == null ? false : await DetailComunicado.conferirLink(link);
+      if (valido == false) {
+        await load();
+        link = linkDe();
+        valido = link == null ? false : await DetailComunicado.conferirLink(link);
+      }
+      if (!mounted) return;
+      if (link == null || valido == false) {
+        displayMessage(context, getText('alert_error'), DetailComunicado.erroAbrirAnexo);
+        return;
+      }
+      await DetailComunicado.abrirLink(link, context);
+    } finally {
+      _abrindoAnexo = false;
     }
   }
 
@@ -87,7 +148,7 @@ class _DetailComunicadoPageState extends State<DetailComunicado> {
             for (var i = 0; i < anexos.length; i++)
               _ChipAnexo(
                 rotulo: nomeDoAnexo(anexos[i], i),
-                onTap: () => launchInBrowser(anexos[i], context),
+                onTap: () => _abrirAnexo(i),
               ),
           ],
         ),
