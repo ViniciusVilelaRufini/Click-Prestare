@@ -15,6 +15,8 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { assertStaff, isOperador } from '../auth/tenant.util';
 import { avisarMoradoresDoCondominio, destinatariosDoAviso, enviarAvisoMoradores } from './avisar-moradores.util';
+import { avisarPorEmailQuemNaoTemApp } from './avisar-por-email.util';
+import { MailService } from '../common/mail/mail.service';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { MSG_ARQUIVO_INVALIDO, StorageService } from '../common/storage/storage.service';
 import {
@@ -141,6 +143,9 @@ export class ComunicadosService {
     // Opcional só para os specs antigos (construtor com 4 argumentos); no Nest
     // vem do StorageModule global.
     @Optional() private readonly storage?: StorageService,
+    // Opcional pelo mesmo motivo; no Nest vem do MailModule global. Sem ele
+    // (ou sem provedor configurado) o aviso por e-mail não sai.
+    @Optional() private readonly mail?: MailService,
   ) {}
 
   /**
@@ -309,6 +314,39 @@ export class ComunicadosService {
         ...(idsApto ? { idsApto } : {}),
       },
     );
+  }
+
+  /**
+   * E-mail do comunicado novo para quem recebe o push mas não tem o app.
+   * Segundo plano, nunca lança. A auditoria leva só a contagem (nunca os
+   * endereços), num registro à parte: o do create já foi gravado antes do envio.
+   */
+  private async avisarPorEmail(
+    criado: { id: number; id_condominio: number; titulo: string; descricao: string | null; anexos: string | null },
+    idAutor: number | null,
+    idsApto: number[] | undefined,
+    quemPublicou: string,
+  ): Promise<void> {
+    try {
+      const r = await avisarPorEmailQuemNaoTemApp(
+        { prisma: this.prisma, mail: this.mail, logger: this.logger },
+        criado.id_condominio,
+        criado,
+        { excluirUserId: idAutor, ...(idsApto ? { idsApto } : {}) },
+      );
+      if (r.enviados === 0) return;
+      await this.auditoria.registrar({
+        id_condominio: criado.id_condominio,
+        usuario_nome: quemPublicou,
+        acao: 'STATUS',
+        modulo: 'comunicados',
+        entidade_id: criado.id,
+        descricao: `Avisou por e-mail ${r.enviados} morador(es) sem o app sobre o comunicado "${criado.titulo}"`,
+        detalhes: { emails_previstos: r.previstos, emails_enviados: r.enviados, teto_atingido: r.tetoAtingido },
+      });
+    } catch (e: any) {
+      this.logger.error(`[comunicados.email] ${e?.message ?? e}`);
+    }
   }
 
   /**
@@ -869,6 +907,8 @@ export class ComunicadosService {
       idUsuarioDoToken(operador),
       recorte.idsApto,
     );
+    // Só na publicação (editar e lembrar não mandam e-mail).
+    void this.avisarPorEmail(criado, idUsuarioDoToken(operador), recorte.idsApto, operador?.nome ?? 'Portaria');
     return criado;
   }
 

@@ -397,9 +397,65 @@ export class MailService implements OnModuleInit {
     await this.send(email, subject, html, text);
   }
 
-  private async send(to: string, subject: string, html: string, text?: string): Promise<void> {
-    // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo.
-    const destinoLog = mascararLogin(to);
+  /**
+   * Comunicado publicado, para o morador que ainda não usa o app (sem aparelho com token). Título e
+   * texto vêm do síndico: escapados no HTML, sem quebra de linha no assunto e sem link com token.
+   * Envio em massa: o log não leva o destinatário (nem mascarado).
+   */
+  async sendComunicado(
+    email: string,
+    condominio: string,
+    titulo: string,
+    descricao: string | null,
+    temAnexos: boolean,
+  ): Promise<void> {
+    const cond = String(condominio ?? '').replace(/\s+/g, ' ').trim();
+    const tit = String(titulo ?? '').replace(/\s+/g, ' ').trim();
+    const texto = String(descricao ?? '').trim();
+    const subject = `Comunicado do condomínio ${cond}: ${tit}`;
+    const anexos = 'Há anexos — veja no app Prestare';
+    const rodape =
+      'Você recebe este e-mail porque mora no condomínio e ainda não usa o app Prestare. Para parar, desligue os avisos de comunicados no app ou fale com a administração.';
+    const text = [tit, texto, temAnexos ? anexos : '', rodape, 'Equipe PRESTARE Condomínios']
+      .filter(Boolean)
+      .join('\n\n');
+    const paragrafos = texto
+      .split(/\r?\n\s*\r?\n/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => paragrafo(esc(p).replace(/\r?\n/g, '<br>')))
+      .join('');
+    const html = layoutEmail({
+      assunto: subject,
+      preheader: `${tit} — ${cond}`,
+      eyebrow: 'Comunicado',
+      titulo: tit,
+      corpo: `
+        ${paragrafo(`Comunicado do condomínio ${forte(esc(cond))}:`)}
+        ${paragrafo(forte(esc(tit)))}
+        ${paragrafos}
+        ${temAnexos ? nota(forte(esc(anexos))) : ''}
+        ${nota(esc(rodape))}
+      `,
+    });
+    await this.send(email, subject, html, text, { semDestinoNoLog: true });
+  }
+
+  /** Há provedor de e-mail (Resend ou SMTP) pronto: sem ele, avisos em massa viram no-op. */
+  estaConfigurado(): boolean {
+    return !!(this.resend || this.transporter);
+  }
+
+  private async send(
+    to: string,
+    subject: string,
+    html: string,
+    text?: string,
+    opcoes?: { semDestinoNoLog?: boolean },
+  ): Promise<void> {
+    // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo; no envio em massa, nem isso.
+    const semDestino = !!opcoes?.semDestinoNoLog;
+    const destinoLog = semDestino ? 'destinatário de envio em massa' : mascararLogin(to);
     const textContent =
       text ||
       html
@@ -435,7 +491,7 @@ export class MailService implements OnModuleInit {
           this.logger.error(`Falha Resend para ${destinoLog}: ${error.name ?? ''} ${error.message ?? error}`);
           throw new Error(error.message ?? 'Resend error');
         }
-        this.logger.log(`E-mail enviado via Resend para ${destinoLog}. id=${data?.id}`);
+        if (!semDestino) this.logger.log(`E-mail enviado via Resend para ${destinoLog}. id=${data?.id}`);
       } catch (err: any) {
         this.logger.error(`Erro no envio Resend para ${destinoLog}: ${err?.message ?? err}`);
         throw err;
@@ -457,7 +513,7 @@ export class MailService implements OnModuleInit {
             headers,
           }),
         );
-        this.logger.log(`E-mail enviado via SMTP para ${destinoLog}. messageId=${info.messageId}`);
+        if (!semDestino) this.logger.log(`E-mail enviado via SMTP para ${destinoLog}. messageId=${info.messageId}`);
       } catch (err: any) {
         this.logger.error(`Erro no envio SMTP para ${destinoLog}: ${err?.message ?? err}`);
         throw err;
