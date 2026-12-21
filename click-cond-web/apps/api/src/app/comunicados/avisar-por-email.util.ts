@@ -1,6 +1,6 @@
 import type { Logger } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
-import type { MailService } from '../common/mail/mail.service';
+import { semEmailNoTexto, type MailService } from '../common/mail/mail.service';
 import { limitarConcorrencia } from '../common/limitar-concorrencia';
 import { ehEmailReservado } from '../common/email-reservado.util';
 
@@ -28,20 +28,36 @@ export interface RecorteEmail {
   idsApto?: number[];
 }
 
-/** Tira endereços de e-mail de mensagens de erro do provedor antes do log (LGPD). */
-function semEmail(msg: string): string {
-  return msg.replace(/[^\s<>"'@]+@[^\s<>"'@]+/g, '[e-mail]');
+const semEmail = semEmailNoTexto;
+
+/** Contas lidas no máximo por comunicado antes do sorteio do teto. */
+const MAX_CONTAS_LIDAS = 5000;
+
+/**
+ * Posição estável e embaralhada da conta para um comunicado (FNV-1a de
+ * comunicado:conta). Acima do teto, cada comunicado deixa de fora um grupo
+ * diferente, e o mesmo comunicado sempre o mesmo (reprocessar não muda).
+ */
+export function ordemNoComunicado(idComunicado: number, idUser: number): number {
+  let h = 0x811c9dc5;
+  for (const ch of `${idComunicado}:${idUser}`) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
 }
 
 /**
  * Contas que receberiam o push do comunicado (vínculo com unidade do recorte,
- * `notif_comunicados = 1`) mas não têm o app: sem `Users.fcm_token` e sem
- * nenhum aparelho em Users_Devices. Só e-mail válido, sem repetir, até o teto.
+ * `notif_comunicados = 1`) mas não têm o app: `Users.fcm_token` nulo ou vazio
+ * e nenhum aparelho com token em Users_Devices. Só e-mail válido, sem repetir,
+ * até o teto; acima dele, quem fica de fora varia por comunicado (ordemNoComunicado).
  */
 export async function destinatariosEmailDoComunicado(
   deps: Pick<DepsEmail, 'prisma' | 'logger'>,
   idCondominio: number,
   recorte: RecorteEmail,
+  idComunicado = 0,
 ): Promise<{ emails: string[]; tetoAtingido: boolean }> {
   if (recorte.idsApto && recorte.idsApto.length === 0) return { emails: [], tetoAtingido: false };
   const vinculo = recorte.idsApto
@@ -50,21 +66,24 @@ export async function destinatariosEmailDoComunicado(
   const users = await deps.prisma.users.findMany({
     where: {
       notif_comunicados: 1,
-      fcm_token: null,
-      devices: { none: {} },
+      // Mesmo critério do push (NotificationsService): token vazio não é token.
+      OR: [{ fcm_token: null }, { fcm_token: '' }],
+      devices: { none: { fcm_token: { not: '' } } },
       email: { not: null },
       apartamentosUsers: { some: vinculo },
       ...(recorte.excluirUserId ? { id: { not: recorte.excluirUserId } } : {}),
     },
-    select: { email: true },
+    select: { id: true, email: true },
     orderBy: { id: 'asc' },
-    // Folga para descartar inválidos e ainda chegar ao teto.
-    take: TETO_EMAILS_COMUNICADO * 2,
+    take: MAX_CONTAS_LIDAS,
   });
+  const ordenados = [...(users as Array<{ id: number; email: string | null }>)].sort(
+    (a, b) => ordemNoComunicado(idComunicado, a.id) - ordemNoComunicado(idComunicado, b.id) || a.id - b.id,
+  );
   const vistos = new Set<string>();
   const emails: string[] = [];
   let tetoAtingido = false;
-  for (const u of users as Array<{ email: string | null }>) {
+  for (const u of ordenados) {
     const email = String(u.email ?? '').trim();
     const chave = email.toLowerCase();
     if (!EMAIL_RE.test(email) || ehEmailReservado(email) || vistos.has(chave)) continue;
@@ -96,7 +115,7 @@ export async function avisarPorEmailQuemNaoTemApp(
   const mail = deps.mail;
   if (!mail || !mail.estaConfigurado()) return nada;
   try {
-    const { emails, tetoAtingido } = await destinatariosEmailDoComunicado(deps, idCondominio, recorte);
+    const { emails, tetoAtingido } = await destinatariosEmailDoComunicado(deps, idCondominio, recorte, comunicado.id);
     if (emails.length === 0) return nada;
     const cond = await deps.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { nome: true } });
     const nome = cond?.nome ?? '';

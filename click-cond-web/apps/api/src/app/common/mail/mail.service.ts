@@ -14,6 +14,11 @@ import { botao, caixaCodigo, esc, forte, layoutEmail, linkSecundario, nota, pain
 const limitarEmail = limiteExterno('smtp');
 
 dns.setDefaultResultOrder('ipv4first');
+
+/** Troca endereços de e-mail por `[e-mail]` (log de envio em massa, LGPD). */
+export function semEmailNoTexto(msg: string): string {
+  return msg.replace(/[^\s<>"'@]+@[^\s<>"'@]+/g, '[e-mail]');
+}
 const dnsLookup = promisify(dns.lookup);
 
 /** Conta do Workspace que autentica no SMTP. */
@@ -415,8 +420,9 @@ export class MailService implements OnModuleInit {
     const subject = `Comunicado do condomínio ${cond}: ${tit}`;
     const anexos = 'Há anexos — veja no app Prestare';
     const rodape =
-      'Você recebe este e-mail porque mora no condomínio e ainda não usa o app Prestare. Para parar, desligue os avisos de comunicados no app ou fale com a administração.';
-    const text = [tit, texto, temAnexos ? anexos : '', rodape, 'Equipe PRESTARE Condomínios']
+      'Você recebe este e-mail porque mora no condomínio e ainda não usa o app Prestare. Para não receber mais, peça à administração do condomínio.';
+    const baixeApp = 'Baixe o app Prestare para receber os avisos no celular.';
+    const text = [tit, texto, temAnexos ? anexos : '', baixeApp, rodape, 'Equipe PRESTARE Condomínios']
       .filter(Boolean)
       .join('\n\n');
     const paragrafos = texto
@@ -435,6 +441,7 @@ export class MailService implements OnModuleInit {
         ${paragrafo(forte(esc(tit)))}
         ${paragrafos}
         ${temAnexos ? nota(forte(esc(anexos))) : ''}
+        ${paragrafo(esc(baixeApp))}
         ${nota(esc(rodape))}
       `,
     });
@@ -456,6 +463,8 @@ export class MailService implements OnModuleInit {
     // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo; no envio em massa, nem isso.
     const semDestino = !!opcoes?.semDestinoNoLog;
     const destinoLog = semDestino ? 'destinatário de envio em massa' : mascararLogin(to);
+    // Mensagem do provedor costuma citar o destinatário ("Recipient address rejected: <x@y>"): no envio em massa, sai.
+    const msgLog = (m: unknown) => (semDestino ? semEmailNoTexto(String(m)) : String(m));
     const textContent =
       text ||
       html
@@ -464,10 +473,10 @@ export class MailService implements OnModuleInit {
         .replace(/\s+/g, ' ')
         .trim();
 
-    const headers = {
-      'X-Priority': '1 (Highest)',
-      'X-MSMail-Priority': 'High',
-      Importance: 'High',
+    // E-mail em massa (comunicado) não se marca como urgente: prioridade alta em envio em massa pesa
+    // na reputação do remetente que também manda MFA e senha.
+    const headers: Record<string, string> = {
+      ...(semDestino ? {} : { 'X-Priority': '1 (Highest)', 'X-MSMail-Priority': 'High', Importance: 'High' }),
       'Auto-Submitted': 'auto-generated',
       'X-Auto-Response-Suppress': 'OOF, AutoReply',
       'X-Mailer': 'Prestare-Security-Mailer',
@@ -488,12 +497,12 @@ export class MailService implements OnModuleInit {
           }),
         );
         if (error) {
-          this.logger.error(`Falha Resend para ${destinoLog}: ${error.name ?? ''} ${error.message ?? error}`);
+          this.logger.error(`Falha Resend para ${destinoLog}: ${error.name ?? ''} ${msgLog(error.message ?? error)}`);
           throw new Error(error.message ?? 'Resend error');
         }
         if (!semDestino) this.logger.log(`E-mail enviado via Resend para ${destinoLog}. id=${data?.id}`);
       } catch (err: any) {
-        this.logger.error(`Erro no envio Resend para ${destinoLog}: ${err?.message ?? err}`);
+        this.logger.error(`Erro no envio Resend para ${destinoLog}: ${msgLog(err?.message ?? err)}`);
         throw err;
       }
       return;
@@ -515,7 +524,7 @@ export class MailService implements OnModuleInit {
         );
         if (!semDestino) this.logger.log(`E-mail enviado via SMTP para ${destinoLog}. messageId=${info.messageId}`);
       } catch (err: any) {
-        this.logger.error(`Erro no envio SMTP para ${destinoLog}: ${err?.message ?? err}`);
+        this.logger.error(`Erro no envio SMTP para ${destinoLog}: ${msgLog(err?.message ?? err)}`);
         throw err;
       }
       return;

@@ -1,7 +1,12 @@
 import { Logger } from '@nestjs/common';
 import { MailService } from '../common/mail/mail.service';
 import { ComunicadosService } from './comunicados.service';
-import { avisarPorEmailQuemNaoTemApp, destinatariosEmailDoComunicado, TETO_EMAILS_COMUNICADO } from './avisar-por-email.util';
+import {
+  avisarPorEmailQuemNaoTemApp,
+  destinatariosEmailDoComunicado,
+  ordemNoComunicado,
+  TETO_EMAILS_COMUNICADO,
+} from './avisar-por-email.util';
 
 /**
  * Comunicado publicado também vai por e-mail para quem não tem o app
@@ -13,7 +18,8 @@ type Conta = {
   email: string | null;
   notif_comunicados: number;
   fcm_token: string | null;
-  devices: number;
+  /** Tokens dos aparelhos (Users_Devices). */
+  devices: string[];
   aptos: number[];
 };
 
@@ -26,14 +32,14 @@ function prismaFake(contas: Conta[]) {
     let lista = contas.filter(
       (c) =>
         c.notif_comunicados === w.notif_comunicados &&
-        (w.fcm_token === null ? c.fcm_token === null : true) &&
-        (w.devices?.none ? c.devices === 0 : true) &&
+        (w.OR ? w.OR.some((o: any) => o.fcm_token === c.fcm_token) : true) &&
+        (w.devices?.none ? !c.devices.some((t) => t !== w.devices.none.fcm_token.not) : true) &&
         (w.email?.not === null ? c.email !== null : true) &&
         c.aptos.some((ap) => ap < 10 && (!idsApto || idsApto.includes(ap))) &&
         (w.id?.not ? c.id !== w.id.not : true),
     );
     if (a.take) lista = lista.slice(0, a.take);
-    return lista.map((c) => ({ email: c.email }));
+    return lista.map((c) => ({ id: c.id, email: c.email }));
   });
   return {
     isConnected: true,
@@ -43,7 +49,7 @@ function prismaFake(contas: Conta[]) {
 }
 
 function conta(id: number, extra: Partial<Conta> = {}): Conta {
-  return { id, email: `m${id}@ex.com`, notif_comunicados: 1, fcm_token: null, devices: 0, aptos: [1], ...extra };
+  return { id, email: `m${id}@ex.com`, notif_comunicados: 1, fcm_token: null, devices: [], aptos: [1], ...extra };
 }
 
 const logger = { error: jest.fn(), warn: jest.fn(), log: jest.fn() } as unknown as Logger;
@@ -53,15 +59,22 @@ describe('destinatariosEmailDoComunicado', () => {
     const prisma = prismaFake([
       conta(1),
       conta(2, { fcm_token: 'tok' }),
-      conta(3, { devices: 1 }),
+      conta(3, { devices: ['tok3'] }),
     ]);
     const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {});
     expect(r.emails).toEqual(['m1@ex.com']);
   });
 
+  it('token vazio conta como sem token (mesmo critério do push)', async () => {
+    const prisma = prismaFake([conta(1, { fcm_token: '' }), conta(2, { devices: [''] }), conta(3, { fcm_token: '' , devices: ['t'] })]);
+    const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {});
+    expect(r.emails).toEqual(expect.arrayContaining(['m1@ex.com', 'm2@ex.com']));
+    expect(r.emails).toHaveLength(2);
+  });
+
   it('fora do recorte não recebe', async () => {
     const prisma = prismaFake([conta(1, { aptos: [1] }), conta(2, { aptos: [2] }), conta(3, { aptos: [99] })]);
-    const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, { idsApto: [2] });
+    const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, { idsApto: [2] }, 7);
     expect(r.emails).toEqual(['m2@ex.com']);
   });
 
@@ -88,15 +101,24 @@ describe('destinatariosEmailDoComunicado', () => {
       conta(6, { email: null }),
     ]);
     const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, { excluirUserId: 1 });
-    expect(r.emails).toEqual(['M5@EX.com']);
+    // Repetido (sem caixa): fica um só.
+    expect(r.emails.map((e) => e.toLowerCase())).toEqual(['m5@ex.com']);
   });
 
   it(`teto de ${TETO_EMAILS_COMUNICADO} e-mails por comunicado`, async () => {
     const prisma = prismaFake(Array.from({ length: 700 }, (_, i) => conta(i + 1)));
-    const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {});
+    const r = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {}, 11);
     expect(TETO_EMAILS_COMUNICADO).toBe(500);
     expect(r.emails).toHaveLength(500);
     expect(r.tetoAtingido).toBe(true);
+    // Acima do teto, quem fica de fora não é sempre o mesmo grupo (ids maiores) e varia por comunicado,
+    // mas o mesmo comunicado repete a mesma escolha.
+    expect(r.emails.some((e) => Number(e.slice(1, e.indexOf('@'))) > 500)).toBe(true);
+    const outro = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {}, 12);
+    expect(new Set(outro.emails)).not.toEqual(new Set(r.emails));
+    const deNovo = await destinatariosEmailDoComunicado({ prisma, logger }, 1, {}, 11);
+    expect(deNovo.emails).toEqual(r.emails);
+    expect(ordemNoComunicado(11, 5)).toBe(ordemNoComunicado(11, 5));
   });
 });
 
@@ -164,9 +186,11 @@ describe('MailService.sendComunicado', () => {
     expect(html).toContain('Obra &lt;b&gt;já&lt;/b&gt;');
     expect(html).toContain('Há anexos — veja no app Prestare');
     const rodape =
-      'Você recebe este e-mail porque mora no condomínio e ainda não usa o app Prestare. Para parar, desligue os avisos de comunicados no app ou fale com a administração.';
+      'Você recebe este e-mail porque mora no condomínio e ainda não usa o app Prestare. Para não receber mais, peça à administração do condomínio.';
     expect(html).toContain(rodape);
     expect(text).toContain(rodape);
+    expect(html).toContain('Baixe o app Prestare para receber os avisos no celular.');
+    expect(text).toContain('Baixe o app Prestare para receber os avisos no celular.');
     expect(text).toContain('Linha 1\n<script>alert(1)</script>');
     expect(html).not.toMatch(/href="https?:\/\/[^"]*token/i);
     // Envio em massa: o log não leva o destinatário.
@@ -180,6 +204,46 @@ describe('MailService.sendComunicado', () => {
     const [, , html, text] = send.mock.calls[0] as any[];
     expect(html).not.toContain('Há anexos');
     expect(text).not.toContain('Há anexos');
+  });
+
+  function comSmtpFalho(mensagem: string) {
+    const service = new MailService();
+    const sendMail = jest.fn(async () => {
+      throw new Error(mensagem);
+    });
+    (service as any).transporter = { sendMail };
+    const error = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+    return { service, sendMail, error };
+  }
+
+  it('envio em massa: erro do provedor vai ao log sem o endereço e sem prioridade alta', async () => {
+    const { service, sendMail, error } = comSmtpFalho('Recipient address rejected: <x@y.com>');
+    await expect(service.sendComunicado('x@y.com', 'Sol', 'T', 'Texto', false)).rejects.toThrow();
+    const logs = error.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logs).toContain('Recipient address rejected: <[e-mail]>');
+    expect(logs).not.toContain('x@y.com');
+    const headers = (sendMail.mock.calls[0] as any[])[0].headers;
+    expect(headers).not.toHaveProperty('X-Priority');
+    expect(headers).not.toHaveProperty('Importance');
+    expect(headers).not.toHaveProperty('X-MSMail-Priority');
+  });
+
+  it('Resend: erro com endereço também sai do log no envio em massa', async () => {
+    const service = new MailService();
+    (service as any).resend = {
+      emails: { send: jest.fn(async () => ({ data: null, error: { name: 'validation_error', message: 'Invalid `to`: x@y.com' } })) },
+    };
+    const error = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+    await expect(service.sendComunicado('x@y.com', 'Sol', 'T', null, false)).rejects.toThrow();
+    const logs = error.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logs).toContain('[e-mail]');
+    expect(logs).not.toContain('x@y.com');
+  });
+
+  it('e-mail transacional (não em massa) segue com prioridade alta', async () => {
+    const { service, sendMail } = comSmtpFalho('falhou');
+    await expect(service.sendMfaCode('a@b.com', 'Ana', '123456')).rejects.toThrow();
+    expect((sendMail.mock.calls[0] as any[])[0].headers['X-Priority']).toBe('1 (Highest)');
   });
 
   it('sem provedor configurado, estaConfigurado é falso', () => {
