@@ -823,6 +823,10 @@ describe('RostosColecaoService', () => {
           { id: 2, ativo: 0, saude_varredura: 1 },
           { id: 4, ativo: 1, saude_varredura: 0 },
         ],
+        facial_Devices: [
+          { id: 1, id_condominio: 1, ativo: 1, tipo: 'facial' },
+          { id: 4, id_condominio: 4, ativo: 1, tipo: 'facial' },
+        ],
         rostos_Colecao: [vinculo('morador', 1, 'f1', 'r1'), vinculo('morador', 7, 'f7', 'r7', { id_condominio: 2 })],
         rostos_Achados: [{ id: 1, id_condominio: 2, tipo: 'duplicado', par: 'x', a_tipo: 'morador', a_id: 7, b_tipo: 'morador', b_id: 8, estado: 'aberto' }],
       });
@@ -831,6 +835,41 @@ describe('RostosColecaoService', () => {
       expect(cliente.apagarColecao.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['prestare-cond-2', 'prestare-cond-3']);
       expect(prisma.rostos_Colecao.linhas.map((l: any) => l.id_condominio)).toEqual([1]);
       expect(prisma.rostos_Achados.linhas).toEqual([]);
+    });
+
+    it('tickColecoesSoltas: condomínio ativo SEM facial ativo (sem aparelho, aparelho inativo ou só interfone) perde a coleção e as linhas; com facial nada', async () => {
+      const { svc, prisma, cliente } = montar({
+        condominios: [1, 2, 3, 4].map((id) => ({ id, ativo: 1, saude_varredura: 1 })),
+        facial_Devices: [
+          { id: 1, id_condominio: 1, ativo: 1, tipo: 'facial' },
+          { id: 2, id_condominio: 2, ativo: 0, tipo: 'facial' },
+          { id: 3, id_condominio: 3, ativo: 1, tipo: 'interfone' },
+        ],
+        rostos_Colecao: [2, 3, 4, 1].map((c) => vinculo('morador', c, `f${c}`, `r${c}`, { id_condominio: c })),
+        rostos_Achados: [{ id: 1, id_condominio: 3, tipo: 'duplicado', par: 'x', a_tipo: 'morador', a_id: 7, b_tipo: 'morador', b_id: 8, estado: 'aberto' }],
+      });
+      cliente.listarColecoes.mockResolvedValue(['prestare-cond-1', 'prestare-cond-2', 'prestare-cond-3', 'prestare-cond-4']);
+      await svc.tickColecoesSoltas();
+      expect(cliente.apagarColecao.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['prestare-cond-2', 'prestare-cond-3', 'prestare-cond-4']);
+      expect(prisma.rostos_Colecao.linhas.map((l: any) => l.id_condominio)).toEqual([1]);
+      expect(prisma.rostos_Achados.linhas).toEqual([]);
+    });
+
+    it('tickColecoesSoltas: com facial ativo em todos nada é apagado', async () => {
+      const { svc, cliente } = montar();
+      cliente.listarColecoes.mockResolvedValue(['prestare-cond-1']);
+      await svc.tickColecoesSoltas();
+      expect(cliente.apagarColecao).not.toHaveBeenCalled();
+    });
+
+    it('tickColecoesSoltas: trava de ambiente bloqueada nada lista nem apaga', async () => {
+      delete process.env['PRESTARE_AMBIENTE'];
+      const { svc, cliente, prisma } = montar({ facial_Devices: [], rostos_Colecao: [vinculo('morador', 1, 'f1', 'r1')] });
+      cliente.listarColecoes.mockResolvedValue(['prestare-cond-1']);
+      await svc.tickColecoesSoltas();
+      expect(cliente.listarColecoes).not.toHaveBeenCalled();
+      expect(cliente.apagarColecao).not.toHaveBeenCalled();
+      expect(prisma.rostos_Colecao.linhas).toHaveLength(1);
     });
 
     it('M5: tickColecoesSoltas nunca lança (lista ou banco fora)', async () => {

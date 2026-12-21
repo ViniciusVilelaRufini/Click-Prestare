@@ -839,7 +839,7 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * M5 (uma vez por dia): as coleções `prestare-cond-<id>` da conta (sempre sa-east-1) cujo condomínio não existe
-   * mais (as linhas saíram em cascata) ou está inativo saem da Amazon, com as linhas e achados que sobrarem.
+   * mais (as linhas saíram em cascata), está inativo ou está ativo mas sem facial ativo saem da Amazon, com as linhas e achados que sobrarem.
    * Nunca lança.
    */
   async tickColecoesSoltas(): Promise<void> {
@@ -855,6 +855,13 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
       });
       const ativos = new Set(conds.filter((c) => Number(c.ativo) === 1).map((c) => Number(c.id)));
       soltas = ids.filter((id) => !ativos.has(id));
+      // Condomínio ativo sem facial ativo (o mesmo critério da varredura e da elegibilidade): a coleção também sai.
+      const comFacial: Array<{ id_condominio: number }> = await this.db.facial_Devices.findMany({
+        where: { id_condominio: { in: [...ativos] }, ativo: 1, tipo: 'facial' },
+        select: { id_condominio: true },
+      });
+      const temFacial = new Set(comFacial.map((d) => Number(d.id_condominio)));
+      for (const id of ativos) if (!temFacial.has(id)) soltas.push(id);
     } catch (e) {
       this.logger.warn(`Coleção: coleções soltas não conferidas (${nomeDoErro(e)}).`);
       return;
