@@ -88,8 +88,10 @@ describe('ComunicadosPageComponent — pendências', () => {
       const d = el.querySelector('.ps-drawer') as HTMLElement;
       expect(d.getAttribute('aria-modal')).toBe('true');
       expect(d.contains(document.activeElement)).toBe(true);
-      d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      d.dispatchEvent(esc);
       fixture.detectChanges();
+      expect(esc.defaultPrevented).toBe(true);
       expect(comp.showForm).toBe(false);
     });
 
@@ -165,6 +167,29 @@ describe('ComunicadosPageComponent — pendências', () => {
     fixture.detectChanges();
     expect(comp.showForm).toBe(false);
     expect(comp.leiturasDe()).toBeNull();
+  });
+
+  it('troca de condomínio fecha o formulário e renderiza sem detectChanges manual', async () => {
+    const { fixture, el, comp } = render();
+    fixture.autoDetectChanges(true);
+    comp.abrirNovo();
+    await fixture.whenStable();
+    expect(el.querySelector('.ps-drawer')).not.toBeNull();
+    porteiroInfo.set({ nome: 'S', turno: 'Síndico', id_condominio: 2 });
+    await fixture.whenStable();
+    expect(comp.showForm).toBe(false);
+    expect(el.querySelector('.ps-drawer')).toBeNull();
+  });
+
+  it('a primeira emissão do condomínio (sessão chegando) não fecha o formulário', async () => {
+    const { fixture, comp } = render();
+    porteiroInfo.set(null);
+    fixture.detectChanges();
+    comp.abrirNovo();
+    expect(comp.showForm).toBe(true);
+    porteiroInfo.set({ nome: 'S', turno: 'Síndico', id_condominio: 1 });
+    fixture.detectChanges();
+    expect(comp.showForm).toBe(true);
   });
 
   describe('contagem "Lido por" do cartão', () => {

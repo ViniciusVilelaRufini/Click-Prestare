@@ -64,12 +64,15 @@ class _DetailComunicadoPageState extends State<DetailComunicado> {
     load();
   }
 
-  Future<void> load() async {
+  /// [recarga]: releitura com a tela já aberta (link do anexo expirado). Se falhar,
+  /// o comunicado que está na tela fica como está e nenhum aviso genérico aparece.
+  Future<void> load({bool recarga = false}) async {
     try {
       setState(() => _isLoading = true);
-      obj = await apiGetDetails('comunicados', widget.id);
+      final r = await apiGetDetails('comunicados', widget.id);
+      if (r != null || !recarga) obj = r;
     } catch (e) {
-      if (mounted) displayMessage(context, getText('alert_error'), getText('alert_generic_error'));
+      if (mounted && !recarga) displayMessage(context, getText('alert_error'), getText('alert_generic_error'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -89,7 +92,7 @@ class _DetailComunicadoPageState extends State<DetailComunicado> {
       var link = linkDe();
       var valido = link == null ? false : await DetailComunicado.conferirLink(link);
       if (valido == false) {
-        await load();
+        await load(recarga: true);
         link = linkDe();
         valido = link == null ? false : await DetailComunicado.conferirLink(link);
       }

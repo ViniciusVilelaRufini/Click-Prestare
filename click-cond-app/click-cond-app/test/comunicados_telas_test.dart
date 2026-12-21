@@ -7,6 +7,7 @@ import 'package:click/pages/shared/comunicados/new_Comunicado.dart';
 import 'package:click/pages/singleton.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/local_storage.dart';
+import 'package:click/utils/localizable/localizable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -150,6 +151,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(chamadasGet, 2);
       expect(abertos, ['https://b/c/a.pdf?sig=nova']);
+    });
+
+    testWidgets('recarga que falha não derruba a tela: só o erro do anexo aparece', (tester) async {
+      entrarComoMorador();
+      DetailComunicado.conferirLink = (url) async => false;
+      var chamadas = 0;
+      servir({
+        '/comunicados/get': (_) {
+          chamadas++;
+          if (chamadas > 1) return http.Response('', 500);
+          return {'id': 4, 'titulo': 'Titulo do aviso', 'descricao': 'D', 'created_at': '', 'anexos': 'https://b/c/a.pdf?sig=1'};
+        },
+      });
+      await abrir(tester, const DetailComunicado(id: 4));
+      await tester.tap(find.text('a.pdf'));
+      await tester.pumpAndSettle();
+      expect(chamadas, 2);
+      expect(find.text(DetailComunicado.erroAbrirAnexo), findsOneWidget);
+      expect(find.text(getText('alert_generic_error')), findsNothing);
+      await tester.tap(find.byType(ElevatedButton).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Titulo do aviso'), findsOneWidget);
+      expect(find.text('a.pdf'), findsOneWidget);
     });
 
     testWidgets('continua recusado depois de recarregar: erro, sem abrir', (tester) async {

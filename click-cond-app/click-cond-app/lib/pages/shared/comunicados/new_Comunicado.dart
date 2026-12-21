@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/comunicados/comunicado_helpers.dart';
@@ -52,6 +53,9 @@ class _NewComunicadoPageState extends State<NewComunicado> {
   final Set<int> _unidades = {};
   bool _exigeCiencia = false;
   final List<_AnexoForm> _anexos = [];
+
+  /// Bytes já lidos: na web o fluxo do seletor só se lê uma vez; um segundo Salvar reaproveita.
+  final Map<PlatformFile, List<int>> _bytesLidos = {};
 
   // Na edição, recorte e anexos só vão no corpo quando mexidos.
   bool _recorteMexido = false;
@@ -118,11 +122,11 @@ class _NewComunicadoPageState extends State<NewComunicado> {
     if (f.bytes != null) return f.bytes;
     final fluxo = f.readStream;
     if (fluxo != null) {
-      final todos = <int>[];
+      final todos = BytesBuilder(copy: false);
       await for (final parte in fluxo) {
-        todos.addAll(parte);
+        todos.add(parte);
       }
-      return todos;
+      return todos.takeBytes();
     }
     if (!kIsWeb && f.path != null) return File(f.path!).readAsBytes();
     return null;
@@ -209,7 +213,8 @@ class _NewComunicadoPageState extends State<NewComunicado> {
             docs.add(a.url!);
             continue;
           }
-          final bytes = await _lerBytes(a.arquivo!);
+          final bytes = _bytesLidos[a.arquivo!] ?? await _lerBytes(a.arquivo!);
+          if (bytes != null) _bytesLidos[a.arquivo!] = bytes;
           if (bytes == null) {
             if (mounted) displayMessage(context, getText('alert_error'), 'Não foi possível ler o anexo ${a.nome}.');
             return;

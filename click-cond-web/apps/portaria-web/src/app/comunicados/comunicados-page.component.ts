@@ -146,7 +146,7 @@ export class ComunicadosPageComponent implements OnInit {
       const id = this.idCondominio();
       untracked(() => {
         // Trocou de condomínio: painel e formulário abertos eram do anterior.
-        if (this.condominioAnterior !== undefined && this.condominioAnterior !== id) {
+        if (this.condominioAnterior != null && this.condominioAnterior !== id) {
           this.cancelar();
           this.fecharLeituras();
         }

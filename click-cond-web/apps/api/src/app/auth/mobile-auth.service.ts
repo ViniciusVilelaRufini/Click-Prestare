@@ -2687,6 +2687,8 @@ export class MobileAuthService {
           include: { destinos: { select: { bloco: true, id_apto: true } } },
         });
         for (const c of candidatos) {
+          // Um comunicado novo entre duas páginas desliza os itens: não repete o id.
+          if (comunicados.some((x) => x.id === c.id)) continue;
           if (contaVeComunicado(c, c.destinos, unidadesPorCond.get(c.id_condominio) ?? [])) comunicados.push(c);
         }
         if (candidatos.length < PAGINA) break;

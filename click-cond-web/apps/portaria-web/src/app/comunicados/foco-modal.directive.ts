@@ -13,7 +13,7 @@ import { DOCUMENT } from '@angular/common';
     'aria-modal': 'true',
     tabindex: '-1',
     class: 'outline-none',
-    '(keydown.escape)': 'fechar.emit()',
+    '(keydown.escape)': 'aoEsc($event)',
   },
 })
 export class FocoModalDirective implements AfterViewInit, OnDestroy {
@@ -21,6 +21,12 @@ export class FocoModalDirective implements AfterViewInit, OnDestroy {
   private el = inject<ElementRef<HTMLElement>>(ElementRef);
   private doc = inject(DOCUMENT);
   private quemAbriu = this.doc.activeElement as HTMLElement | null;
+
+  /** Esc fecha só este diálogo: marca como tratado para o guia e outros ouvintes do documento. */
+  aoEsc(ev: Event) {
+    ev.preventDefault();
+    this.fechar.emit();
+  }
 
   ngAfterViewInit() {
     this.el.nativeElement.focus();

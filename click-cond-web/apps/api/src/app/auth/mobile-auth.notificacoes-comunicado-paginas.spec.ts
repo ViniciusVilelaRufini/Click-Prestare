@@ -61,4 +61,15 @@ describe('MobileAuthService — getNotificacoes() junta 20 comunicados visíveis
     expect(comunicadosDe(itens)).toHaveLength(0);
     expect(prisma.comunicados.findMany).toHaveBeenCalledTimes(5);
   });
+
+  it('comunicado novo entre duas páginas desliza os itens: sem id repetido', async () => {
+    const { svc, prisma } = build(120, (i) => i % 2 === 0 ? false : true);
+    const orig = prisma.comunicados.findMany.getMockImplementation()!;
+    // Segunda página volta com o último item da primeira de novo (deslize de 1).
+    prisma.comunicados.findMany.mockImplementation(async (a: any) => orig({ ...a, skip: a.skip ? a.skip - 1 : 0 }));
+    const itens: any[] = await svc.getNotificacoes(9);
+    const ids = comunicadosDe(itens).map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(20);
+  });
 });
