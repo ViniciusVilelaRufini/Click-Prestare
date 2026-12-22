@@ -643,7 +643,7 @@ test('N5 (10/12): esquemas do nome do visitante pedem a grafia soletrada; nome_m
 
 test('bancada 29/11 noite (chamada 55): quem já disse duas ou mais palavras de nome não ouve pedido de sobrenome', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
-  assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"; se já disse nome e sobrenome, não peça de novo/);
+  assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"; em entrega o primeiro nome basta: não peça o sobrenome nem o nome completo de novo; se já disse nome e sobrenome, não peça de novo/);
   // Desencontros (nome#8): prenome composto ainda é só o primeiro nome.
   assert.match(p, /prenome composto, como Maria Eduarda ou João Pedro, ainda é só o primeiro nome/);
   assert.doesNotMatch(p, /se ela disser só o primeiro nome, peça o sobrenome\)/);

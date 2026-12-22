@@ -18,7 +18,7 @@ const LIMIAR_FALA_RMS = 600; // ~ -35 dBFS: acima disso conta como fala (VAD sim
 const LIMIAR_FALA_BAIXA_RMS = 200;
 // 22/12: a Nova manda silêncio no fim da frase (80 ms em geral, 580 a 980 ms em algumas chamadas). Contado como
 // fala da IA, ele esticava a surdez e "Daniela Rocha" chegava "rocha". Quadro abaixo disto não é voz da IA.
-const LIMIAR_VOZ_IA_RMS = 60;
+const LIMIAR_VOZ_IA_RMS = 250; // o chiado do fim da frase passava de 60 (h16: "Leandro" chegou "Sandro")
 // Guarda do resgate: o eco do facial volta ~200 ms depois do último quadro enviado e a cauda dele dura
 // ~120 ms (caminho do sintético); antes de 400 ms, energia na cauda é tratada como eco.
 export const GUARDA_ECO_MS = 400;
