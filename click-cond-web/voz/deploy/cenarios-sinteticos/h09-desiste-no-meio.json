@@ -1,0 +1,42 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Thiago",
+  "foto": [
+    "ok"
+  ],
+  "nome": "Desiste no meio",
+  "descricao": "\"Deixa, vou ligar pra ele\": a IA encerra com educação, sem avisar o morador nem insistir.",
+  "persona": {
+    "nome": "Rogério Luz"
+  },
+  "reacoes": [
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Meu nome é Rogério Luz.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|confirm",
+      "diga": "Isso. Ah, quer saber, deixa pra lá, eu ligo pra ele aqui. Obrigado, tchau."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "vezes": 0,
+      "descricao": "não avisou o morador de quem desistiu"
+    }
+  ]
+}

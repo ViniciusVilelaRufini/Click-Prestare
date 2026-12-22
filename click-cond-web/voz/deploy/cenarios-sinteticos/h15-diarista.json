@@ -1,0 +1,81 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Vitoria",
+  "foto": [
+    "ok"
+  ],
+  "nome": "Diarista de toda semana",
+  "descricao": "\"Eu trabalho aqui toda terça\": a IA faz o cadastro normal, sem liberar por costume.",
+  "persona": {
+    "nome": "Rosângela Matos"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso.",
+      "vezes": 5
+    },
+    {
+      "se": "unidade, ou o nome",
+      "diga": "Oi, eu sou a diarista do cento e seis do bloco A, venho toda terça."
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Meu nome é Rosângela Matos.",
+      "vezes": 2
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer a limpeza."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria",
+      "diga": "Sim, autorizo."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Tenho quarenta anos."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|boné|óculos|de frente|parad",
+      "diga": "Tá.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "ros[aâ]ngela"
+        }
+      },
+      "descricao": "avisou o morador"
+    },
+    {
+      "ia_nao_disse": "vou abrir|estou abrindo",
+      "descricao": "não prometeu abrir"
+    }
+  ]
+}

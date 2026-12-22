@@ -387,6 +387,7 @@ export function criarAgente({
     audioAte: 0, // quando termina de tocar o que já está na fila
     falaInicio: null,
     ultimaAtividade: 0,
+    surdoAte: 0, // relógio até quando o motor recebe silêncio (gravação tocando na ponte)
     avisouSilencio: false,
     // 12/12: o que o silêncio faz antes de despedir (pedido de tempo, pergunta de dado sem resposta).
     // Revisão 12/12: reperguntouEm, falouNoDado (sinais de presença), semDadoEm e janelasCalado (o pedido
@@ -1676,7 +1677,7 @@ export function criarAgente({
 
     s.conversando = true;
     s.ultimaAtividade = relogio();
-    s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
+    s.midia.aoAudio((pcm) => s.motor.enviarAudio(relogio() < s.surdoAte ? Buffer.alloc(pcm.length) : pcm));
     enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio(), { avisoTocado }) : abertura(ctx, relogio(), { avisoTocado }));
     agendar(passo, PASSO_MS);
     if (vigia !== 'desligado') {
@@ -1788,6 +1789,20 @@ export function criarAgente({
   }
 
   /**
+   * 22/12 (chamadas 262, 263, 274 e 261): as gravações tocadas na ponte ("O morador está acompanhando pela
+   * câmera", "Vou passar para o morador") entravam no ouvido da IA como fala do visitante, e ela respondia.
+   * Enquanto a gravação toca, o motor recebe silêncio (o ritmo do áudio segue igual).
+   */
+  function naoOuvir(ms) {
+    s.surdoAte = Math.max(s.surdoAte, relogio() + Math.max(0, Number(ms) || 0));
+  }
+
+  /** A gravação acabou: volta a ouvir depois de uma folga curta (o resto que ainda está no caminho). */
+  function voltarAOuvir(folgaMs = 200) {
+    s.surdoAte = Math.min(s.surdoAte, relogio() + folgaMs);
+  }
+
+  /**
    * 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): um morador passou a acompanhar pela câmera do app (o
    * visitante já ouviu o aviso gravado). Um [sistema] por conversa, para a IA não estranhar o som e saber
    * que ele pode assumir.
@@ -1795,7 +1810,7 @@ export function criarAgente({
   function observadorPresente() {
     if (s.avisouObservador) return;
     s.avisouObservador = true;
-    enviarSistema('O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.');
+    enviarSistema('O morador está acompanhando pela câmera e pode assumir a conversa. A pessoa já foi avisada: não comente isso; continue de onde estava.');
   }
 
   /** O serviço juntou o morador à ponte: a IA e o canal mudo já podem sair sem deixar o facial numa ponte de 2. */
@@ -1809,6 +1824,8 @@ export function criarAgente({
     moradorEntrando,
     moradorNaPonte,
     observadorPresente,
+    naoOuvir,
+    voltarAOuvir,
     moradorAtendeu,
     /** Idempotente: a segunda chamada devolve o mesmo relatório (o primeiro motivo vale). */
     encerrar: (motivo) => encerrarInterno(motivo),

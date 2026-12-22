@@ -3532,7 +3532,7 @@ test('observador presente: um [sistema] só, avisando que o morador acompanha e 
   t.agente.observadorPresente();
   t.agente.observadorPresente();
   const novos = t.motor.textos.slice(antes);
-  assert.deepEqual(novos, ['[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.']);
+  assert.deepEqual(novos, ['[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. A pessoa já foi avisada: não comente isso; continue de onde estava.']);
 });
 
 test('chamar_morador com o morador assistindo: morador_acompanhando com orientação, sem avisar o serviço', async () => {
@@ -3609,4 +3609,33 @@ test('avisar_morador: depois de 2 PINs, o executor tira o pin_convite', async ()
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   for (let i = 0; i < 3; i++) await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, pin_convite: `11111${i}` });
   assert.deepEqual(enviados.map((p) => 'pin_convite' in p), [true, true, false]);
+});
+
+// ------------------------------------------------------------------ gravação na ponte (22/12)
+
+test('22/12: enquanto a gravação toca na ponte o motor recebe silêncio, no mesmo ritmo; depois volta a ouvir', async () => {
+  const t = await conversando();
+  const voz = Buffer.alloc(640, 7);
+  const zerado = (b) => b.length === 640 && b.every((x) => x === 0);
+  t.midias[0].receber(voz);
+  assert.ok(!zerado(t.motor.audios.at(-1)), 'antes: ouve o visitante');
+  t.agente.naoOuvir(6000);
+  t.midias[0].receber(voz);
+  assert.ok(zerado(t.motor.audios.at(-1)), 'gravação tocando: silêncio');
+  const n = t.motor.audios.length;
+  t.agente.voltarAOuvir(200);
+  t.midias[0].receber(voz);
+  assert.equal(t.motor.audios.length, n + 1, 'o ritmo do áudio não para');
+  assert.ok(zerado(t.motor.audios.at(-1)), 'folga curta depois do fim');
+  await t.tempo.avancar(250);
+  t.midias[0].receber(voz);
+  assert.ok(!zerado(t.motor.audios.at(-1)), 'volta a ouvir');
+});
+
+test('22/12: sem voltarAOuvir (gravação travada) a surdez acaba sozinha no teto', async () => {
+  const t = await conversando();
+  t.agente.naoOuvir(2500);
+  await t.tempo.avancar(2600);
+  t.midias[0].receber(Buffer.alloc(640, 7));
+  assert.ok(t.motor.audios.at(-1).some((x) => x !== 0));
 });

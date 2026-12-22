@@ -136,7 +136,7 @@ test('IA chama o morador e ele atende: o observador sai antes de a ponte mudar',
 });
 
 // Revisão final (14/12): saídas do observador que não podem deixá-lo preso nem entrar sem mudo/aviso.
-const SISTEMA_OBS = '[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.';
+const SISTEMA_OBS = '[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. A pessoa já foi avisada: não comente isso; continue de onde estava.';
 
 test('observador desliga logo depois do INVITE (antes das ações): sai, avisa a API e não entra', async () => {
   const t = montar();
@@ -204,4 +204,22 @@ test('o agente parou durante o aviso: o observador não entra e sai', async () =
   await assentar(20);
   assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2].includes('app1')));
   assert.ok(t.ari.desligados().includes('app1'));
+});
+
+test('22/12: a IA fica surda durante o aviso gravado do observador e volta a ouvir no fim (também se falhar)', async () => {
+  for (const resultado of ['done', 'failed']) {
+    const t = montar();
+    await ateIa(t);
+    const ordem = [];
+    const agente = t.agentes?.at(-1) ?? t.agente;
+    assert.ok(agente, 'o harness expõe o agente');
+    const { naoOuvir, voltarAOuvir } = agente;
+    agente.naoOuvir = (ms) => { ordem.push('surda'); naoOuvir(ms); };
+    agente.voltarAOuvir = (f) => { ordem.push('ouve'); voltarAOuvir(f); };
+    const tocar = t.ari.tocarNaPonteAteFim;
+    t.ari.tocarNaPonteAteFim = async (...a) => { ordem.push('toca'); return tocar(...a); };
+    t.ari.resultadoTocarPonte = resultado;
+    await observar(t, 'app1');
+    assert.deepEqual(ordem, ['surda', 'toca', 'ouve']);
+  }
 });

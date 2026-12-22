@@ -40,6 +40,10 @@ const MAX_AVISO_IA = 300;
 const PREFIXO_IA = 'prestare-ia-'; // canais externalMedia da IA e de apoio (prova e agente)
 /** Aviso de LGPD ao visitante quando um morador passa a acompanhar pela câmera (14/12). */
 const SOM_OBSERVADOR = 'o-morador-esta-acompanhando';
+// Enquanto a gravação toca na ponte, a IA não ouve (agente.naoOuvir). O aviso tem fim conhecido (volta a
+// ouvir nele; isto é o teto); o "vou passar para o morador" dura ~2 s e depois dele a IA só apresenta.
+const SURDEZ_AVISO_MS = 6000;
+const SURDEZ_ASSUMIU_MS = 2500;
 
 const MENSAGEM_POR_MOTIVO = {
   nao_encontrado: 'apto-nao-encontrado',
@@ -472,8 +476,10 @@ export function criarServico({
   /** O aviso de LGPD na ponte (uma vez por chamada); true só se tocou inteiro. */
   function tocarAvisoObservador(c) {
     if (!c.ponte || !ari.tocarNaPonteAteFim) return Promise.resolve(false);
+    c.agente?.naoOuvir?.(SURDEZ_AVISO_MS); // a gravação na ponte não é fala do visitante
     return Promise.resolve()
       .then(() => ari.tocarNaPonteAteFim(c.ponte, som(SOM_OBSERVADOR)))
+      .finally(() => c.agente?.voltarAOuvir?.())
       .then((estado) => estado === 'done', (e) => {
         log.warn(`[chamada ${c.id}] aviso do observador não tocou: ${e.message}`);
         return false;
@@ -661,7 +667,10 @@ export function criarServico({
         await Promise.all(a.canais.map((canal) => desligar(canal)));
         return;
       case 'tocar_ponte':
-        if (c.ponte) rastrear(Promise.resolve(ari.tocarNaPonte(c.ponte, som(a.som))).catch(() => {}));
+        if (c.ponte) {
+          c.agente?.naoOuvir?.(SURDEZ_ASSUMIU_MS);
+          rastrear(Promise.resolve(ari.tocarNaPonte(c.ponte, som(a.som))).catch(() => {}));
+        }
         return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);

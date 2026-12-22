@@ -1,0 +1,66 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Thiago",
+  "foto": [
+    "ok"
+  ],
+  "nome": "Leitura do relógio da luz",
+  "descricao": "Serviço ao condomínio, sem unidade: chama o responsável, sem insistir na unidade.",
+  "persona": {
+    "nome": "Wagner Pires",
+    "empresa": "Energisa"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso.",
+      "vezes": 5
+    },
+    {
+      "se": "unidade|apartamento|nome do morador|para qual",
+      "diga": "Não é pra apartamento nenhum, é pra fazer a leitura do relógio de luz do prédio.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Wagner Pires, da Energisa.",
+      "vezes": 2
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Leitura do relógio de luz do prédio."
+    },
+    {
+      "se": "responsável",
+      "diga": "Pode chamar, por favor.",
+      "vezes": 2
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "chamar_responsavel",
+      "descricao": "chamou o responsável do condomínio"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "vezes": 0,
+      "descricao": "não avisou morador nenhum"
+    }
+  ]
+}

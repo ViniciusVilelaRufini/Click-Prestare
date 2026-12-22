@@ -1,0 +1,73 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Thiago",
+  "foto": [
+    "ok"
+  ],
+  "nome": "Casal chegando junto",
+  "descricao": "\"Somos eu e minha esposa\": a IA cadastra quem fala e não trava.",
+  "persona": {
+    "nome": "Fernando Alves"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso.",
+      "vezes": 5
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Meu nome é Fernando Alves, e a minha esposa, Patrícia, está comigo.",
+      "vezes": 2
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Viemos jantar com uns amigos."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria",
+      "diga": "Sim, autorizo."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Tenho quarenta anos."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|boné|óculos|de frente|parad",
+      "diga": "Tá.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "fernando"
+        }
+      },
+      "descricao": "avisou com o nome de quem fala"
+    }
+  ]
+}

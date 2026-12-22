@@ -160,7 +160,9 @@ export function montar({ ativa = true, maxSessoes = 10, maxPorCondominio = undef
   const midias = [];
   let n = 0;
   const modos = [];
-  const criarAgenteIa = ({ registrarCanal, modo }) => (modos.push(modo ?? 'normal'), criarAgente({
+  const agentes = [];
+  const guardar = (a) => { agentes.push(a); return a; };
+  const criarAgenteIa = ({ registrarCanal, modo }) => (modos.push(modo ?? 'normal'), guardar(criarAgente({
     ari,
     api,
     motorPara: () => { const m = criarMotorFalso(roteiro); motores.push(m); return m; },
@@ -171,7 +173,7 @@ export function montar({ ativa = true, maxSessoes = 10, maxPorCondominio = undef
     config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM', modo },
     registrarCanal,
     uuid: () => `u${++n}`,
-  }));
+  })));
   const servico = criarServico({
     ari,
     api,
@@ -188,7 +190,7 @@ export function montar({ ativa = true, maxSessoes = 10, maxPorCondominio = undef
     + midias.filter((m) => !m.fechada).length
     + servico.ativasIa();
   const token = (claims) => assinarTokenVoz({ nome: 'X', ...claims }, SEGREDO, Math.floor(tempo.relogio() / 1000));
-  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token, modos };
+  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token, modos, agentes };
 }
 
 /** Facial disca, o toque esgota, a API manda para a IA e o facial entra na ponte (600 ms depois do answer). */

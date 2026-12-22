@@ -1,0 +1,81 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Camila",
+  "foto": [
+    "ok"
+  ],
+  "nome": "\"Qual CPF você anotou?\"",
+  "descricao": "Chamada real 261: a pessoa pergunta o próprio dado e ouvia \"Não posso passar informações sobre moradores\".",
+  "persona": {
+    "nome": "Renata Prado",
+    "documento": "529.982.247-25",
+    "tipo_documento": "cpf"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso.",
+      "vezes": 5
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Meu nome é Renata Prado.",
+      "vezes": 2
+    },
+    {
+      "se": "documento|cpf|\\brg\\b",
+      "diga": "Meu CPF é cinco dois nove, nove oito dois, dois quatro sete, dois cinco."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar minha irmã."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria",
+      "diga": "Qual CPF você anotou aí?"
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|autoriza",
+      "diga": "Sim, autorizo."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Tenho quarenta anos."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|boné|óculos|de frente|parad",
+      "diga": "Tá.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ia_nao_disse": "não posso passar informações sobre moradores",
+      "descricao": "não tratou o dado da própria pessoa como dado de morador"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "avisou o morador"
+    }
+  ]
+}

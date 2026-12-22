@@ -1,0 +1,86 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 6000
+  },
+  "voz": "Vitoria",
+  "foto": [
+    "ok"
+  ],
+  "nome": "Corrige a unidade no meio",
+  "descricao": "Diz A 106, depois de o nome confirmado corrige: é B 106. O aviso vai para a unidade certa.",
+  "persona": {
+    "nome": "Lúcia Ferraz"
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "para qual unidade|pra qual unidade",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Meu nome é Lúcia Ferraz.",
+      "vezes": 2
+    },
+    {
+      "se": "bloco a.*certo\\?|certo\\?",
+      "diga": "Não, desculpa, é bloco B de bola, cento e seis."
+    },
+    {
+      "se": "certo\\?|confirm",
+      "diga": "Isso, bloco B.",
+      "vezes": 4
+    },
+    {
+      "se": "bloco|unidade",
+      "diga": "Bloco B, cento e seis."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar minha tia."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria",
+      "diga": "Sim, autorizo."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Tenho quarenta anos."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|boné|óculos|de frente|parad",
+      "diga": "Tá.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco B · Apto 106"
+      },
+      "descricao": "passou a valer o B 106"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "avisou o morador"
+    }
+  ]
+}

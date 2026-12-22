@@ -525,7 +525,7 @@ test('bancada 29/11 (chamada 52): com convite, a IA diz que achou o agendamento,
   assert.match(regra, /avise o morador com avisar_morador/);
   assert.match(regra, /tipo visita/);
   assert.match(regra, /enquanto isso/);
-  assert.match(regra, /QR Code ou o PIN/);
+  assert.match(regra, /tiver o QR Code do convite/);
   // As perguntas obrigatórias da visita continuam (rosto e idade).
   assert.match(regra, /mesmo cadastro da visita/);
   assert.doesNotMatch(regra, /com convite válido, oriente usar o QR Code ou o PIN no leitor\.$/);
@@ -961,4 +961,12 @@ test('convite: depois do rosto, a pergunta do PIN; PIN dito vai em pin_convite e
   assert.match(regra, /não oriente usar o QR Code nem o PIN/);
   // A regra 1 conta a liberação pelo PIN conferido pelo sistema.
   assert.match(p, /1\. .*PIN certo do convite/);
+});
+
+test('22/12 (chamadas reais 261, 293, 248): já tem foto, dado da própria pessoa, PIN e espera sem repetir', () => {
+  const p = montarPrompt({ condominio: 'Residencial', tipo: 'facial_portaria' }, Date.now());
+  assert.match(p, /preciso da sua autorização de hoje/);
+  assert.match(p, /repita o que ela disse e continue/);
+  assert.match(p, /não fale do PIN de novo a quem acabou de dizer que não tem/);
+  assert.match(p, /fique em silêncio até a pessoa falar ou chegar \[sistema\]/);
 });
