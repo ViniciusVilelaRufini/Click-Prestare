@@ -6,7 +6,7 @@ const sobre = () => readFileSync(pub('sobre/index.html'), 'utf8');
 const sindico = () => readFileSync(pub('sindico/index.html'), 'utf8');
 const texto = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const jsonLd = () => JSON.parse(sobre().match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
-const NOVAS = ['/quem-somos/', '/controle-de-acesso-condominio/', '/precos/', '/controle-de-visitantes-condominio/', '/livro-de-portaria-digital/', '/reconhecimento-facial-condominio/', '/aplicativo-para-condominio/'];
+const NOVAS = ['/quem-somos/', '/controle-de-acesso-condominio/', '/precos/', '/controle-de-visitantes-condominio/', '/livro-de-portaria-digital/', '/reconhecimento-facial-condominio/', '/aplicativo-para-condominio/', '/vantagens/'];
 const pagina = (rota: string) => readFileSync(pub(rota.slice(1) + 'index.html'), 'utf8');
 const regras = () => JSON.parse(readFileSync(join(process.cwd(), '../docs/operacao/amplify-regras.json'), 'utf8')) as { source: string; target: string; status: string }[];
 
@@ -601,6 +601,161 @@ describe('conversão nas páginas de destino dos anúncios', () => {
     expect(js).toContain("'oppref'");
     expect(js).toContain('/api/public/leads');
     expect(js).toContain("sessionStorage.getItem('psClique_' + canal)");
+  });
+});
+
+describe('seção portaria autônoma na /sobre', () => {
+  const secao = () => sobre().match(/<section id="portaria-autonoma"[\s\S]*?<\/section>/)![0];
+  it('fica entre o app do porteiro e o facial', () => {
+    const html = sobre();
+    const porteiro = html.indexOf('<section id="portaria-app"');
+    const autonoma = html.indexOf('<section id="portaria-autonoma"');
+    const facial = html.indexOf('<section id="reconhecimento-facial"');
+    expect(porteiro).toBeGreaterThan(0);
+    expect(autonoma).toBeGreaterThan(porteiro);
+    expect(facial).toBeGreaterThan(autonoma);
+  });
+  it('menu do topo e menu do celular levam à seção, entre "Sistema do porteiro" e "Facial e LGPD"', () => {
+    const nav = sobre().match(/<nav class="main"[\s\S]*?<\/nav>/)![0];
+    expect(nav).toMatch(/href="#portaria-app">Sistema do porteiro<\/a>\s*<a href="#portaria-autonoma">Portaria autônoma<\/a>\s*<a href="#reconhecimento-facial">/);
+    const mnav = sobre().match(/<div class="mnav">[\s\S]*?<\/div>/)![0];
+    const ordem = ['href="#portaria-app"', 'href="#portaria-autonoma"', 'href="#reconhecimento-facial"'].map((h) => mnav.indexOf(h));
+    expect(ordem[0]).toBeGreaterThan(0);
+    expect(ordem).toEqual([...ordem].sort((a, b) => a - b));
+    expect(mnav).toMatch(/href="#portaria-autonoma" data-on-click="fecharMenu">Portaria autônoma</);
+  });
+  it('título, selo, abertura, 4 passos e 3 garantias', () => {
+    const s = secao();
+    const t = texto(s);
+    expect(s).toMatch(/<h2 id="autonoma-titulo" class="h2 rv">Portaria autônoma <span>com IA<\/span><\/h2>/);
+    expect(s).toContain('<span class="selo">Módulo adicional</span>');
+    expect(t).toContain('Quando não há ninguém na portaria, a IA atende no facial do portão, conversa com o visitante, faz o pré-cadastro e pede a autorização do morador pelo app.');
+    expect(s.match(/<li class="step">/g)!.length).toBe(4);
+    expect(t).toContain('A foto só entra com o “sim” do visitante');
+    expect(t).toContain('Autorizar ou Negar');
+    expect(s.match(/<div class="card">/g)!.length).toBe(3);
+    ['responsável de plantão ou o porteiro pode assumir', 'pelo nome do morador', 'PIN', 'quem entrou, quando e quem autorizou'].forEach((f) => expect(t).toContain(f));
+  });
+  it('tela de exemplo usa dados fictícios e tem descrição acessível', () => {
+    const s = secao();
+    expect(s).toMatch(/class="fone-ia" role="img" aria-label="[^"]*Carlos Exemplo[^"]*Dados fictícios\."/);
+    expect(texto(s)).toContain('Bloco A · Apto 12');
+    expect(texto(s)).toContain('dados fictícios');
+  });
+  it('chamada de módulo adicional com o mesmo botão de orçamento', () => {
+    const s = secao();
+    expect(texto(s)).toContain('Contrate como módulo adicional');
+    expect(s).toMatch(/<a class="btn" href="#contato" data-on-click="irParaContato">Pedir orçamento /);
+  });
+  it('não promete demissão, 24h, 100% nem preço', () => {
+    const t = texto(secao()).toLowerCase();
+    ['dispense', 'demiti', 'economize', '24h', '24 horas', '100%', 'r$', 'remota'].forEach((f) => expect([f, t.includes(f)]).toEqual([f, false]));
+  });
+  it('sitelink ?ir=portaria-autonoma rola até a seção', () => {
+    expect(readFileSync(pub('sobre/pagina.js'), 'utf8')).toMatch(/const SECOES = \[[^\]]*"portaria-autonoma"/);
+  });
+  it('/precos/ cita o módulo sob consulta sem mexer na tabela, e as datas acompanham', () => {
+    const p = pagina('/precos/');
+    expect(texto(p)).toContain('Portaria autônoma: módulo adicional, sob consulta.');
+    expect(p).toContain('href="/sobre/#portaria-autonoma"');
+    const tabela = p.match(/<section id="tabela">[\s\S]*?<\/section>/)![0];
+    expect(tabela).not.toContain('autônoma');
+    const sm = readFileSync(pub('sitemap.xml'), 'utf8');
+    expect(sm).toContain('/sobre/</loc><lastmod>2026-12-21</lastmod>');
+    expect(sm).toContain('/precos/</loc><lastmod>2026-12-21</lastmod>');
+    expect(sobre()).toContain('"dateModified":"2026-12-21"');
+    expect(p).toContain('"dateModified":"2026-12-21"');
+  });
+});
+
+describe('seção Sistema do porteiro na /sobre', () => {
+  // A âncora continua #portaria-app: é a dos anúncios e do ?ir=portaria-app.
+  const secao = () => sobre().match(/<section id="portaria-app"[\s\S]*?<\/section>/)![0];
+  it('título e menus dizem "Sistema do porteiro" e falam do computador da portaria', () => {
+    const s = secao();
+    expect(s).toContain('<div class="eyebrow">Sistema do porteiro</div>');
+    expect(s).toMatch(/<h2 id="porteiro-titulo" class="h2 rv">O sistema de portaria <span>no computador da portaria<\/span><\/h2>/);
+    expect(sobre()).toContain('href="#portaria-app">Sistema do porteiro</a>');
+    expect(sobre()).toMatch(/href="#portaria-app" data-on-click="fecharMenu">Sistema do porteiro</);
+    expect(texto(s)).not.toContain('no celular do porteiro');
+  });
+  it('destaca a IA no cadastro, sempre com a conferência do porteiro', () => {
+    const t = texto(secao());
+    ['a IA escuta a conversa e preenche o nome e o CPF', 'Ler documento', 'RG ou a CNH', 'data de nascimento', 'Câmera guiada', 'já tem cadastro', 'O porteiro confere antes de salvar.'].forEach((f) => expect(t).toContain(f));
+  });
+  it('os textos da tela de exemplo são os do console', () => {
+    const t = texto(secao());
+    expect(t).toContain('ouvido pela IA — confira');
+    expect(t).toContain('lido do documento — confira');
+    const cad = readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/interfone/cadastro-chamada.component.ts'), 'utf8');
+    expect(cad).toContain('ouvido pela IA — confira');
+    expect(readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/shared/leitura-documento.util.ts'), 'utf8')).toContain("'lido do documento — confira'");
+    expect(readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/shared/ler-documento.component.ts'), 'utf8')).toContain("TEXTO_LER_DOCUMENTO = 'Ler documento'");
+  });
+  it('tela de computador com dados fictícios e descrição acessível, sem as telas de celular', () => {
+    const s = secao();
+    expect(s).toMatch(/class="cad-ia" role="img" aria-label="[^"]*Carlos Exemplo[^"]*Dados fictícios\."/);
+    expect(s).toContain('123.***.***-00');
+    expect(s).not.toContain('abrirPorteiro');
+    expect(s).not.toContain('porteiro-inicio');
+  });
+  it('cita o app do funcionário numa linha', () => {
+    expect(texto(secao())).toContain('Também no app, para quem está fora do posto');
+    const perfil = readFileSync(join(process.cwd(), '../click-cond-app/click-cond-app/lib/pages/perfil_choice.dart'), 'utf8');
+    expect(perfil).toContain("titulo: 'Funcionário'");
+    expect(perfil).toContain("descricao: 'Portaria, ocorrências e rotinas'");
+  });
+});
+
+describe('página /vantagens/', () => {
+  const html = () => pagina('/vantagens/');
+  it('SEO: title, description, canonical, H1 e data de atualização', () => {
+    const h = html();
+    expect(h.match(/<title>([^<]+)<\/title>/)![1]).toBe('Vantagens do sistema de portaria para condomínio | Prestare Gestão');
+    expect(h).toContain('<link rel="canonical" href="https://www.prestarecondominios.com.br/vantagens/">');
+    expect(h.match(/<meta name="description" content="([^"]+)"/)![1]).not.toContain('R$');
+    expect(h.match(/<h1>([^<]+)<\/h1>/)![1]).toBe('Vantagens do sistema de portaria Prestare');
+    expect(h).toMatch(/<p class="pg-data">[^<]*<time datetime="2026-12-21">/);
+    const g = JSON.parse(h.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1])['@graph'];
+    expect(g.find((n: { '@type': string }) => n['@type'] === 'WebPage').dateModified).toBe('2026-12-21');
+  });
+  it('um bloco por diferencial, cada um com H2, texto e mini-tela acessível', () => {
+    const h = html();
+    ['suporte', 'saude', 'qr-entregas', 'ocupacao', 'assembleia', 'fotos'].forEach((id) => {
+      const ini = h.indexOf(`<section id="${id}" class="pg-van">`);
+      expect([id, ini > 0]).toEqual([id, true]);
+      const sec = h.slice(ini, h.indexOf('</section>', ini));
+      expect([id, /<h2>[^<]+<\/h2>/.test(sec)]).toEqual([id, true]);
+      expect([id, /class="mt[^"]*" role="img" aria-label="[^"]*Dados fictícios\."/.test(sec)]).toEqual([id, true]);
+    });
+    const t = texto(h);
+    ['Pedir ajuda', 'Encerrar', 'desligar esse acesso direto', 'Resolver', 'QR colado no portão', 'Depende de configuração', 'recomeça todo dia à meia-noite', 'ata em PDF', 'mesmo rosto aparece em dois cadastros'].forEach((f) => expect(t).toContain(f));
+  });
+  it('fecha com Pedir orçamento e links para /sobre/ e /precos/', () => {
+    const cta = html().match(/<section class="pg-cta">[\s\S]*?<\/section>/)![0];
+    expect(cta).toContain('<a class="btn" href="/sobre/#contato">Pedir orçamento');
+    expect(cta).toContain('href="/sobre/"');
+    expect(cta).toContain('href="/precos/"');
+  });
+  it('sem dados reais nem promessas absolutas', () => {
+    const t = texto(html()).toLowerCase();
+    ['rufini', 'vinicius', 'boa vista', '100%', 'nunca falha', '24h', 'remota'].forEach((f) => expect([f, t.includes(f)]).toEqual([f, false]));
+    expect(texto(html())).toContain('Carlos Exemplo');
+  });
+  it('/sobre leva à página: área #vantagens com 6 cartões, botão, menu do celular e rodapé', () => {
+    const s = sobre();
+    const area = s.match(/<div id="vantagens">[\s\S]*?<\/div>\s*<\/div>/)![0];
+    expect(area.match(/<div class="card">/g)!.length).toBe(6);
+    expect(s).toContain('<a class="btn sec" href="/vantagens/">Ver todas as vantagens');
+    expect(s).toMatch(/<a class="item" href="\/vantagens\/" data-on-click="fecharMenu">Vantagens</);
+    expect(s).toContain('<li><a href="/vantagens/">Vantagens</a></li>');
+    const dif = s.match(/<section id="diferenciais"[\s\S]*?<\/section>/)![0];
+    expect(dif).toContain('<div id="vantagens">');
+  });
+  it('sitemap, llms.txt e build incluem a página', () => {
+    expect(readFileSync(pub('sitemap.xml'), 'utf8')).toContain('/vantagens/</loc><lastmod>2026-12-21</lastmod>');
+    expect(readFileSync(pub('llms.txt'), 'utf8')).toContain('(https://www.prestarecondominios.com.br/vantagens/)');
+    expect(readFileSync(join(process.cwd(), 'scripts/minificar-landing.mjs'), 'utf8')).toContain("'vantagens/index.html'");
   });
 });
 

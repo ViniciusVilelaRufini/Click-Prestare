@@ -239,13 +239,13 @@ class Pagina {
       );
     }), { threshold: 0.01 });
     document.querySelectorAll(".rv").forEach((el) => this._obsReveal.observe(el));
+    // Cada lista de etapas acende a própria sequência quando entra na tela.
     this._obsEtapas = new IntersectionObserver((itens) => itens.forEach((it) => {
       if (!it.isIntersecting) return;
-      etapas.forEach((s, i) => window.setTimeout(() => s.classList.add("lit"), i * 350));
-      this._obsEtapas.disconnect();
+      Array.from(it.target.querySelectorAll(".step")).forEach((s, i) => window.setTimeout(() => s.classList.add("lit"), i * 350));
+      this._obsEtapas.unobserve(it.target);
     }), { threshold: 0.4 });
-    const lista = document.querySelector(".steps");
-    if (lista) this._obsEtapas.observe(lista);
+    document.querySelectorAll(".steps").forEach((lista) => this._obsEtapas.observe(lista));
   }
 
   // Dúvidas: uma aberta por vez, com abertura animada da altura.
@@ -280,7 +280,7 @@ class Pagina {
     // ?ir=<seção> (sitelinks dos anúncios) tem prioridade sobre ?simular.
     try {
       const q = new URLSearchParams(location.search);
-      const SECOES = ["sindico", "app", "console", "portaria-app", "reconhecimento-facial", "modulos", "baixar-app", "simulador", "seguranca", "duvidas", "contato"];
+      const SECOES = ["sindico", "app", "console", "portaria-app", "portaria-autonoma", "reconhecimento-facial", "modulos", "baixar-app", "simulador", "seguranca", "duvidas", "contato"];
       const ir = q.get("ir");
       const alvo = SECOES.indexOf(ir) >= 0 ? ir : q.has("simular") ? "simulador" : null;
       if (alvo) {

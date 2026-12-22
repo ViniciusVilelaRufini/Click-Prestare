@@ -6,6 +6,8 @@ Empresa: PRESTARE GESTAO CONDOMINIAL INTELIGENTE LTDA, CNPJ 09.195.104/0001-73, 
 
 O app e o console precisam de internet para registrar. Só o terminal facial guarda eventos localmente quando a conexão cai. O reconhecimento facial é opcional e depende de consentimento.
 
+Módulo adicional de portaria autônoma com IA (sob consulta): quando não há ninguém na portaria, a IA atende o visitante no facial do portão, faz o pré-cadastro e pede a autorização do morador pelo app. A entrada só é liberada com a autorização do morador ou com um acesso que ele já deixou pronto, como o convite com PIN.
+
 ## Páginas principais
 
 - [Visão geral do sistema](https://www.prestarecondominios.com.br/sobre/): módulos, telas, simulador de preço e dúvidas frequentes
@@ -16,6 +18,7 @@ O app e o console precisam de internet para registrar. Só o terminal facial gua
 - [Livro de portaria digital](https://www.prestarecondominios.com.br/livro-de-portaria-digital/): o que fica registrado, quem altera e como exportar
 - [Reconhecimento facial e LGPD](https://www.prestarecondominios.com.br/reconhecimento-facial-condominio/): consentimento, alternativa para quem recusa e terminais
 - [Aplicativo para condomínio](https://www.prestarecondominios.com.br/aplicativo-para-condominio/): o app do morador, Prestare IA, download e dúvidas
+- [Vantagens](https://www.prestarecondominios.com.br/vantagens/): suporte que corrige pelo chat, saúde do condomínio, QR de entregas no portão, ocupação das áreas de lazer, assembleia pelo app e fotos melhores para o facial
 - [Quem somos](https://www.prestarecondominios.com.br/quem-somos/): dados da empresa e contato
 
 ## Documentos

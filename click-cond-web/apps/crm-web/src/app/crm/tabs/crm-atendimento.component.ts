@@ -1,10 +1,11 @@
 import { finalize } from 'rxjs';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { CrmApi } from '../crm.service';
 import { CrmStore } from '../crm.store';
 import type { AtendimentoDetalhe, AtendimentoMensagem, AtendimentoResumo, CorrecaoDiag, ExecucaoDiag, VerificacaoDiag } from '../crm.models';
 import { ToastService } from '../../shared/toast.service';
 import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
+import { ModalShellComponent } from '../../shared/ui/modal-shell.component';
 import { AuthService } from '../../auth/auth.service';
 import { TelaApi } from '../tela/tela-api.service';
 import { TelaVisorStore } from '../tela/tela-visor.store';
@@ -71,7 +72,7 @@ function erroDe(e: any, padrao: string): string {
 @Component({
   selector: 'app-crm-atendimento',
   standalone: true,
-  imports: [EmptyStateComponent],
+  imports: [EmptyStateComponent, ModalShellComponent],
   templateUrl: './crm-atendimento.component.html',
 })
 export class CrmAtendimentoComponent implements OnInit, OnDestroy {
@@ -91,6 +92,13 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
   readonly texto = signal('');
   readonly enviando = signal(false);
   readonly resolvendo = signal(false);
+  /** Correção que pede confirmação (texto da API em `confirmacao`); a caixa de perigo fica aberta enquanto houver uma. */
+  readonly correcaoPendente = signal<CorrecaoDiag | null>(null);
+
+  /** Foco no Cancelar quando a caixa abre (o padrão seguro para ação que não se desfaz). */
+  @ViewChild('botaoCancelarCorrecao') set botaoCancelarCorrecao(el: ElementRef<HTMLButtonElement> | undefined) {
+    el?.nativeElement.focus();
+  }
   readonly causa = signal('');
   readonly como = signal('');
 
@@ -304,7 +312,27 @@ export class CrmAtendimentoComponent implements OnInit, OnDestroy {
     const id = this.selecionada();
     if (id === null || this.estadoCorrecao()[c.id]) return;
     // I1: ação que não se desfaz pede confirmação (a API recusa sem `confirmado`).
-    if (c.confirmacao && !confirm(`${c.titulo}\n\n${c.confirmacao}`)) return;
+    if (c.confirmacao) {
+      this.correcaoPendente.set(c);
+      return;
+    }
+    this.aplicarCorrecao(c);
+  }
+
+  confirmarCorrecao(): void {
+    const c = this.correcaoPendente();
+    this.correcaoPendente.set(null);
+    if (c) this.aplicarCorrecao(c);
+  }
+
+  cancelarCorrecao(): void {
+    this.correcaoPendente.set(null);
+  }
+
+  private aplicarCorrecao(c: CorrecaoDiag): void {
+    const id = this.selecionada();
+    if (id === null || this.estadoCorrecao()[c.id]) return;
+
     const por = (e: { fase: 'enviando' | 'feito' | 'falhou'; texto: string }) => this.estadoCorrecao.update((m) => ({ ...m, [c.id]: e }));
     por({ fase: 'enviando', texto: 'Aplicando…' });
     (c.confirmacao ? this.api.atendimentoCorrigir(id, c.id, true) : this.api.atendimentoCorrigir(id, c.id)).subscribe({
