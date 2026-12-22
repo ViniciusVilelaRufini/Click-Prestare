@@ -63,6 +63,7 @@ import { ConsentimentosService, REVOGADO_PELO_OPERADOR } from '../consentimentos
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AccessStateService } from './access-state.service';
+import { avisarReconhecido } from './aviso-reconhecido';
 import { AgentBridgeService, type ResultadoAtrasado } from './agent-bridge.service';
 import {
   bloqueadoPorRegrasAcesso,
@@ -3316,7 +3317,9 @@ export class FacialService {
     };
     const refs = limparRefs(dados.refs);
     try {
-      return await this.prisma.acessos_Facial.create({ data: { ...legado, ...refs } });
+      const gravado = await this.prisma.acessos_Facial.create({ data: { ...legado, ...refs } });
+      void avisarReconhecido(this.prisma, this.realtimeGw, dispositivo, { ...legado, refs });
+      return gravado;
     } catch (err: any) {
       // FK das colunas tipadas (SET NULL no DELETE, mas o INSERT confere): o cadastro foi apagado
       // entre a resolução e a gravação. O acesso nunca deixa de ser registrado — regrava sem os

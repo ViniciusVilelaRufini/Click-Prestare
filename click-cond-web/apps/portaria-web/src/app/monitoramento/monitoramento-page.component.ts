@@ -1,0 +1,403 @@
+import { AfterViewInit, Component, ElementRef, OnDestroy, computed, inject, signal, viewChild } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom, fromEvent, takeUntil } from 'rxjs';
+import { AuthService } from '../auth/auth.service';
+import { API_BASE, isLocalHost } from '../shared/api.config';
+import { RealtimeService } from '../shared/realtime.service';
+import { DETECTOR_ROSTO, DetectorRostoNavegador } from '../shared/rosto-guia/detector-rosto';
+import { LIMITES_GUIA, RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
+import { Cena, IdCamera, Ponto } from './cena';
+import { LeituraCorpos } from './corpo';
+import { DETECTOR_CORPO, DetectorCorpo } from './detector-corpo';
+import { EstadoCamera, ROTULO_ESTADO } from './fonte-camera';
+import { FonteFacial } from './fonte-facial';
+import { FonteWebcam, lerWebcamSalva, salvarWebcam } from './fonte-webcam';
+import { CamerasAvisosComponent } from './avisos/cameras-avisos.component';
+import { relogioVigia } from './avisos/relogio-vigia';
+import { VigiaService } from './avisos/vigia.service';
+import { MelhorCamera, PessoaNoLocal, agoraNoLocal, rastroNoPonto } from './agora-no-local';
+import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
+import { OlhoRapido } from './olho-rapido';
+import { Rastro, Rastros } from './rastros';
+import { FonteDeQuadro, medidasDaFonte, nitidezDoRecorte, notaDoRosto, recortarRosto, serveParaNome } from './recorte-rosto';
+import { Momento, RostoPainelComponent } from './rosto-painel.component';
+import { Presenca, textoDaMudanca } from './presenca';
+import { Visao3dComponent } from './visao-3d.component';
+
+const INTERVALO_ANALISE_MS = 300;
+const INTERVALO_CORPO_MS = 120;
+/** O corpo é lido a cada imagem que chega. Sem imagem avisada por este tempo (aba escondida), lê pelo relógio. */
+const SEM_AVISO_MS = 400;
+const MAX_MOVIMENTOS = 200;
+/** O melhor rosto de quem saiu some da memória da tela depois disto. */
+const GUARDA_ROSTO_MS = 60_000;
+const NOME_CAMERA: Record<IdCamera, string> = { facial: 'Terminal facial', webcam: 'Webcam' };
+
+interface Movimento {
+  id: number;
+  quando: Date;
+  camera: string;
+  texto: string;
+}
+
+/**
+ * Monitoramento: as câmeras do condomínio lado a lado, com contagem de pessoas em frente a cada uma.
+ *
+ * A análise roda no navegador: segue cada pessoa (de costas também). O nome vem do facial ou, se o condomínio ligou, de
+ * uma busca na nuvem com o recorte do rosto. Só o aviso ao porteiro guarda imagem (uma foto, 30 dias); o movimento vive só
+ * enquanto a tela está aberta.
+ */
+@Component({
+  selector: 'app-monitoramento-page',
+  standalone: true,
+  imports: [DatePipe, Visao3dComponent, RostoPainelComponent, CamerasAvisosComponent],
+  templateUrl: './monitoramento-page.component.html',
+})
+export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  private readonly realtime = inject(RealtimeService);
+  private readonly carregarDetector = inject(DETECTOR_ROSTO);
+  private readonly carregarCorpo = inject(DETECTOR_CORPO);
+  private readonly vigia = inject(VigiaService);
+
+  private readonly telaFacial = viewChild.required<ElementRef<HTMLCanvasElement>>('telaFacial');
+  private readonly telaWebcam = viewChild.required<ElementRef<HTMLVideoElement>>('telaWebcam');
+
+  readonly facial = new FonteFacial((sinal) => this.fotoDaNuvem(sinal));
+  readonly webcam = new FonteWebcam();
+  readonly rotulo = ROTULO_ESTADO;
+
+  readonly rostos = signal<Record<IdCamera, RostoNoQuadro[]>>({ facial: [], webcam: [] });
+  /** null = sem detector de corpo ou câmera fora do ar. */
+  readonly corpos = signal<Record<IdCamera, LeituraCorpos | null>>({ facial: null, webcam: null });
+  /** Quem está de costas só aparece no corpo; quem está colado na câmera, às vezes só no rosto. */
+  readonly contagem = computed(() => ({
+    facial: Math.max(this.rostos().facial.length, this.corpos().facial?.corpos.length ?? 0),
+    webcam: Math.max(this.rostos().webcam.length, this.corpos().webcam?.corpos.length ?? 0),
+  }), { equal: (a, b) => a.facial === b.facial && a.webcam === b.webcam });
+  readonly movimentos = signal<Movimento[]>([]);
+  readonly analise = signal<'carregando' | 'ligada' | 'indisponivel'>('carregando');
+  readonly aoVivo = computed(() => [this.facial, this.webcam].filter((c) => c.estado() === 'ao_vivo').length);
+
+  readonly noAr = computed(() => ({ facial: this.facial.estado() === 'ao_vivo', webcam: this.webcam.estado() === 'ao_vivo' }));
+  /** Molde 3D do local. Por enquanto só o piloto, servido no console local; sem ele a tela segue só com as câmeras. */
+  readonly cena = signal<Cena | null>(null);
+
+  /** Quem está nas câmeras agora, uma linha por pessoa. */
+  readonly noLocal = signal<PessoaNoLocal[]>([]);
+  /** A nuvem diz o nome? null = ainda não se sabe. */
+  readonly nomesLigados = signal<boolean | null>(null);
+  /** Os rastros da pessoa em destaque (ela pode trocar de câmera). */
+  private readonly escolhida = signal<number[] | null>(null);
+  readonly destaque = signal<{ titulo: string; camera: string; rastro: Rastro | null; fonte: FonteDeQuadro | null; momento: Momento | null } | null>(null);
+  readonly relogio = signal(Date.now());
+
+  private readonly rastros = new Rastros();
+  private readonly identidades = new Identidades();
+  private melhorCamera = new MelhorCamera();
+  private readonly momentos = new Map<number, Momento & { saiuEm: number | null }>();
+  private pararDeOuvir: (() => void) | null = null;
+
+  private readonly presenca: Record<IdCamera, Presenca> = { facial: new Presenca(), webcam: new Presenca() };
+  /** Relógios que não dormem com a aba escondida: os avisos continuam. */
+  private pararAnalise: (() => void) | null = null;
+  private pararCorpos: (() => void) | null = null;
+  private detectoresCorpo: DetectorCorpo[] = [];
+  private destruida = false;
+  private proximoId = 1;
+
+  ngAfterViewInit(): void {
+    this.vigia.abrirPagina();
+    this.ligarFacial();
+    const salva = lerWebcamSalva();
+    if (salva !== null) void this.ligarWebcam(salva);
+    void this.ligarAnalise();
+    void this.ligarCorpos();
+    void this.carregarCena();
+    void this.verSeDizNomes();
+    this.pararDeOuvir = this.realtime.on('acesso:reconhecido', (e: ReconhecidoPeloFacial) => this.reconhecido(e));
+  }
+
+  ngOnDestroy(): void {
+    this.destruida = true;
+    this.facial.aoQuadro = null;
+    this.pararDeOuvir?.();
+    this.momentos.clear();
+    this.pararAnalise?.();
+    this.pararCorpos?.();
+    this.detectoresCorpo.forEach((d) => d.fechar());
+    this.facial.parar();
+    this.webcam.parar();
+    this.vigia.fecharPagina();
+  }
+
+  ligarFacial(): void {
+    this.facial.iniciar(this.telaFacial().nativeElement);
+  }
+
+  async ligarWebcam(id = ''): Promise<void> {
+    if (await this.webcam.iniciar(this.telaWebcam().nativeElement, id)) salvarWebcam(this.webcam.escolhido());
+  }
+
+  desligarWebcam(): void {
+    this.webcam.parar();
+    salvarWebcam(null);
+  }
+
+  ampliar(quadro: HTMLElement): void {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void quadro.requestFullscreen?.().catch(() => undefined);
+  }
+
+  pontoOk(e: EstadoCamera): boolean {
+    return e === 'ao_vivo';
+  }
+
+  pessoas(n: number): string {
+    return n === 0 ? 'Ninguém em frente' : n === 1 ? '1 pessoa em frente' : `${n} pessoas em frente`;
+  }
+
+  /** "agora", "há 20 s", "há 3 min". */
+  haQuanto(desde: number): string {
+    const s = Math.max(0, Math.round((this.relogio() - desde) / 1000));
+    return s < 5 ? 'agora' : s < 60 ? `há ${Math.floor(s / 5) * 5} s` : `há ${Math.floor(s / 60)} min`;
+  }
+
+  camerasDe(p: PessoaNoLocal): string {
+    return p.rastros.map((r) => NOME_CAMERA[r.camera]).join(' e ');
+  }
+
+  verRosto(p: PessoaNoLocal): void {
+    this.melhorCamera = new MelhorCamera();
+    this.escolhida.set(p.rastros.map((r) => r.id));
+    this.atualizarDestaque();
+  }
+
+  /** Clique na visão unida. */
+  verRostoEm(cabeca: Ponto): void {
+    const cena = this.cena();
+    const r = cena && rastroNoPonto(cabeca, this.rastros.lista, cena);
+    const p = r && this.noLocal().find((x) => x.rastros.some((y) => y.id === r.id));
+    if (p) this.verRosto(p);
+  }
+
+  fecharRosto(): void {
+    this.escolhida.set(null);
+    this.destaque.set(null);
+  }
+
+  private fonteDe(id: IdCamera): FonteDeQuadro {
+    return id === 'facial' ? this.telaFacial().nativeElement : this.telaWebcam().nativeElement;
+  }
+
+  /** Depois de cada rodada de análise: refaz a lista, esquece quem saiu e acompanha a pessoa em destaque. */
+  private atualizarLocal(): void {
+    const agora = Date.now();
+    this.relogio.set(agora);
+    this.noLocal.set(agoraNoLocal(this.rastros.lista.map((r) => ({ ...r })), this.identidades, this.cena()));
+    for (const [id, m] of this.momentos) if (m.saiuEm !== null && agora - m.saiuEm > GUARDA_ROSTO_MS) this.momentos.delete(id);
+    this.atualizarDestaque();
+  }
+
+  private atualizarDestaque(): void {
+    const ids = this.escolhida();
+    if (!ids) return;
+    const p = this.noLocal().find((x) => x.rastros.some((r) => ids.includes(r.id)));
+    if (p?.rastros.some((r) => !ids.includes(r.id))) this.escolhida.set([...new Set([...ids, ...p.rastros.map((r) => r.id)])]);
+    const momento = (this.escolhida() ?? []).map((id) => this.momentos.get(id)).reduce<Momento | null>((a, b) => (b && (!a || b.nota > a.nota) ? b : a), null);
+    if (!p) {
+      const antes = this.destaque();
+      if (antes && momento) this.destaque.set({ ...antes, rastro: null, fonte: null, momento });
+      else this.fecharRosto();
+      return;
+    }
+    const larguras = { facial: medidasDaFonte(this.fonteDe('facial')).w, webcam: medidasDaFonte(this.fonteDe('webcam')).w };
+    const r = this.melhorCamera.escolher(p.rastros, larguras, Date.now());
+    if (r) this.destaque.set({ titulo: p.titulo, camera: NOME_CAMERA[r.camera], rastro: r, fonte: this.fonteDe(r.camera), momento });
+  }
+
+  private seguir(id: IdCamera, achados: RostoNoQuadro[], fonte: FonteDeQuadro): void {
+    const agora = Date.now();
+    const { sairam } = this.rastros.ler(id, achados, this.corpos()[id]?.corpos ?? [], agora);
+    this.despedir(sairam, agora);
+    const { w } = medidasDaFonte(fonte);
+    for (const r of this.rastros.lista) if (r.camera === id && r.rosto) this.olharRosto(r, r.rosto, fonte, w, agora);
+  }
+
+  private despedir(sairam: Rastro[], agora: number): void {
+    for (const r of sairam) {
+      this.identidades.esquecer(r.id);
+      const m = this.momentos.get(r.id);
+      if (m) m.saiuEm = agora;
+    }
+  }
+
+  /** Guarda o melhor momento do rosto e, se ele servir, pergunta de quem é. */
+  private olharRosto(r: Rastro, rosto: RostoNoQuadro, fonte: FonteDeQuadro, w: number, agora: number): void {
+    const nota = notaDoRosto(rosto, w);
+    const guarda = nota > (this.momentos.get(r.id)?.nota ?? 0) * 1.05;
+    const pergunta = !!this.nomesLigados() && this.identidades.podeConsultar(r.id, nota, agora);
+    if (!guarda && !pergunta) return;
+    try {
+      const imagem = recortarRosto(fonte, rosto);
+      if (!imagem) return;
+      const nitidez = nitidezDoRecorte(imagem);
+      if (guarda && nitidez > 0) this.momentos.set(r.id, { imagem, quando: new Date(agora), nota, saiuEm: null });
+      if (pergunta && serveParaNome(rosto, w, nitidez)) void this.perguntar(r, imagem, nota, agora);
+    } catch {
+      /* quadro ilegível: tenta no próximo */
+    }
+  }
+
+  private get rotaIdentificar(): string | null {
+    const id = this.auth.porteiroInfo()?.id_condominio;
+    return id ? `${API_BASE}/condominios/${id}/monitoramento/identificar` : null;
+  }
+
+  private async verSeDizNomes(): Promise<void> {
+    const rota = this.rotaIdentificar;
+    const r = rota ? await firstValueFrom(this.http.get<{ ligado: boolean }>(rota)).catch(() => null) : null;
+    if (!this.destruida) this.nomesLigados.set(r?.ligado === true);
+  }
+
+  private async perguntar(r: Rastro, imagem: HTMLCanvasElement, nota: number, agora: number): Promise<void> {
+    const rota = this.rotaIdentificar;
+    if (!rota) return;
+    this.identidades.consultando(r.id, nota, agora);
+    const resposta = await firstValueFrom(this.http.post<RespostaIdentificar>(rota, { foto: imagem.toDataURL('image/jpeg', 0.9) })).catch(() => null);
+    if (this.destruida) return;
+    const antes = textoDaIdentidade(this.identidades.de(r.id));
+    this.identidades.respondeu(r.id, resposta);
+    this.contarNome(r, antes);
+  }
+
+  private reconhecido(e: ReconhecidoPeloFacial): void {
+    const nomes = new Map(this.rastros.lista.map((r) => [r.id, textoDaIdentidade(this.identidades.de(r.id))]));
+    const r = this.identidades.peloFacial(e, this.rastros.lista);
+    if (r) this.contarNome(r, nomes.get(r.id) ?? 'Pessoa');
+  }
+
+  private contarNome(r: Rastro, antes: string): void {
+    const i = this.identidades.de(r.id);
+    const agora = textoDaIdentidade(i);
+    if (i?.pessoa && agora !== antes) this.registrar(NOME_CAMERA[r.camera], agora);
+    this.atualizarLocal();
+  }
+
+  private registrar(camera: string, texto: string): void {
+    const novo = { id: this.proximoId++, quando: new Date(), camera, texto };
+    this.movimentos.update((l) => [novo, ...l].slice(0, MAX_MOVIMENTOS));
+  }
+
+  private async carregarCena(): Promise<void> {
+    if (!isLocalHost()) return;
+    try {
+      const r = await fetch('/monitoramento-piloto.json');
+      if (r.ok && r.headers.get('content-type')?.includes('json')) this.cena.set(await r.json());
+    } catch {
+      /* sem molde: só as câmeras */
+    }
+  }
+
+  private async ligarAnalise(): Promise<void> {
+    const det = await this.carregarDetector().catch(() => null);
+    if (this.destruida) return;
+    this.analise.set(det ? 'ligada' : 'indisponivel');
+    if (!det) return;
+    this.pararAnalise = relogioVigia(() => {
+      this.analisar(det, 'facial', 'Facial', this.facial.estado(), this.telaFacial().nativeElement);
+      this.analisar(det, 'webcam', 'Webcam', this.webcam.estado(), this.telaWebcam().nativeElement);
+      this.vigia.informar('facial', { estado: this.facial.estado(), pessoas: this.contagem().facial, fonte: this.telaFacial().nativeElement, sabeSeCaiu: this.facial.agenteAqui() });
+      this.vigia.informar('webcam', { estado: this.webcam.estado(), pessoas: this.contagem().webcam, fonte: this.telaWebcam().nativeElement, sabeSeCaiu: true });
+      this.atualizarLocal();
+    }, INTERVALO_ANALISE_MS);
+  }
+
+  private async ligarCorpos(): Promise<void> {
+    const dets: (DetectorCorpo | null)[] = [];
+    for (const quantas of ['todos', 'todos', 'um'] as const) dets.push(await this.carregarCorpo(quantas).catch(() => null));
+    const prontos = dets.filter((d): d is DetectorCorpo => !!d);
+    if (this.destruida || prontos.length < dets.length) {
+      prontos.forEach((d) => d.fechar());
+      return;
+    }
+    this.detectoresCorpo = prontos;
+    const [doFacial, todos, um] = prontos;
+    const olho = new OlhoRapido(um, todos);
+    const video = this.telaWebcam().nativeElement;
+    const lido = { facial: -Infinity, webcam: -Infinity };
+    const ler = {
+      facial: () => this.analisarCorpo('facial', this.facial.estado(), () => doFacial.analisar(this.telaFacial().nativeElement, performance.now())),
+      webcam: () => this.analisarCorpo('webcam', this.webcam.estado(), () => olho.ler(video)),
+    };
+    const chegou = (id: IdCamera) => {
+      if (this.destruida) return;
+      lido[id] = performance.now();
+      ler[id]();
+    };
+    this.facial.aoQuadro = () => chegou('facial');
+    const aCadaImagem = () => {
+      if (this.destruida) return;
+      video.requestVideoFrameCallback?.(aCadaImagem);
+      chegou('webcam');
+    };
+    video.requestVideoFrameCallback?.(aCadaImagem);
+    this.pararCorpos = relogioVigia(() => {
+      for (const id of ['facial', 'webcam'] as const) if (!this.noAr()[id] || performance.now() - lido[id] > SEM_AVISO_MS) chegou(id);
+    }, INTERVALO_CORPO_MS);
+  }
+
+  /** `ler` devolve undefined quando ainda não é hora: continua valendo a leitura anterior. */
+  private analisarCorpo(id: IdCamera, estado: EstadoCamera, ler: () => LeituraCorpos | null | undefined): void {
+    let leitura: LeituraCorpos | null | undefined = null;
+    if (estado === 'ao_vivo') {
+      try {
+        leitura = ler();
+      } catch {
+        return; // um quadro ruim não derruba a análise
+      }
+    }
+    if (leitura === undefined) return;
+    if (leitura || this.corpos()[id]) this.corpos.update((c) => ({ ...c, [id]: leitura }));
+  }
+
+  private analisar(
+    det: DetectorRostoNavegador,
+    id: IdCamera,
+    nome: string,
+    estado: EstadoCamera,
+    fonte: HTMLCanvasElement | HTMLVideoElement,
+  ): void {
+    if (estado !== 'ao_vivo') {
+      // Câmera caiu: não é "a pessoa saiu". Zera sem registrar movimento.
+      this.presenca[id].zerar();
+      this.despedir(this.rastros.soltar(id), Date.now());
+      if (this.rostos()[id].length) this.rostos.update((r) => ({ ...r, [id]: [] }));
+      return;
+    }
+    let achados: RostoNoQuadro[];
+    try {
+      achados = det.analisarVideo(fonte, performance.now()).rostos.filter((r) => r.confianca >= LIMITES_GUIA.confiancaMin);
+    } catch {
+      return; // um quadro ruim não derruba a análise
+    }
+    if (achados.length || this.rostos()[id].length) this.rostos.update((r) => ({ ...r, [id]: achados }));
+    this.seguir(id, achados, fonte);
+    const mudou = this.presenca[id].ler(this.contagem()[id]);
+    if (!mudou) return;
+    this.registrar(nome, textoDaMudanca(mudou));
+  }
+
+  private async fotoDaNuvem(sinal: AbortSignal): Promise<Blob> {
+    const id = this.auth.porteiroInfo()?.id_condominio;
+    if (!id) throw new Error('sem condomínio na sessão');
+    const r = await firstValueFrom(
+      this.http
+        .post<{ foto: string }>(`${API_BASE}/facial/snapshot`, {}, { params: { id_condominio: String(id) } })
+        .pipe(takeUntil(fromEvent(sinal, 'abort'))),
+    );
+    return (await fetch(r.foto)).blob();
+  }
+}

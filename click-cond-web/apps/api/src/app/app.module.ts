@@ -58,6 +58,7 @@ import { GuaritaModule } from './guarita/guarita.module';
 import { InterfoneModule } from './interfone/interfone.module';
 import { CentralModule } from './central/central.module';
 
+import { MonitoramentoModule } from './monitoramento/monitoramento.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { THROTTLERS } from './common/throttle/throttlers';
 
@@ -70,6 +71,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     TenantAccessModule,
     AuthModule,
     DashboardModule,
+    MonitoramentoModule,
     VisitantesModule,
     PessoasModule,
     VisitasModule,

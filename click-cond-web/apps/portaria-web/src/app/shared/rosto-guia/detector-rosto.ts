@@ -18,7 +18,7 @@ type ModuloVisao = typeof import('@mediapipe/tasks-vision');
 type FonteQuadro = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
 
 export interface DetectorRostoNavegador {
-  analisarVideo(fonte: HTMLVideoElement | HTMLImageElement, agoraMs: number): QuadroAnalisado;
+  analisarVideo(fonte: FonteQuadro, agoraMs: number): QuadroAnalisado;
   analisarImagem(fonte: HTMLImageElement | HTMLCanvasElement): QuadroAnalisado;
   fechar(): void;
 }

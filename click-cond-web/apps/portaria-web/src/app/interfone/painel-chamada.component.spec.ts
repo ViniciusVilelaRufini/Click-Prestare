@@ -515,6 +515,19 @@ describe('PainelChamadaComponent', () => {
       expect(avisos.classList).not.toContain('top-[64px]');
     });
 
+    it('publica a altura dos avisos soltos (--avisos-interfone) para os do Monitoramento ficarem abaixo', async () => {
+      const altura = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(66);
+      const { fixture } = render(undefined, 1440);
+      const raiz = document.documentElement.style;
+      store.microfoneNegado.set(true);
+      await fixture.whenStable();
+      expect(raiz.getPropertyValue('--avisos-interfone')).toBe('78px');
+      store.microfoneNegado.set(false);
+      await fixture.whenStable();
+      expect(raiz.getPropertyValue('--avisos-interfone')).toBe('');
+      altura.mockRestore();
+    });
+
     it('só erro (ex.: falhou ligar): não abre a coluna', async () => {
       const { fixture, el, painel } = render(undefined, 1440);
       store.erro.set('Não foi possível ligar para a unidade.');

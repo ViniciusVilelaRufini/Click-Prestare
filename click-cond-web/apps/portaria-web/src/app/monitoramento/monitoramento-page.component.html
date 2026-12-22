@@ -1,0 +1,175 @@
+<div class="min-h-screen p-4 min-[900px]:p-8 space-y-5">
+
+  <div class="ps-phead">
+    <div class="ps-phead-t">
+      <div class="flex items-center gap-3 flex-wrap">
+        <h1 class="ps-h1">Monitoramento</h1>
+        <span class="ps-tag" data-teste="resumo">
+          <span class="ps-dot" [class.ps-dot-ok]="aoVivo() > 0"></span>
+          {{ aoVivo() }} de 2 ao vivo
+        </span>
+      </div>
+      <p class="text-sm">Quem está em cada câmera, em tempo real. O vídeo não é gravado; cada aviso guarda uma foto por 30 dias.</p>
+    </div>
+  </div>
+
+  @if (cena(); as c) {
+    <section class="ps-panel" aria-label="Visão unida das câmeras">
+      <div class="ps-panel-head">
+        <h2 class="ps-h2">Visão unida</h2>
+        <span class="ps-tag">{{ c.nome }}</span>
+      </div>
+      @defer {
+        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verRostoEm($event)" />
+      } @placeholder {
+        <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
+      }
+    </section>
+  }
+
+  <!-- Quem está nas câmeras -->
+  <section class="ps-panel" aria-label="Agora no local">
+    <div class="ps-panel-head">
+      <h2 class="ps-h2">Agora no local</h2>
+      <span class="ps-tag" data-teste="total-no-local">{{ noLocal().length === 1 ? '1 pessoa' : noLocal().length + ' pessoas' }}</span>
+    </div>
+    <ul data-teste="no-local">
+      @for (p of noLocal(); track p.id) {
+        <li class="flex items-center gap-3 px-5 py-3 border-b border-[var(--line-100)] last:border-b-0">
+          <span class="ps-dot shrink-0" [class.ps-dot-ok]="p.identidade?.nivel === 'certo'"></span>
+          <span class="min-w-0 flex-1">
+            <span class="block text-sm truncate">{{ p.titulo }}</span>
+            <span class="ps-cap">{{ camerasDe(p) }} · {{ haQuanto(p.desde) }}</span>
+          </span>
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm shrink-0" [attr.aria-label]="'Ver rosto: ' + p.titulo" (click)="verRosto(p)">Ver rosto</button>
+        </li>
+      } @empty {
+        <li class="px-5 py-4 text-sm text-[var(--ink-muted)]">{{ analise() === 'indisponivel' ? 'A análise de pessoas não carregou neste navegador.' : 'Ninguém nas câmeras agora.' }}</li>
+      }
+    </ul>
+    @if (nomesLigados() === false && noLocal().length) {
+      <p class="px-5 py-3 text-xs text-[var(--ink-muted)] border-t border-[var(--line-100)]">Neste condomínio o nome aparece só quando o terminal facial reconhece a pessoa.</p>
+    }
+  </section>
+
+  @if (destaque(); as d) {
+    <app-rosto-painel [titulo]="d.titulo" [camera]="d.camera" [rastro]="d.rastro" [fonte]="d.fonte" [momento]="d.momento" (fechar)="fecharRosto()" />
+  }
+
+  <div class="grid grid-cols-1 min-[1700px]:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
+    <div class="grid grid-cols-1 min-[760px]:grid-cols-2 gap-5 items-start">
+
+      <!-- Facial -->
+      <section class="ps-panel" aria-label="Câmera do terminal facial">
+        <div class="ps-panel-head">
+          <h2 class="ps-h2">Terminal facial</h2>
+          <span class="ps-tag" data-teste="estado-facial">
+            <span class="ps-dot" [class.ps-dot-ok]="pontoOk(facial.estado())" [class.ps-dot-pulse]="pontoOk(facial.estado())" [class.ps-dot-danger]="facial.estado() === 'sem_sinal'"></span>
+            {{ rotulo[facial.estado()] }}
+          </span>
+        </div>
+        <div #quadroFacial class="relative aspect-video bg-black overflow-hidden">
+          <canvas #telaFacial width="640" height="360" class="absolute inset-0 w-full h-full object-contain" [class.opacity-30]="!pontoOk(facial.estado())"></canvas>
+          <svg class="absolute inset-0 w-full h-full pointer-events-none" [attr.viewBox]="'0 0 ' + facial.tamanho().w + ' ' + facial.tamanho().h" aria-hidden="true">
+            @for (r of rostos().facial; track $index) {
+              <rect [attr.x]="r.esq * facial.tamanho().w" [attr.y]="r.topo * facial.tamanho().h" [attr.width]="r.larg * facial.tamanho().w" [attr.height]="r.alt * facial.tamanho().h" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke" />
+            }
+          </svg>
+          @if (facial.estado() === 'conectando') {
+            <p class="absolute inset-0 flex items-center justify-center text-sm text-white">Conectando ao facial…</p>
+          } @else if (facial.estado() === 'sem_sinal') {
+            <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center" role="status">
+              <p class="text-sm text-white">{{ facial.motivo() }}</p>
+              <p class="text-xs text-white/70">Tentando de novo sozinho.</p>
+            </div>
+          }
+        </div>
+        <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
+          <span class="text-sm text-[var(--ink-muted)]">
+            @if (pontoOk(facial.estado()) && analise() === 'ligada') { {{ pessoas(contagem().facial) }} }
+            @if (facial.via() === 'nuvem' && pontoOk(facial.estado())) { <span class="text-xs">· pela nuvem, mais lento</span> }
+          </span>
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ampliar(quadroFacial)">Tela cheia</button>
+        </div>
+      </section>
+
+      <!-- Webcam -->
+      <section class="ps-panel" aria-label="Webcam deste computador">
+        <div class="ps-panel-head">
+          <h2 class="ps-h2">Webcam</h2>
+          <span class="ps-tag" data-teste="estado-webcam">
+            <span class="ps-dot" [class.ps-dot-ok]="pontoOk(webcam.estado())" [class.ps-dot-pulse]="pontoOk(webcam.estado())" [class.ps-dot-danger]="webcam.estado() === 'sem_sinal'"></span>
+            {{ rotulo[webcam.estado()] }}
+          </span>
+        </div>
+        <div #quadroWebcam class="relative aspect-video bg-black overflow-hidden">
+          <video #telaWebcam playsinline muted class="absolute inset-0 w-full h-full object-contain" [class.invisible]="!pontoOk(webcam.estado())"></video>
+          <svg class="absolute inset-0 w-full h-full pointer-events-none" [attr.viewBox]="'0 0 ' + webcam.tamanho().w + ' ' + webcam.tamanho().h" aria-hidden="true">
+            @for (r of rostos().webcam; track $index) {
+              <rect [attr.x]="r.esq * webcam.tamanho().w" [attr.y]="r.topo * webcam.tamanho().h" [attr.width]="r.larg * webcam.tamanho().w" [attr.height]="r.alt * webcam.tamanho().h" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke" />
+            }
+          </svg>
+          @if (webcam.estado() === 'conectando') {
+            <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white">Abrindo a webcam. Se o navegador perguntar, permita o uso.</p>
+          } @else if (!pontoOk(webcam.estado())) {
+            <div class="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center">
+              <p class="text-sm text-white" role="status">{{ webcam.motivo() || 'Use a webcam deste computador como câmera.' }}</p>
+              <button type="button" class="ps-btn ps-btn-sm" data-teste="ligar-webcam" (click)="ligarWebcam()">Ligar webcam</button>
+            </div>
+          }
+        </div>
+        <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
+          <span class="text-sm text-[var(--ink-muted)]">
+            @if (pontoOk(webcam.estado()) && analise() === 'ligada') { {{ pessoas(contagem().webcam) }} }
+          </span>
+          @if (pontoOk(webcam.estado())) {
+            <div class="flex items-center gap-2">
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ampliar(quadroWebcam)">Tela cheia</button>
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" data-teste="desligar-webcam" (click)="desligarWebcam()">Desligar</button>
+            </div>
+          }
+        </div>
+        @if (webcam.aparelhos().length > 1) {
+          <div class="px-5 pb-4">
+            <label class="ps-field">
+              <span class="ps-label">Câmera</span>
+              <select #sel aria-label="Escolher webcam" (change)="ligarWebcam(sel.value)">
+                @for (a of webcam.aparelhos(); track a.id) {
+                  <option [value]="a.id" [selected]="a.id === webcam.escolhido()">{{ a.nome }}</option>
+                }
+              </select>
+            </label>
+          </div>
+        }
+      </section>
+    </div>
+
+    <!-- Movimento -->
+    <aside class="ps-panel" aria-label="Movimento nas câmeras">
+      <div class="ps-panel-head">
+        <h2 class="ps-h2">Movimento</h2>
+      </div>
+      @if (analise() === 'indisponivel') {
+        <p class="px-5 py-4 text-sm text-[var(--ink-muted)]">A contagem de pessoas não carregou neste navegador. O vídeo continua funcionando.</p>
+      } @else {
+        <ul class="max-h-[60vh] overflow-y-auto">
+          @for (m of movimentos(); track m.id) {
+            <li class="flex gap-3 px-5 py-3 border-b border-[var(--line-100)] last:border-b-0">
+              <span class="font-display text-sm tabular-nums text-[var(--ink-subtle)] shrink-0">{{ m.quando | date:'HH:mm:ss':'-0300' }}</span>
+              <span class="min-w-0">
+                <span class="block text-sm">{{ m.texto }}</span>
+                <span class="ps-cap">{{ m.camera }}</span>
+              </span>
+            </li>
+          } @empty {
+            <li class="px-5 py-4 text-sm text-[var(--ink-muted)]">
+              {{ analise() === 'carregando' ? 'Preparando a contagem de pessoas…' : 'Quando alguém parar em frente a uma câmera, aparece aqui.' }}
+            </li>
+          }
+        </ul>
+      }
+    </aside>
+  </div>
+
+  <app-cameras-avisos />
+</div>

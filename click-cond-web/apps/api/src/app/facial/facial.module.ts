@@ -18,6 +18,7 @@ import { CardAoVivoModule } from '../card-ao-vivo/card-ao-vivo.module';
 import { CredenciaisNucleoModule } from '../credenciais/credenciais-nucleo.module';
 import { PlantaoModule } from '../plantao/plantao.module';
 import { SuportePedidosModule } from '../suporte/suporte-pedidos.module';
+import { AvisosNucleoModule } from '../monitoramento/avisos/avisos-nucleo.module';
 import { FotoQualidadeModule } from '../diagnostico/foto-qualidade.module';
 
 /**
@@ -45,7 +46,7 @@ const simuladorHabilitado =
   // "leitor sem configuração".
   // FotoQualidadeModule (Entrega A, sem ciclo): caixa do rosto do cache na cópia ao terminal e avaliação da foto
   // nova ao salvar.
-  imports: [CardAoVivoModule, CredenciaisNucleoModule, PlantaoModule, SuportePedidosModule, FotoQualidadeModule],
+  imports: [CardAoVivoModule, CredenciaisNucleoModule, PlantaoModule, SuportePedidosModule, FotoQualidadeModule, AvisosNucleoModule],
   controllers: [
     FacialController,
     FacialWebhookController,

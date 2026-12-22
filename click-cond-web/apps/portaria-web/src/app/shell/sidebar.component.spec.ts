@@ -53,7 +53,14 @@ describe('SidebarComponent — itens do menu por papel', () => {
     }
     const s = TestBed.runInInjectionContext(() => new SidebarComponent());
     const principal = s.menu.find((g) => g.category === 'Principal')!;
-    expect(principal.items.map((i) => i.path)).toEqual(['/dashboard', '/interfone']);
+    expect(principal.items.map((i) => i.path)).toEqual(['/dashboard', '/interfone', '/monitoramento']);
+  });
+
+  it('Monitoramento aparece para o síndico e para o porteiro', () => {
+    info = { id_condominio: 1, nome: 'Síndico', turno: 'Síndico' };
+    expect(visiveis()).toContain('/monitoramento');
+    info = { id_condominio: 1, nome: 'Porteiro', turno: 'Noturno' };
+    expect(visiveis()).toContain('/monitoramento');
   });
 
   it('síndico vê todos os itens', () => {

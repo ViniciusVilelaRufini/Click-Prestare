@@ -931,10 +931,10 @@ test('Menor 5: depois de entregue, a importação não fica guardada em memória
 
 test('item 7: o agente declara a capacidade guarita no poll (query capacidades=guarita) e na telemetria', () => {
   const { CAPACIDADES, QUERY_CAPACIDADES, urlComCapacidades } = require('../src/core/capacidades');
-  assert.deepEqual([...CAPACIDADES], ['guarita', 'rotacao_token', 'credencial_facial', 'suporte']);
-  assert.equal(QUERY_CAPACIDADES, 'capacidades=guarita,rotacao_token,credencial_facial,suporte');
-  assert.equal(urlComCapacidades('/api/facial/agent/condo/T/poll'), '/api/facial/agent/condo/T/poll?capacidades=guarita,rotacao_token,credencial_facial,suporte');
-  assert.equal(urlComCapacidades('/x?a=1'), '/x?a=1&capacidades=guarita,rotacao_token,credencial_facial,suporte');
+  assert.deepEqual([...CAPACIDADES], ['guarita', 'rotacao_token', 'credencial_facial', 'suporte', 'cameras']);
+  assert.equal(QUERY_CAPACIDADES, 'capacidades=guarita,rotacao_token,credencial_facial,suporte,cameras');
+  assert.equal(urlComCapacidades('/api/facial/agent/condo/T/poll'), '/api/facial/agent/condo/T/poll?capacidades=guarita,rotacao_token,credencial_facial,suporte,cameras');
+  assert.equal(urlComCapacidades('/x?a=1'), '/x?a=1&capacidades=guarita,rotacao_token,credencial_facial,suporte,cameras');
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
   // A lista vem de capacidadesDoAgente (as fixas + 'tela' quando o ajudante de tela está disponível).
   assert.match(fonte, /cloudRequest\('GET', urlComCapacidades\(`\/api\/facial\/agent\/condo\/\$\{token\}\/poll`, capacidades\)\)/);
@@ -946,7 +946,7 @@ test('item 7: o agente declara a capacidade guarita no poll (query capacidades=g
     pendentes: () => 0,
     iniciadoEm: 'x',
   });
-  assert.deepEqual(payload.capacidades, ['guarita', 'rotacao_token', 'credencial_facial', 'suporte']);
+  assert.deepEqual(payload.capacidades, ['guarita', 'rotacao_token', 'credencial_facial', 'suporte', 'cameras']);
 });
 
 test('item 7: device tipo guarita nunca cai no REST genérico/ping HTTP — qualquer fabricante; modo legado o ignora com aviso', () => {

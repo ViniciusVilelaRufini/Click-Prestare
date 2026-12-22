@@ -46,7 +46,7 @@ const ROTAS_PUBLICAS_FOTO = [
 const ROTAS_HARDWARE = [
   /^\/api\/facial\/webhook\/[^/]+$/,
   /^\/api\/facial\/agent\/[^/]+\/result$/,
-  /^\/api\/facial\/agent\/condo\/[^/]+\/(result|event|suporte\/[0-9a-f]{32}\/resultado)$/,
+  /^\/api\/facial\/agent\/condo\/[^/]+\/(result|event|suporte\/[0-9a-f]{32}\/resultado|avisos\/\d+\/foto)$/,
 ];
 
 /**

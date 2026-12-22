@@ -91,8 +91,8 @@ export interface AchadoBusca {
 export interface ClienteColecao {
   /** CreateCollection; coleção que já existe conta como sucesso. */
   garantirColecao(nome: string): Promise<void>;
-  /** SearchFacesByImage (≥ LIMIAR_DUPLICADO, até MAX_ROSTOS_BUSCA); imagem sem rosto → []. */
-  buscar(nome: string, jpeg: Buffer): Promise<AchadoBusca[]>;
+  /** SearchFacesByImage (≥ `limiar`, padrão LIMIAR_DUPLICADO, até MAX_ROSTOS_BUSCA); imagem sem rosto → []. */
+  buscar(nome: string, jpeg: Buffer, limiar?: number): Promise<AchadoBusca[]>;
   /** IndexFaces (1 rosto, QualityFilter AUTO); nenhum rosto indexado → null. */
   indexar(nome: string, jpeg: Buffer, idExterno: string): Promise<string | null>;
   /** DeleteFaces em lotes; coleção inexistente conta como sucesso. */
@@ -161,7 +161,7 @@ export class ColecaoRekognition implements ClienteColecao {
     }
   }
 
-  async buscar(nome: string, jpeg: Buffer): Promise<AchadoBusca[]> {
+  async buscar(nome: string, jpeg: Buffer, limiar = LIMIAR_DUPLICADO): Promise<AchadoBusca[]> {
     const { sdk, cliente } = await this.sdk();
     let r: any;
     try {
@@ -170,7 +170,7 @@ export class ColecaoRekognition implements ClienteColecao {
         new sdk.SearchFacesByImageCommand({
           CollectionId: nome,
           Image: { Bytes: jpeg },
-          FaceMatchThreshold: LIMIAR_DUPLICADO,
+          FaceMatchThreshold: limiar,
           MaxFaces: MAX_ROSTOS_BUSCA,
         }),
       );
