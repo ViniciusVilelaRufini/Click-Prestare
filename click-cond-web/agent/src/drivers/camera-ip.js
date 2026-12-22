@@ -143,7 +143,7 @@ function escutarUmaVez(camera, { aoEvento, aoVivo, controle = {}, semBatimentoMs
     const ouvir = (res) => {
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(`eventos: HTTP ${res.statusCode}`));
+        return reject(Object.assign(new Error(`eventos: HTTP ${res.statusCode}`), { acessoRecusado: res.statusCode === 401 || res.statusCode === 403 }));
       }
       let buf = '';
       res.setEncoding('utf8');
@@ -169,7 +169,7 @@ function escutarUmaVez(camera, { aoEvento, aoVivo, controle = {}, semBatimentoMs
       res.resume();
       const wa = String(res.headers['www-authenticate'] || '');
       // Só Digest: Basic mandaria a senha aberta a quem estiver naquele IP.
-      if (!/digest/i.test(wa) || !camera.api_user) return reject(new Error('eventos: a câmera recusou o acesso'));
+      if (!/digest/i.test(wa) || !camera.api_user) return reject(Object.assign(new Error('eventos: a câmera recusou o acesso'), { acessoRecusado: true }));
       const auth = buildDigestHeader(camera.api_user, camera.api_password || '', 'GET', path, wa);
       pedir({ Authorization: auth }, ouvir, semBatimentoMs);
     }, DESAFIO_MS);

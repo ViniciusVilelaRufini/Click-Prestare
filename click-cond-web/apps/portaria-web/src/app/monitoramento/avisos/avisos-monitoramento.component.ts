@@ -20,8 +20,9 @@ const VISIVEIS = 3;
   template: `
     @if (svc.abertos().length) {
       <div
-        class="fixed z-[170] w-[min(380px,calc(100%-24px))] max-h-[calc(100dvh-24px)] overflow-y-auto space-y-3"
-        style="top: calc(12px + var(--tela-faixa, 0px)); right: calc(12px + var(--chamada-coluna, 0px) + var(--ajuda-coluna, 0px))"
+        class="fixed top-[calc(64px+var(--tela-faixa,0px)+var(--avisos-interfone,0px))] min-[900px]:top-[calc(12px+var(--tela-faixa,0px)+var(--avisos-interfone,0px))] z-[170] w-[min(380px,calc(100%-24px))] max-h-[calc(100dvh-88px-var(--avisos-interfone,0px))] overflow-y-auto space-y-3"
+        data-teste="pilha"
+        style="right: calc(12px + var(--chamada-coluna, 0px) + var(--ajuda-coluna, 0px))"
         role="region"
         aria-label="Avisos do Monitoramento"
         aria-live="assertive"
@@ -127,7 +128,7 @@ export class AvisosMonitoramentoComponent implements OnDestroy {
     try {
       await this.svc.resolver(a.id, corpo);
       if (corpo.acao === 'ocorrencia') this.toast.show('Ocorrência registrada.');
-      this.registrando.set(null);
+      if (this.registrando() === a.id) this.registrando.set(null);
     } catch (e) {
       const m = (e as HttpErrorResponse)?.error?.message;
       this.toast.show(typeof m === 'string' ? m : 'Não consegui salvar. Confira a internet e tente de novo.', 'error', 5000);

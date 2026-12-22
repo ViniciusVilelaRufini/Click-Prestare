@@ -66,6 +66,7 @@ export function resumoDasRegras(c: CameraCadastrada | null): string {
 @Component({
   selector: 'app-cameras-avisos',
   standalone: true,
+  host: { class: 'block' },
   imports: [DatePipe],
   template: `
     @if (svc.cadastro(); as cad) {

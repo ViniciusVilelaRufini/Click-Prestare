@@ -49,6 +49,20 @@ beforeEach(() => {
 });
 
 describe('AvisosMonitoramentoComponent', () => {
+  it('resolver um aviso não fecha o registro que está sendo escrito em outro', async () => {
+    const { f, el, q } = montar(AvisosMonitoramentoComponent);
+    svc.abertos.set([aviso(1), aviso(2)]);
+    f.detectChanges();
+    q('registrar')!.click();
+    await respirar();
+    f.detectChanges();
+    el.querySelectorAll('[data-teste=aviso]')[1].querySelector<HTMLElement>('[data-teste=tudo-certo]')!.click();
+    await respirar();
+    f.detectChanges();
+    expect(svc.resolver).toHaveBeenCalledWith(2, { acao: 'ok' });
+    expect(q('categoria')).toBeTruthy();
+  });
+
   it('sem aviso não ocupa a tela; mostra três e diz quantos faltam', () => {
     const { f, el, q } = montar(AvisosMonitoramentoComponent);
     expect(el.textContent!.trim()).toBe('');
@@ -56,6 +70,7 @@ describe('AvisosMonitoramentoComponent', () => {
     f.detectChanges();
     expect(el.querySelectorAll('[data-teste=aviso]')).toHaveLength(3);
     expect(q('mais-avisos')!.textContent).toContain('Mais 2');
+    expect(q('pilha')!.className).toContain('var(--avisos-interfone,0px)'); // abaixo dos avisos do interfone
     expect(el.textContent).toContain('23:42 · Piscina');
   });
 

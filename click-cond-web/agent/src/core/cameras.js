@@ -18,6 +18,8 @@ const REPETIR_MS = 15000;
 const NOTICIA_MS = 60000;
 const JANELA_CRUZOU_MS = 12000;
 const ESPERAS_MS = [3000, 10000, 30000, 60000];
+/** Senha errada: insistir faz a câmera bloquear a conta, até para o síndico. */
+const ESPERA_RECUSA_MS = 600000;
 const FOTO_MAX = 7 * 1024 * 1024;
 
 function criarCameras({ driver, enviarLeitura, enviarFoto, log = console, agora = () => Date.now(), tickMs = 1000, esperasMs = ESPERAS_MS }) {
@@ -59,17 +61,20 @@ function criarCameras({ driver, enviarLeitura, enviarFoto, log = console, agora 
 
     const conectar = async () => {
       let motivo = 'a câmera fechou a conexão';
+      let recusado = false;
       try {
         await driver.escutarUmaVez(camera, { aoEvento, aoVivo, controle: v.controle });
       } catch (e) {
         motivo = (e && e.message) || String(e);
+        recusado = !!(e && e.acessoRecusado);
       }
       if (v.parado) return;
       if (!v.foraDesde) v.foraDesde = agora();
       if (v.conectou || v.falhas === 0) log.log(`[agente] câmera ${camera.nome}: sem eventos (${motivo}); tentando de novo`);
       v.conectou = false;
       v.dentro = false;
-      v.reconexao = setTimeout(conectar, esperasMs[Math.min(v.falhas++, esperasMs.length - 1)]);
+      v.reconexao = setTimeout(conectar, recusado ? ESPERA_RECUSA_MS : esperasMs[Math.min(v.falhas, esperasMs.length - 1)]);
+      v.falhas++;
     };
 
     const enviar = async (leitura) => {

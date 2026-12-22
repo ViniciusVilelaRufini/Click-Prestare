@@ -95,3 +95,11 @@ test('muda (sem batimento) vira queda; Basic não recebe a senha; fechar por for
   assert.equal(basica.vistos.length, 1);
   basica.srv.close();
 });
+
+test('senha errada: diz que foi recusa de acesso, e não queda', async (t) => {
+  const srv = http.createServer((req, res) => { res.writeHead(401, { 'WWW-Authenticate': 'Digest realm="cam", nonce="n1", qop="auth"' }); res.end(); });
+  t.after(() => srv.close());
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const cam = { ip: '127.0.0.1', porta: srv.address().port, canal: 1, fabricante: 'dahua', api_user: 'admin', api_password: 'x' };
+  await assert.rejects(escutarUmaVez(cam, { aoEvento() {}, aoVivo() {} }), (e) => e.acessoRecusado === true);
+});

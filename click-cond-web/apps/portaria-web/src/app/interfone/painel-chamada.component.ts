@@ -45,6 +45,8 @@ const LARGURA_COLUNA_PAINEL_PX = 380;
 const VAR_COLUNA = '--chamada-coluna';
 /** Altura da faixa; publicada em `--chamada-faixa` no <html> para modais, gavetas e avisos subirem acima dela. */
 const VAR_FAIXA = '--chamada-faixa';
+/** Altura dos avisos soltos do interfone (com a folga); sem eles, a variável não existe. */
+export const VAR_AVISOS = '--avisos-interfone';
 /** Altura da barra mínima (portão, tempo, Abrir portão e Encerrar) quando a faixa está recolhida. */
 const ALTURA_FAIXA_RECOLHIDA_PX = 72;
 /** Modal ou gaveta de qualquer tela aberta (a classe `on` mostra o elemento). */
@@ -221,6 +223,7 @@ const CLASSES_FAIXA =
     -->
     @if (store.ativo() && temAvisoSolto()) {
       <div
+        #avisosSoltos
         class="fixed top-[calc(64px+var(--tela-faixa,0px))] min-[900px]:top-[calc(0.75rem+var(--tela-faixa,0px))] right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
         [style.right]="colunaAberta() ? 'calc(396px + var(--ajuda-coluna, 0px))' : 'calc(1rem + var(--ajuda-coluna, 0px))'"
         data-teste="avisos-interfone"
@@ -407,6 +410,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     const el = this.faixaEl();
     return el && el.offsetHeight > 0 ? el.offsetHeight : ALTURA_FAIXA_RECOLHIDA_PX;
   });
+  private readonly avisosSoltos = viewChild<ElementRef<HTMLElement>>('avisosSoltos');
   private readonly faixaEl = signal<HTMLElement | null>(null);
 
   constructor() {
@@ -429,6 +433,18 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     effect(() => {
       const largura = this.colunaAberta() ? `${LARGURA_COLUNA_PAINEL_PX}px` : '0px';
       document.documentElement.style.setProperty(VAR_COLUNA, largura);
+    });
+    // Avisos do Monitoramento ficam no mesmo canto: descem a altura destes, que muda com o texto.
+    effect((aoLimpar) => {
+      const el = this.avisosSoltos()?.nativeElement;
+      const raiz = document.documentElement.style;
+      if (!el) return void raiz.removeProperty(VAR_AVISOS);
+      const publicar = () => raiz.setProperty(VAR_AVISOS, `${el.offsetHeight + 12}px`);
+      publicar();
+      if (typeof ResizeObserver === 'undefined') return;
+      const tamanho = new ResizeObserver(publicar);
+      tamanho.observe(el);
+      aoLimpar(() => tamanho.disconnect());
     });
     // A próxima ligação começa expandida.
     effect(() => {
@@ -496,6 +512,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     this.consulta?.removeEventListener('change', this.aoVirar);
     document.documentElement.style.removeProperty(VAR_COLUNA);
     document.documentElement.style.removeProperty(VAR_FAIXA);
+    document.documentElement.style.removeProperty(VAR_AVISOS);
     this.observador?.disconnect();
     this.store.registrarMidia(null, null);
     this.store.parar();

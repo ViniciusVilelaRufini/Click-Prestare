@@ -15,7 +15,7 @@ function montar(resposta = { aviso: null, quer_foto: false }) {
     driver: {
       escutarUmaVez: (camera, h) => new Promise((ok, falha) => {
         h.controle.fechar = () => falha(new Error('encerrado'));
-        m.conexoes.push({ camera, ...h, cair: () => falha(new Error('caiu')) });
+        m.conexoes.push({ camera, ...h, cair: (e = new Error('caiu')) => falha(e) });
       }),
       foto: async () => Buffer.from('jpeg'),
     },
@@ -129,4 +129,15 @@ test('lista: falta de resposta mantém, igual não reconecta, mudança reconecta
   m.c.parar();
   await respirar();
   assert.equal(m.conexoes.length, 3, 'parada não reconecta');
+});
+
+test('acesso recusado: espera muito mais para tentar de novo (a câmera bloqueia a conta)', async (t) => {
+  const m = montar();
+  t.after(() => m.c.parar());
+  m.c.atualizar([cam()]);
+  m.conexoes[0].cair(Object.assign(new Error('eventos: HTTP 401'), { acessoRecusado: true }));
+  await respirar();
+  assert.equal(m.conexoes.length, 1);
+  m.c.atualizar([cam(1, { api_password: 'certa' })]); // corrigiu a senha: tenta na hora
+  assert.equal(m.conexoes.length, 2);
 });

@@ -356,6 +356,8 @@ function manterMarcaOnline(token, device, force) {
 }
 
 // Devices do último poll (p/ o servidor de live view achar IP/credencial).
+// Vigia das câmeras IP do condomínio (null no modo por dispositivo); o servidor local mostra a imagem delas.
+let cameras = null;
 let lastDevices = [];
 // Porta local do preview ao vivo (só localhost; o navegador da portaria acessa).
 const LIVEVIEW_PORT = Number(process.env.LIVEVIEW_PORT || 8788);
@@ -1001,8 +1003,6 @@ function criarTelaSemFalha() {
   }
 }
 
-// Vigia das câmeras IP do condomínio (null no modo por dispositivo); o servidor local mostra a imagem delas.
-let cameras = null;
 
 function startLiveViewServer() {
   // Só o portaria-web lê o preview: Host local + Origin da lista (ver core/liveview-acesso.js).
