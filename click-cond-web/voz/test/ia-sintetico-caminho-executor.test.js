@@ -178,15 +178,15 @@ test('revisão 10/12: resposta da persona com Polly lento — sintetizada antes,
   assert.ok(pedidos.filter((t) => t === 'Ana Lima.').length === 1, 'sintetizada uma vez só');
 });
 
-test('revisão 10/12: com 500 ms de silêncio no fim do áudio da IA (Tsil) a reação rápida conta do fim AUDÍVEL e o corte cresce', async () => {
+test('revisão 10/12: com 500 ms de silêncio no fim do áudio da IA (Tsil) a reação rápida conta do fim AUDÍVEL e o corte não cresce (22/12)', async () => {
   const { r } = await rodar({}, { tsilMs: 500 });
   assert.equal(r.erro, null);
   assert.ok(r.tsil_ms.p50 >= 480, `tsil ${JSON.stringify(r.tsil_ms)}`);
   const nome = r.falas.find((f) => f.texto === 'Ana Lima.');
   assert.equal(nome.rapida, true);
   assert.ok(nome.reacao_efetiva_ms - nome.reacao_alvo_ms < 80, `efetiva ${nome.reacao_efetiva_ms}, alvo ${nome.reacao_alvo_ms}`);
-  // corte ≈ W + Tsil − descida − R − subida ≈ 700 + 500 − 150 − (150..250) − 50
-  assert.ok(nome.corte_inicio_ms >= 500, `corte ${nome.corte_inicio_ms}`);
+  // corte ≤ W − descida − R − subida ≈ 700 − 150 − (150..250) − 50 (o Tsil de 500 não entra)
+  assert.ok(nome.corte_inicio_ms <= 360, `corte ${nome.corte_inicio_ms}`);
   // a espera normal continua contando do fim do que tocou (silêncio incluído): sem corte
   for (const f of r.falas.filter((x) => !x.rapida)) assert.equal(f.corte_inicio_ms, 0, f.texto);
 });

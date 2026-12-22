@@ -472,3 +472,28 @@ test('22/12: fala baixa sem eco é resgatada; com ruído baixo constante na caud
   assert.equal(midia.estatisticasEco().resgates, 1, 'som baixo desde o começo da cauda não é resposta');
   await midia.fechar();
 });
+
+test('22/12: o silêncio que a Nova manda no fim da frase não estica a surdez', async () => {
+  const dgram = dgramFalso();
+  const relogio = () => relogio.agora;
+  relogio.agora = 5_000_000;
+  const pendentes = [];
+  const agendar = (fn) => { pendentes.push(fn); };
+  const passo = (ms = 20) => { relogio.agora += ms; for (const fn of pendentes.splice(0)) fn(); };
+  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700, resgateEco: 'ligado' });
+  const recebidos = [];
+  midia.aoAudio((pcm) => recebidos.push(pcm));
+  const voz = Buffer.alloc(160, amostraParaUlaw(8000));
+  const quieto = Buffer.alloc(160, amostraParaUlaw(0));
+  let seq = 1;
+  const chega = (carga) => dgram.sockets[0].receber(montarRtp({ pt: 0, seq: seq++, ts: seq * 160, ssrc: 9, carga }));
+  chega(quieto);
+  midia.tocar(Buffer.concat([Buffer.alloc(640, 1), Buffer.alloc(640 * 45)])); // 20 ms de voz + 900 ms de silêncio
+  passo();
+  const comVoz = (b) => { let n = 0; for (let i = 0; i + 1 < b.length; i += 2) if (Math.abs(b.readInt16LE(i)) > 2000) n += 1; return n > 100; };
+  // A pessoa responde 300 ms depois do fim AUDÍVEL e fala 800 ms: os 40 quadros chegam ao motor.
+  for (let t = 0; t < 1300; t += 20) { chega(t >= 300 && t < 1100 ? voz : quieto); passo(20); }
+  assert.equal(recebidos.filter(comVoz).length, 40);
+  assert.ok(midia.filaMs() === 0);
+  await midia.fechar();
+});

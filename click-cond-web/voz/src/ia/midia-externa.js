@@ -16,6 +16,9 @@ const LIMIAR_FALA_RMS = 600; // ~ -35 dBFS: acima disso conta como fala (VAD sim
 // 22/12: fala baixa na cauda ("Edson." só passava de 600 em 60 ms). Só vale quando a cauda começou em silêncio
 // também neste limiar (nem eco baixo, nem ruído de rua): o motor ouviria o mesmo som ao vivo.
 const LIMIAR_FALA_BAIXA_RMS = 200;
+// 22/12: a Nova manda silêncio no fim da frase (80 ms em geral, 580 a 980 ms em algumas chamadas). Contado como
+// fala da IA, ele esticava a surdez e "Daniela Rocha" chegava "rocha". Quadro abaixo disto não é voz da IA.
+const LIMIAR_VOZ_IA_RMS = 60;
 // Guarda do resgate: o eco do facial volta ~200 ms depois do último quadro enviado e a cauda dele dura
 // ~120 ms (caminho do sintético); antes de 400 ms, energia na cauda é tratada como eco.
 export const GUARDA_ECO_MS = 400;
@@ -88,7 +91,8 @@ export async function abrirMidiaExterna({
   let ultimaFala = null;
   let fechado = false;
 
-  const fila = []; // quadros completos já em big-endian (prontos para o RTP)
+  const fila = []; // quadros completos já em big-endian (prontos para o RTP): { carga, voz }
+  let vozNaFila = 0; // quantos quadros da fila têm voz (o resto é o silêncio que a Nova manda)
   // Sobra (< 640 B) ainda em little-endian, como veio do motor: os bytes só são
   // trocados depois de juntar, para um pedaço de tamanho ímpar não desalinhar as amostras.
   let resto = Buffer.alloc(0);
@@ -96,7 +100,7 @@ export async function abrirMidiaExterna({
   let seq = randomInt(0, 0x10000);
   let ts = randomInt(0, 2 ** 32 - 1);
   let enviouAnterior = false;
-  let ultimoEnvio = null; // relógio do último quadro de voz enviado ao Asterisk
+  let ultimaVozIa = null; // relógio do último quadro COM VOZ da IA enviado ao Asterisk (a cauda conta daqui)
   let enviados = 0; // quadros de voz que saíram para o Asterisk (vigia de mídia do agente)
 
   // Telemetria do meio-duplex (análise 10/12: o começo da fala de quem responde logo depois da IA
@@ -258,8 +262,8 @@ export async function abrirMidiaExterna({
     if (p.pt !== pt) return;
     let pcm = taxaAoAudio === 8000 ? ulawParaPcm8k(p.carga) : ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     const agora = relogio();
-    const comFila = fila.length > 0 || resto.length > 0;
-    const naCauda = !comFila && ultimoEnvio != null && agora - ultimoEnvio < silencioAposFalaMs;
+    const comFila = vozNaFila > 0 || (resto.length > 0 && rmsLe(resto) >= LIMIAR_VOZ_IA_RMS);
+    const naCauda = !comFila && ultimaVozIa != null && agora - ultimaVozIa < silencioAposFalaMs;
     const iaFalando = silencioAposFalaMs > 0 && (comFila || naCauda);
     const rms = rmsLe(pcm);
     entrada += 1;
@@ -269,9 +273,9 @@ export async function abrirMidiaExterna({
       if (comFila) cauda.length = 0; // a IA voltou a falar: o que estava na cauda não é resposta
       else if (naCauda) {
         // Revisão: a IA mandou um trecho curto que saiu inteiro entre dois pacotes do microfone — outra cauda.
-        if (cauda.length && caudaDesde !== ultimoEnvio) cauda.length = 0;
+        if (cauda.length && caudaDesde !== ultimaVozIa) cauda.length = 0;
         if (!cauda.length) {
-          caudaDesde = ultimoEnvio;
+          caudaDesde = ultimaVozIa;
           caudaInvalida = false;
         }
         guardarNaCauda(p, pcm, agora, rms);
@@ -315,12 +319,16 @@ export async function abrirMidiaExterna({
   });
 
   function proximoQuadro() {
-    if (fila.length) return fila.shift();
+    if (fila.length) {
+      const q = fila.shift();
+      if (q.voz) vozNaFila -= 1;
+      return q;
+    }
     if (resto.length) {
       const q = Buffer.alloc(QUADRO_BYTES); // completa com silêncio
       resto.subarray(0, resto.length & ~1).copy(q, 0); // byte ímpar final (meia amostra) é descartado
       resto = Buffer.alloc(0);
-      return codificar(q);
+      return { carga: codificar(q), voz: rmsLe(q) >= LIMIAR_VOZ_IA_RMS };
     }
     return null;
   }
@@ -332,15 +340,15 @@ export async function abrirMidiaExterna({
       enviouAnterior = false;
       return;
     }
-    const carga = proximoQuadro();
-    if (!carga) {
+    const quadro = proximoQuadro();
+    if (!quadro) {
       enviouAnterior = false;
       return;
     }
     seq = (seq + 1) & 0xffff;
-    const pacote = montarRtp({ pt: pt ?? 118, seq, ts, ssrc, carga, marcador: !enviouAnterior });
+    const pacote = montarRtp({ pt: pt ?? 118, seq, ts, ssrc, carga: quadro.carga, marcador: !enviouAnterior });
     enviouAnterior = true;
-    ultimoEnvio = relogio();
+    if (quadro.voz) ultimaVozIa = relogio();
     try {
       socket.send(pacote, remoto.port, remoto.address);
       enviados += 1;
@@ -377,15 +385,21 @@ export async function abrirMidiaExterna({
       caudaSemResgate = false;
       const le = resto.length ? Buffer.concat([resto, pcm16le]) : pcm16le;
       let i = 0;
-      for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) fila.push(codificar(le.subarray(i, i + QUADRO_BYTES)));
+      for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) {
+        const q = le.subarray(i, i + QUADRO_BYTES);
+        const voz = rmsLe(q) >= LIMIAR_VOZ_IA_RMS;
+        if (voz) vozNaFila += 1;
+        fila.push({ carga: codificar(q), voz });
+      }
       resto = Buffer.from(le.subarray(i));
-      if (fila.length > FILA_MAX_QUADROS) fila.splice(0, fila.length - FILA_MAX_QUADROS);
+      if (fila.length > FILA_MAX_QUADROS) for (const q of fila.splice(0, fila.length - FILA_MAX_QUADROS)) if (q.voz) vozNaFila -= 1;
     },
 
     /** Barge-in: descarta o que ainda não foi tocado. */
     limpar() {
       caudaSemResgate = true; // barge-in: o que ainda toca no facial foi cortado no meio, sem fim de frase
       fila.length = 0;
+      vozNaFila = 0;
       resto = Buffer.alloc(0);
     },
 
@@ -401,6 +415,7 @@ export async function abrirMidiaExterna({
       if (fechado) return;
       fechado = true;
       fila.length = 0;
+      vozNaFila = 0;
       resto = Buffer.alloc(0);
       await new Promise((resolve) => {
         try {

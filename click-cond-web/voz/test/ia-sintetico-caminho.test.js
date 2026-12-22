@@ -95,13 +95,13 @@ test('caminho do facial: janela 700 e reação 150–250 ms cortam o começo da 
   assert.equal(r1000.eco.cortes, 0);
 });
 
-test('caminho do facial: com janela 300 o corte cai (A/B do --eco-ms); o Tsil soma ao corte', async () => {
+test('caminho do facial: com janela 300 o corte cai (A/B do --eco-ms); o Tsil não soma mais (22/12)', async () => {
   const w700 = await simular({ W: 700, R: 150 });
   const w300 = await simular({ W: 300, R: 150 });
   assert.ok(w300.corte_inicio_ms < w700.corte_inicio_ms, `${w300.corte_inicio_ms} < ${w700.corte_inicio_ms}`);
   assert.equal(w300.corte_inicio_ms, 0);
   const comTsil = await simular({ W: 300, R: 150, tsil: 200 });
-  assert.ok(comTsil.corte_inicio_ms > 0, 'silêncio no fim do áudio da IA alonga a janela');
+  assert.equal(comTsil.corte_inicio_ms, 0, 'silêncio no fim do áudio da IA não alonga a janela');
 });
 
 test('fim audível ignora o silêncio do fim do áudio da IA; Tsil medido por rajada', async () => {
