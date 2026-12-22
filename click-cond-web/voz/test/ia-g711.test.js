@@ -443,3 +443,23 @@ test('midia: taxaAoAudio 8000 só em ulaw e sem meio-duplex; outra taxa é recus
   await assert.rejects(abrirMidiaExterna({ dgram: dgramFalso(), formato: 'ulaw', taxaAoAudio: 8000, silencioAposFalaMs: 700 }), /taxaAoAudio/);
   await assert.rejects(abrirMidiaExterna({ dgram: dgramFalso(), formato: 'ulaw', taxaAoAudio: 11025 }), /taxaAoAudio/);
 });
+
+test('22/12: sem eco na cauda, "Edson." dito 260 ms depois da pergunta (com pausa no meio) é resgatado inteiro', async () => {
+  const { midia, rodada, comVoz } = await cenarioCauda();
+  const edson = (t) => (t >= 260 && t < 340) || (t >= 400 && t < 500);
+  assert.equal(rodada(edson, false).filter(comVoz).length, 4 + 5);
+  assert.equal(midia.estatisticasEco().resgates, 1);
+  await midia.fechar();
+});
+
+test('22/12: terminal com eco (a cauda começa com energia) mantém a guarda de 400 ms', async () => {
+  const { midia, rodada, comVoz } = await cenarioCauda();
+  const eco = (t) => t < 180;
+  rodada(eco, false);
+  rodada(eco, false);
+  // Nem na cauda que por acaso começou quieta (pausa da frase): o eco atrasado "mais" não vira resposta.
+  assert.equal(rodada((t) => t >= 240 && t < 380, false).filter(comVoz).length, 0);
+  // Depois da guarda, a resposta segue sendo resgatada.
+  assert.equal(rodada((t) => t < 180 || t >= 450, true).filter(comVoz).length, 13);
+  await midia.fechar();
+});

@@ -248,7 +248,7 @@ test('pareceEco: a transcrição do visitante repete a fala da IA', () => {
 // 12/12 (rumo à nota 9): com o resgate da fala na cauda (padrão da produção), a resposta que começa depois da
 // guarda (400 ms do último quadro da IA) chega inteira. Revisão: a que começa antes da guarda não é resgatada —
 // sem medir o atraso real do eco, energia contínua desde antes da guarda pode ser o eco emendado.
-test('resgate: reação de 300 ms (começo a ~500 ms) chega inteira; 150 ms (começo a ~350 ms) fica como antes; o eco não vaza', async () => {
+test('resgate: reação de 300 ms (começo a ~500 ms) chega inteira; 150 ms (começo a ~350 ms) também, sem eco; o eco não vaza', async () => {
   const sem300 = await simular({ W: 700, R: 300 });
   const r300 = await simular({ W: 700, R: 300, resgate: true });
   assert.ok(sem300.corte_inicio_ms >= 160, `sem resgate ${sem300.corte_inicio_ms}`);
@@ -256,8 +256,9 @@ test('resgate: reação de 300 ms (começo a ~500 ms) chega inteira; 150 ms (com
   assert.equal(r300.eco.resgates, 1);
   const r150 = await simular({ W: 700, R: 150, resgate: true });
   const sem150 = await simular({ W: 700, R: 150 });
-  assert.equal(r150.corte_inicio_ms, sem150.corte_inicio_ms, 'começo antes da guarda: igual ao meio-duplex puro');
-  assert.equal(r150.eco.resgates, 0);
+  assert.ok(sem150.corte_inicio_ms >= 300);
+  assert.equal(r150.corte_inicio_ms, 0, '22/12: sem eco na cauda, a guarda cai para 200 ms');
+  assert.equal(r150.eco.resgates, 1);
   // eco pessimista (-20 dB, cauda 120 ms): sem o visitante falar, nada do eco chega ao motor pelo resgate;
   // com o visitante respondendo a 300 ms, também não
   for (const R of [5000, 300]) {

@@ -16,9 +16,13 @@ const LIMIAR_FALA_RMS = 600; // ~ -35 dBFS: acima disso conta como fala (VAD sim
 // Guarda do resgate: o eco do facial volta ~200 ms depois do último quadro enviado e a cauda dele dura
 // ~120 ms (caminho do sintético); antes de 400 ms, energia na cauda é tratada como eco.
 export const GUARDA_ECO_MS = 400;
+// 22/12 (h07: "Edson." dito 250 ms depois da pergunta cabia inteiro na cauda e sumia duas vezes seguidas): onde há
+// eco, a cauda já COMEÇA com energia (o microfone ainda devolve o fim da frase). Se o começo dela veio em silêncio
+// e a chamada não mostra eco, a guarda cai para isto. Nas chamadas reais o eco do terminal ficou em 0.
+export const GUARDA_SEM_ECO_MS = 200;
 // Fala mínima para resgatar quando ela acaba dentro da cauda (um "sim" curto tem ~250 ms): menos que isso
-// é estalo ou ruído. Fala que atravessa o fim da cauda é resgatada com qualquer duração.
-const FALA_MINIMA_RESGATE_MS = 160;
+// é estalo ou ruído. Palavra com pausa no meio ("Ed-son") soma os pedaços. Fala que atravessa o fim da cauda é resgatada com qualquer duração.
+const FALA_MINIMA_RESGATE_MS = 140;
 
 function rmsLe(pcm) {
   const n = Math.floor(pcm.length / 2);
@@ -116,6 +120,9 @@ export async function abrirMidiaExterna({
   let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
   const maxQuadrosCauda = Math.ceil(silencioAposFalaMs / QUADRO_MS) + 2;
   const guarda = Math.max(0, Math.min(guardaEcoMs, silencioAposFalaMs));
+  const guardaSemEco = Math.min(guarda, GUARDA_SEM_ECO_MS);
+  let caudasLimpas = 0; // caudas que começaram em silêncio (sem eco) e que começaram com energia
+  let caudasSujas = 0;
   const tsPorMs = ulaw ? 8 : 16;
   const tsQuadro = QUADRO_MS * tsPorMs;
   const PAUSA_ENTRE_PALAVRAS_MS = 100; // o eco de uma frase tem pausas; até isto ainda é o mesmo eco
@@ -133,21 +140,42 @@ export async function abrirMidiaExterna({
     return cauda.map((q) => ({ ...q, t: ancora + rel(q) })).sort((x, y) => x.t - y.t);
   }
 
+  /** Os quadros com energia da palavra que começa em k, juntando as pausas curtas de dentro dela. */
+  function quadrosDaPalavra(qs, k) {
+    const comEnergia = [qs[k]];
+    for (let m = k + 1; m < qs.length; m += 1) {
+      if (!qs[m].energia) continue;
+      if (qs[m].t - comEnergia.at(-1).t > PAUSA_ENTRE_PALAVRAS_MS) break;
+      comEnergia.push(qs[m]);
+    }
+    return comEnergia;
+  }
+  const energiaDaPalavra = (qs, k) => quadrosDaPalavra(qs, k).length * QUADRO_MS;
+  const palavraAtravessa = (qs, k) => qs.at(-1).t - quadrosDaPalavra(qs, k).at(-1).t < PAUSA_ENTRE_PALAVRAS_MS;
+
+  /** A guarda desta cauda: a curta quando ela começou em silêncio e a chamada não mostra eco. */
+  function guardaDaCauda(qs) {
+    const suja = qs.some((q) => q.energia && q.t < guardaSemEco);
+    if (suja) caudasSujas += 1;
+    else caudasLimpas += 1;
+    return !suja && caudasLimpas > caudasSujas ? guardaSemEco : guarda;
+  }
+
   /**
    * Quadros a resgatar ou []. A fala resgatada COMEÇA depois da guarda, depois de 2 quadros seguidos sem
    * energia (energia contínua desde antes da guarda é o eco emendado: "...anos ou mais?" chegava ao motor como
    * "Mais."), e tem 160 ms ou atravessa o fim da cauda.
    */
-  function escolherResgate(qs, atualComEnergia) {
+  function escolherResgate(qs, atualComEnergia, guardaAgora) {
     const seguido = (a, b) => b.t - a.t <= QUADRO_MS * 1.5;
     for (let k = 0; k < qs.length; k += 1) {
       if (!qs[k].energia) continue;
       let n = 1;
       while (k + n < qs.length && qs[k + n].energia && seguido(qs[k + n - 1], qs[k + n])) n += 1;
-      const inicioDeFala = qs[k].t >= guarda && k >= 2 && !qs[k - 1].energia && !qs[k - 2].energia
+      const inicioDeFala = qs[k].t >= guardaAgora && k >= 2 && !qs[k - 1].energia && !qs[k - 2].energia
         && seguido(qs[k - 2], qs[k - 1]) && seguido(qs[k - 1], qs[k]);
       const atravessa = k + n === qs.length && atualComEnergia;
-      if (inicioDeFala && (atravessa || n * QUADRO_MS >= FALA_MINIMA_RESGATE_MS)) return qs.slice(k - 1);
+      if (inicioDeFala && (atravessa || energiaDaPalavra(qs, k) >= FALA_MINIMA_RESGATE_MS || (palavraAtravessa(qs, k) && atualComEnergia))) return qs.slice(k - 1);
       k += n - 1;
     }
     return [];
@@ -247,7 +275,7 @@ export async function abrirMidiaExterna({
       } else if (cauda.length) {
         const qs = quadrosNoTempo();
         if (caudaInvalida) eco.caudas_invalidas += 1;
-        const achados = caudaSemResgate || caudaInvalida ? [] : escolherResgate(qs, rms >= LIMIAR_FALA_RMS);
+        const achados = caudaSemResgate || caudaInvalida ? [] : escolherResgate(qs, rms >= LIMIAR_FALA_RMS, guardaDaCauda(qs));
         if (!achados.length) anotarEcoDaCauda(qs, rms >= LIMIAR_FALA_RMS);
         if (achados.length) {
           eco.resgates += 1;
