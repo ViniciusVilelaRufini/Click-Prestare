@@ -22,6 +22,9 @@ export class FonteFacial {
   readonly motivo = signal('');
   readonly tamanho = signal({ w: 640, h: 360 });
 
+  /** Chamado a cada imagem nova já desenhada. */
+  aoQuadro: (() => void) | null = null;
+
   /** Há um agente neste computador: se a imagem parar, foi a câmera. */
   readonly agenteAqui = signal(false);
 
@@ -142,6 +145,7 @@ export class FonteFacial {
     this.estado.set('ao_vivo');
     this.via.set(via);
     this.motivo.set('');
+    this.aoQuadro?.();
   }
 
   private falhar(sinal: AbortSignal, motivo: string): void {

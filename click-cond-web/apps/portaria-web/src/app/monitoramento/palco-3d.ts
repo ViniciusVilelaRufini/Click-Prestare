@@ -3,8 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, pessoasNaCena } from './cena';
-import { LeituraCorpos, corposNaCena } from './corpo';
-import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, montarEsqueleto } from './esqueleto';
+import { LeituraCorpos, PessoaNaCena, corposNaCena } from './corpo';
+import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, juntarEsqueletos, montarEsqueleto } from './esqueleto';
 import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, ganhoDaCamera, ganhoPorRegiao, luzDaCena } from './luz';
 import { Pessoa3d } from './pessoa-3d';
 import { TelaMonitor } from './tela-monitor';
@@ -13,6 +13,9 @@ export const IDS: IdCamera[] = ['facial', 'webcam'];
 /** Lado da imagem do molde usada para casar a cor. */
 const LADO_LUZ = 128;
 const LUZ_MS = 700;
+/** Com gente se mexendo, casar a luz e conferir a câmera esperam: cada conta dessas trava o manequim por um instante. */
+const LUZ_COM_GENTE_MS = 5_000;
+const ALINHA_COM_GENTE_MS = 30_000;
 /** Lado da vista do molde e largura do vídeo usados para conferir se a câmera saiu do lugar. */
 const LADO_RELEVO = 160;
 const LARG_RELEVO = 256;
@@ -113,6 +116,7 @@ export class Palco3d {
   /** Pessoa sob o cursor. */
   private apontada: number | null = null;
   private readonly lidas: (LeituraCorpos | null)[] = [null, null];
+  private readonly silhuetas: (Uint8Array | null)[] = [null, null];
 
   private readonly ganhos: (Cor3 | null)[] = [null, null];
   private readonly moldeVisto: (Uint8Array | null)[] = [null, null];
@@ -295,11 +299,12 @@ export class Palco3d {
       const f = this.fontes[IDS[i]];
       if (e.noAr[IDS[i]] && f instanceof HTMLCanvasElement) this.enviar(t, f);
     });
-    if (agora - this.ultimaLuz > LUZ_MS) {
+    const temGente = this.acompanha.pessoas.length > 0;
+    if (agora - this.ultimaLuz > (temGente ? LUZ_COM_GENTE_MS : LUZ_MS)) {
       this.ultimaLuz = agora;
       this.casarLuz(e);
     }
-    if (agora - this.ultimoAlinho > ALINHA_MS / IDS.length) {
+    else if (agora - this.ultimoAlinho > (temGente ? ALINHA_COM_GENTE_MS : ALINHA_MS) / IDS.length) {
       this.ultimoAlinho = agora;
       this.vezDeAlinhar = (this.vezDeAlinhar + 1) % IDS.length;
       this.alinhar(this.vezDeAlinhar, e);
@@ -473,11 +478,13 @@ export class Palco3d {
       this.lidas[i] = l;
       mudou = true;
       (this.uniformes['temGente'].value as number[])[i] = l?.corpos.length ? 1 : 0;
-      if (l?.corpos.length) this.atualizarHalo(i, l);
+      if (l?.corpos.length && l.mascara !== this.silhuetas[i]) this.atualizarHalo(i, l);
+      this.silhuetas[i] = l?.mascara ?? null;
     });
     if (mudou) {
       const cena = { ...this.cena, cameras: this.cameras };
-      const esqueletos = corposNaCena(e.corpos, cena).map((p) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas));
+      const montar = (p: PessoaNaCena) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas);
+      const esqueletos = corposNaCena(e.corpos, cena).map((p) => (p.outra ? juntarEsqueletos(montar(p), montar(p.outra)) : montar(p)));
       this.acompanha.ler(esqueletos, agora);
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
       const soRosto = (id: IdCamera) => (e.corpos[id]?.corpos.length ? [] : e.rostos[id]);

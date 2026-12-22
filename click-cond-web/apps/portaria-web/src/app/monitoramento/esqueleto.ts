@@ -44,8 +44,11 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
     // Na beira do quadro o detector espreme ali o que na verdade ficou de fora.
     const dentro = k.x > 0.01 && k.x < 0.99 && k.y > 0.01 && k.y < 0.95;
     const z = fundo + k.m[2] * e;
-    if (dentro && k.visivel >= VISIVEL_MIN && z > 0.1) return { q: mais(c.posicao, direcaoNoMundo(k.x, k.y, c), z), v: k.visivel };
-    return { q: mais(mais(mais(p.p, base.direita, k.m[0] * e), base.cima, -k.m[1] * e), base.frente, k.m[2] * e), v: dentro ? k.visivel : 0 };
+    const doModelo = mais(mais(mais(p.p, base.direita, k.m[0] * e), base.cima, -k.m[1] * e), base.frente, k.m[2] * e);
+    if (!dentro || z <= 0.1) return { q: doModelo, v: dentro ? k.visivel : 0 };
+    // Passagem gradual: no limite, um ponto que ora é visto ora não ficaria pulando entre as duas contas.
+    const visto = suave(k.visivel, VISIVEL_MIN - 0.25, VISIVEL_MIN + 0.2);
+    return { q: entre(doModelo, mais(c.posicao, direcaoNoMundo(k.x, k.y, c), z), visto), v: k.visivel };
   };
   const lidas = NO_DETECTOR.map((i) => (i < 0 ? { q: p.p, v: 0 } : lido(i)));
   const [oe, od] = [lido(7), lido(8)];
@@ -113,6 +116,26 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
   return { juntas: q, visto, escala: e };
 }
 
+/** Cada junta e de onde ela sai, na ordem em que o corpo se monta. */
+const SAI_DE: [number, number][] = [
+  [JUNTA.quadril, JUNTA.ombro], [JUNTA.joelho, JUNTA.quadril], [JUNTA.tornozelo, JUNTA.joelho], [JUNTA.pe, JUNTA.tornozelo],
+  [JUNTA.cotovelo, JUNTA.ombro], [JUNTA.punho, JUNTA.cotovelo], [JUNTA.mao, JUNTA.punho], [JUNTA.polegar, JUNTA.punho],
+];
+
+/** `a` manda; o que só `b` (a outra câmera) vê entra como direção do osso, preso ao corpo de `a`. */
+export function juntarEsqueletos(a: Esqueleto, b: Esqueleto): Esqueleto {
+  const juntas = [...a.juntas];
+  const visto = [...a.visto];
+  for (const [ate, de] of SAI_DE) for (const s of [0, 1]) {
+    const [j, d] = [ate + s, de + s];
+    const k = b.visto[j] * b.visto[d] * (1 - a.visto[j]);
+    const osso = entre(mais(a.juntas[j], a.juntas[d], -1), mais(b.juntas[j], b.juntas[d], -1), k);
+    juntas[j] = k > 0 || juntas[d] !== a.juntas[d] ? mais(juntas[d], osso) : a.juntas[j];
+    visto[j] = Math.max(visto[j], k);
+  }
+  return { ...a, juntas, visto };
+}
+
 /** Altura do móvel de apoio (mesa, balcão) sob o ponto. */
 function tampo(p: Ponto, moveis: Cena['caixas']): number | null {
   const m = moveis.find((c) => c.max[1] > 0.6 && c.max[1] < 1.1 && [0, 2].every((i) => p[i] > c.min[i] - 0.1 && p[i] < c.max[i] + 0.1));
@@ -131,10 +154,48 @@ export interface PessoaAcompanhada {
   vistaEm: number;
 }
 
+/**
+ * Filtro "um euro": parado, corta a tremida do detector; quanto mais rápido o movimento, menos segura.
+ * PARADO_HZ é o corte em repouso; POR_VELOCIDADE, quanto ele abre a cada m/s.
+ */
+const PARADO_HZ = 1;
+const POR_VELOCIDADE = 16;
+/** Até esta velocidade (m/s) é tremida, não movimento. */
+const TREMIDA = 0.2;
+const VELOCIDADE_HZ = 2.5;
+const alfa = (hz: number, dt: number) => 1 - Math.exp(-2 * Math.PI * hz * dt);
+
+interface Junta {
+  q: Ponto;
+  v: Ponto;
+}
+
+/** O desenho chega à leitura nova nesta fração do intervalo entre leituras: câmera rápida, quase na hora. */
+const CHEGA = 0.3;
+const CHEGA_MAX_MS = 110;
+
+interface Alvo {
+  esqueleto: Esqueleto;
+  juntas: Junta[];
+  em: number;
+  intervalo: number;
+}
+
+function filtrar(antes: Alvo, novo: Esqueleto, agora: number): Alvo {
+  const dt = Math.max(0.001, (agora - antes.em) / 1000);
+  const juntas = novo.juntas.map((n, i) => {
+    const { q, v } = antes.juntas[i];
+    const veloz = entre(v, n.map((x, k) => (x - q[k]) / dt) as Ponto, alfa(VELOCIDADE_HZ, dt));
+    return { q: entre(q, n, alfa(PARADO_HZ + POR_VELOCIDADE * Math.max(0, tam(veloz) - TREMIDA), dt)), v: veloz };
+  });
+  const intervalo = Math.min(1000, dt * 1000);
+  return { esqueleto: novo, juntas, em: agora, intervalo: antes.intervalo + (intervalo - antes.intervalo) * 0.3 };
+}
+
 /** Cada pessoa continua a mesma de uma leitura para a outra: anda em vez de saltar e não pisca se o detector falha. */
 export class Acompanhamento {
   readonly pessoas: PessoaAcompanhada[] = [];
-  private alvos = new Map<number, Esqueleto>();
+  private alvos = new Map<number, Alvo>();
   private proximo = 1;
   private antes = 0;
 
@@ -150,7 +211,8 @@ export class Acompanhamento {
       }
       livres.delete(p);
       p.vistaEm = agora;
-      this.alvos.set(p.id, a);
+      const antes = this.alvos.get(p.id);
+      this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0] })), em: agora, intervalo: 100 });
       return p.id;
     });
   }
@@ -168,13 +230,10 @@ export class Acompanhamento {
       }
       const alvo = this.alvos.get(p.id);
       if (!alvo) continue;
-      p.esqueleto.escala += (alvo.escala - p.esqueleto.escala) * Math.min(1, dt * 3);
-      p.esqueleto.visto = alvo.visto;
-      p.esqueleto.juntas = p.esqueleto.juntas.map((j, i) => {
-        // Parado, filtra a tremida; em movimento, acompanha.
-        const d = tam(mais(alvo.juntas[i], j, -1));
-        return entre(j, alvo.juntas[i], Math.min(1, dt * (3 + 40 * d)));
-      });
+      p.esqueleto.escala += (alvo.esqueleto.escala - p.esqueleto.escala) * Math.min(1, dt * 3);
+      p.esqueleto.visto = alvo.esqueleto.visto;
+      const k = 1 - Math.exp((-dt * 1000) / Math.min(CHEGA_MAX_MS, CHEGA * alvo.intervalo));
+      p.esqueleto.juntas = p.esqueleto.juntas.map((j, i) => entre(j, alvo.juntas[i].q, k));
     }
   }
 }

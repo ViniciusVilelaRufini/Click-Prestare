@@ -14,9 +14,12 @@ export interface DetectorCorpo {
 
 const CAMINHO_WASM = '/mediapipe/wasm';
 const CAMINHO_MODELO = '/mediapipe/pose_landmarker_full.task';
-const LARG = 960;
-const ALT = 540;
-const MAX_PESSOAS = 4;
+/** Tamanho em que o quadro é lido e quantas pessoas se procuram. Seguir uma só é quase três vezes mais rápido. */
+const TODOS = { larg: 960, alt: 540, pessoas: 4, silhuetaMs: 0 };
+/** `silhuetaMs`: buscar a silhueta na placa de vídeo é caro e ela só apaga a pessoa da parede; o esqueleto sai em toda leitura. */
+const UM = { larg: 640, alt: 360, pessoas: 1, silhuetaMs: 90 };
+type Tamanho = typeof TODOS;
+type Silhueta = ReturnType<typeof juntarSilhuetas>;
 const NA_SILHUETA = 128;
 
 /** Junta as silhuetas numa só e mede o retângulo de cada uma. Silhueta vazia = sem pessoa. */
@@ -40,30 +43,37 @@ export function juntarSilhuetas(mascaras: Uint8Array[], larg: number, alt: numbe
   return { mascara, caixas };
 }
 
-function ler(r: PoseLandmarkerResult): LeituraCorpos {
-  const { mascara, caixas } = juntarSilhuetas((r.segmentationMasks ?? []).map((m) => m.getAsUint8Array()), LARG, ALT);
+function ler(r: PoseLandmarkerResult, { mascara, caixas }: Silhueta, { larg, alt }: Tamanho): LeituraCorpos {
   const corpos: Corpo[] = [];
   r.landmarks.forEach((pontos, i) => {
     const [caixa, metros] = [caixas[i], r.worldLandmarks[i]];
     if (!caixa || !metros) return;
     corpos.push({ caixa, pontos: pontos.map((p, j) => ({ x: p.x, y: p.y, visivel: p.visibility ?? 0, m: [metros[j].x, metros[j].y, metros[j].z] })) });
   });
-  return { corpos, mascara, larg: LARG, alt: ALT };
+  return { corpos, mascara, larg, alt };
 }
 
-function embrulhar(pose: PoseLandmarker): DetectorCorpo {
-  const quadro = Object.assign(document.createElement('canvas'), { width: LARG, height: ALT });
+export function embrulhar(pose: PoseLandmarker, tamanho: Tamanho): DetectorCorpo {
+  const { larg, alt, silhuetaMs } = tamanho;
+  let silhueta: Silhueta | null = null;
+  let silhuetaEm = -Infinity;
+  const quadro = Object.assign(document.createElement('canvas'), { width: larg, height: alt });
   let ultimoMs = -Infinity;
   return {
     analisar(fonte, agoraMs) {
       if (fonte instanceof HTMLVideoElement && fonte.readyState < 2) return null;
       const ctx = quadro.getContext('2d');
       if (!ctx) return null;
-      ctx.drawImage(fonte, 0, 0, LARG, ALT);
+      ctx.drawImage(fonte, 0, 0, larg, alt);
       ultimoMs = Math.max(agoraMs, ultimoMs + 1); // o modo VIDEO exige instantes crescentes
       const r = pose.detectForVideo(quadro, ultimoMs);
       try {
-        return ler(r);
+        const mudouGente = r.landmarks.length !== silhueta?.caixas.length || silhueta.caixas.includes(null);
+        if (!silhueta || mudouGente || agoraMs - silhuetaEm >= silhuetaMs) {
+          silhueta = juntarSilhuetas((r.segmentationMasks ?? []).map((m) => m.getAsUint8Array()), larg, alt);
+          silhuetaEm = agoraMs;
+        }
+        return ler(r, silhueta, tamanho);
       } finally {
         r.close();
       }
@@ -73,7 +83,8 @@ function embrulhar(pose: PoseLandmarker): DetectorCorpo {
 }
 
 /** Um detector por câmera: ele acompanha a pessoa de um quadro para o outro. */
-export async function criarDetectorCorpo(): Promise<DetectorCorpo | null> {
+export async function criarDetectorCorpo(quantas: 'todos' | 'um' = 'todos'): Promise<DetectorCorpo | null> {
+  const tamanho = quantas === 'um' ? UM : TODOS;
   try {
     const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
     const arquivos = await FilesetResolver.forVisionTasks(CAMINHO_WASM);
@@ -81,16 +92,16 @@ export async function criarDetectorCorpo(): Promise<DetectorCorpo | null> {
       PoseLandmarker.createFromOptions(arquivos, {
         baseOptions: { modelAssetPath: CAMINHO_MODELO, delegate },
         runningMode: 'VIDEO',
-        numPoses: MAX_PESSOAS,
+        numPoses: tamanho.pessoas,
         outputSegmentationMasks: true,
       });
-    return embrulhar(await criar('GPU').catch(() => criar('CPU')));
+    return embrulhar(await criar('GPU').catch(() => criar('CPU')), tamanho);
   } catch {
     return null;
   }
 }
 
-export const DETECTOR_CORPO = new InjectionToken<() => Promise<DetectorCorpo | null>>('DETECTOR_CORPO', {
+export const DETECTOR_CORPO = new InjectionToken<(quantas?: 'todos' | 'um') => Promise<DetectorCorpo | null>>('DETECTOR_CORPO', {
   providedIn: 'root',
   factory: () => criarDetectorCorpo,
 });

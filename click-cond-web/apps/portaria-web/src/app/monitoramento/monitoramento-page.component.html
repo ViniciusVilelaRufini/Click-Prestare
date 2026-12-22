@@ -20,7 +20,7 @@
         <span class="ps-tag">{{ c.nome }}</span>
       </div>
       @defer {
-        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos()" (pessoa)="verRostoEm($event)" />
+        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verRostoEm($event)" />
       } @placeholder {
         <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
       }

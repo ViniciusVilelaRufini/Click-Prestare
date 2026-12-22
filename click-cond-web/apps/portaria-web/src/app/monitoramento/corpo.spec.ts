@@ -71,6 +71,14 @@ describe('corpo na cena', () => {
     expect(assentar(corpoEm(p, c), p, c, sala)).toBeCloseTo(1, 1);
   });
 
+  it('perto do móvel a distância muda aos poucos, sem degrau', () => {
+    const c = camera();
+    const cama = { nome: 'Cama', min: [2.8, 0, -1] as Ponto, max: [5, 0.7, 1] as Ponto };
+    const onde = (x: number) => x * assentar(corpoEm([x, 0.6, 0], c), [x, 0.6, 0], c, { ...sala, caixas: [cama] });
+    const xs = Array.from({ length: 40 }, (_, i) => onde(2.9 + i * 0.002)); // anda de 2 em 2 mm
+    expect(Math.max(...xs.slice(1).map((x, i) => Math.abs(x - xs[i])))).toBeLessThan(0.01);
+  });
+
   it('a mesma pessoa nas duas câmeras conta uma vez; pessoas diferentes contam as duas', () => {
     const facial = camera();
     const webcam = camera({ posicao: [6, 1.5, 0], giro: Math.PI });
@@ -79,5 +87,18 @@ describe('corpo na cena', () => {
     expect(corposNaCena({ facial: leitura(corpoEm(p, facial)), webcam: leitura(corpoEm(p, webcam)) }, cena)).toHaveLength(1);
     expect(corposNaCena({ facial: leitura(corpoEm(p, facial)), webcam: leitura(corpoEm([3.4, 0.95, 1.1], webcam)) }, cena)).toHaveLength(2);
     expect(corposNaCena({ facial: null, webcam: null }, cena)).toEqual([]);
+  });
+
+  it('nas duas câmeras vale a webcam, que é muito mais rápida, e a do facial vai junto; se ela vê pouco, vale o facial', () => {
+    const facial = camera();
+    const webcam = camera({ posicao: [6, 1.5, 0], giro: Math.PI });
+    const cena = { sala: { min: [0, 0, -3], max: [6, 3, 3] }, caixas: [], cameras: { facial, webcam } } as unknown as Cena;
+    const p: Ponto = [3, 0.95, 0];
+    const naWebcam = corpoEm(p, webcam);
+    naWebcam.pontos.slice(5).forEach((q) => (q.visivel = 0));
+    const ver = (noFacial: Corpo) => corposNaCena({ facial: leitura(noFacial), webcam: leitura(naWebcam) }, cena)[0];
+    const doFacial = corpoEm(p, facial);
+    expect(ver(doFacial)).toMatchObject({ de: 'webcam', outra: { de: 'facial' } }); // 5 pontos contra 7
+    expect(ver({ ...doFacial, pontos: [...doFacial.pontos, ...doFacial.pontos] })).toMatchObject({ de: 'facial' }); // 5 contra 14
   });
 });

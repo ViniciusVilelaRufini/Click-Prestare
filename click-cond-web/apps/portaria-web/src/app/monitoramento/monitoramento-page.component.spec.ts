@@ -103,7 +103,7 @@ describe('MonitoramentoPageComponent', () => {
     expect(c.contagem()).toEqual({ facial: 1, webcam: 0 });
     expect(c.movimentos().map((m) => m.texto)).toEqual(['Chegou alguém: 1 pessoa em frente']);
     f.destroy();
-    expect(fechar).toHaveBeenCalledTimes(2);
+    expect(fechar).toHaveBeenCalledTimes(3);
   });
 
   const texto = (el: HTMLElement, t: string) => el.querySelector(`[data-teste=${t}]`)!.textContent!.replace(/\s+/g, ' ').trim();

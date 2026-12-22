@@ -30,6 +30,8 @@ export interface PessoaNaCena {
   p: Ponto;
   /** Tamanho da pessoa em relação ao esqueleto médio do detector. Muda junto com a distância: na imagem não se nota. */
   escala: number;
+  /** A mesma pessoa vista pela outra câmera: completa o que esta não vê. */
+  outra?: PessoaNaCena;
 }
 
 export const VISIVEL_MIN = 0.5;
@@ -121,10 +123,18 @@ export function assentar(corpo: Corpo, p: Ponto, c: CameraCalibrada, cena: Pick<
     const [w1, w2] = [1 / DESVIO_DISTANCIA ** 2, 1 / DESVIO_ALTURA_M ** 2];
     certo = Math.min(1.4, Math.max(0.6, (w1 + a * (ALTURA_M - c.posicao[1]) * w2) / (w1 + a * a * w2)));
   }
-  for (let d = 0; d <= 0.6; d += 0.02) {
-    if (cabe(certo - d)) return certo - d;
-    if (cabe(certo + d)) return certo + d;
-  }
+  // Acha a beirada exata: em degraus, a pessoa parada pularia de um para o outro.
+  const beirada = (cabeEm: number, naoCabeEm: number) => {
+    let [a, b] = [cabeEm, naoCabeEm];
+    for (let i = 0; i < 6; i++) {
+      const meio = (a + b) / 2;
+      if (cabe(meio)) a = meio;
+      else b = meio;
+    }
+    return a;
+  };
+  if (cabe(certo)) return certo;
+  for (let d = 0.02; d <= 0.6; d += 0.02) for (const s of [-1, 1]) if (cabe(certo + s * d)) return beirada(certo + s * d, certo + s * (d - 0.02));
   return Math.min(certo, piso);
 }
 
@@ -139,9 +149,11 @@ export function alturaNaPessoa(x: number, y: number, p: Ponto, c: CameraCalibrad
   return anda < 0.05 ? null : c.posicao[1] + (d[1] * dist) / anda;
 }
 
-const aVista = (c: Corpo) => c.pontos.reduce((s, p) => s + (p.visivel >= VISIVEL_MIN ? 1 : 0), 0);
+/** A webcam manda dez vezes mais imagens que o facial: vale mais, a não ser que veja menos da metade do que ele vê. */
+const PESO: Record<IdCamera, number> = { facial: 1, webcam: 2 };
+const aVista = (p: PessoaNaCena) => PESO[p.de] * p.corpo.pontos.reduce((s, q) => s + (q.visivel >= VISIVEL_MIN ? 1 : 0), 0);
 
-/** A mesma pessoa nas duas câmeras conta uma vez; fica a imagem da que enxerga mais do corpo. */
+/** A mesma pessoa nas duas câmeras conta uma vez; a leitura da outra câmera vai junto, em `outra`. */
 export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, cena: Cena, raio = 0.8): PessoaNaCena[] {
   const { min, max } = cena.sala;
   const todas: PessoaNaCena[] = [];
@@ -154,10 +166,12 @@ export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, c
       todas.push({ de, corpo, escala, p: q.map((v, i) => Math.min(max[i], Math.max(min[i], v))) as Ponto });
     }
   }
-  todas.sort((a, b) => aVista(b.corpo) - aVista(a.corpo));
+  todas.sort((a, b) => aVista(b) - aVista(a));
   const ficam: PessoaNaCena[] = [];
   for (const t of todas) {
-    if (!ficam.some((f) => f.de !== t.de && Math.hypot(f.p[0] - t.p[0], f.p[2] - t.p[2]) < raio)) ficam.push(t);
+    const mesma = ficam.find((f) => f.de !== t.de && Math.hypot(f.p[0] - t.p[0], f.p[2] - t.p[2]) < raio);
+    if (!mesma) ficam.push(t);
+    else mesma.outra ??= t;
   }
   return ficam;
 }

@@ -1,10 +1,9 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, input, output, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, Signal, input, output, signal, viewChild } from '@angular/core';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Cena, IdCamera, Ponto } from './cena';
 import { LeituraCorpos } from './corpo';
 import { Palco3d } from './palco-3d';
-
-const INTERVALO_QUADRO_MS = 33;
+import { RitmoDoDesenho } from './ritmo-desenho';
 
 /** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e um manequim no lugar de cada pessoa. */
 @Component({
@@ -40,7 +39,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   readonly telaWebcam = input.required<HTMLVideoElement>();
   readonly noAr = input.required<Record<IdCamera, boolean>>();
   readonly rostos = input.required<Record<IdCamera, RostoNoQuadro[]>>();
-  readonly corpos = input.required<Record<IdCamera, LeituraCorpos | null>>();
+  /** O signal inteiro, lido a cada quadro: muda 30 vezes por segundo e não precisa redesenhar a página. */
+  readonly corpos = input.required<Signal<Record<IdCamera, LeituraCorpos | null>>>();
 
   /** Clicaram numa pessoa: onde está a cabeça dela na cena. */
   readonly pessoa = output<Ponto>();
@@ -55,7 +55,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   private palco: Palco3d | null = null;
   private pedido = 0;
-  private ultimo = 0;
+  private readonly ritmo = new RitmoDoDesenho();
   private destruida = false;
 
   async ngAfterViewInit(): Promise<void> {
@@ -118,8 +118,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   private readonly quadro = (agora: number): void => {
     this.pedido = requestAnimationFrame(this.quadro);
-    if (agora - this.ultimo < INTERVALO_QUADRO_MS - 4) return;
-    this.ultimo = agora;
-    this.palco?.desenhar({ noAr: this.noAr(), rostos: this.rostos(), corpos: this.corpos(), soAoVivo: this.soAoVivo() }, agora);
+    const corpos = this.corpos()();
+    if (!this.ritmo.desenhar(agora, !!(corpos.facial?.corpos.length || corpos.webcam?.corpos.length))) return;
+    this.palco?.desenhar({ noAr: this.noAr(), rostos: this.rostos(), corpos, soAoVivo: this.soAoVivo() }, agora);
   };
 }

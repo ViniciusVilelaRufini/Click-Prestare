@@ -1,6 +1,6 @@
 import { CameraCalibrada, Ponto } from './cena';
 import { PessoaNaCena } from './corpo';
-import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, montarEsqueleto } from './esqueleto';
+import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, juntarEsqueletos, montarEsqueleto } from './esqueleto';
 
 const camera: CameraCalibrada = { foco: 900, distorcao: 0, posicao: [0, 1.2, 0], giro: 0, inclinacao: 0, rolagem: 0 };
 
@@ -44,10 +44,38 @@ describe('montarEsqueleto', () => {
     expect(montarEsqueleto(pessoa(0.5), camera).juntas[JUNTA.punho][1]).toBeLessThan(0.75);
   });
 
+  it('ponto no limite de ser visto não pula de lugar', () => {
+    const punho = (visivel: number) => {
+      const p = pessoa(0.95);
+      p.corpo.pontos[13] = { x: 0.42, y: 0.5, m: [0.3, -0.2, 0], visivel: 0.9 };
+      p.corpo.pontos[15] = { x: 0.35, y: 0.55, m: [0.5, -0.05, -0.1], visivel };
+      return montarEsqueleto(p, camera).juntas[JUNTA.punho];
+    };
+    const [a, b] = [punho(0.49), punho(0.51)];
+    expect(Math.hypot(...a.map((v, i) => v - b[i]))).toBeLessThan(0.05);
+  });
+
   it('mão sem punho à vista não conta como vista', () => {
     const p = pessoa(0.95);
     p.corpo.pontos[19] = { x: 0.5, y: 0.5, m: [0.1, -0.2, -0.1], visivel: 0.95 };
     expect(montarEsqueleto(p, camera).visto[JUNTA.mao]).toBe(0);
+  });
+});
+
+describe('juntarEsqueletos', () => {
+  const base = (): Esqueleto => ({ juntas: Array.from({ length: TOTAL_JUNTAS }, (_, i) => [i / 10, 1, 0] as Ponto), visto: new Array(TOTAL_JUNTAS).fill(1), escala: 1 });
+
+  it('o braço que uma câmera não vê vem da outra, preso ao ombro de quem manda', () => {
+    const [a, b] = [base(), base()];
+    a.visto[JUNTA.cotovelo] = a.visto[JUNTA.punho] = 0;
+    b.juntas = b.juntas.map(([x, y, z]) => [x + 5, y, z]); // a outra câmera erra a posição, não o gesto
+    b.juntas[JUNTA.cotovelo] = [b.juntas[JUNTA.ombro][0], 1.3, 0];
+    b.juntas[JUNTA.punho] = [b.juntas[JUNTA.ombro][0], 1.6, 0];
+    const j = juntarEsqueletos(a, b).juntas;
+    expect(j[JUNTA.ombro]).toEqual(a.juntas[JUNTA.ombro]);
+    expect(j[JUNTA.cotovelo]).toEqual([a.juntas[JUNTA.ombro][0], expect.closeTo(1.3), 0]);
+    expect(j[JUNTA.punho][1]).toBeCloseTo(1.6);
+    expect(j[JUNTA.cotovelo + 1]).toEqual(a.juntas[JUNTA.cotovelo + 1]); // o que ela vê não muda
   });
 });
 
@@ -71,5 +99,45 @@ describe('Acompanhamento', () => {
     expect(a.pessoas[0].presenca).toBe(1);
     for (let t = 1100; t <= 2500; t += 100) a.andar(t);
     expect(a.pessoas).toHaveLength(0);
+  });
+
+  /** Câmera a `fps`, tela a 60: devolve onde o manequim estava em cada quadro da tela. */
+  function seguir(onde: (t: number) => number, fps: number, ate: number): { t: number; x: number }[] {
+    const a = new Acompanhamento();
+    const saida: { t: number; x: number }[] = [];
+    let lida = -Infinity;
+    for (let t = 0; t <= ate; t += 1000 / 60) {
+      if (t - lida >= 1000 / fps - 1) {
+        lida = t;
+        a.ler([em(onde(t))], t);
+      }
+      a.andar(t);
+      saida.push({ t, x: a.pessoas[0].esqueleto.juntas[0][0] });
+    }
+    return saida;
+  }
+
+  it('movimento rápido: atraso de no máximo 70 ms', () => {
+    const passo = seguir((t) => Math.max(0, (t - 1000) / 1000), 30, 1600); // 1 m/s a partir de 1 s
+    const { t, x } = passo[passo.length - 1];
+    expect(t - 1000 - x * 1000).toBeLessThan(70);
+  });
+
+  it('gesto pequeno (3 cm): chega a 90% em 0,2 s', () => {
+    const passo = seguir((t) => (t < 1000 ? 0 : 0.03), 30, 1600);
+    expect(passo.find((p) => p.x >= 0.027)!.t - 1000).toBeLessThan(200);
+  });
+
+  it('parado, não treme com o ruído do detector', () => {
+    let s = 7;
+    const ruido = () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5) * 0.02; // +- 1 cm
+    const xs = seguir(ruido, 30, 5000).slice(120).map((p) => p.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.009);
+  });
+
+  it('câmera lenta (3 por segundo): anda aos poucos, sem dar saltos', () => {
+    const passo = seguir((t) => t / 1000, 3, 3000).slice(60);
+    const maior = Math.max(...passo.slice(1).map((p, i) => p.x - passo[i].x));
+    expect(maior).toBeLessThan(0.07); // a leitura anda 33 cm de uma vez
   });
 });

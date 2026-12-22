@@ -18,6 +18,7 @@ import { relogioVigia } from './avisos/relogio-vigia';
 import { VigiaService } from './avisos/vigia.service';
 import { MelhorCamera, PessoaNoLocal, agoraNoLocal, rastroNoPonto } from './agora-no-local';
 import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
+import { OlhoRapido } from './olho-rapido';
 import { Rastro, Rastros } from './rastros';
 import { FonteDeQuadro, medidasDaFonte, nitidezDoRecorte, notaDoRosto, recortarRosto, serveParaNome } from './recorte-rosto';
 import { Momento, RostoPainelComponent } from './rosto-painel.component';
@@ -25,8 +26,9 @@ import { Presenca, textoDaMudanca } from './presenca';
 import { Visao3dComponent } from './visao-3d.component';
 
 const INTERVALO_ANALISE_MS = 300;
-/** Corpo inteiro é pesado: uma câmera de cada vez, em rodízio. */
 const INTERVALO_CORPO_MS = 120;
+/** O corpo é lido a cada imagem que chega. Sem imagem avisada por este tempo (aba escondida), lê pelo relógio. */
+const SEM_AVISO_MS = 400;
 const MAX_MOVIMENTOS = 200;
 /** O melhor rosto de quem saiu some da memória da tela depois disto. */
 const GUARDA_ROSTO_MS = 60_000;
@@ -74,7 +76,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   readonly contagem = computed(() => ({
     facial: Math.max(this.rostos().facial.length, this.corpos().facial?.corpos.length ?? 0),
     webcam: Math.max(this.rostos().webcam.length, this.corpos().webcam?.corpos.length ?? 0),
-  }));
+  }), { equal: (a, b) => a.facial === b.facial && a.webcam === b.webcam });
   readonly movimentos = signal<Movimento[]>([]);
   readonly analise = signal<'carregando' | 'ligada' | 'indisponivel'>('carregando');
   readonly aoVivo = computed(() => [this.facial, this.webcam].filter((c) => c.estado() === 'ao_vivo').length);
@@ -120,6 +122,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destruida = true;
+    this.facial.aoQuadro = null;
     this.pararDeOuvir?.();
     this.momentos.clear();
     this.pararAnalise?.();
@@ -313,30 +316,50 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   }
 
   private async ligarCorpos(): Promise<void> {
-    const dets = [await this.carregarCorpo().catch(() => null), await this.carregarCorpo().catch(() => null)];
+    const dets: (DetectorCorpo | null)[] = [];
+    for (const quantas of ['todos', 'todos', 'um'] as const) dets.push(await this.carregarCorpo(quantas).catch(() => null));
     const prontos = dets.filter((d): d is DetectorCorpo => !!d);
-    if (this.destruida || prontos.length < 2) {
+    if (this.destruida || prontos.length < dets.length) {
       prontos.forEach((d) => d.fechar());
       return;
     }
     this.detectoresCorpo = prontos;
-    let vez = 0;
+    const [doFacial, todos, um] = prontos;
+    const olho = new OlhoRapido(um, todos);
+    const video = this.telaWebcam().nativeElement;
+    const lido = { facial: -Infinity, webcam: -Infinity };
+    const ler = {
+      facial: () => this.analisarCorpo('facial', this.facial.estado(), () => doFacial.analisar(this.telaFacial().nativeElement, performance.now())),
+      webcam: () => this.analisarCorpo('webcam', this.webcam.estado(), () => olho.ler(video)),
+    };
+    const chegou = (id: IdCamera) => {
+      if (this.destruida) return;
+      lido[id] = performance.now();
+      ler[id]();
+    };
+    this.facial.aoQuadro = () => chegou('facial');
+    const aCadaImagem = () => {
+      if (this.destruida) return;
+      video.requestVideoFrameCallback?.(aCadaImagem);
+      chegou('webcam');
+    };
+    video.requestVideoFrameCallback?.(aCadaImagem);
     this.pararCorpos = relogioVigia(() => {
-      vez ^= 1;
-      if (vez) this.analisarCorpo(prontos[0], 'facial', this.facial.estado(), this.telaFacial().nativeElement);
-      else this.analisarCorpo(prontos[1], 'webcam', this.webcam.estado(), this.telaWebcam().nativeElement);
+      for (const id of ['facial', 'webcam'] as const) if (!this.noAr()[id] || performance.now() - lido[id] > SEM_AVISO_MS) chegou(id);
     }, INTERVALO_CORPO_MS);
   }
 
-  private analisarCorpo(det: DetectorCorpo, id: IdCamera, estado: EstadoCamera, fonte: HTMLCanvasElement | HTMLVideoElement): void {
-    let leitura: LeituraCorpos | null = null;
+  /** `ler` devolve undefined quando ainda não é hora: continua valendo a leitura anterior. */
+  private analisarCorpo(id: IdCamera, estado: EstadoCamera, ler: () => LeituraCorpos | null | undefined): void {
+    let leitura: LeituraCorpos | null | undefined = null;
     if (estado === 'ao_vivo') {
       try {
-        leitura = det.analisar(fonte, performance.now());
+        leitura = ler();
       } catch {
         return; // um quadro ruim não derruba a análise
       }
     }
+    if (leitura === undefined) return;
     if (leitura || this.corpos()[id]) this.corpos.update((c) => ({ ...c, [id]: leitura }));
   }
 
