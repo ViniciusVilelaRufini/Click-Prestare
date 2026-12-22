@@ -19,7 +19,7 @@
   },
   "reacoes": [
     {
-      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "se": "unidade, ou o nome",
       "diga": "Bloco A, cento e seis."
     },
     {
@@ -51,6 +51,10 @@
       "se": "\\bnome\\b|como (?:você )?se chama",
       "diga": "Bruna Prado, com B de bola.",
       "vezes": 1
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",

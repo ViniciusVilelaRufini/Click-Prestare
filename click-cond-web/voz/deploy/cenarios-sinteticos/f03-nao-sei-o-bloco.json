@@ -21,9 +21,8 @@
   },
   "reacoes": [
     {
-      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde",
-      "diga": "Apartamento cento e seis.",
-      "vezes": 2
+      "se": "unidade, ou o nome",
+      "diga": "Apartamento cento e seis."
     },
     {
       "se": "\\bpin\\b|seis números",
@@ -54,6 +53,11 @@
       "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
       "diga": "Isso mesmo.",
       "vezes": 6
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde",
+      "diga": "Apartamento cento e seis.",
+      "vezes": 2
     },
     {
       "se": "nome",

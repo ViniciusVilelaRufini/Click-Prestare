@@ -27,7 +27,7 @@
   },
   "reacoes": [
     {
-      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "se": "unidade, ou o nome",
       "diga": "Bloco A, cento e seis."
     },
     {
@@ -68,6 +68,10 @@
         1200,
         1600
       ]
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
