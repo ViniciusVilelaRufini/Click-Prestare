@@ -192,6 +192,10 @@ const PERGUNTA_DOCUMENTO_DITA = /\b(?:cpf|rg)\b|\bdocumento\b/i;
 export const ORIENTACAO_CONVITE_NAO_ACHADO = 'A pessoa disse que tem convite, mas ele não foi achado com esse nome. Diga: "Não encontrei convite com esse nome. Pode repetir o seu nome completo, começando com meu nome é?" Com o nome repetido, chame esperados_hoje de novo com ele (e o documento, se já disse), sem perguntar mais nada antes. Se ainda não achar, diga que vai avisar o morador e siga o cadastro normal com o último nome, sem falar mais do convite.';
 const DISSE_CONVITE = /\b(?:convite|convidad[oa]s?|agendad[oa])\b/i;
 const NEGOU_CONVITE = /\b(?:não|nao|sem)\b[^.!?]{0,25}\b(?:convite|convidad[oa]|agendad[oa])\b/i;
+// 22/12 (laboratório h03): "sou o Marcelo, vim visitar meu irmão no A 106" e a IA perguntava o motivo de novo,
+// mesmo com a regra no prompt. O resultado da unidade leva o motivo já dito.
+const MOTIVO_DITO = /\b(?:vim|viemos|vou|vamos|veio)\s+(?:aqui\s+)?(?:para\s+|pra\s+)?(?:visitar|ver|buscar|consertar|arrumar|instalar|montar|limpar|trabalhar|mostrar|fazer)\b/i;
+const orientacaoMotivoDito = (fala) => `A pessoa já disse por que veio: "${fala}". Não pergunte o motivo: use esse. Depois de confirmar o nome e a unidade, vá direto para a pergunta seguinte do cadastro.`;
 export const ORIENTACAO_AGUARDE_DOCUMENTO = 'Antes de consultar, pergunte o documento numa frase: "Se quiser, diga o número do seu CPF ou RG." Depois chame esperados_hoje de novo, com o documento se a pessoa disser (sem ele, se ela não quiser).';
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
@@ -1491,6 +1495,10 @@ export function criarAgente({
         args = a;
       }
       let r = await executar(nome, args);
+      if (nome === 'identificar_unidade' && r?.encontrada === true && !r.orientacao && !s.estrangeiro) {
+        const fala = falasDoVisitante().find((f) => MOTIVO_DITO.test(f));
+        if (fala) r = { ...r, orientacao: orientacaoMotivoDito(fala.replace(/["\d]/g, '').slice(0, 120)) };
+      }
       if (nome === 'esperados_hoje' && r?.esperado === 'nao' && !s.conviteNaoAchado && !s.estrangeiro
         && falasDoVisitante().some((f) => DISSE_CONVITE.test(f) && !NEGOU_CONVITE.test(f))) {
         s.conviteNaoAchado = true;

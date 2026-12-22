@@ -3735,3 +3735,15 @@ test('22/12: a IA que inventa "[sistema] O responsável atendeu." é cortada e c
   assert.equal(t.midias[0].limpezas, antes + 1);
   assert.match(t.motor.textos.at(-1), /Você inventou uma mensagem/);
 });
+
+test('22/12: o motivo dito na primeira fala volta junto com a unidade (a IA não pergunta de novo)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Para qual unidade, ou o nome do morador?');
+  t.motor.falarUsuario('Boa tarde, eu sou o Marcelo Tavares, vim visitar meu irmão no bloco A.');
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+  assert.equal(r.encontrada, true);
+  assert.match(r.orientacao, /vim visitar meu irmão.*Não pergunte o motivo/);
+  const t2 = await conversando();
+  t2.motor.falarUsuario('Bloco A, cento e seis.');
+  assert.equal((await t2.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' })).orientacao, undefined);
+});
