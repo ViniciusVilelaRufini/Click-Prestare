@@ -42,37 +42,7 @@ export function juntarSilhuetas(mascaras: Uint8Array[], larg: number, alt: numbe
 
 const novaTela = () => Object.assign(document.createElement('canvas'), { width: LARG, height: ALT });
 
-/** Folga em volta da silhueta: sombra e borda da pessoa não podem ficar gravadas na parede. */
-const FOLGA_FUNDO = 14;
-
-/** Guarda, quadro a quadro, só o que não é pessoa. */
-class MemoriaDoFundo {
-  readonly tela = novaTela();
-  private readonly recorte = novaTela();
-  private readonly silhueta = novaTela();
-
-  lembrar(quadro: HTMLCanvasElement, mascara: Uint8Array, temGente: boolean): void {
-    const fundo = this.tela.getContext('2d');
-    const rec = this.recorte.getContext('2d');
-    const sil = this.silhueta.getContext('2d');
-    if (!fundo || !rec || !sil) return;
-    if (!temGente) {
-      fundo.drawImage(quadro, 0, 0);
-      return;
-    }
-    const img = sil.createImageData(LARG, ALT);
-    for (let i = 0; i < mascara.length; i++) img.data[i * 4 + 3] = mascara[i] > 24 ? 255 : 0;
-    sil.putImageData(img, 0, 0);
-    rec.globalCompositeOperation = 'copy';
-    rec.drawImage(quadro, 0, 0);
-    rec.globalCompositeOperation = 'destination-out';
-    for (let a = 0; a < 8; a++) rec.drawImage(this.silhueta, FOLGA_FUNDO * Math.cos((a * Math.PI) / 4), FOLGA_FUNDO * Math.sin((a * Math.PI) / 4));
-    rec.drawImage(this.silhueta, 0, 0);
-    fundo.drawImage(this.recorte, 0, 0);
-  }
-}
-
-function ler(r: PoseLandmarkerResult, quadro: HTMLCanvasElement, memoria: MemoriaDoFundo): LeituraCorpos {
+function ler(r: PoseLandmarkerResult, quadro: HTMLCanvasElement): LeituraCorpos {
   const { mascara, caixas } = juntarSilhuetas((r.segmentationMasks ?? []).map((m) => m.getAsUint8Array()), LARG, ALT);
   const corpos: Corpo[] = [];
   r.landmarks.forEach((pontos, i) => {
@@ -80,14 +50,12 @@ function ler(r: PoseLandmarkerResult, quadro: HTMLCanvasElement, memoria: Memori
     if (!caixa || !metros) return;
     corpos.push({ caixa, pontos: pontos.map((p, j) => ({ x: p.x, y: p.y, visivel: p.visibility ?? 0, m: [metros[j].x, metros[j].y, metros[j].z] })) });
   });
-  memoria.lembrar(quadro, mascara, corpos.length > 0);
-  return { corpos, mascara, larg: LARG, alt: ALT, quadro, fundo: memoria.tela };
+  return { corpos, mascara, larg: LARG, alt: ALT, quadro };
 }
 
 function embrulhar(pose: PoseLandmarker): DetectorCorpo {
   // Dois quadros em rodízio: o que está na tela não muda enquanto o próximo é analisado.
   const quadros = [novaTela(), novaTela()];
-  const memoria = new MemoriaDoFundo();
   let vez = 0;
   let ultimoMs = -Infinity;
   return {
@@ -100,7 +68,7 @@ function embrulhar(pose: PoseLandmarker): DetectorCorpo {
       ultimoMs = Math.max(agoraMs, ultimoMs + 1); // o modo VIDEO exige instantes crescentes
       const r = pose.detectForVideo(quadro, ultimoMs);
       try {
-        return ler(r, quadro, memoria);
+        return ler(r, quadro);
       } finally {
         r.close();
       }

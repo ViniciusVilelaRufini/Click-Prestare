@@ -100,7 +100,6 @@
     "@nestjs/websockets": "^11.1.28",
     "@prisma/client": "^6.19.3",
     "@socket.io/redis-adapter": "^8.3.0",
-    "@sparkjsdev/spark": "^2.4.0",
     "@types/nodemailer": "^8.0.0",
     "adm-zip": "^0.6.1",
     "aws-xray-sdk-core": "3.12.0",

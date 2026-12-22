@@ -22,8 +22,6 @@ export interface LeituraCorpos {
   larg: number;
   alt: number;
   quadro: HTMLCanvasElement;
-  /** O que a câmera já viu atrás das pessoas, de quadros anteriores. Transparente onde nunca viu. */
-  fundo: HTMLCanvasElement;
 }
 
 export interface PessoaNaCena {
@@ -31,9 +29,11 @@ export interface PessoaNaCena {
   corpo: Corpo;
   /** Quadril da pessoa, em metros na cena. */
   p: Ponto;
+  /** Tamanho da pessoa em relação ao esqueleto médio do detector. Muda junto com a distância: na imagem não se nota. */
+  escala: number;
 }
 
-const VISIVEL_MIN = 0.5;
+export const VISIVEL_MIN = 0.5;
 const PONTOS_MIN = 4;
 const soma = (a: Ponto, b: Ponto, k: number): Ponto => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const escalar = (a: Ponto, b: Ponto) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -87,26 +87,57 @@ export function posicaoDoCorpo(corpo: Corpo, c: CameraCalibrada): Ponto | null {
   const ty = (r2 + sb * tz) / w;
   const { frente, direita, cima } = baseDaCamera(c);
   const p = soma(soma(soma(c.posicao, frente, tz), direita, tx), cima, -ty);
-  // Ninguém fica abaixo do piso: se a silhueta desceria, a pessoa está mais perto do que o esqueleto sugeriu.
-  const baixo = noPlanoDaPessoa((corpo.caixa.esq + corpo.caixa.dir) / 2, corpo.caixa.base, p, c);
-  if (baixo && baixo.y < 0 && c.posicao[1] > 0) {
-    const k = c.posicao[1] / (c.posicao[1] - baixo.y);
-    return [0, 1, 2].map((i) => c.posicao[i] + (p[i] - c.posicao[i]) * k) as Ponto;
-  }
   return p;
 }
 
-/** Leva um ponto do quadro ao plano em pé que passa pela pessoa e encara a câmera: `s` para a direita da imagem, `y` a altura. */
-export function noPlanoDaPessoa(x: number, y: number, p: Ponto, c: CameraCalibrada): { s: number; y: number } | null {
+const FOLGA_MOVEL_M = 0.1;
+/** Altura média de quem está em pé e o quanto se confia nela, contra o quanto se confia na distância medida. */
+const ALTURA_M = 1.72;
+const DESVIO_ALTURA_M = 0.12;
+const DESVIO_DISTANCIA = 0.15;
+/** Topo da cabeça acima disto: não está sentado. */
+const EM_PE_M = 1.55;
+
+/**
+ * Uma câmera só não distingue "perto e pequeno" de "longe e grande". A sala desempata: anda a pessoa na linha de visada
+ * (o que não muda a imagem) até ficar dentro do cômodo, sem furar o piso nem um móvel. Devolve o fator da distância.
+ */
+export function assentar(corpo: Corpo, p: Ponto, c: CameraCalibrada, cena: Pick<Cena, 'sala' | 'caixas'>): number {
+  const em = (k: number) => p.map((v, i) => c.posicao[i] + (v - c.posicao[i]) * k) as Ponto;
+  const baixo = alturaNaPessoa((corpo.caixa.esq + corpo.caixa.dir) / 2, corpo.caixa.base, p, c);
+  const { min, max } = cena.sala;
+  const piso = baixo !== null && baixo < 0 && c.posicao[1] > 0 ? c.posicao[1] / (c.posicao[1] - baixo) : Infinity;
+  const cabe = (k: number) => {
+    const q = em(k);
+    if (k > piso || q[0] < min[0] || q[0] > max[0] || q[2] < min[2] || q[2] > max[2]) return false;
+    return !cena.caixas.some(
+      (m) => q[1] < m.max[1] && [0, 2].every((i) => q[i] > m.min[i] - FOLGA_MOVEL_M && q[i] < m.max[i] + FOLGA_MOVEL_M),
+    );
+  };
+  // Em pé, a altura de gente também diz a distância: junta as duas medidas pelo peso de cada uma.
+  const topo = corpo.caixa.topo > 0.01 ? alturaNaPessoa((corpo.caixa.esq + corpo.caixa.dir) / 2, corpo.caixa.topo, p, c) : null;
+  let certo = 1;
+  if (topo !== null && topo > EM_PE_M && p[1] > 0.7) {
+    const a = topo - c.posicao[1];
+    const [w1, w2] = [1 / DESVIO_DISTANCIA ** 2, 1 / DESVIO_ALTURA_M ** 2];
+    certo = Math.min(1.4, Math.max(0.6, (w1 + a * (ALTURA_M - c.posicao[1]) * w2) / (w1 + a * a * w2)));
+  }
+  for (let d = 0; d <= 0.6; d += 0.02) {
+    if (cabe(certo - d)) return certo - d;
+    if (cabe(certo + d)) return certo + d;
+  }
+  return Math.min(certo, piso);
+}
+
+/** Altura do ponto do quadro no plano em pé que passa pela pessoa e encara a câmera. */
+export function alturaNaPessoa(x: number, y: number, p: Ponto, c: CameraCalibrada): number | null {
   const [nx, nz] = [p[0] - c.posicao[0], p[2] - c.posicao[2]];
   const dist = Math.hypot(nx, nz);
   if (dist < 0.05) return null;
   const n: Ponto = [nx / dist, 0, nz / dist];
   const d = direcaoNoMundo(x, y, c);
   const anda = escalar(d, n);
-  if (anda < 0.05) return null;
-  const q = soma(c.posicao, d, dist / anda);
-  return { s: (q[0] - p[0]) * -n[2] + (q[2] - p[2]) * n[0], y: q[1] };
+  return anda < 0.05 ? null : c.posicao[1] + (d[1] * dist) / anda;
 }
 
 const aVista = (c: Corpo) => c.pontos.reduce((s, p) => s + (p.visivel >= VISIVEL_MIN ? 1 : 0), 0);
@@ -118,7 +149,10 @@ export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, c
   for (const de of ['facial', 'webcam'] as const) {
     for (const corpo of leituras[de]?.corpos ?? []) {
       const p = posicaoDoCorpo(corpo, cena.cameras[de]);
-      if (p) todas.push({ de, corpo, p: p.map((v, i) => Math.min(max[i], Math.max(min[i], v))) as Ponto });
+      if (!p) continue;
+      const escala = assentar(corpo, p, cena.cameras[de], cena);
+      const q = p.map((v, i) => cena.cameras[de].posicao[i] + (v - cena.cameras[de].posicao[i]) * escala);
+      todas.push({ de, corpo, escala, p: q.map((v, i) => Math.min(max[i], Math.max(min[i], v))) as Ponto });
     }
   }
   todas.sort((a, b) => aVista(b.corpo) - aVista(a.corpo));

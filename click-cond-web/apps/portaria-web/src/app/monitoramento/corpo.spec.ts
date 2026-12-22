@@ -1,5 +1,5 @@
 import { CameraCalibrada, Cena, Ponto, baseDaCamera } from './cena';
-import { Corpo, LeituraCorpos, corposNaCena, noPlanoDaPessoa, posicaoDoCorpo, raioNoQuadro } from './corpo';
+import { Corpo, LeituraCorpos, alturaNaPessoa, assentar, corposNaCena, posicaoDoCorpo, raioNoQuadro } from './corpo';
 
 const camera = (muda: Partial<CameraCalibrada> = {}): CameraCalibrada => ({
   foco: 900, distorcao: -0.12, posicao: [0, 1.5, 0], giro: 0, inclinacao: -0.1, rolagem: 0, ...muda,
@@ -24,7 +24,7 @@ function corpoEm(p: Ponto, c: CameraCalibrada, visivel = 0.9): Corpo {
   return { pontos, caixa: { esq: Math.min(...xs), dir: Math.max(...xs), topo: Math.min(...ys), base: Math.max(...ys) } };
 }
 
-const leitura = (...corpos: Corpo[]): LeituraCorpos => ({ corpos, mascara: new Uint8Array(1), larg: 1, alt: 1, quadro: null as never, fundo: null as never });
+const leitura = (...corpos: Corpo[]): LeituraCorpos => ({ corpos, mascara: new Uint8Array(1), larg: 1, alt: 1, quadro: null as never });
 
 describe('corpo na cena', () => {
   it('desfaz a distorção da lente', () => {
@@ -49,26 +49,32 @@ describe('corpo na cena', () => {
     expect(posicaoDoCorpo(corpoEm([3, 0.95, 0], c, 0.2), c)).toBeNull();
   });
 
+  const sala = { sala: { min: [0, 0, -3] as Ponto, max: [6, 3, 3] as Ponto }, caixas: [] as Cena['caixas'] };
+
   it('não deixa a silhueta atravessar o piso', () => {
     const c = camera();
-    const corpo = corpoEm([3, 0.95, 0], c);
+    const p: Ponto = [3, 0.95, 0];
+    const corpo = corpoEm(p, c);
     corpo.caixa.base = 0.98;
-    const p = posicaoDoCorpo(corpo, c)!;
-    expect(p[0]).toBeLessThan(3);
-    expect(noPlanoDaPessoa((corpo.caixa.esq + corpo.caixa.dir) / 2, corpo.caixa.base, p, c)!.y).toBeCloseTo(0, 1);
+    const k = assentar(corpo, p, c, sala);
+    expect(k).toBeLessThan(1);
+    const q = p.map((v, i) => c.posicao[i] + (v - c.posicao[i]) * k) as Ponto;
+    expect(alturaNaPessoa((corpo.caixa.esq + corpo.caixa.dir) / 2, corpo.caixa.base, q, c)!).toBeGreaterThan(-0.05);
   });
 
-  it('a direita da imagem é a direita do recorte', () => {
+  it('tira a pessoa de dentro do móvel, na linha em que a câmera a vê', () => {
     const c = camera();
-    const p: Ponto = [3, 0.95, 0];
-    expect(noPlanoDaPessoa(0.6, 0.5, p, c)!.s).toBeGreaterThan(0);
-    expect(noPlanoDaPessoa(0.4, 0.5, p, c)!.s).toBeLessThan(0);
+    const p: Ponto = [3, 0.6, 0];
+    const cama = { nome: 'Cama', min: [2.8, 0, -1] as Ponto, max: [5, 0.7, 1] as Ponto };
+    const k = assentar(corpoEm(p, c), p, c, { ...sala, caixas: [cama] });
+    expect(3 * k).toBeLessThan(2.71);
+    expect(assentar(corpoEm(p, c), p, c, sala)).toBeCloseTo(1, 1);
   });
 
   it('a mesma pessoa nas duas câmeras conta uma vez; pessoas diferentes contam as duas', () => {
     const facial = camera();
     const webcam = camera({ posicao: [6, 1.5, 0], giro: Math.PI });
-    const cena = { sala: { min: [0, 0, -3], max: [6, 3, 3] }, cameras: { facial, webcam } } as unknown as Cena;
+    const cena = { sala: { min: [0, 0, -3], max: [6, 3, 3] }, caixas: [], cameras: { facial, webcam } } as unknown as Cena;
     const p: Ponto = [3, 0.95, 0];
     expect(corposNaCena({ facial: leitura(corpoEm(p, facial)), webcam: leitura(corpoEm(p, webcam)) }, cena)).toHaveLength(1);
     expect(corposNaCena({ facial: leitura(corpoEm(p, facial)), webcam: leitura(corpoEm([3.4, 0.95, 1.1], webcam)) }, cena)).toHaveLength(2);

@@ -3,7 +3,7 @@ import { CameraCalibrada, Cena, baseDaCamera, pessoasNaCena, posicaoDoRosto } fr
 const cam = (x: number, giro = 0): CameraCalibrada => ({ foco: 1000, distorcao: 0, posicao: [x, 1.5, 0], giro, inclinacao: 0, rolagem: 0 });
 const rosto = (cx: number, larg = 0.0625) => ({ esq: cx - larg / 2, topo: 0.45, larg, alt: 0.1, confianca: 0.9, giro: 0 });
 const cena = (facial: CameraCalibrada, webcam: CameraCalibrada): Cena => ({
-  nome: 't', sala: { min: [-5, 0, -5], max: [5, 3, 5] }, caixas: [], paineis: [], cameras: { facial, webcam },
+  nome: 't', sala: { min: [-5, 0, -5], max: [5, 3, 5] }, caixas: [], cameras: { facial, webcam }, molde: { malha: '', textura: '' },
 });
 
 describe('geometria da cena', () => {

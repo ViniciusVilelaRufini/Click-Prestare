@@ -18,15 +18,22 @@ export interface CameraCalibrada {
 export interface Cena {
   nome: string;
   sala: { min: Ponto; max: Ponto };
-  /** Volumes que tampam a visão das câmeras. `do_scan`: aparece pelo escaneamento, não pela caixa. */
-  caixas: { nome: string; min: Ponto; max: Ponto; cor: string; do_scan?: boolean }[];
-  /** Parede ou porta em pé, do chão até `altura`, entre dois pontos (x, z) do chão. */
-  paineis: { nome: string; de: [number, number]; ate: [number, number]; altura: number; cor: string }[];
+  /** Móveis: ninguém fica em pé ou sentado dentro deles. */
+  caixas: { nome: string; min: Ponto; max: Ponto }[];
   cameras: Record<IdCamera, CameraCalibrada>;
-  /** Superfícies revestidas com foto do local: canto `o`, lados `u` e `v`, visível do lado de u × v. Sem elas, caixas lisas. */
-  faces?: { nome: string; o: Ponto; u: Ponto; v: Ponto; img: string }[];
-  /** Escaneamento (Gaussian Splatting) do que tem muito detalhe. `matriz` leva do escaneamento para a cena, por colunas. */
-  scan?: { url: string; matriz: number[] };
+  /** Molde do local, medido e revestido com fotos dele. */
+  molde: { malha: string; textura: string };
+}
+
+/** Malha do molde. `dono`: parede (normal para dentro e distância) em que a peça está presa; some junto com ela. */
+export interface Malha {
+  pos: number[];
+  nor: number[];
+  uv: number[];
+  dono: number[];
+  idx: number[];
+  /** A cadeira anda: triângulos do índice `de` em diante, com o centro (x, z) no chão e o lado para onde está virada. */
+  cadeira?: { de: number; centro: [number, number]; giro: number };
 }
 
 export interface Base {
@@ -35,7 +42,7 @@ export interface Base {
   cima: Ponto;
 }
 
-const cruz = (a: Ponto, b: Ponto): Ponto => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const cruz = (a: Ponto, b: Ponto): Ponto => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export function baseDaCamera(c: CameraCalibrada): Base {
   const cp = Math.cos(c.inclinacao);
