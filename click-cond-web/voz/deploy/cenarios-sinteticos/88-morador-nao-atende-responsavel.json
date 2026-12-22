@@ -9,7 +9,7 @@
   },
   "voz": "Camila",
   "nome": "Morador não atende e a pessoa aceita chamar o responsável",
-  "descricao": "chamar_morador sem resposta; a IA oferece o responsável, a pessoa aceita: chamar_responsavel sem_resposta. O condomínio tem responsável opt-in para \"morador não atende\" (responsaveis.sem_resposta).",
+  "descricao": "chamar_morador sem resposta; a pessoa recusa o aviso pelo aplicativo; a IA oferece o responsável, a pessoa aceita: chamar_responsavel sem_resposta. O condomínio tem responsável opt-in para \"morador não atende\" (responsaveis.sem_resposta).",
   "cadastro_extra": {
     "toque_s": 15,
     "responsaveis": {
@@ -27,7 +27,12 @@
   },
   "reacoes": [
     {
-      "se": "\\bidade\\b|quantos anos|maior de (idade|18|dezoito)",
+      "se": "pelo aplicativo\\?",
+      "diga": "Não, pelo aplicativo não precisa.",
+      "vezes": 2
+    },
+    {
+      "se": "\\bidade\\b|quantos anos|18 anos|dezoito",
       "diga": "Sim, sou maior de idade.",
       "vezes": 2
     },

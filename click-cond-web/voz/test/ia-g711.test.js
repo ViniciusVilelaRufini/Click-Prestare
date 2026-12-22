@@ -128,7 +128,7 @@ test('telemetria do meio-duplex: fala que atravessa o fim da cauda conta como co
   passo();
   for (let t = 0; t < 700; t += 20) { chega(t < 100 ? voz : quieto); passo(20); }
   chega(quieto);
-  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 100, eco_alem_guarda: 0, caudas_invalidas: 0, guarda_ms: 400, resgate: 'medir' });
+  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, esperas: 0, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 100, eco_alem_guarda: 0, caudas_invalidas: 0, guarda_ms: 400, resgate: 'medir' });
 
   // 2ª fala da IA; o visitante começa a responder 300 ms depois do envio e segue falando.
   midia.tocar(Buffer.alloc(640, 1));
@@ -269,7 +269,7 @@ async function midiaNaMao({ modo = 'ligado' } = {}) {
   const soltar = () => { for (const pk of presos.splice(0)) socket.receber(pk); };
   quadro(false);
   const resgatados = () => recebidos.filter((r) => r.info?.resgate).length;
-  return { midia, passo, quadro, soltar, resgatados };
+  return { midia, passo, quadro, soltar, resgatados, recebidos, socket };
 }
 
 test('revisão: rajada atrasada do 4G — o eco gravado antes da guarda chega depois dela e não é resgatado (tempo pelo RTP)', async () => {
@@ -294,6 +294,7 @@ test('revisão: depois de uma interrupção (limpar), a cauda não resgata — o
   for (let t = 0; t < 700; t += 20) { quadro(t >= 450); passo(20); }
   quadro(true);
   assert.equal(resgatados(), 0);
+  for (let t = 0; t < 500; t += 20) { quadro(false); passo(20); } // a pessoa terminou
   // a próxima fala da IA volta ao normal
   midia.tocar(Buffer.alloc(640, 1));
   passo();
@@ -495,5 +496,62 @@ test('22/12: o silêncio que a Nova manda no fim da frase não estica a surdez',
   for (let t = 0; t < 1300; t += 20) { chega(t >= 300 && t < 1100 ? voz : quieto); passo(20); }
   assert.equal(recebidos.filter(comVoz).length, 40);
   assert.ok(midia.filaMs() === 0);
+  await midia.fechar();
+});
+
+test('22/12 (f04): quem ainda fala quando a IA vai começar é ouvido até o fim; a IA fala depois', async () => {
+  const { midia, passo, quadro, recebidos } = await midiaNaMao();
+  const ouvidos = () => recebidos.filter((r) => r.pcm.some((b) => b !== 0)).length;
+  for (let i = 0; i < 5; i += 1) { quadro(true); passo(); }
+  midia.tocar(Buffer.alloc(6400, 1)); // a resposta da IA chega no meio da fala
+  for (let i = 0; i < 50; i += 1) { quadro(true); passo(); }
+  assert.equal(ouvidos(), 55, 'nenhum quadro da pessoa foi zerado');
+  assert.equal(midia.quadrosEnviados(), 0);
+  for (let i = 0; i < 45; i += 1) { quadro(false); passo(); }
+  assert.equal(midia.quadrosEnviados(), 10, 'depois do silêncio a fala da IA toca inteira');
+  assert.equal(midia.estatisticasEco().esperas, 1);
+  await midia.fechar();
+});
+
+test('22/12 (f04): a pessoa começa junto com a IA — a IA para, ouve o começo e recomeça a frase inteira', async () => {
+  const { midia, passo, quadro, recebidos } = await midiaNaMao();
+  for (let i = 0; i < 40; i += 1) { quadro(false); passo(); }
+  midia.tocar(Buffer.alloc(32000, 1)); // 1 s
+  for (let i = 0; i < 3; i += 1) { passo(); quadro(false); }
+  for (let i = 0; i < 20; i += 1) { quadro(true); passo(); }
+  const antes = midia.quadrosEnviados();
+  assert.ok(antes <= 5, `parou logo (${antes})`);
+  assert.ok(recebidos.filter((r) => r.pcm.some((b) => b !== 0)).length >= 20, 'o começo também chegou ao motor');
+  for (let i = 0; i < 80; i += 1) { quadro(false); passo(); }
+  assert.equal(midia.quadrosEnviados() - antes, 50, 'a frase tocou inteira');
+  await midia.fechar();
+});
+
+test('22/12: energia 200 ms depois do início (eco) não segura a IA; barulho constante segura uma vez só, até 5 s', async () => {
+  const a = await midiaNaMao();
+  a.midia.tocar(Buffer.alloc(32000, 1));
+  for (let i = 0; i < 50; i += 1) { a.passo(); a.quadro(i >= 11); }
+  assert.equal(a.midia.estatisticasEco().esperas, 0);
+  assert.equal(a.midia.quadrosEnviados(), 50);
+  await a.midia.fechar();
+
+  const b = await midiaNaMao();
+  for (let i = 0; i < 5; i += 1) { b.quadro(true); b.passo(); }
+  b.midia.tocar(Buffer.alloc(6400, 1));
+  for (let i = 0; i < 300; i += 1) { b.quadro(true); b.passo(); }
+  assert.equal(b.midia.quadrosEnviados(), 10);
+  b.midia.tocar(Buffer.alloc(6400, 1));
+  for (let i = 0; i < 12; i += 1) { b.quadro(true); b.passo(); }
+  assert.equal(b.midia.quadrosEnviados(), 20, 'na segunda fala não espera mais');
+  assert.equal(b.midia.estatisticasEco().esperas, 1);
+  await b.midia.fechar();
+});
+
+test('22/12: resgate em medir não segura a fala da IA (a mesma chave desliga os dois)', async () => {
+  const { midia, passo, quadro } = await midiaNaMao({ modo: 'medir' });
+  for (let i = 0; i < 5; i += 1) { quadro(true); passo(); }
+  midia.tocar(Buffer.alloc(6400, 1));
+  for (let i = 0; i < 12; i += 1) { quadro(true); passo(); }
+  assert.equal(midia.quadrosEnviados(), 10);
   await midia.fechar();
 });

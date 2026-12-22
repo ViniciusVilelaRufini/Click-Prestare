@@ -29,6 +29,13 @@ export const GUARDA_SEM_ECO_MS = 200;
 // Fala mínima para resgatar quando ela acaba dentro da cauda (um "sim" curto tem ~250 ms): menos que isso
 // é estalo ou ruído. Palavra com pausa no meio ("Ed-son") soma os pedaços. Fala que atravessa o fim da cauda é resgatada com qualquer duração.
 const FALA_MINIMA_RESGATE_MS = 140;
+// 22/12 (laboratório f04): "Oi, boa tarde. [pausa] Sou o Carlos..." — a Nova respondia na pausa e o meio-duplex
+// jogava fora o resto da frase. Quem já está falando quando a IA vai começar é ouvido até terminar: a fala da IA
+// fica na fila, com o microfone aberto. Só com o resgate 'ligado' (a mesma chave desliga os dois).
+const ESPERA_RECENTE_MS = 200; // falou há menos que isto = ainda está falando
+const ESPERA_SILENCIO_MS = 400; // silêncio que encerra a fala da pessoa
+const ESPERA_MAX_MS = 5000; // passou disto é barulho constante, não fala: solta e não espera mais nesta chamada
+const ESPERA_INICIO_MS = 160; // a pessoa começou junto com a IA: antes disto o eco do terminal ainda não voltou
 
 function rmsLe(pcm) {
   const n = Math.floor(pcm.length / 2);
@@ -116,7 +123,7 @@ export async function abrirMidiaExterna({
   // caudas_invalidas (outro SSRC ou salto do carimbo: a cauda não resgata). Calibram VOZ_IA_ECO_GUARDA_MS.
   const eco = {
     caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0,
-    resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 0, eco_alem_guarda: 0, caudas_invalidas: 0,
+    esperas: 0, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 0, eco_alem_guarda: 0, caudas_invalidas: 0,
   };
   // Áudio real da cauda atual: { pcm, chegada, ts, seq, energia, quadro } (chegada = ms desde o último quadro da IA).
   const cauda = [];
@@ -130,11 +137,41 @@ export async function abrirMidiaExterna({
   let quadrosSurdos = 0;
   let quadrosSurdosComVoz = 0;
   let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
+  const esperaPossivel = modoResgate === 'ligado' && silencioAposFalaMs > 0;
+  let barulhoConstante = false;
+  let segurando = null; // relógio de quando a fala da IA foi segurada; null = tocando normal
+  let turnoIa = null; // começo da fala atual da IA: { vozDesde, tocados, surdos }
   const maxQuadrosCauda = Math.ceil(silencioAposFalaMs / QUADRO_MS) + 2;
   const guarda = Math.max(0, Math.min(guardaEcoMs, silencioAposFalaMs));
   const guardaSemEco = Math.min(guarda, GUARDA_SEM_ECO_MS);
   let caudasLimpas = 0; // caudas que começaram em silêncio (sem eco) e que começaram com energia
   let caudasSujas = 0;
+  const podeEsperar = () => esperaPossivel && !barulhoConstante && caudasSujas <= caudasLimpas;
+  const noInicioDaIa = (agora) => turnoIa && (turnoIa.vozDesde == null || agora - turnoIa.vozDesde <= ESPERA_INICIO_MS);
+
+  /** Segura a fala da IA; o pedacinho que já tocou volta para a fila (a frase recomeça inteira). */
+  function segurar(agora) {
+    segurando = agora;
+    eco.esperas += 1;
+    for (const q of turnoIa.tocados) if (q.voz) vozNaFila += 1;
+    fila.unshift(...turnoIa.tocados);
+    turnoIa = { vozDesde: null, tocados: [], surdos: [] };
+  }
+
+  /** true = a fala da IA continua segurada neste quadro. */
+  function esperarPessoa(agora) {
+    if (segurando != null) {
+      if (agora - segurando >= ESPERA_MAX_MS) barulhoConstante = true;
+      else if (agora - ultimaFala < ESPERA_SILENCIO_MS) return true;
+      segurando = null;
+      return false;
+    }
+    if (turnoIa || !vozNaFila || (ultimaVozIa != null && agora - ultimaVozIa < silencioAposFalaMs)) return false;
+    turnoIa = { vozDesde: null, tocados: [], surdos: [] };
+    if (!podeEsperar() || ultimaFala == null || agora - ultimaFala > ESPERA_RECENTE_MS) return false;
+    segurar(agora);
+    return true;
+  }
   const tsPorMs = ulaw ? 8 : 16;
   const tsQuadro = QUADRO_MS * tsPorMs;
   const PAUSA_ENTRE_PALAVRAS_MS = 100; // o eco de uma frase tem pausas; até isto ainda é o mesmo eco
@@ -267,11 +304,20 @@ export async function abrirMidiaExterna({
     if (p.pt !== pt) return;
     let pcm = taxaAoAudio === 8000 ? ulawParaPcm8k(p.carga) : ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     const agora = relogio();
-    const comFila = vozNaFila > 0 || (resto.length > 0 && rmsLe(resto) >= LIMIAR_VOZ_IA_RMS);
+    let comFila = segurando == null && (vozNaFila > 0 || (resto.length > 0 && rmsLe(resto) >= LIMIAR_VOZ_IA_RMS));
     const naCauda = !comFila && ultimaVozIa != null && agora - ultimaVozIa < silencioAposFalaMs;
-    const iaFalando = silencioAposFalaMs > 0 && (comFila || naCauda);
     const rms = rmsLe(pcm);
     entrada += 1;
+    let comecoOuvido = []; // o começo da fala que tinha sido zerado, quando ela começa junto com a IA
+    if (comFila && podeEsperar() && noInicioDaIa(agora)) {
+      const surdos = turnoIa.surdos;
+      if (rms >= LIMIAR_FALA_RMS && surdos.at(-1)?.rms >= LIMIAR_FALA_RMS) {
+        comecoOuvido = surdos.slice(-3);
+        segurar(agora);
+        ultimaVozIa = null;
+        comFila = false;
+      } else surdos.push({ pcm: Buffer.from(pcm), rms, quadro: entrada });
+    } else if (!comFila && !naCauda && segurando == null) turnoIa = null;
     if (silencioAposFalaMs > 0) medirCauda(comFila, naCauda, rms >= LIMIAR_FALA_RMS, agora);
     let resgatados = [];
     if (modoResgate !== 'desligado' && silencioAposFalaMs > 0) {
@@ -310,7 +356,7 @@ export async function abrirMidiaExterna({
         caudaSemResgate = false;
       }
     }
-    if (iaFalando) {
+    if (silencioAposFalaMs > 0 && (comFila || naCauda)) {
       pcm = Buffer.alloc(pcm.length);
       quadrosSurdos += 1;
       if (rms >= LIMIAR_FALA_RMS) {
@@ -321,6 +367,7 @@ export async function abrirMidiaExterna({
       ultimaFala = agora;
       perdidaMs = 0;
     }
+    if (comecoOuvido.length) resgatados = comecoOuvido;
     if (resgatados.length) perdidaMs = 0;
     if (aoAudioFn) {
       try {
@@ -355,6 +402,10 @@ export async function abrirMidiaExterna({
       enviouAnterior = false;
       return;
     }
+    if (esperaPossivel && esperarPessoa(relogio())) {
+      enviouAnterior = false;
+      return;
+    }
     const quadro = proximoQuadro();
     if (!quadro) {
       enviouAnterior = false;
@@ -364,6 +415,10 @@ export async function abrirMidiaExterna({
     const pacote = montarRtp({ pt: pt ?? 118, seq, ts, ssrc, carga: quadro.carga, marcador: !enviouAnterior });
     enviouAnterior = true;
     if (quadro.voz) ultimaVozIa = relogio();
+    if (noInicioDaIa(relogio())) {
+      if (quadro.voz) turnoIa.vozDesde ??= relogio();
+      turnoIa.tocados.push(quadro);
+    }
     try {
       socket.send(pacote, remoto.port, remoto.address);
       enviados += 1;
@@ -408,10 +463,13 @@ export async function abrirMidiaExterna({
       }
       resto = Buffer.from(le.subarray(i));
       if (fila.length > FILA_MAX_QUADROS) for (const q of fila.splice(0, fila.length - FILA_MAX_QUADROS)) if (q.voz) vozNaFila -= 1;
+      if (esperaPossivel && segurando == null) esperarPessoa(relogio()); // antes do próximo pacote do microfone
     },
 
     /** Barge-in: descarta o que ainda não foi tocado. */
     limpar() {
+      segurando = null;
+      turnoIa = null;
       caudaSemResgate = true; // barge-in: o que ainda toca no facial foi cortado no meio, sem fim de frase
       fila.length = 0;
       vozNaFila = 0;
