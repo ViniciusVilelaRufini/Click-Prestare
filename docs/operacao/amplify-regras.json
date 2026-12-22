@@ -85,6 +85,16 @@
     "status": "200"
   },
   {
+    "source": "/vantagens",
+    "target": "/vantagens/",
+    "status": "301"
+  },
+  {
+    "source": "/vantagens/",
+    "target": "/vantagens/index.html",
+    "status": "200"
+  },
+  {
     "source": "/controle-de-acesso-condominio",
     "target": "/controle-de-acesso-condominio/",
     "status": "301"

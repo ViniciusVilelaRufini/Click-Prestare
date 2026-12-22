@@ -7,6 +7,8 @@ import { mascararLogin } from './mascarar-login.util';
 import { JwtService } from '@nestjs/jwt';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { chaveUnidade, normalizarBloco, rotuloBloco } from '../common/rotulo-bloco.util';
+import { contaVeComunicado } from '../comunicados/visibilidade';
+import type { Unidade } from '../comunicados/destinatarios.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { SuperlogicaWriteService } from '../superlogica/superlogica-write.service';
 import { MailService } from '../common/mail/mail.service';
@@ -2538,7 +2540,7 @@ export class MobileAuthService {
     // que o resto do sistema resolve esse vínculo.
     const vinculosApto = await this.prisma.apartamentos_Users.findMany({
       where: { id_user: idUser, apartamento: { condominio: { ativo: 1 } } },
-      select: { id_apto: true, apartamento: { select: { id_condominio: true } } },
+      select: { id_apto: true, apartamento: { select: { id_condominio: true, bloco: true, apto: true } } },
     });
     const aptoIds = [
       ...new Set(vinculosApto.map((v) => v.id_apto).filter((id): id is number => id != null)),
@@ -2661,11 +2663,37 @@ export class MobileAuthService {
 
     // --- Comunicados do(s) condomínio(s) ---
     if (quer(user?.notif_comunicados) && condIds.length) {
-      const comunicados = await this.prisma.comunicados.findMany({
-        where: { id_condominio: { in: condIds }, created_at: { gte: cutoff } },
-        orderBy: { created_at: 'desc' },
-        take: 20,
-      });
+      // Recorte por bloco/unidade: a mesma regra do ComunicadosService
+      // (contaVeComunicado), com as unidades da conta NO condomínio do
+      // comunicado. Filtra antes de cortar em 20.
+      const unidadesPorCond = new Map<number, Unidade[]>();
+      for (const v of vinculosApto) {
+        const cond = v.apartamento?.id_condominio;
+        if (cond == null || v.id_apto == null) continue;
+        const lista = unidadesPorCond.get(cond) ?? [];
+        lista.push({ id_apto: v.id_apto, bloco: v.apartamento?.bloco ?? null, apto: v.apartamento?.apto ?? null });
+        unidadesPorCond.set(cond, lista);
+      }
+      // Filtra depois de buscar: o recorte pode esconder quase tudo de uma página.
+      // Busca em páginas de 100 até juntar 20 visíveis ou acabar (teto de 5).
+      const PAGINA = 100;
+      const comunicados: any[] = [];
+      for (let pagina = 0; pagina < 5 && comunicados.length < 20; pagina++) {
+        const candidatos = await this.prisma.comunicados.findMany({
+          where: { id_condominio: { in: condIds }, created_at: { gte: cutoff } },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          skip: pagina * PAGINA,
+          take: PAGINA,
+          include: { destinos: { select: { bloco: true, id_apto: true } } },
+        });
+        for (const c of candidatos) {
+          // Um comunicado novo entre duas páginas desliza os itens: não repete o id.
+          if (comunicados.some((x) => x.id === c.id)) continue;
+          if (contaVeComunicado(c, c.destinos, unidadesPorCond.get(c.id_condominio) ?? [])) comunicados.push(c);
+        }
+        if (candidatos.length < PAGINA) break;
+      }
+      comunicados.length = Math.min(comunicados.length, 20);
       for (const c of comunicados) {
         itens.push({
           id: `comunicado-${c.id}`,
@@ -2889,6 +2917,12 @@ export class MobileAuthService {
       this.prisma.financeiro.updateMany({
         where: { id_usuario: idUser, OR: [{ tipo: null }, { NOT: { tipo: 'D' } }] },
         data: { id_usuario: null },
+      }),
+      // LGPD: a leitura de comunicado continua contando para a unidade, mas sem o nome da pessoa
+      // (a FK id_user vira NULL no DELETE; o nome_leitor é o retrato que ficaria para sempre).
+      this.prisma.comunicados_Leituras.updateMany({
+        where: { id_user: idUser },
+        data: { nome_leitor: 'Conta excluída' },
       }),
       this.prisma.$executeRaw`DELETE FROM Users WHERE id = ${idUser}`,
     ]);

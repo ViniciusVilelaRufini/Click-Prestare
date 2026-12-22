@@ -408,26 +408,44 @@ describe('CrmAtendimentoComponent', () => {
       expect(el.querySelector('[data-diagnostico]')).not.toBeNull();
     });
 
-    it('I1 (20/12): correção com texto de confirmação pede confirmação; recusada não chama a API, aceita manda confirmado', () => {
+    it('I1 (20/12): correção com texto de confirmação abre caixa de perigo (sem window.confirm); Cancelar não chama a API, Confirmar manda confirmado', () => {
       const confirmacao = 'A foto de Carla Dias sai do cadastro e o rosto sai dos faciais.';
       const { el, fixture } = comDiag({
         ...EXEC,
         correcoes: [{ id: 'c9', codigo: 'tirar_foto:31:pessoa:40', titulo: 'Tirar a foto de Carla Dias', autonomia: 'confirmar', soSindico: false, estado: 'oferecida', confirmacao }],
       });
-      const confirmar = jest.spyOn(window, 'confirm').mockReturnValueOnce(false);
+      const nativo = jest.spyOn(window, 'confirm');
       try {
         el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
         fixture.detectChanges();
-        expect(confirmar).toHaveBeenCalledWith(expect.stringContaining(confirmacao));
-        expect(confirmar).toHaveBeenCalledWith(expect.stringContaining('Tirar a foto de Carla Dias'));
+        expect(nativo).not.toHaveBeenCalled();
+        const caixa = el.querySelector('[role="dialog"]')!;
+        expect(caixa.getAttribute('aria-modal')).toBe('true');
+        expect(caixa.getAttribute('aria-label')).toBe('Tirar a foto de Carla Dias');
+        expect(el.querySelector('[data-confirma-texto]')!.textContent).toContain(confirmacao);
+        expect(document.activeElement).toBe(el.querySelector('[data-cancelar-correcao]'));
         expect(api['atendimentoCorrigir']).not.toHaveBeenCalled();
-        expect(el.querySelector('[data-correcao]')).not.toBeNull();
-        confirmar.mockReturnValueOnce(true);
+
+        el.querySelector<HTMLButtonElement>('[data-cancelar-correcao]')!.click();
+        fixture.detectChanges();
+        expect(el.querySelector('[role="dialog"]')).toBeNull();
+        expect(api['atendimentoCorrigir']).not.toHaveBeenCalled();
+
         el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
         fixture.detectChanges();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(el.querySelector('[role="dialog"]')).toBeNull();
+        expect(api['atendimentoCorrigir']).not.toHaveBeenCalled();
+
+        el.querySelector<HTMLButtonElement>('[data-correcao]')!.click();
+        fixture.detectChanges();
+        el.querySelector<HTMLButtonElement>('[data-confirmar-correcao]')!.click();
+        fixture.detectChanges();
         expect(api['atendimentoCorrigir']).toHaveBeenCalledWith(2, 'c9', true);
+        expect(el.querySelector('[role="dialog"]')).toBeNull();
       } finally {
-        confirmar.mockRestore();
+        nativo.mockRestore();
       }
     });
 

@@ -264,6 +264,7 @@ describe('Caminhos de saída da unidade chamam a revogação', () => {
       moradores: { findMany: jest.fn(async () => []) },
       apartamentos_Users: { findMany: jest.fn(async () => []) },
       financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+      comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
       $executeRaw: jest.fn(async () => {
         if (deleteFalha) throw new Error('banco fora');
         ordem.push('delete');

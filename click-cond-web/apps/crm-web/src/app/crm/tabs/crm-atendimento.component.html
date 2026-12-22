@@ -207,4 +207,17 @@
       }
     </div>
   </div>
+
+  @if (correcaoPendente(); as c) {
+    <app-modal-shell maxWidth="max-w-md" [ariaLabel]="c.titulo" (fechar)="cancelarCorrecao()">
+      <div class="p-6" data-confirma-correcao>
+        <h3 class="section-title text-lg text-danger">{{ c.titulo }}</h3>
+        <p class="mt-3 rounded-xl border border-danger-border bg-danger-soft p-3 text-sm text-danger" data-confirma-texto>{{ c.confirmacao }}</p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" class="btn-ghost press" #botaoCancelarCorrecao data-cancelar-correcao (click)="cancelarCorrecao()">Cancelar</button>
+          <button type="button" class="btn-danger press" data-confirmar-correcao (click)="confirmarCorrecao()">Confirmar</button>
+        </div>
+      </div>
+    </app-modal-shell>
+  }
 </div>

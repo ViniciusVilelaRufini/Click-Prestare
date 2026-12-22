@@ -89,6 +89,7 @@ describe('Exclusão de morador e de conta — passe da carteira', () => {
           ),
         },
         financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+        comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
         $executeRaw: jest.fn(async () => {
           if (opts.deleteFalha) throw new Error('banco fora');
           ordem.push('delete');

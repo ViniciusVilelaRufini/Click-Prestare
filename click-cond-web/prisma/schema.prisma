@@ -112,6 +112,7 @@ model Users {
   auditorias          Auditoria[]
   authorsFavorites    Authors_Favorites[]
   comunicados         Comunicados[]                @relation("ComunicadoUser")
+  comunicadosLidos    Comunicados_Leituras[]       @relation("ComunicadoLeitor")
   encomendasEntregues Encomendas[]                 @relation("EncomendaEntreguePor")
   encomendasRecebidas Encomendas[]                 @relation("EncomendaRecebidaPor")
   funcionarios        Funcionarios[]
@@ -423,6 +424,7 @@ model Apartamentos {
   vagas               Vagas[]
   deliveryAtendimentos DeliveryAtendimentos[]
   votos               Votacoes_Usuarios[]
+  comunicadosDestinos Comunicados_Destinos[]
   // Dispositivos do Módulo Guarita casados com esta unidade (Tags.id_apto).
   tagsGuarita         Tags[]
   /// Interfone: monitores IP da unidade e chamadas de/para ela.
@@ -865,13 +867,53 @@ model Comunicados {
   descricao     String?     @db.Text
   user          Int?
   id_condominio Int
+  /// Recorte: todos | blocos | unidades.
+  alvo          String      @default("todos") @db.VarChar(10)
+  /// 1 = o morador precisa marcar "Estou ciente".
+  exige_ciencia Int         @default(0) @db.TinyInt
+  /// URLs dos anexos separadas por ";" (mesmo formato de Assembleias.anexos).
+  anexos        String?     @db.Text
+  lembrete_em   DateTime?   @db.DateTime(0)
   created_at    DateTime    @default(now()) @db.DateTime(0)
   updated_at    DateTime    @default(now()) @updatedAt @db.DateTime(0)
   condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_comu_cond")
   criadoPor     Users?      @relation("ComunicadoUser", fields: [user], references: [id], map: "fk_comu_user")
+  destinos      Comunicados_Destinos[]
+  leituras      Comunicados_Leituras[]
 
   @@index([id_condominio], map: "fk_comu_cond")
   @@index([user], map: "fk_comu_user")
+}
+
+/// Recorte do comunicado: um bloco inteiro (bloco preenchido) ou uma unidade (id_apto).
+model Comunicados_Destinos {
+  id            Int           @id @default(autoincrement())
+  id_comunicado Int
+  bloco         String?       @db.VarChar(50)
+  id_apto       Int?
+  created_at    DateTime      @default(now()) @db.DateTime(0)
+  comunicado    Comunicados   @relation(fields: [id_comunicado], references: [id], onDelete: Cascade, map: "fk_comu_dest_comu")
+  apartamento   Apartamentos? @relation(fields: [id_apto], references: [id], onDelete: Cascade, map: "fk_comu_dest_apto")
+
+  @@index([id_comunicado], map: "idx_comu_dest_comu")
+  @@index([id_apto], map: "fk_comu_dest_apto")
+}
+
+/// Leitura/ciência do comunicado, com retrato do leitor (sobrevive à exclusão da conta).
+model Comunicados_Leituras {
+  id             Int         @id @default(autoincrement())
+  id_comunicado  Int
+  id_user        Int?
+  id_apto        Int?
+  nome_leitor    String      @db.VarChar(255)
+  rotulo_unidade String?     @db.VarChar(120)
+  lido_em        DateTime    @db.DateTime(0)
+  ciente_em      DateTime?   @db.DateTime(0)
+  comunicado     Comunicados @relation(fields: [id_comunicado], references: [id], onDelete: Cascade, map: "fk_comu_leit_comu")
+  usuario        Users?      @relation("ComunicadoLeitor", fields: [id_user], references: [id], onDelete: SetNull, map: "fk_comu_leit_user")
+
+  @@unique([id_comunicado, id_user], map: "un_comu_leit")
+  @@index([id_user], map: "fk_comu_leit_user")
 }
 
 model Documentos {

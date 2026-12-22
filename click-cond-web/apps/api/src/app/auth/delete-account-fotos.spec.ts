@@ -31,6 +31,7 @@ describe('MobileAuthService.deleteAccount — arquivos das fotos', () => {
       },
       apartamentos_Users: { findMany: jest.fn(async () => []) },
       financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+      comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
       $executeRaw: jest.fn(async () => {
         if (opts.deleteFalha) throw new Error('FK');
         return 1;

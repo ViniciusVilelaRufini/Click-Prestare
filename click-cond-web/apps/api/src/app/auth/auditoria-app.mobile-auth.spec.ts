@@ -286,6 +286,7 @@ describe('Auditoria das rotas do app (mobile-auth)', () => {
         moradores: { findMany: jest.fn(async () => [{ id: 11, face_id: null, id_condominio: 1, nome: 'Maria' }]) },
         apartamentos_Users: { findMany: jest.fn(async () => [{ apartamento: { id_condominio: 1 } }]) },
         financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+        comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
         $executeRaw: jest.fn(async () => {
           ordem.push('delete');
           return 1;
@@ -316,6 +317,7 @@ describe('Auditoria das rotas do app (mobile-auth)', () => {
         moradores: { findMany: jest.fn(async () => []) },
         apartamentos_Users: { findMany: jest.fn(async () => []) },
         financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+        comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
         $executeRaw: jest.fn(async () => 1),
         $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
       };

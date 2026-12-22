@@ -26,6 +26,7 @@ describe('MobileAuthService.deleteAccount — porteiros só dos vínculos da pes
       funcionarios_Portaria: { deleteMany: jest.fn(async () => ({ count: 1 })) },
       moradores: { findMany: jest.fn(async () => []) },
       financeiro: { updateMany: jest.fn(async () => ({ count: 0 })) },
+      comunicados_Leituras: { updateMany: jest.fn(async () => ({ count: 0 })) },
       $executeRaw: jest.fn(async () => 1),
       $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
     };

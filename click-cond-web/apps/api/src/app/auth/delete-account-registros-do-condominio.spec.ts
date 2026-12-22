@@ -21,6 +21,12 @@ describe('deleteAccount — cobranças do condomínio sobrevivem à exclusão da
           return Promise.resolve({ count: 1 });
         }),
       },
+      comunicados_Leituras: {
+        updateMany: jest.fn(() => {
+          ordem.push('leituras');
+          return Promise.resolve({ count: 1 });
+        }),
+      },
       $executeRaw: jest.fn(() => {
         ordem.push('delete');
         return Promise.resolve(1);
@@ -40,6 +46,16 @@ describe('deleteAccount — cobranças do condomínio sobrevivem à exclusão da
       data: { id_usuario: null },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(ordem).toEqual(['financeiro', 'delete']);
+    expect(ordem).toEqual(['financeiro', 'leituras', 'delete']);
+  });
+
+  it('LGPD: anonimiza o nome nas leituras de comunicado antes do DELETE, na mesma transação', async () => {
+    const { svc, prisma, ordem } = montar();
+    await svc.deleteAccount(5);
+    expect(prisma.comunicados_Leituras.updateMany).toHaveBeenCalledWith({
+      where: { id_user: 5 },
+      data: { nome_leitor: 'Conta excluída' },
+    });
+    expect(ordem.indexOf('leituras')).toBeLessThan(ordem.indexOf('delete'));
   });
 });

@@ -1,4 +1,5 @@
 import 'package:click/controllers/controller_generic.dart';
+import 'package:click/pages/shared/comunicados/comunicado_helpers.dart';
 import 'package:click/pages/shared/comunicados/detail_comunidado.dart';
 import 'package:click/pages/shared/comunicados/new_Comunicado.dart';
 import 'package:click/theme/app_colors.dart';
@@ -9,6 +10,7 @@ import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/utils/utils.dart';
 import 'package:click/widgets/app/app_scaffold.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
+import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -87,6 +89,10 @@ class _ComunicadoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final naoLido = mostraSeloNaoLido(item);
+    final temAnexo = anexosDaString(item['anexos']).isNotEmpty;
+    final recorte = textoRecorte(item);
+    final leitura = textoLeitura(item['leitura'], comCiencia: exigeCiencia(item));
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -110,9 +116,35 @@ class _ComunicadoCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(item['titulo'] ?? '', style: AppTypography.bodyMedium(context), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(item['titulo'] ?? '', style: AppTypography.bodyMedium(context), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      if (temAnexo) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        Semantics(
+                          label: 'Com anexo',
+                          child: Icon(PhosphorIcons.paperclip, size: 14, color: AppColors.textTertiary(context)),
+                        ),
+                      ],
+                      if (naoLido) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        const AppTag(label: 'Não lido', signal: AppSignal.warn),
+                      ],
+                    ],
+                  ),
                   const SizedBox(height: 2),
                   Text(item['descricao'] ?? '', style: AppTypography.caption(context), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  if (recorte.isNotEmpty || leitura.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      [recorte, leitura].where((t) => t.isNotEmpty).join(' · '),
+                      style: AppTypography.tiny(context),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                   if ((item['created_at']?.toString() ?? '').trim().isNotEmpty) ...[
                     const SizedBox(height: AppSpacing.xs),
                     Row(
