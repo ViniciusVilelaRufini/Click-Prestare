@@ -15,13 +15,12 @@ export interface Corpo {
   caixa: { esq: number; topo: number; dir: number; base: number };
 }
 
-/** Uma análise de uma câmera. `mascara` junta a silhueta de todos (0 a 255) e vale para `quadro`, a imagem analisada. */
+/** Uma análise de uma câmera. `mascara` junta a silhueta de todos (0 a 255). */
 export interface LeituraCorpos {
   corpos: Corpo[];
   mascara: Uint8Array;
   larg: number;
   alt: number;
-  quadro: HTMLCanvasElement;
 }
 
 export interface PessoaNaCena {

@@ -40,9 +40,7 @@ export function juntarSilhuetas(mascaras: Uint8Array[], larg: number, alt: numbe
   return { mascara, caixas };
 }
 
-const novaTela = () => Object.assign(document.createElement('canvas'), { width: LARG, height: ALT });
-
-function ler(r: PoseLandmarkerResult, quadro: HTMLCanvasElement): LeituraCorpos {
+function ler(r: PoseLandmarkerResult): LeituraCorpos {
   const { mascara, caixas } = juntarSilhuetas((r.segmentationMasks ?? []).map((m) => m.getAsUint8Array()), LARG, ALT);
   const corpos: Corpo[] = [];
   r.landmarks.forEach((pontos, i) => {
@@ -50,25 +48,22 @@ function ler(r: PoseLandmarkerResult, quadro: HTMLCanvasElement): LeituraCorpos 
     if (!caixa || !metros) return;
     corpos.push({ caixa, pontos: pontos.map((p, j) => ({ x: p.x, y: p.y, visivel: p.visibility ?? 0, m: [metros[j].x, metros[j].y, metros[j].z] })) });
   });
-  return { corpos, mascara, larg: LARG, alt: ALT, quadro };
+  return { corpos, mascara, larg: LARG, alt: ALT };
 }
 
 function embrulhar(pose: PoseLandmarker): DetectorCorpo {
-  // Dois quadros em rodízio: o que está na tela não muda enquanto o próximo é analisado.
-  const quadros = [novaTela(), novaTela()];
-  let vez = 0;
+  const quadro = Object.assign(document.createElement('canvas'), { width: LARG, height: ALT });
   let ultimoMs = -Infinity;
   return {
     analisar(fonte, agoraMs) {
       if (fonte instanceof HTMLVideoElement && fonte.readyState < 2) return null;
-      const quadro = quadros[(vez ^= 1)];
       const ctx = quadro.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(fonte, 0, 0, LARG, ALT);
       ultimoMs = Math.max(agoraMs, ultimoMs + 1); // o modo VIDEO exige instantes crescentes
       const r = pose.detectForVideo(quadro, ultimoMs);
       try {
-        return ler(r, quadro);
+        return ler(r);
       } finally {
         r.close();
       }

@@ -2,13 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
-import { encaixarCabeca } from './cabeca';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, corposNaCena } from './corpo';
 import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, montarEsqueleto } from './esqueleto';
-import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, corDaRoupa, ganhoDaCamera, ganhoPorRegiao, luzDaCena, medianaDeCor, pareceCom, realceDaPele, soCabelo } from './luz';
-import { MEDIDAS_PADRAO, Medidas, tirarMedidas } from './medidas';
-import { COR_PADRAO, Parte, Pessoa3d } from './pessoa-3d';
+import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, ganhoDaCamera, ganhoPorRegiao, luzDaCena } from './luz';
+import { Pessoa3d } from './pessoa-3d';
 import { TelaMonitor } from './tela-monitor';
 
 export const IDS: IdCamera[] = ['facial', 'webcam'];
@@ -33,7 +31,7 @@ void main() { vUv = uv; vec4 v = viewMatrix * modelMatrix * vec4(position, 1.0);
 
 /**
  * O molde revestido com fotos do local e, onde uma câmera enxerga, a imagem ao vivo dela na mesma luz. Quem está na
- * frente não é pintado na parede: aparece em volume, no lugar dele.
+ * frente não é pintado na parede: no lugar dele aparece um manequim que repete os movimentos.
  */
 const FRAGMENTO = `
 varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying float vDono;
@@ -80,17 +78,6 @@ void main() {
   gl_FragColor = vec4(mix(fundo, vivo, clamp(s, 0.0, 1.0)), 1.0);
 }`;
 
-interface Boneco {
-  corpo: Pessoa3d;
-  cores: Record<Parte, Cor3>;
-  /** Correção da imagem sobre a roupa: a mesma que levou a cor lida à cor do tecido. */
-  tecido: Cor3;
-  medidas: Medidas;
-  medido: Set<keyof Medidas>;
-  /** Partes cuja cor real já foi vista. */
-  vistas: Set<Parte>;
-}
-
 export interface EstadoDoPalco {
   noAr: Record<IdCamera, boolean>;
   rostos: Record<IdCamera, RostoNoQuadro[]>;
@@ -98,21 +85,7 @@ export interface EstadoDoPalco {
   soAoVivo: boolean;
 }
 
-/** Pontos do quadro onde se lê a cor de cada parte: entre juntas do detector (a, b, quanto anda de a para b). */
-const AMOSTRAS: Record<Parte, [number, number, number][]> = {
-  cabelo: [],
-  pele: [[0, 7, 0.45], [0, 8, 0.45], [0, 7, 0.28], [0, 8, 0.28], [9, 7, 0.35], [10, 8, 0.35]],
-  tronco: [],
-  manga: [[11, 13, 0.4], [12, 14, 0.4]],
-  antebraco: [[13, 15, 0.45], [14, 16, 0.45]],
-  coxa: [[23, 25, 0.55], [24, 26, 0.55]],
-  perna: [[25, 27, 0.5], [26, 28, 0.5]],
-  pe: [[29, 31, 0.6], [30, 32, 0.6]],
-};
-
-const TRONCO_DE_LADO: [number, number, number][] = [[11, 24, 0.25], [12, 23, 0.25], [11, 24, 0.45], [12, 23, 0.45]];
-
-/** A cena em 3D: molde, vídeo das câmeras projetado nele e as pessoas em volume. */
+/** A cena em 3D: molde, vídeo das câmeras projetado nele e um manequim no lugar de cada pessoa. */
 export class Palco3d {
   private readonly render: THREE.WebGLRenderer;
   private readonly mundo = new THREE.Scene();
@@ -120,8 +93,6 @@ export class Palco3d {
   private readonly controles: OrbitControls;
   private readonly descartar: { dispose(): void }[] = [];
   private readonly videos: THREE.Texture[];
-  private readonly quadros: THREE.CanvasTexture[] = [];
-  private readonly silhuetas: THREE.DataTexture[] = [];
   private readonly halos: THREE.DataTexture[] = [];
   private readonly profundidades: THREE.WebGLRenderTarget[];
   private readonly uniformes: Record<string, THREE.IUniform>;
@@ -134,12 +105,13 @@ export class Palco3d {
   /** O que cada câmera vê do molde com a cadeira e sem ela. */
   private readonly semCadeira: (Uint8Array | null)[] = [null, null];
   private temFoto = false;
-  private leuAgora = false;
   private readonly monitor = new TelaMonitor();
   private texturaDoMonitor: THREE.CanvasTexture | null = null;
 
   private readonly acompanha = new Acompanhamento();
-  private readonly pessoas = new Map<number, Boneco>();
+  private readonly pessoas = new Map<number, Pessoa3d>();
+  /** Pessoa sob o cursor. */
+  private apontada: number | null = null;
   private readonly lidas: (LeituraCorpos | null)[] = [null, null];
 
   private readonly ganhos: (Cor3 | null)[] = [null, null];
@@ -184,27 +156,19 @@ export class Palco3d {
       t.minFilter = THREE.LinearFilter;
       return this.guardar(t);
     });
-    for (let i = 0; i < IDS.length; i++) {
-      for (const lista of [this.silhuetas, this.halos]) {
-        const s = this.guardar(new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat));
-        s.minFilter = s.magFilter = THREE.LinearFilter;
-        s.unpackAlignment = 1;
-        s.needsUpdate = true;
-        lista.push(s);
-      }
-      const q = this.guardar(new THREE.CanvasTexture(document.createElement('canvas')));
-      q.generateMipmaps = false;
-      q.minFilter = THREE.LinearFilter;
-      this.quadros.push(q);
-    }
+    IDS.forEach(() => {
+      const h = this.guardar(new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat));
+      h.minFilter = h.magFilter = THREE.LinearFilter;
+      h.unpackAlignment = 1;
+      h.needsUpdate = true;
+      this.halos.push(h);
+    });
     this.profundidades = IDS.map(() =>
       this.guardar(new THREE.WebGLRenderTarget(1024, 1024, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })),
     );
     const vetores = () => IDS.map(() => new THREE.Vector3());
     this.uniformes = {
       video: { value: this.videos },
-      quadro: { value: this.quadros },
-      gente: { value: this.silhuetas },
       halo: { value: this.halos },
       temGente: { value: [0, 0] },
       prof: { value: this.profundidades.map((a) => a.texture) },
@@ -216,7 +180,6 @@ export class Palco3d {
       dist: { value: [0, 0] },
       ligada: { value: [0, 0] },
       cor: { value: this.correcoes },
-      corGeral: { value: IDS.map(() => new THREE.Vector3(1, 1, 1)) },
       luz: { value: new THREE.Vector3(1, 1, 1) },
       soAoVivo: { value: 0 },
     };
@@ -254,7 +217,7 @@ export class Palco3d {
     }
     if (m.tela) this.ligarMonitor(m.tela);
     this.temFoto = true;
-    IDS.forEach((_, i) => this.apontar(i, this.cameras[IDS[i]]));
+    IDS.forEach((_, i) => this.posicionar(i, this.cameras[IDS[i]]));
     this.mundo.add(this.molde);
   }
 
@@ -269,7 +232,7 @@ export class Palco3d {
 
   fechar(): void {
     this.monitor.parar();
-    this.pessoas.forEach((p) => p.corpo.dispose());
+    this.pessoas.forEach((p) => p.dispose());
     this.descartar.forEach((d) => d.dispose());
     this.render.dispose();
     this.render.forceContextLoss();
@@ -291,20 +254,29 @@ export class Palco3d {
     this.controles.update();
   }
 
-  /** Cabeça da pessoa desenhada sob o ponto da tela (0 a 1); com duas, a mais próxima de quem olha. */
-  pessoaEm(x: number, y: number): Ponto | null {
+  /**
+   * Pessoa cujo manequim está sob o ponto da tela (0 a 1); com duas, a mais próxima de quem olha. Ela fica destacada até
+   * a próxima chamada. Devolve onde a câmera viu a cabeça dela.
+   */
+  apontar(x: number, y: number): Ponto | null {
+    const v = new THREE.Vector3();
     const ha = this.acompanha.pessoas.flatMap((p) => {
-      const j = p.esqueleto.juntas;
-      const v = new THREE.Vector3();
+      const j = this.pessoas.get(p.id)?.juntas ?? [];
       const naTela = j.map((q) => v.set(...q).project(this.camera).toArray()).filter((q) => q[2] < 1);
       if (naTela.length < 2 || p.presenca < 0.2) return [];
       const [xs, ys] = [0, 1].map((k) => naTela.map((q) => (k ? 0.5 - q[1] / 2 : 0.5 + q[0] / 2)));
       const longe = this.camera.position.distanceTo(v.set(...j[JUNTA.cabeca]));
-      const folga = 0.14 / (longe * 2 * Math.tan((this.camera.fov * Math.PI) / 360));
+      const folga = 0.1 / (longe * 2 * Math.tan((this.camera.fov * Math.PI) / 360));
       const dentro = x > Math.min(...xs) - folga / this.camera.aspect && x < Math.max(...xs) + folga / this.camera.aspect && y > Math.min(...ys) - folga && y < Math.max(...ys) + folga;
-      return dentro ? [{ cabeca: j[JUNTA.cabeca], longe }] : [];
+      return dentro ? [{ p, longe }] : [];
     });
-    return ha.sort((a, b) => a.longe - b.longe)[0]?.cabeca ?? null;
+    const p = ha.sort((a, b) => a.longe - b.longe)[0]?.p;
+    this.apontada = p?.id ?? null;
+    return p?.esqueleto.juntas[JUNTA.cabeca] ?? null;
+  }
+
+  largar(): void {
+    this.apontada = null;
   }
 
   desenhar(e: EstadoDoPalco, agora: number): void {
@@ -336,12 +308,7 @@ export class Palco3d {
     const quadros = IDS.map((id) => ({ nome: id === 'facial' ? 'Terminal facial' : 'Webcam', fonte: this.fontes[id], noAr: e.noAr[id] }));
     if (this.texturaDoMonitor && this.monitor.desenhar(quadros, agora)) this.texturaDoMonitor.needsUpdate = true;
     this.camera.updateMatrixWorld();
-    for (const p of this.acompanha.pessoas) {
-      const b = this.pessoas.get(p.id);
-      if (!b) continue;
-      b.corpo.atualizar(p, b.cores, b.vistas.has('pele') ? realceDaPele(b.cores.pele) : [1, 1, 1], b.tecido, b.medidas, this.luz, this.camera, h * dpr);
-      if (this.leuAgora && p.vistaEm === agora && p.esqueleto.visto[JUNTA.cabeca] > 0.5) b.corpo.lembrar(this.render);
-    }
+    for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, this.luz, p.id === this.apontada, this.camera, h * dpr);
     this.render.render(this.mundo, this.camera);
   }
 
@@ -372,7 +339,7 @@ export class Palco3d {
   }
 
   /** Põe a câmera `i` na pose dada e refaz o que depende dela: o que tem na frente e como ela vê o molde. */
-  private apontar(i: number, c: CameraCalibrada): void {
+  private posicionar(i: number, c: CameraCalibrada): void {
     const b = baseDaCamera(c);
     const u = this.uniformes;
     for (const [nome, v] of [['pos', c.posicao], ['frente', b.frente], ['direita', b.direita], ['cima', b.cima]] as const) (u[nome].value as THREE.Vector3[])[i].set(...v);
@@ -415,7 +382,7 @@ export class Palco3d {
     const giro = this.alinhadores[i].conferir(m);
     if (!giro) return;
     this.cameras[id] = girar(this.cameras[id], giro);
-    this.apontar(i, this.cameras[id]);
+    this.posicionar(i, this.cameras[id]);
   }
 
   private vista(olho: THREE.Camera, alvo: THREE.WebGLRenderTarget, fragmentShader: string, side: THREE.Side, vazio: number, comCadeira: boolean): void {
@@ -479,7 +446,6 @@ export class Palco3d {
     this.conferirCadeira(votos);
     this.luz = luzDaCena(this.ganhos);
     (this.uniformes['luz'].value as THREE.Vector3).set(...this.luz);
-    this.ganhos.forEach((g, i) => (this.uniformes['corGeral'].value as THREE.Vector3[])[i].set(...(this.luz.map((v, k) => v / (g?.[k] ?? 1)) as Cor3)));
     this.correcoes.forEach((t, i) => {
       const d = t.image.data as Uint8Array;
       this.porRegiao[i]?.forEach((g, k) => g.forEach((v, c) => (d[k * 4 + c] = Math.min(255, ((this.luz[c] / v) * 255) / 3))));
@@ -496,60 +462,41 @@ export class Palco3d {
     this.foraDoLugar = 0;
     this.cadeiraNoLugar = esta;
     this.cadeira.malha.material.uniforms['comVivo'].value = esta ? 1 : 0;
-    IDS.forEach((id, i) => this.apontar(i, this.cameras[id]));
+    IDS.forEach((id, i) => this.posicionar(i, this.cameras[id]));
   }
 
   private lerPessoas(e: EstadoDoPalco, agora: number): void {
     let mudou = false;
-    this.leuAgora = false;
     IDS.forEach((id, i) => {
       const l = e.corpos[id];
       if (l === this.lidas[i]) return;
       this.lidas[i] = l;
       mudou = true;
       (this.uniformes['temGente'].value as number[])[i] = l?.corpos.length ? 1 : 0;
-      if (l?.corpos.length) this.atualizarImagens(i, l);
+      if (l?.corpos.length) this.atualizarHalo(i, l);
     });
     if (mudou) {
-      this.leuAgora = true;
       const cena = { ...this.cena, cameras: this.cameras };
-      const achados = corposNaCena(e.corpos, cena);
-      const esqueletos = achados.map((p) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas));
-      const ids = this.acompanha.ler(esqueletos, agora);
+      const esqueletos = corposNaCena(e.corpos, cena).map((p) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas));
+      this.acompanha.ler(esqueletos, agora);
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
       const soRosto = (id: IdCamera) => (e.corpos[id]?.corpos.length ? [] : e.rostos[id]);
       const rostos = pessoasNaCena({ facial: soRosto('facial'), webcam: soRosto('webcam') }, cena);
       this.acompanha.ler(rostos.filter((r) => !this.acompanha.pessoas.some((p) => p.vistaEm === agora && perto(p.esqueleto, r))).map((r) => emPe(r)), agora);
-      achados.forEach((p, k) => {
-        const leitura = e.corpos[p.de]!;
-        const b = this.pessoa(ids[k]);
-        this.lerCores(IDS.indexOf(p.de), leitura, p.corpo.pontos, b);
-        for (const [nome, v] of Object.entries(tirarMedidas(leitura, p.corpo.pontos, esqueletos[k], this.cameras[p.de])) as [keyof Medidas, number][]) {
-          b.medidas[nome] += (v - b.medidas[nome]) * (b.medido.has(nome) ? 0.08 : 1);
-          b.medido.add(nome);
-        }
-        const q = esqueletos[k];
-        const cabeca = q.juntas[JUNTA.cabeca];
-        // A outra câmera pode ver o mesmo rosto: ela também é presa pelos traços dele.
-        b.corpo.encaixar(IDS.map((id) => {
-          if (id === p.de) return q.cabeca ?? null;
-          const c = this.cameras[id];
-          const { frente } = baseDaCamera(c);
-          const fundo = cabeca.reduce((s, v, i) => s + (v - c.posicao[i]) * frente[i], 0);
-          if (fundo < 0.15) return null;
-          const vistas = (e.corpos[id]?.corpos ?? []).map((o) => encaixarCabeca(o.pontos, c, fundo, q.escala));
-          return vistas.find((v) => v && Math.hypot(...v.centro.map((x, i) => x - cabeca[i])) < 0.35) ?? null;
-        }));
-      });
     }
     this.acompanha.andar(agora);
     this.puxarCadeira();
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
-    vivos.forEach((id) => this.pessoa(id));
+    for (const id of vivos) {
+      if (this.pessoas.has(id)) continue;
+      const p = new Pessoa3d();
+      this.pessoas.set(id, p);
+      this.mundo.add(p.grupo);
+    }
     for (const [id, p] of this.pessoas) {
       if (vivos.has(id)) continue;
-      this.mundo.remove(p.corpo.grupo);
-      p.corpo.dispose();
+      this.mundo.remove(p.grupo);
+      p.dispose();
       this.pessoas.delete(id);
     }
   }
@@ -572,27 +519,16 @@ export class Palco3d {
     const s = this.sombraDaCadeira;
     if (Math.hypot(s[0] - c.x, s[1] - c.z) > 0.06 || Math.abs(s[2] - c.giro) > 0.15) {
       this.sombraDaCadeira = [c.x, c.z, c.giro];
-      IDS.forEach((id, i) => this.apontar(i, this.cameras[id]));
+      IDS.forEach((id, i) => this.posicionar(i, this.cameras[id]));
     }
   }
 
-  private pessoa(id: number): Boneco {
-    let p = this.pessoas.get(id);
-    if (!p) {
-      p = { corpo: new Pessoa3d(this.uniformes), cores: structuredClone(COR_PADRAO), tecido: [1, 1, 1], medidas: { ...MEDIDAS_PADRAO }, medido: new Set(), vistas: new Set() };
-      this.pessoas.set(id, p);
-      this.mundo.add(p.corpo.grupo);
-    }
-    return p;
-  }
-
-  private atualizarImagens(i: number, l: LeituraCorpos): void {
-    for (const [t, d, larg, alt] of [[this.silhuetas[i], l.mascara, l.larg, l.alt], [this.halos[i], emTorno(l), HALO[0], HALO[1]]] as const) {
-      if (t.image.width !== larg || t.image.height !== alt) t.dispose(); // muda de tamanho: refaz na placa
-      t.image = { data: virada(d, larg, alt), width: larg, height: alt };
-      t.needsUpdate = true;
-    }
-    this.enviar(this.quadros[i], l.quadro);
+  private atualizarHalo(i: number, l: LeituraCorpos): void {
+    const t = this.halos[i];
+    const [width, height] = HALO;
+    if (t.image.width !== width) t.dispose(); // muda de tamanho: refaz na placa
+    t.image = { data: virada(emTorno(l), width, height), width, height };
+    t.needsUpdate = true;
   }
 
   /** A placa reserva a textura no tamanho da primeira imagem e recusa outra maior: se mudou, começa de novo. */
@@ -602,74 +538,6 @@ export class Palco3d {
     t.userData['tamanho'] = tamanho;
     t.image = imagem;
     t.needsUpdate = true;
-  }
-
-  /** Guarda a cor real de cada parte à vista: é a que aparece quando a pessoa vira ou a mesa tampa. */
-  private lerCores(i: number, l: LeituraCorpos, pontos: { x: number; y: number; visivel: number }[], b: Boneco): void {
-    if (!this.amostra) return;
-    const { width: W, height: H } = this.amostra.canvas;
-    this.amostra.drawImage(l.quadro, 0, 0, W, H);
-    const px = this.amostra.getImageData(0, 0, W, H).data;
-    const cor = (x: number, y: number): Cor3 | null => {
-      if (x <= 0 || x >= 1 || y <= 0 || y >= 1 || l.mascara[Math.floor(y * l.alt) * l.larg + Math.floor(x * l.larg)] < 160) return null;
-      const o = (Math.floor(y * H) * W + Math.floor(x * W)) * 4;
-      // O mesmo ganho que a imagem da pessoa recebe: senão a parte escondida destoa da que aparece.
-      const g = this.ganhos[i];
-      return [0, 1, 2].map((k) => px[o + k] / 255 / (g?.[k] ?? 1)) as Cor3;
-    };
-    const juntar = (parte: Parte, lidas: (Cor3 | null)[]) => {
-      const ha = lidas.filter((v): v is Cor3 => !!v);
-      if (!ha.length) return;
-      const roupa = parte !== 'pele' && parte !== 'cabelo';
-      const m = roupa ? corDaRoupa(ha, b.vistas.has('pele') ? b.cores.pele : null) : medianaDeCor(ha);
-      if (parte === 'tronco') {
-        const lido = medianaDeCor(ha);
-        b.tecido = misturar(b.tecido, m.map((v, k) => Math.min(1.5, Math.max(0.6, (v / Math.max(0.02, lido[k])) ** 0.7))) as Cor3, b.vistas.has(parte) ? 0.1 : 1);
-      }
-      b.cores[parte] = misturar(b.cores[parte], m, b.vistas.has(parte) ? 0.1 : 1);
-      b.vistas.add(parte);
-    };
-    for (const [parte, lista] of Object.entries(AMOSTRAS) as [Parte, [number, number, number][]][]) {
-      juntar(parte, lista.map(([a, b, k]) => {
-        const [p, q] = [pontos[a], pontos[b]];
-        return p && q && p.visivel > 0.6 && q.visivel > (parte === 'antebraco' ? 0.8 : 0.5) ? cor(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k) : null;
-      }));
-    }
-    // Camiseta: mangas e beirada dos ombros, onde quase nunca há estampa. De lado não dá: o meio das costas serve.
-    const [se, sd] = [pontos[11], pontos[12]];
-    if (se && sd && Math.min(se.visivel, sd.visivel) > 0.6) {
-      const larg = Math.abs(se.x - sd.x) * (1280 / 720);
-      const beirada = [0.08, 0.16, 0.24].flatMap((k) => [0.06, 0.16, 0.84, 0.94].map((t) => cor(se.x + (sd.x - se.x) * t, (se.y + sd.y) / 2 + larg * k)));
-      const mangas = ([[11, 13], [12, 14]] as const).flatMap(([o, c]) => (pontos[c].visivel > 0.5 ? [0.25, 0.4].map((k) => cor(pontos[o].x + (pontos[c].x - pontos[o].x) * k, pontos[o].y + (pontos[c].y - pontos[o].y) * k)) : []));
-      juntar('tronco', larg > 0.12 ? [...beirada, ...mangas] : [...mangas, ...mangas, ...TRONCO_DE_LADO.map(([a, b, k]) => (pontos[b].visivel > 0.5 ? cor(pontos[a].x + (pontos[b].x - pontos[a].x) * k, pontos[a].y + (pontos[b].y - pontos[a].y) * k) : null))]);
-    }
-    // Calça ou short: logo abaixo do quadril, que aparece mesmo quando as pernas não cabem no quadro.
-    const [qe, qd] = [pontos[23], pontos[24]];
-    if (se && sd && qe && qd && Math.min(qe.visivel, qd.visivel) > 0.6) {
-      const desce = (qe.y + qd.y - se.y - sd.y) / 2;
-      juntar('coxa', [0.12, 0.2, 0.28].flatMap((k) => [0.15, 0.5, 0.85].map((t) => cor(qe.x + (qd.x - qe.x) * t, qe.y + (qd.y - qe.y) * t + desce * k))));
-    }
-    for (const [parte, de] of [['manga', 'tronco'], ['perna', 'coxa']] as const) if (!b.vistas.has(parte) && b.vistas.has(de)) b.cores[parte] = b.cores[de];
-    // Antebraço que ninguém viu, ou de quem está com o braço à mostra: pele, como a do rosto.
-    const f = realceDaPele(b.vistas.has('pele') ? b.cores.pele : null);
-    const pele = b.cores.pele.map((v, k) => v * f[k]) as Cor3;
-    const semCamisa = b.vistas.has('tronco') && pareceCom(b.cores.tronco, pele, 0.2);
-    if (semCamisa && !b.vistas.has('perna')) b.cores.perna = pele; // sem camisa: short, não calça
-    if (!b.vistas.has('antebraco') || (b.vistas.has('manga') && pareceCom(b.cores.manga, pele))) b.cores.antebraco = pele;
-    const [n, oe, od] = [pontos[0], pontos[7], pontos[8]];
-    if (n && oe && od && Math.max(oe.visivel, od.visivel) > 0.5) {
-      const [mx, my] = [(oe.x + od.x) / 2, (oe.y + od.y) / 2];
-      const [qx, qy] = [(pontos[9]?.x ?? n.x) / 2 + (pontos[10]?.x ?? n.x) / 2, (pontos[9]?.y ?? n.y) / 2 + (pontos[10]?.y ?? n.y) / 2];
-      const [ex, ey] = [(pontos[2]?.x ?? mx) / 2 + (pontos[5]?.x ?? mx) / 2, (pontos[2]?.y ?? my) / 2 + (pontos[5]?.y ?? my) / 2];
-      // Dos olhos para cima até sair da silhueta: o cabelo está logo abaixo do topo, seja qual for a altura da câmera.
-      const naPessoa = (k: number) => l.mascara[Math.floor((ey + (ey - qy) * k) * l.alt) * l.larg + Math.floor((ex + (ex - qx) * k) * l.larg)] >= 160;
-      let topo = 0.5;
-      while (topo < 4 && naPessoa(topo + 0.05)) topo += 0.05;
-      const lidas = [0.94, 0.9, 0.85, 0.78, 0.7].map((k) => cor(ex + (ex - qx) * topo * k, ey + (ey - qy) * topo * k)).filter((v): v is Cor3 => !!v);
-      const fios = b.vistas.has('pele') ? soCabelo(lidas, b.cores.pele) : [];
-      if (fios.length) juntar('cabelo', fios);
-      else if (lidas.length && b.vistas.has('pele') && !b.vistas.has('cabelo')) b.cores.cabelo = medianaDeCor(lidas); // careca, até que se veja cabelo
-    }
   }
 
   private marcaDaCamera(p: Ponto): void {
@@ -715,7 +583,6 @@ function emPe(cabeca: Ponto): Esqueleto {
     juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas, ...par(0.81, 0.17, 0.1), [x, cabeca[1] + 0.12, z]],
     visto: new Array(TOTAL_JUNTAS).fill(0),
     escala: 1,
-    cos: 0.045,
   };
 }
 

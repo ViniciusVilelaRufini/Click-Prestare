@@ -13,7 +13,7 @@ export interface CabecaVista {
 
 /**
  * Traços da cabeça média, em metros a partir do meio das orelhas (direita da pessoa, cima, frente), na ordem dos pontos
- * 0 a 10 do detector. O volume desenhado (`pessoa-3d.ts`) usa as mesmas medidas: olho cai em olho, boca em boca.
+ * 0 a 10 do detector.
  */
 export const TRACOS: Ponto[] = [
   [0, -0.002, 0.118],
@@ -97,10 +97,4 @@ export function encaixarCabeca(pontos: PontoCorpo[], c: CameraCalibrada, fundo: 
   const noMundo = (d: number, u: number, f: number) => [0, 1, 2].map((i) => base.direita[i] * d + base.cima[i] * u + base.frente[i] * f) as Ponto;
   const centro = noMundo(tx, ty, fundo).map((v, i) => v + c.posicao[i]) as Ponto;
   return { centro, direita: noMundo(lx[0], ly[0], lz[0]), cima: noMundo(lx[1], ly[1], lz[1]), frente: noMundo(lx[2], ly[2], lz[2]), tamanho: s };
-}
-
-/** Do espaço da cabeça média para a cena, em colunas (como o WebGL lê). */
-export function matrizDaCabeca(v: CabecaVista): number[] {
-  const col = (a: Ponto) => [...vezes(a, v.tamanho), 0];
-  return [...col(v.direita), ...col(v.cima), ...col(v.frente), ...v.centro, 1];
 }

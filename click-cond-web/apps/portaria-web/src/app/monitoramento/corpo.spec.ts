@@ -24,7 +24,7 @@ function corpoEm(p: Ponto, c: CameraCalibrada, visivel = 0.9): Corpo {
   return { pontos, caixa: { esq: Math.min(...xs), dir: Math.max(...xs), topo: Math.min(...ys), base: Math.max(...ys) } };
 }
 
-const leitura = (...corpos: Corpo[]): LeituraCorpos => ({ corpos, mascara: new Uint8Array(1), larg: 1, alt: 1, quadro: null as never });
+const leitura = (...corpos: Corpo[]): LeituraCorpos => ({ corpos, mascara: new Uint8Array(1), larg: 1, alt: 1 });
 
 describe('corpo na cena', () => {
   it('desfaz a distorção da lente', () => {

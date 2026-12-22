@@ -1,4 +1,4 @@
-import { TRACOS, encaixarCabeca, matrizDaCabeca } from './cabeca';
+import { TRACOS, encaixarCabeca } from './cabeca';
 import { CameraCalibrada, Ponto } from './cena';
 import { PontoCorpo } from './corpo';
 
@@ -38,12 +38,5 @@ describe('encaixe da cabeça', () => {
     expect(encaixarCabeca(certo.map((p) => ({ ...p, visivel: 0.2 })), camera, 0.9, 1)).toBeNull();
     expect(encaixarCabeca(certo.map((p) => ({ ...p, x: p.x - 0.5 })), camera, 0.9, 1)).toBeNull();
     expect(encaixarCabeca(certo.slice(0, 5), camera, 0.9, 1)).toBeNull();
-  });
-
-  it('a matriz leva o nariz da cabeça média ao nariz da cena', () => {
-    const v = encaixarCabeca(foto(0, 0.9), camera, 0.9, 1)!;
-    const m = matrizDaCabeca(v);
-    const nariz = [0, 1, 2].map((i) => m[i] * TRACOS[0][0] + m[4 + i] * TRACOS[0][1] + m[8 + i] * TRACOS[0][2] + m[12 + i]);
-    expect(nariz[0]).toBeCloseTo(0.9 - 0.118, 2);
   });
 });

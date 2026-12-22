@@ -6,13 +6,13 @@ import { Palco3d } from './palco-3d';
 
 const INTERVALO_QUADRO_MS = 33;
 
-/** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e as pessoas em volume. */
+/** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e um manequim no lugar de cada pessoa. */
 @Component({
   selector: 'app-visao-3d',
   standalone: true,
   template: `
     <div class="relative aspect-[4/3] min-[760px]:aspect-[21/9] bg-black overflow-hidden">
-      <canvas #tela class="absolute inset-0 w-full h-full touch-none" [class.cursor-pointer]="sobrePessoa()" aria-label="Visão 3D do local com as câmeras unidas" (pointerdown)="apertou($event)" (pointerup)="soltou($event)" (pointermove)="passou($event)"></canvas>
+      <canvas #tela class="absolute inset-0 w-full h-full touch-none" [class.cursor-pointer]="sobrePessoa()" aria-label="Visão 3D do local com as câmeras unidas" (pointerdown)="apertou($event)" (pointerup)="soltou($event)" (pointermove)="passou($event)" (pointerleave)="saiu()"></canvas>
       @if (estado() === 'carregando') {
         <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Montando o ambiente…</p>
       } @else if (estado() === 'erro') {
@@ -20,7 +20,7 @@ const INTERVALO_QUADRO_MS = 33;
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Clique numa pessoa para ver o rosto dela. As pessoas são ao vivo; o ambiente vem de fotos do local.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele para abrir a câmera que a vê.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
         @if (podeEspelhar) {
@@ -79,7 +79,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   private em(e: PointerEvent): Ponto | null {
     const r = this.tela().nativeElement.getBoundingClientRect();
-    return this.palco?.pessoaEm((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
+    return this.palco?.apontar((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
   }
 
   apertou(e: PointerEvent): void {
@@ -96,6 +96,11 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   passou(e: PointerEvent): void {
     if (!e.buttons) this.sobrePessoa.set(!!this.em(e));
+  }
+
+  saiu(): void {
+    this.sobrePessoa.set(false);
+    this.palco?.largar();
   }
 
   olhar(de: 'geral' | 'alto' | 'dentro' | 'volta'): void {
