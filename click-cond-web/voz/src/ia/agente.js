@@ -52,6 +52,18 @@ function dadoPedido(t) {
   return null;
 }
 const SILENCIO_DESPEDIDA = 'A pessoa ficou em silêncio. Despeça-se e encerre.';
+// 22/12 (laboratório h07, 59 e 63): o nome curto ("Edson.") some inteiro no corte do começo da fala e a IA
+// se despedia de quem tinha acabado de responder. Qualquer pergunta sem resposta é repetida uma vez.
+const SILENCIO_REPITA = 'A pessoa não respondeu ou eu não ouvi. Diga "Não consegui ouvir." e repita a última pergunta uma vez, numa frase curta; não se despeça.';
+// 22/12 (laboratório h11): depois do "não" ao rosto a IA disse "tudo bem", não perguntou nem avisou o morador e
+// ficou muda até a despedida. Quando é a IA que parou, ela continua sozinha, sem esperar a pessoa.
+const IA_PAROU = 'Você parou e a pessoa está esperando. Continue agora, sem esperar ela falar: se ainda falta alguma pergunta do cadastro, faça a próxima; se não falta, chame avisar_morador com o que ela já disse e diga que está aguardando a resposta do morador.';
+const IA_NAO_RESPONDEU = 'A pessoa falou e você não respondeu. Responda ao que ela disse por último e continue o atendimento; não se despeça.';
+const IA_PAROU_MS = 7_000;
+const MAX_IA_PAROU = 2; // por chamada
+/** A fala da IA espera algo da pessoa: pergunta ou pedido ("diga", "repita", "soletre", "olhe para a câmera"). */
+const PERGUNTA_A_PESSOA = /\?|\b(?:diga|fale|repita|soletre|informe|pode falar|pode dizer)\b/i;
+const ESPERA_A_PESSOA = /\?|\b(?:diga|fale|repita|soletre|informe|pode falar|pode dizer|olhe|fique|chegue|aproxime|tente|toque|use|procure|ligue)\b/i;
 const SILENCIO_PEDIU_TEMPO = 'A pessoa pediu um momento e ainda não voltou. Diga exatamente: "Estou aguardando, pode falar quando estiver pronto." e espere, sem se despedir.';
 const SILENCIO_AGUARDANDO_PEDIDO = 'O morador ainda não respondeu e a pessoa segue aguardando. Diga numa frase curta que você continua aguardando a resposta do morador; não se despeça nem chame encerrar.';
 /**
@@ -389,6 +401,8 @@ export function criarAgente({
     ultimaAtividade: 0,
     surdoAte: 0, // relógio até quando o motor recebe silêncio (gravação tocando na ponte)
     avisouSilencio: false,
+    iaParou: 0, // quantas vezes a IA foi mandada continuar sozinha
+    ferramentasEmCurso: 0,
     // 12/12: o que o silêncio faz antes de despedir (pedido de tempo, pergunta de dado sem resposta).
     // Revisão 12/12: reperguntouEm, falouNoDado (sinais de presença), semDadoEm e janelasCalado (o pedido
     // feito depois do "siga sem o dado" sem a pessoa falar mais nada).
@@ -976,6 +990,7 @@ export function criarAgente({
     const sil = s.silencio;
     sil.gentil = false;
     sil.reperguntou = false;
+    sil.repetiu = false;
     sil.semDadoEm = null; // a pessoa falou: o pedido feito pelo silêncio volta à espera normal
     sil.janelasCalado = 0;
     if (PEDE_TEMPO.test(simplesFala(t))) {
@@ -1010,7 +1025,31 @@ export function criarAgente({
   /** A unidade e o nome já foram ditos e o morador ainda não foi avisado (o que o aviso precisa). */
   const cadastroFeito = () => s.aviso.unidade && (s.aviso.nomeDito || nomeFoiDito(s.transcricao)) && avisoFaltando() && !s.estrangeiro;
 
+  /**
+   * 22/12: a vez é da IA e ela parou — a pessoa já falou, as falas da IA depois disso não perguntam nem pedem
+   * nada, nenhuma ferramenta está em curso e ninguém foi avisado.
+   */
+  function iaParou(espera = ESPERA_A_PESSOA) {
+    if (emergencia || s.estrangeiro || s.pedidoPendente || s.aguardandoMorador || s.ferramentasEmCurso > 0) return false;
+    if (s.iaParou >= MAX_IA_PAROU || s.silencio.dado || s.pediuSoletrar || s.silencio.pediuTempo) return false;
+    if (!s.aviso.unidade || !avisoFaltando() || visitanteDesistiu(s.transcricao)) return false;
+    const { bloco } = ultimoBlocoDaIa();
+    return bloco.length > 0 && !espera.test(bloco);
+  }
+
+  /** As falas da IA depois da última fala do visitante, juntas (vazio se ele nunca falou ou falou por último). */
+  function ultimoBlocoDaIa() {
+    let k = s.transcricao.length - 1;
+    const falas = [];
+    while (k >= 0 && s.transcricao[k].papel !== 'visitante') {
+      if (s.transcricao[k].papel === 'ia') falas.unshift(s.transcricao[k].texto);
+      k -= 1;
+    }
+    return { bloco: k >= 0 ? falas.join(' ').trim() : '' };
+  }
+
   function limiteDoSilencio() {
+    if (iaParou()) return IA_PAROU_MS;
     if (s.aguardandoMorador || s.silencio.pediuTempo) return SILENCIO_ESPERANDO_MS;
     return s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
   }
@@ -1051,6 +1090,23 @@ export function criarAgente({
       sil.avisouSemDado = true;
       sil.semDadoEm = agora;
       return degrau(silencioSigaSemDado(sil.dado), `sem resposta (${sil.dado}), a pessoa segue no portão: segue sem o dado`);
+    }
+    // Aqui já passou a janela toda: "olhe para a câmera" sem nada depois também é a IA parada.
+    if (iaParou(PERGUNTA_A_PESSOA)) {
+      s.iaParou += 1;
+      return degrau(IA_PAROU, 'a IA parou sem perguntar nem avisar: continua sozinha');
+    }
+    if (!emergencia && !sil.dado && !sil.gentil && !sil.repetiu && avisoFaltando() && !visitanteDesistiu(s.transcricao)) {
+      const falas = s.transcricao.filter((f) => f.papel !== 'sistema');
+      const ultima = falas.at(-1);
+      if (ultima?.papel === 'visitante') {
+        sil.repetiu = true;
+        return degrau(IA_NAO_RESPONDEU, 'a pessoa falou por último e a IA não respondeu');
+      }
+      if (ultima && PERGUNTA_A_PESSOA.test(ultima.texto)) {
+        sil.repetiu = true;
+        return degrau(SILENCIO_REPITA, 'sem resposta, a IA repete a pergunta uma vez');
+      }
     }
     despedirPeloSilencio(SILENCIO_DESPEDIDA, segundosCalado);
   }
@@ -1313,6 +1369,9 @@ export function criarAgente({
         return igual;
       }
       const p = rodarFerramenta({ nome, args }, opcoes);
+      s.ferramentasEmCurso += 1;
+      const acabou = () => { s.ferramentasEmCurso -= 1; marcarAtividade(); }; // a vez da IA conta da resposta
+      p.then(acabou, acabou);
       if (chave) {
         emCurso.set(chave, p);
         const soltar = () => { if (emCurso.get(chave) === p) emCurso.delete(chave); };

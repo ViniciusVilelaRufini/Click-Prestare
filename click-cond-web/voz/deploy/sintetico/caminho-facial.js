@@ -36,7 +36,7 @@ export const PADROES_CAMINHO = Object.freeze({
   reacao_quando: 'nome',
   meio_duplex_ms: 700,
   // = cfg.ia.ecoResgate / cfg.ia.ecoGuardaMs (src/config.js): o resgate da fala na cauda.
-  eco_resgate: 'medir',
+  eco_resgate: 'ligado',
   eco_guarda_ms: 400,
   atraso_descida_ms: 150,
   jitter_ms: 20,

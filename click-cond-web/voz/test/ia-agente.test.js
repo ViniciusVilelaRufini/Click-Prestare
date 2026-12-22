@@ -700,6 +700,10 @@ test('15 s de silêncio → aviso de despedida → encerra em +8 s com motivo si
   await t.tempo.avancar(2000 + 14_000);
   assert.equal(t.motor.textos.length, 1, 'ainda sem aviso aos 14 s de silêncio');
   await t.tempo.avancar(1500);
+  // 22/12: antes de se despedir, a pergunta é repetida uma vez (a resposta curta some no corte do áudio).
+  assert.match(t.motor.textos.at(-1), /repita a última pergunta uma vez/);
+  t.motor.falarIa('Não consegui ouvir. Para qual unidade é?', 2000);
+  await t.tempo.avancar(2000 + 15_500);
   assert.equal(t.motor.textos.at(-1), '[sistema] A pessoa ficou em silêncio. Despeça-se e encerre.');
   t.motor.falarIa('Até logo.', 1000);
   await t.tempo.avancar(7000);
@@ -718,14 +722,14 @@ test('auditoria 30/11: depois de pedir para soletrar, o silêncio tolera 30 s (a
   await t.tempo.avancar(9_000);
   assert.equal(t.motor.textos.length, 1, 'ainda sem aviso aos 29 s');
   await t.tempo.avancar(2_000);
-  assert.match(t.motor.textos.at(-1), /silêncio/);
+  assert.match(t.motor.textos.at(-1), /repita a última pergunta/);
   // Depois de outra fala da IA, volta o limite normal.
   const t2 = await conversando();
   t2.motor.falarIa('Pode soletrar o seu nome?', 1000);
   t2.motor.falarUsuario('É, R, I, C, A.');
   t2.motor.falarIa('Érica, certo?', 1000);
   await t2.tempo.avancar(1000 + 16_000);
-  assert.match(t2.motor.textos.at(-1), /silêncio/);
+  assert.match(t2.motor.textos.at(-1), /repita a última pergunta/);
 });
 
 test('fala do visitante zera o silêncio e cancela o corte', async () => {
@@ -735,6 +739,8 @@ test('fala do visitante zera o silêncio e cancela o corte', async () => {
   await t.tempo.avancar(10_000);
   assert.equal(t.motor.textos.length, 1, 'sem aviso: o visitante falou há 10 s');
   await t.tempo.avancar(6000);
+  assert.match(t.motor.textos.at(-1), /A pessoa falou e você não respondeu/, '22/12: a vez era da IA');
+  await t.tempo.avancar(15_500);
   assert.match(t.motor.textos.at(-1), /silêncio/);
   t.motor.falarUsuario('Espera, ainda estou aqui.');
   await t.tempo.avancar(9000);
@@ -3638,4 +3644,43 @@ test('22/12: sem voltarAOuvir (gravação travada) a surdez acaba sozinha no tet
   await t.tempo.avancar(2600);
   t.midias[0].receber(Buffer.alloc(640, 7));
   assert.ok(t.motor.audios.at(-1).some((x) => x !== 0));
+});
+
+// ------------------------------------------------------------------ a IA parou (22/12, laboratório h11)
+
+test('22/12: depois do "não" ao rosto a IA disse só "tudo bem": em 7 s é mandada seguir e avisar o morador', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+  t.motor.falarIa('Qual o seu nome completo?', 1000);
+  t.motor.falarUsuario('Cláudio Reis.');
+  t.motor.falarIa('Responda sim ou não: você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio?', 3000);
+  await t.tempo.avancar(3500);
+  t.motor.falarUsuario('Não.');
+  t.motor.falarIa('Tudo bem, sem o reconhecimento facial; se o morador autorizar, a entrada é só pelo PIN.', 4000);
+  await t.tempo.avancar(4000 + 6000);
+  assert.ok(!t.motor.textos.some((x) => /Você parou/.test(x)), 'nada antes dos 7 s');
+  await t.tempo.avancar(1500);
+  assert.match(t.motor.textos.at(-1), /Você parou.*chame avisar_morador/);
+  // Avisado o morador, não é mais mandada continuar.
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Cláudio Reis', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  t.motor.falarIa('Estou aguardando a resposta do morador.', 2000);
+  const n = t.motor.textos.length;
+  await t.tempo.avancar(20_000);
+  assert.equal(t.motor.textos.length, n);
+});
+
+test('22/12: pergunta no ar, "olhe para a câmera" e desistência não contam como IA parada', async () => {
+  for (const [visitante, ia] of [
+    ['Cláudio Reis.', 'Cláudio Reis, para o bloco A cento e seis, certo?'],
+    ['Sim.', 'Olhe de frente para a câmera, perto. Um instante.'],
+    ['Deixa pra lá, tchau.', 'Tudo bem, até logo.'],
+  ]) {
+    const t = await conversando();
+    await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+    t.motor.falarIa('Qual o seu nome completo?', 1000);
+    t.motor.falarUsuario(visitante);
+    t.motor.falarIa(ia, 2000);
+    await t.tempo.avancar(2000 + 9000);
+    assert.ok(!t.motor.textos.some((x) => /Você parou/.test(x)), ia);
+  }
 });

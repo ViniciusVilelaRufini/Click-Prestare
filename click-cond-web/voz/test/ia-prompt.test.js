@@ -902,7 +902,7 @@ test('ciclos 14/12: prompt traz os textos novos da auditoria', () => {
     assert.ok(p.includes('peça a letra junto de uma palavra que começa com ela, usando as opções ("Não entendi o bloco. Diga a letra com uma palavra, como A de amor ou B de bola.");'), 'item 14 letras');
     assert.ok(p.includes('se já disse nome e sobrenome, não peça de novo; se ela já disse o próprio nome antes, mesmo na frase em que disse ' + (c.tipo === 'facial_unidade' ? 'o motivo' : 'a unidade ou o nome do morador') + ' (ex.: ' + (c.tipo === 'facial_unidade' ? '"sou a Carla Souza, vim fazer uma visita"' : '"sou a Carla Souza e vim ver a Maria"') + '), esse é o nome dela: não pergunte de novo, só confirme'), 'item 5');
     assert.ok(p.includes('a unidade (identificar_unidade), o nome completo'), 'ordem');
-    assert.ok(p.includes('a empresa ou o motivo (se a pessoa não quiser dizer o motivo'), 'item 8 ordem');
+    assert.ok(p.includes('a empresa ou o motivo (se ela já disse o motivo, mesmo na primeira frase') && p.includes('use o que ela disse; se a pessoa não quiser dizer o motivo'), 'item 8 ordem');
     assert.ok(/e, só em visita ou serviço, o documento/.test(p), 'item 8 documento');
     assert.ok(p.includes('Pergunte o documento só em visita ou serviço, depois do motivo; em entrega e em outro, não pergunte.'), 'item 8 regra');
     assert.ok(p.includes('- Em visita ou serviço, chame esperados_hoje depois da pergunta do documento e antes de perguntar do rosto; antes de avisar, pergunte uma vez, com esta frase: '), 'item 7 rosto');

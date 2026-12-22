@@ -195,10 +195,11 @@ test('portaria virtual: VOZ_IA_ECO_MS padrão 700; aceita 50–2000', () => {
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: '10' }).ia.ecoMs, 700);
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: 'x' }).ia.ecoMs, 700);
   // 12/12: resgate da fala na cauda (padrão ligado) e a guarda (100–2000, senão 400)
-  assert.equal(lerConfig(base).ia.ecoResgate, 'medir');
+  assert.equal(lerConfig(base).ia.ecoResgate, 'ligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'ligado' }).ia.ecoResgate, 'ligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'desligado' }).ia.ecoResgate, 'desligado');
-  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'x' }).ia.ecoResgate, 'medir');
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'x' }).ia.ecoResgate, 'ligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'medir' }).ia.ecoResgate, 'medir');
   assert.equal(lerConfig(base).ia.ecoGuardaMs, 400);
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_GUARDA_MS: '300' }).ia.ecoGuardaMs, 300);
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_GUARDA_MS: '50' }).ia.ecoGuardaMs, 400);

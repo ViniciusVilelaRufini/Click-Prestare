@@ -34,7 +34,7 @@
 //   --jitter-ms <ms>             ± no atraso de reprodução, por rajada (padrão 20)
 //   --eco-db <dB>                eco do alto-falante no microfone do facial (padrão -20; "nenhum" desliga)
 //   --eco-cauda-ms <ms>          cauda do eco (padrão 120)
-//   --eco-resgate ligado|medir|desligado  resgate da fala na cauda (= VOZ_IA_ECO_RESGATE; padrão medir)
+//   --eco-resgate ligado|medir|desligado  resgate da fala na cauda (= VOZ_IA_ECO_RESGATE; padrão ligado)
 //   --eco-guarda-ms <ms>         guarda do resgate (= VOZ_IA_ECO_GUARDA_MS; padrão 400)
 // Ex.: node deploy/visitante-sintetico.mjs --filtro '^(5[5-9]|6[0-9]|70)-' --eco-ms 300 --conferir-nome ligado
 // Sai com 0 se todos passaram, 1 se algum falhou e 2 em erro de uso ou de permissão.

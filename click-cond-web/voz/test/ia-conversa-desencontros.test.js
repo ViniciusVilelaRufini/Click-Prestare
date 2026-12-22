@@ -95,9 +95,9 @@ test('(a) quem pede um tempo ("peraí", "um minuto", "vou ver no app") ganha a j
   for (const fala of ['Ana Lima.', 'Vim ver minha mãe, ela me espera.']) {
     const t = await conversando();
     t.motor.falarUsuario(fala);
-    t.motor.falarIa('Certo.', 1000);
+    t.motor.falarIa('Certo, qual o motivo?', 1000);
     await t.tempo.avancar(1000 + 16_000);
-    assert.ok(despediuPorSilencio(t), fala);
+    assert.match(ultimoSistema(t), /repita a última pergunta/, fala);
   }
 });
 
@@ -277,7 +277,7 @@ test('(a) quem volta a falar depois da ordem de despedida é atendido: o modelo 
   // Volta antes de a IA chamar encerrar.
   let t = await conversando();
   t.motor.falarIa('Para qual unidade?', 1000);
-  await t.tempo.avancar(1000 + 16_000);
+  await t.tempo.avancar(1000 + 32_000); // 22/12: 15 s, a pergunta de novo, 15 s
   assert.ok(despediuPorSilencio(t));
   t.motor.falarUsuario('Achei, é o 106 do bloco B.');
   assert.match(ultimoSistema(t), /voltou a falar/);
@@ -286,7 +286,7 @@ test('(a) quem volta a falar depois da ordem de despedida é atendido: o modelo 
   // Volta com a despedida já em curso (a IA disse tchau e chamou encerrar).
   t = await conversando();
   t.motor.falarIa('Para qual unidade?', 1000);
-  await t.tempo.avancar(1000 + 16_000);
+  await t.tempo.avancar(1000 + 32_000);
   t.motor.falarIa('Como você não respondeu, vou encerrar. Até logo.', 2000);
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Sem resposta.', classificacao: 'normal' }), { ok: true });
   await t.tempo.avancar(1000);
@@ -811,8 +811,8 @@ test('(a) voz contínua (VAD) segura o relógio do silêncio até a fala FINAL c
     await t.tempo.avancar(250);
   }
   assert.equal(despediuPorSilencio(t), false, sistemas(t).join(' | '));
-  // Calou de verdade: o silêncio volta a contar a partir da última voz.
-  await t.tempo.avancar(16_000);
+  // Calou de verdade: o silêncio volta a contar a partir da última voz (22/12: com a pergunta repetida).
+  await t.tempo.avancar(32_000);
   assert.ok(despediuPorSilencio(t));
 });
 

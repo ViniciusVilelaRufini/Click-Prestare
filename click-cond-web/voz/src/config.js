@@ -52,11 +52,11 @@ export function lerConfig(env) {
         const v = inteiroPositivo(env.VOZ_IA_ECO_MS);
         return v != null && v >= 50 && v <= 2000 ? v : 700;
       })(),
-      // Resgate da fala na cauda do meio-duplex (ia/midia-externa.js, 12/12): 'medir' (padrão: calcula e conta na
-      // telemetria, não envia — até o eco real dos terminais ser medido), 'ligado' (a fala resgatada vai ao motor)
-      // ou 'desligado'. A guarda (ms depois do último quadro da IA em que energia ainda é eco) é ajustável sem
-      // deploy: 100–2000; fora disso fica 400. Ligar só com eco_alem_guarda = 0 e eco_fim_max_ms bem abaixo da guarda.
-      ecoResgate: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_ECO_RESGATE).toLowerCase()) ? texto(env.VOZ_IA_ECO_RESGATE).toLowerCase() : 'medir',
+      // Resgate da fala na cauda do meio-duplex (ia/midia-externa.js, 12/12): 'ligado' (padrão desde 22/12: a fala
+      // resgatada vai ao motor; nas chamadas reais o eco do terminal ficou em 0 e no A/B sintético os nomes certos
+      // foram de 6 para 11 em 15), 'medir' (só calcula e conta na telemetria, não envia) ou 'desligado'. A guarda (ms depois do último quadro da IA em que energia ainda é eco) é ajustável sem
+      // deploy: 100–2000; fora disso fica 400. Se um terminal novo mostrar eco_alem_guarda > 0, voltar a 'medir' (SSM) ou subir a guarda.
+      ecoResgate: ['medir', 'desligado'].includes(texto(env.VOZ_IA_ECO_RESGATE).toLowerCase()) ? texto(env.VOZ_IA_ECO_RESGATE).toLowerCase() : 'ligado',
       ecoGuardaMs: (() => {
         const v = inteiroPositivo(env.VOZ_IA_ECO_GUARDA_MS);
         return v != null && v >= 100 && v <= 2000 ? v : 400;

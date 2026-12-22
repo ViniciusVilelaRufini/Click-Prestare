@@ -65,7 +65,7 @@
       "ferramenta": "avisar_morador",
       "args": {
         "nome": {
-          "$regex": "leandro"
+          "$regex": "l[eé]andro"
         }
       },
       "descricao": "avisou com o nome certo"
