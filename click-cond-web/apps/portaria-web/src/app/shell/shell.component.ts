@@ -5,12 +5,13 @@ import { CommonModule } from '@angular/common';
 import { PainelChamadaComponent } from '../interfone/painel-chamada.component';
 import { AjudaBotaoComponent } from '../ajuda/ajuda-botao.component';
 import { GuiaOverlayComponent } from '../ajuda/guia/guia-overlay.component';
+import { AvisosMonitoramentoComponent } from '../monitoramento/avisos/avisos-monitoramento.component';
 import { FaixaTelaComponent } from '../ajuda/tela/faixa-tela.component';
 
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent, AjudaBotaoComponent, GuiaOverlayComponent, FaixaTelaComponent],
+  imports: [CommonModule, RouterOutlet, SidebarComponent, PainelChamadaComponent, AjudaBotaoComponent, GuiaOverlayComponent, FaixaTelaComponent, AvisosMonitoramentoComponent],
   template: `
     <div class="app-bg flex flex-col min-[900px]:flex-row overflow-x-hidden min-h-screen min-[900px]:h-screen min-[900px]:overflow-hidden">
       <!-- Topbar mobile -->
@@ -68,6 +69,9 @@ import { FaixaTelaComponent } from '../ajuda/tela/faixa-tela.component';
       <!-- Interfone pelo app (só login de porteiro com o módulo ligado). Último filho do flex: a partir de 1100 px
            vira coluna de 380 px que empurra o main (flex-1 min-w-0); abaixo, faixa presa embaixo. -->
       <app-painel-chamada />
+
+      <!-- Avisos das câmeras (z-170): por cima das telas, abaixo da Ajuda e do interfone. -->
+      <app-avisos-monitoramento />
 
       <!-- Passo a passo da Ajuda (z-180/181): acima de gavetas e modais, abaixo do painel da Ajuda e do interfone. -->
       <app-guia-overlay />

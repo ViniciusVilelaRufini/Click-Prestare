@@ -38,16 +38,37 @@ function cabecaDoCorpo(c: Corpo) {
 
 const distancia = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, ((a.y - b.y) * 9) / 16);
 
+/** O detector às vezes acha a mesma pessoa duas vezes: retângulos quase iguais e cabeças juntas. */
+function semRepetidos(corpos: Corpo[]): Corpo[] {
+  const area = (c: Corpo['caixa']) => (c.dir - c.esq) * (c.base - c.topo);
+  return corpos.filter((b, i) =>
+    !corpos.slice(0, i).some((a) => {
+      if (!a.caixa || !b.caixa) return false;
+      const w = Math.min(a.caixa.dir, b.caixa.dir) - Math.max(a.caixa.esq, b.caixa.esq);
+      const h = Math.min(a.caixa.base, b.caixa.base) - Math.max(a.caixa.topo, b.caixa.topo);
+      const comum = Math.max(0, w) * Math.max(0, h);
+      const [ca, cb] = [cabecaDoCorpo(a), cabecaDoCorpo(b)];
+      return comum > 0.7 * (area(a.caixa) + area(b.caixa) - comum) && distancia(ca, cb) < ca.larg;
+    }),
+  );
+}
+
 /** Rosto e corpo da mesma pessoa viram um achado só. */
 function juntar(rostos: RostoNoQuadro[], corpos: Corpo[]): Achado[] {
-  const livres = new Set(corpos.map(cabecaDoCorpo));
-  const comRosto = rostos.map((rosto) => {
-    const cabeca = cabecaDoRosto(rosto);
-    const dele = [...livres].filter((c) => distancia(c, cabeca) < Math.max(cabeca.larg, 0.06)).sort((a, b) => distancia(a, cabeca) - distancia(b, cabeca))[0];
-    if (dele) livres.delete(dele);
-    return { rosto, cabeca };
-  });
-  return [...comRosto, ...[...livres].map((cabeca) => ({ rosto: null, cabeca }))];
+  const livres = new Map(semRepetidos(corpos).map((c) => [c, cabecaDoCorpo(c)]));
+  const comRosto = rostos.map((rosto) => ({ rosto, cabeca: cabecaDoRosto(rosto), achou: false }));
+  const maisPerto = (r: (typeof comRosto)[number], serve: (c: Corpo, cabeca: { x: number; y: number }) => boolean) => {
+    const dele = [...livres].filter(([c, k]) => serve(c, k)).sort((a, b) => distancia(a[1], r.cabeca) - distancia(b[1], r.cabeca))[0];
+    if (dele) livres.delete(dele[0]);
+    r.achou ||= !!dele;
+  };
+  for (const r of comRosto) maisPerto(r, (_, k) => distancia(k, r.cabeca) < Math.max(r.cabeca.larg, 0.06));
+  // Corpo e rosto não são lidos no mesmo instante: com a pessoa andando, a cabeça do corpo fica para trás. Sobrou um
+  // corpo com o rosto na parte de cima dele: é a mesma pessoa.
+  for (const r of comRosto) {
+    if (!r.achou) maisPerto(r, ({ caixa }) => !!caixa && r.cabeca.x > caixa.esq && r.cabeca.x < caixa.dir && r.cabeca.y > caixa.topo - r.cabeca.larg && r.cabeca.y < (caixa.topo + caixa.base) / 2);
+  }
+  return [...comRosto.map(({ rosto, cabeca }) => ({ rosto, cabeca })), ...[...livres.values()].map((cabeca) => ({ rosto: null, cabeca }))];
 }
 
 export class Rastros {

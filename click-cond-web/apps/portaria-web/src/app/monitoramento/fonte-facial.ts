@@ -22,9 +22,13 @@ export class FonteFacial {
   readonly motivo = signal('');
   readonly tamanho = signal({ w: 640, h: 360 });
 
+  /** Há um agente neste computador: se a imagem parar, foi a câmera. */
+  readonly agenteAqui = signal(false);
+
   private controle: AbortController | null = null;
 
-  constructor(private readonly fotoDaNuvem: (sinal: AbortSignal) => Promise<Blob>) {}
+  /** `fotoDaNuvem` null = só pelo agente deste computador. */
+  constructor(private readonly fotoDaNuvem: ((sinal: AbortSignal) => Promise<Blob>) | null) {}
 
   iniciar(canvas: HTMLCanvasElement): void {
     this.parar();
@@ -46,8 +50,13 @@ export class FonteFacial {
     while (!sinal.aborted) {
       const agenteRespondeu = await this.peloAgente(canvas, sinal);
       if (sinal.aborted) return;
+      this.agenteAqui.set(agenteRespondeu);
       if (agenteRespondeu) await esperar(ESPERA_NOVA_TENTATIVA_MS, sinal);
-      else await this.pelaNuvem(canvas, sinal);
+      else if (this.fotoDaNuvem) await this.pelaNuvem(canvas, sinal, this.fotoDaNuvem);
+      else {
+        this.estado.set('desligada');
+        await esperar(VOLTAR_AO_LOCAL_MS, sinal);
+      }
     }
   }
 
@@ -92,7 +101,7 @@ export class FonteFacial {
     return respondeu;
   }
 
-  private async pelaNuvem(canvas: HTMLCanvasElement, sinal: AbortSignal): Promise<void> {
+  private async pelaNuvem(canvas: HTMLCanvasElement, sinal: AbortSignal, fotoDaNuvem: (sinal: AbortSignal) => Promise<Blob>): Promise<void> {
     const ate = Date.now() + VOLTAR_AO_LOCAL_MS;
     while (!sinal.aborted && Date.now() < ate) {
       if (document.hidden) {
@@ -100,7 +109,7 @@ export class FonteFacial {
         continue;
       }
       try {
-        if (await this.desenhar(canvas, await this.fotoDaNuvem(sinal), sinal)) this.noAr('nuvem');
+        if (await this.desenhar(canvas, await fotoDaNuvem(sinal), sinal)) this.noAr('nuvem');
         await esperar(INTERVALO_NUVEM_MS, sinal);
       } catch {
         this.falhar(sinal, 'Não consegui imagem do facial, nem por este computador nem pela nuvem.');

@@ -61,4 +61,24 @@ describe('Rastros', () => {
     expect(r.soltar('facial')).toHaveLength(1);
     expect(r.lista.map((x) => x.camera)).toEqual(['webcam']);
   });
+
+  /** Corpo atrasado em relação ao rosto (as leituras não são do mesmo instante), ou visto duas vezes pelo detector. */
+  const corpoEm = (esq: number, dir: number, cabecaX: number) =>
+    ({ caixa: { esq, dir, topo: 0.2, base: 1 }, pontos: Array.from({ length: 33 }, () => ({ x: cabecaX, y: 0.3, visivel: 1, m: [0, 0, 0] })) }) as any;
+  const rostoEm = (x: number) => ({ esq: x - 0.05, topo: 0.22, larg: 0.1, alt: 0.16, confianca: 0.9, giro: 0 }) as any;
+
+  it('pessoa andando rápido, com o corpo lido um instante antes, é uma só', () => {
+    const r = new Rastros();
+    for (let i = 0; i < 6; i++) r.ler('webcam', [rostoEm(0.3 + i * 0.03)], [corpoEm(0.1 + i * 0.03, 0.55 + i * 0.03, 0.14 + i * 0.03)], i * 300);
+    expect(r.lista).toHaveLength(1);
+  });
+
+  it('o mesmo corpo achado duas vezes é uma pessoa; duas pessoas lado a lado são duas', () => {
+    const r = new Rastros();
+    for (let i = 0; i < 3; i++) r.ler('webcam', [rostoEm(0.3)], [corpoEm(0.1, 0.5, 0.3), corpoEm(0.11, 0.5, 0.36)], i * 300);
+    expect(r.lista).toHaveLength(1);
+    const d = new Rastros();
+    for (let i = 0; i < 3; i++) d.ler('webcam', [rostoEm(0.3)], [corpoEm(0.1, 0.5, 0.3), corpoEm(0.4, 0.8, 0.6)], i * 300);
+    expect(d.lista).toHaveLength(2);
+  });
 });

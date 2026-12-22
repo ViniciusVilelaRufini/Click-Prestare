@@ -79,3 +79,24 @@ export class FonteWebcam {
     );
   }
 }
+
+/** Só neste navegador: a webcam que a pessoa deixou ligada volta sozinha na próxima visita. */
+const CHAVE_WEBCAM = 'ps.monitoramento.webcam';
+
+/** null = a pessoa não deixou a webcam ligada. */
+export function lerWebcamSalva(): string | null {
+  try {
+    return localStorage.getItem(CHAVE_WEBCAM);
+  } catch {
+    return null;
+  }
+}
+
+export function salvarWebcam(id: string | null): void {
+  try {
+    if (id === null) localStorage.removeItem(CHAVE_WEBCAM);
+    else localStorage.setItem(CHAVE_WEBCAM, id);
+  } catch {
+    /* navegador sem armazenamento: só não lembra */
+  }
+}

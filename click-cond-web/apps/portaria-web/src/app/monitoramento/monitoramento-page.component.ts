@@ -12,7 +12,10 @@ import { LeituraCorpos } from './corpo';
 import { DETECTOR_CORPO, DetectorCorpo } from './detector-corpo';
 import { EstadoCamera, ROTULO_ESTADO } from './fonte-camera';
 import { FonteFacial } from './fonte-facial';
-import { FonteWebcam } from './fonte-webcam';
+import { FonteWebcam, lerWebcamSalva, salvarWebcam } from './fonte-webcam';
+import { CamerasAvisosComponent } from './avisos/cameras-avisos.component';
+import { relogioVigia } from './avisos/relogio-vigia';
+import { VigiaService } from './avisos/vigia.service';
 import { MelhorCamera, PessoaNoLocal, agoraNoLocal, rastroNoPonto } from './agora-no-local';
 import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
 import { Rastro, Rastros } from './rastros';
@@ -28,8 +31,6 @@ const MAX_MOVIMENTOS = 200;
 /** O melhor rosto de quem saiu some da memória da tela depois disto. */
 const GUARDA_ROSTO_MS = 60_000;
 const NOME_CAMERA: Record<IdCamera, string> = { facial: 'Terminal facial', webcam: 'Webcam' };
-/** Só neste navegador: a webcam que a pessoa deixou ligada volta sozinha na próxima visita. */
-const CHAVE_WEBCAM = 'ps.monitoramento.webcam';
 
 interface Movimento {
   id: number;
@@ -42,12 +43,13 @@ interface Movimento {
  * Monitoramento: as câmeras do condomínio lado a lado, com contagem de pessoas em frente a cada uma.
  *
  * A análise roda no navegador: segue cada pessoa (de costas também). O nome vem do facial ou, se o condomínio ligou, de
- * uma busca na nuvem com o recorte do rosto. Nenhuma imagem é gravada e o movimento vive só enquanto a tela está aberta.
+ * uma busca na nuvem com o recorte do rosto. Só o aviso ao porteiro guarda imagem (uma foto, 30 dias); o movimento vive só
+ * enquanto a tela está aberta.
  */
 @Component({
   selector: 'app-monitoramento-page',
   standalone: true,
-  imports: [DatePipe, Visao3dComponent, RostoPainelComponent],
+  imports: [DatePipe, Visao3dComponent, RostoPainelComponent, CamerasAvisosComponent],
   templateUrl: './monitoramento-page.component.html',
 })
 export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
@@ -56,6 +58,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private readonly realtime = inject(RealtimeService);
   private readonly carregarDetector = inject(DETECTOR_ROSTO);
   private readonly carregarCorpo = inject(DETECTOR_CORPO);
+  private readonly vigia = inject(VigiaService);
 
   private readonly telaFacial = viewChild.required<ElementRef<HTMLCanvasElement>>('telaFacial');
   private readonly telaWebcam = viewChild.required<ElementRef<HTMLVideoElement>>('telaWebcam');
@@ -96,13 +99,15 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private pararDeOuvir: (() => void) | null = null;
 
   private readonly presenca: Record<IdCamera, Presenca> = { facial: new Presenca(), webcam: new Presenca() };
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private timerCorpo: ReturnType<typeof setInterval> | null = null;
+  /** Relógios que não dormem com a aba escondida: os avisos continuam. */
+  private pararAnalise: (() => void) | null = null;
+  private pararCorpos: (() => void) | null = null;
   private detectoresCorpo: DetectorCorpo[] = [];
   private destruida = false;
   private proximoId = 1;
 
   ngAfterViewInit(): void {
+    this.vigia.abrirPagina();
     this.ligarFacial();
     const salva = lerWebcamSalva();
     if (salva !== null) void this.ligarWebcam(salva);
@@ -117,11 +122,12 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.destruida = true;
     this.pararDeOuvir?.();
     this.momentos.clear();
-    if (this.timer) clearInterval(this.timer);
-    if (this.timerCorpo) clearInterval(this.timerCorpo);
+    this.pararAnalise?.();
+    this.pararCorpos?.();
     this.detectoresCorpo.forEach((d) => d.fechar());
     this.facial.parar();
     this.webcam.parar();
+    this.vigia.fecharPagina();
   }
 
   ligarFacial(): void {
@@ -297,9 +303,11 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     if (this.destruida) return;
     this.analise.set(det ? 'ligada' : 'indisponivel');
     if (!det) return;
-    this.timer = setInterval(() => {
+    this.pararAnalise = relogioVigia(() => {
       this.analisar(det, 'facial', 'Facial', this.facial.estado(), this.telaFacial().nativeElement);
       this.analisar(det, 'webcam', 'Webcam', this.webcam.estado(), this.telaWebcam().nativeElement);
+      this.vigia.informar('facial', { estado: this.facial.estado(), pessoas: this.contagem().facial, fonte: this.telaFacial().nativeElement, sabeSeCaiu: this.facial.agenteAqui() });
+      this.vigia.informar('webcam', { estado: this.webcam.estado(), pessoas: this.contagem().webcam, fonte: this.telaWebcam().nativeElement, sabeSeCaiu: true });
       this.atualizarLocal();
     }, INTERVALO_ANALISE_MS);
   }
@@ -313,7 +321,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     }
     this.detectoresCorpo = prontos;
     let vez = 0;
-    this.timerCorpo = setInterval(() => {
+    this.pararCorpos = relogioVigia(() => {
       vez ^= 1;
       if (vez) this.analisarCorpo(prontos[0], 'facial', this.facial.estado(), this.telaFacial().nativeElement);
       else this.analisarCorpo(prontos[1], 'webcam', this.webcam.estado(), this.telaWebcam().nativeElement);
@@ -368,23 +376,5 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
         .pipe(takeUntil(fromEvent(sinal, 'abort'))),
     );
     return (await fetch(r.foto)).blob();
-  }
-}
-
-/** null = a pessoa não deixou a webcam ligada. */
-function lerWebcamSalva(): string | null {
-  try {
-    return localStorage.getItem(CHAVE_WEBCAM);
-  } catch {
-    return null;
-  }
-}
-
-function salvarWebcam(id: string | null): void {
-  try {
-    if (id === null) localStorage.removeItem(CHAVE_WEBCAM);
-    else localStorage.setItem(CHAVE_WEBCAM, id);
-  } catch {
-    /* navegador sem armazenamento: só não lembra */
   }
 }
