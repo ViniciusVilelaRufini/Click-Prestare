@@ -18,10 +18,15 @@ export interface CameraCalibrada {
 export interface Cena {
   nome: string;
   sala: { min: Ponto; max: Ponto };
-  caixas: { nome: string; min: Ponto; max: Ponto; cor: string }[];
+  /** Volumes que tampam a visão das câmeras. `do_scan`: aparece pelo escaneamento, não pela caixa. */
+  caixas: { nome: string; min: Ponto; max: Ponto; cor: string; do_scan?: boolean }[];
   /** Parede ou porta em pé, do chão até `altura`, entre dois pontos (x, z) do chão. */
   paineis: { nome: string; de: [number, number]; ate: [number, number]; altura: number; cor: string }[];
   cameras: Record<IdCamera, CameraCalibrada>;
+  /** Superfícies revestidas com foto do local: canto `o`, lados `u` e `v`, visível do lado de u × v. Sem elas, caixas lisas. */
+  faces?: { nome: string; o: Ponto; u: Ponto; v: Ponto; img: string }[];
+  /** Escaneamento (Gaussian Splatting) do que tem muito detalhe. `matriz` leva do escaneamento para a cena, por colunas. */
+  scan?: { url: string; matriz: number[] };
 }
 
 export interface Base {

@@ -1,5 +1,6 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, input, signal, viewChild } from '@angular/core';
 import * as THREE from 'three';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { CameraCalibrada, Cena, IdCamera, Ponto, baseDaCamera, pessoasNaCena } from './cena';
@@ -10,17 +11,20 @@ const INTERVALO_QUADRO_MS = 50;
 const CAMPO_PROFUNDIDADE = 100;
 
 const VERTICE = `
-varying vec3 vPos; varying vec3 vNor;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xyz; vNor = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
+varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
+void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xyz; vNor = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 const VERTICE_PROFUNDIDADE = `
 varying float vZ;
 void main() { vec4 v = viewMatrix * modelMatrix * vec4(position, 1.0); vZ = -v.z; gl_Position = projectionMatrix * v; }`;
 
-/** Cada ponto do molde pega a cor da câmera que o enxerga; onde nenhuma enxerga, fica cinza listrado (ponto cego). */
+/**
+ * Cada ponto do molde pega a cor da câmera que o enxerga. Onde nenhuma enxerga, entra a foto do local (construído, um
+ * pouco apagado para não passar por imagem ao vivo) ou, em "só ao vivo", o listrado de ponto cego.
+ */
 const FRAGMENTO = `
-varying vec3 vPos; varying vec3 vNor;
-uniform vec3 cor;
+varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
+uniform vec3 cor; uniform sampler2D foto; uniform float temFoto; uniform float soAoVivo; uniform float lado;
 uniform sampler2D video[2]; uniform sampler2D prof[2];
 uniform vec3 pos[2]; uniform vec3 frente[2]; uniform vec3 direita[2]; uniform vec3 cima[2];
 uniform float foco[2]; uniform float dist[2]; uniform float ligada[2];
@@ -28,7 +32,7 @@ uniform float foco[2]; uniform float dist[2]; uniform float ligada[2];
 vec4 ver(sampler2D v, sampler2D p, int i) {
   vec3 d = vPos - pos[i];
   float z = dot(d, frente[i]);
-  if (ligada[i] < 0.5 || z < 0.08) return vec4(0.0);
+  if (ligada[i] < 0.5 || z < 0.08 || dot(d, vNor) * lado > 0.0) return vec4(0.0); // de costas para a câmera
   vec2 n = vec2(dot(d, direita[i]), dot(d, cima[i])) / z;
   float r2 = dot(n, n);
   if (dist[i] < 0.0 && r2 > -1.0 / (3.0 * dist[i])) return vec4(0.0);
@@ -47,7 +51,11 @@ void main() {
   float luz = 0.72 + 0.28 * abs(dot(normalize(vNor), normalize(vec3(0.5, 0.8, 0.35))));
   float lista = step(0.5, fract((vPos.x + vPos.y + vPos.z) * 6.0));
   vec3 cego = mix(vec3(0.34), cor, 0.6) * luz * (0.60 + 0.05 * lista);
-  gl_FragColor = vec4(s > 0.0 ? (a.rgb * a.a + b.rgb * b.a) / s : cego, 1.0);
+  vec3 f = texture2D(foto, vUv).rgb;
+  vec3 construido = temFoto > 0.5 ? mix(vec3(dot(f, vec3(0.3, 0.59, 0.11))), f, 0.85) * 0.86 : cor * luz * 0.86;
+  vec3 fundo = mix(construido, cego, soAoVivo);
+  vec3 vivo = s > 0.0 ? (a.rgb * a.a + b.rgb * b.a) / s : fundo;
+  gl_FragColor = vec4(mix(fundo, vivo, clamp(s, 0.0, 1.0)), 1.0);
 }`;
 
 /** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e as pessoas marcadas. */
@@ -62,11 +70,13 @@ void main() {
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">Arraste para girar. Listrado: nenhuma câmera enxerga.</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Listrado: nenhuma câmera enxerga agora.' : 'Partes mais apagadas: reconstruídas por foto e escaneamento, não são ao vivo.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
+        <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('geral')">Geral</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('alto')">Do alto</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('dentro')">De dentro</button>
+        <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('volta')">Olhar para trás</button>
       </div>
     </div>
   `,
@@ -79,10 +89,14 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   readonly rostos = input.required<Record<IdCamera, RostoNoQuadro[]>>();
 
   readonly erro = signal(false);
+  readonly soAoVivo = signal(false);
   private readonly tela = viewChild.required<ElementRef<HTMLCanvasElement>>('tela');
 
   private render: THREE.WebGLRenderer | null = null;
   private readonly mundo = new THREE.Scene();
+  /** Só os volumes: é o que decide o que cada câmera enxerga. */
+  private readonly volumes = new THREE.Scene();
+  private scan: SplatMesh | null = null;
   private readonly camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 60);
   private controles: OrbitControls | null = null;
   private readonly descartar: { dispose(): void }[] = [];
@@ -112,7 +126,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.render?.forceContextLoss();
   }
 
-  olhar(de: 'geral' | 'alto' | 'dentro'): void {
+  olhar(de: 'geral' | 'alto' | 'dentro' | 'volta'): void {
     if (!this.controles) return;
     const { min, max } = this.cena().sala;
     const centro = new THREE.Vector3((min[0] + max[0]) / 2, 0.8, (min[2] + max[2]) / 2);
@@ -120,6 +134,9 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     if (de === 'dentro') {
       this.camera.position.set(min[0] + 0.5, 1.6, centro.z);
       centro.set(max[0], 1.1, centro.z);
+    } else if (de === 'volta') {
+      this.camera.position.set(max[0] - 1.1, 1.6, centro.z - lado * 0.2);
+      centro.set(min[0], 1, centro.z - lado * 0.28);
     } else if (de === 'alto') this.camera.position.set(centro.x - 0.01, lado * 1.75, centro.z);
     else this.camera.position.set(centro.x - lado * 0.62, lado * 0.85, centro.z - lado * 0.72);
     this.controles.target.copy(centro);
@@ -161,42 +178,76 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
       foco: { value: cams.map((c) => c.foco) },
       dist: { value: cams.map((c) => c.distorcao) },
       ligada: { value: [0, 0] },
+      soAoVivo: { value: 0 },
     };
 
     const { min, max } = cena.sala;
     // Por dentro (BackSide): a parede entre a vista e o cômodo some, como numa casa de bonecas.
-    this.caixa(min, max, '#cfc9bf', THREE.BackSide);
-    for (const c of cena.caixas) this.caixa(c.min, c.max, c.cor, THREE.FrontSide);
-    for (const p of cena.paineis) this.painel(p.de, p.ate, p.altura, p.cor);
+    this.caixa(min, max, '#cfc9bf', THREE.BackSide, !cena.faces);
+    for (const c of cena.caixas) this.caixa(c.min, c.max, c.cor, THREE.FrontSide, !cena.faces || (!!c.do_scan && !cena.scan));
+    for (const p of cena.paineis) this.painel(p.de, p.ate, p.altura, p.cor, !cena.faces);
+    for (const f of cena.faces ?? []) this.face(f);
+    if (cena.scan) this.carregarScan(cena.scan);
     cams.forEach((c, i) => this.profundidade(c, alvos[i]));
     cams.forEach((c) => this.marcaDaCamera(c));
   }
 
-  private material(cor: string, lado: THREE.Side): THREE.ShaderMaterial {
+  private material(cor: string, lado: THREE.Side, foto: THREE.Texture | null = null): THREE.ShaderMaterial {
     return this.guardar(
       new THREE.ShaderMaterial({
         vertexShader: VERTICE,
         // GLSL ES não indexa amostrador por variável: a função recebe os dois pelo nome.
         fragmentShader: FRAGMENTO,
-        uniforms: { ...this.uniformes, cor: { value: new THREE.Color().setStyle(cor, THREE.LinearSRGBColorSpace) } },
+        uniforms: { ...this.uniformes, lado: { value: lado === THREE.BackSide ? -1 : 1 }, foto: { value: foto }, temFoto: { value: foto ? 1 : 0 }, cor: { value: new THREE.Color().setStyle(cor, THREE.LinearSRGBColorSpace) } },
         side: lado,
       }),
     );
   }
 
-  private caixa(min: Ponto, max: Ponto, cor: string, lado: THREE.Side): void {
+  private caixa(min: Ponto, max: Ponto, cor: string, lado: THREE.Side, visivel: boolean): void {
     const g = this.guardar(new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]));
     const m = new THREE.Mesh(g, this.material(cor, lado));
     m.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
-    this.mundo.add(m);
+    this.volumes.add(m.clone());
+    if (visivel) this.mundo.add(m);
   }
 
-  private painel(de: [number, number], ate: [number, number], altura: number, cor: string): void {
+  private painel(de: [number, number], ate: [number, number], altura: number, cor: string, visivel: boolean): void {
     const [dx, dz] = [ate[0] - de[0], ate[1] - de[1]];
     const g = this.guardar(new THREE.BoxGeometry(Math.hypot(dx, dz), altura, 0.03));
     const m = new THREE.Mesh(g, this.material(cor, THREE.FrontSide));
     m.position.set((de[0] + ate[0]) / 2, altura / 2, (de[1] + ate[1]) / 2);
     m.rotation.y = -Math.atan2(dz, dx);
+    this.volumes.add(m.clone());
+    if (visivel) this.mundo.add(m);
+  }
+
+  private face(f: NonNullable<Cena['faces']>[number]): void {
+    const [o, u, v] = [f.o, f.u, f.v].map((p) => new THREE.Vector3(...p));
+    const cantos = [o, o.clone().add(u), o.clone().add(u).add(v), o.clone().add(v)];
+    const n = u.clone().cross(v).normalize();
+    const g = this.guardar(new THREE.BufferGeometry());
+    g.setAttribute('position', new THREE.Float32BufferAttribute(cantos.flatMap((c) => c.toArray()), 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(cantos.flatMap(() => n.toArray()), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    const mat = this.material('#8a857d', THREE.FrontSide);
+    const foto = this.guardar(
+      new THREE.TextureLoader().load(f.img, () => {
+        mat.uniforms['temFoto'].value = 1;
+      }),
+    );
+    foto.anisotropy = 8;
+    mat.uniforms['foto'].value = foto;
+    this.mundo.add(new THREE.Mesh(g, mat));
+  }
+
+  private carregarScan(s: NonNullable<Cena['scan']>): void {
+    this.mundo.add(this.guardar(new SparkRenderer({ renderer: this.render! }) as unknown as THREE.Object3D & { dispose(): void }));
+    const m = this.guardar(new SplatMesh({ url: s.url }));
+    new THREE.Matrix4().fromArray(s.matriz).decompose(m.position, m.quaternion, m.scale);
+    m.opacity = 0.97;
+    this.scan = m;
     this.mundo.add(m);
   }
 
@@ -213,16 +264,12 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
       side: THREE.DoubleSide,
     });
     const r = this.render!;
-    const fundo = this.mundo.background;
-    this.mundo.background = null;
-    this.mundo.overrideMaterial = mat;
+    this.volumes.overrideMaterial = mat;
     r.setRenderTarget(alvo);
     r.setClearColor(new THREE.Color(1000, 0, 0), 1);
     r.clear();
-    r.render(this.mundo, olho);
+    r.render(this.volumes, olho);
     r.setRenderTarget(null);
-    this.mundo.overrideMaterial = null;
-    this.mundo.background = fundo;
     mat.dispose();
   }
 
@@ -280,6 +327,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     const noAr = this.noAr();
     this.uniformes['ligada'].value = IDS.map((id) => (noAr[id] ? 1 : 0));
     this.texturas[0].needsUpdate = noAr.facial;
+    this.uniformes['soAoVivo'].value = this.soAoVivo() ? 1 : 0;
+    if (this.scan) this.scan.visible = !this.soAoVivo();
     this.marcarPessoas();
     r.render(this.mundo, this.camera);
   };
