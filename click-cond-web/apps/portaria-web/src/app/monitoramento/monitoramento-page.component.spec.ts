@@ -6,6 +6,13 @@ import { FonteFacial } from './fonte-facial';
 import { FonteWebcam } from './fonte-webcam';
 import { MonitoramentoPageComponent } from './monitoramento-page.component';
 
+// O three só existe como módulo ES e pede WebGL: a visão 3D é conferida no navegador.
+jest.mock('./visao-3d.component', () => {
+  const { Component } = jest.requireActual('@angular/core');
+  class Visao3dComponent {}
+  return { Visao3dComponent: Component({ selector: 'app-visao-3d', standalone: true, template: '' })(Visao3dComponent) ?? Visao3dComponent };
+});
+
 describe('MonitoramentoPageComponent', () => {
   let rostos: number;
 

@@ -1,6 +1,6 @@
 import { FonteFacial, SEM_QUADRO_MS } from './fonte-facial';
 
-const canvas = () => ({ width: 0, height: 0, getContext: () => ({ drawImage: jest.fn() }) }) as unknown as HTMLCanvasElement;
+const canvas = () => ({ width: 0, height: 0, getContext: () => ({ drawImage: jest.fn(), setTransform: jest.fn() }) }) as unknown as HTMLCanvasElement;
 const QUADRO = Uint8Array.from(Buffer.from('--x\r\nContent-Length: 3\r\n\r\nabc\r\n', 'latin1'));
 
 /** Resposta do agente: entrega os pedaços e depois fica aberta até abortar. */

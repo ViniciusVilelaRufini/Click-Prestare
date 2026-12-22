@@ -119,7 +119,10 @@ export class FonteFacial {
         canvas.height = img.height;
         this.tamanho.set({ w: img.width, h: img.height });
       }
-      canvas.getContext('2d')?.drawImage(img, 0, 0);
+      // O terminal manda a imagem espelhada (conferido no SS 3530): desvira para esquerda e direita baterem com o local.
+      const ctx = canvas.getContext('2d');
+      ctx?.setTransform(-1, 0, 0, 1, img.width, 0);
+      ctx?.drawImage(img, 0, 0);
       return true;
     } finally {
       img.close();

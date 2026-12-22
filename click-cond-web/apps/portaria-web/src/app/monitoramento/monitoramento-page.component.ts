@@ -3,20 +3,21 @@ import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, fromEvent, takeUntil } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
-import { API_BASE } from '../shared/api.config';
+import { API_BASE, isLocalHost } from '../shared/api.config';
 import { DETECTOR_ROSTO, DetectorRostoNavegador } from '../shared/rosto-guia/detector-rosto';
 import { LIMITES_GUIA, RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
+import { Cena, IdCamera } from './cena';
 import { EstadoCamera, ROTULO_ESTADO } from './fonte-camera';
 import { FonteFacial } from './fonte-facial';
 import { FonteWebcam } from './fonte-webcam';
 import { Presenca, textoDaMudanca } from './presenca';
+import { Visao3dComponent } from './visao-3d.component';
 
 const INTERVALO_ANALISE_MS = 300;
 const MAX_MOVIMENTOS = 50;
 /** Só neste navegador: a webcam que a pessoa deixou ligada volta sozinha na próxima visita. */
 const CHAVE_WEBCAM = 'ps.monitoramento.webcam';
 
-type IdCamera = 'facial' | 'webcam';
 interface Movimento {
   id: number;
   quando: Date;
@@ -33,7 +34,7 @@ interface Movimento {
 @Component({
   selector: 'app-monitoramento-page',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, Visao3dComponent],
   templateUrl: './monitoramento-page.component.html',
 })
 export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
@@ -53,6 +54,10 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   readonly analise = signal<'carregando' | 'ligada' | 'indisponivel'>('carregando');
   readonly aoVivo = computed(() => [this.facial, this.webcam].filter((c) => c.estado() === 'ao_vivo').length);
 
+  readonly noAr = computed(() => ({ facial: this.facial.estado() === 'ao_vivo', webcam: this.webcam.estado() === 'ao_vivo' }));
+  /** Molde 3D do local. Por enquanto só o piloto, servido no console local; sem ele a tela segue só com as câmeras. */
+  readonly cena = signal<Cena | null>(null);
+
   private readonly presenca: Record<IdCamera, Presenca> = { facial: new Presenca(), webcam: new Presenca() };
   private timer: ReturnType<typeof setInterval> | null = null;
   private destruida = false;
@@ -63,6 +68,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     const salva = lerWebcamSalva();
     if (salva !== null) void this.ligarWebcam(salva);
     void this.ligarAnalise();
+    void this.carregarCena();
   }
 
   ngOnDestroy(): void {
@@ -96,6 +102,16 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
 
   pessoas(n: number): string {
     return n === 0 ? 'Ninguém em frente' : n === 1 ? '1 pessoa em frente' : `${n} pessoas em frente`;
+  }
+
+  private async carregarCena(): Promise<void> {
+    if (!isLocalHost()) return;
+    try {
+      const r = await fetch('/monitoramento-piloto.json');
+      if (r.ok && r.headers.get('content-type')?.includes('json')) this.cena.set(await r.json());
+    } catch {
+      /* sem molde: só as câmeras */
+    }
   }
 
   private async ligarAnalise(): Promise<void> {
