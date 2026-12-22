@@ -1,11 +1,12 @@
 import { CameraCalibrada, Cena, Ponto, baseDaCamera, cruz } from './cena';
+import { CabecaVista, encaixarCabeca } from './cabeca';
 import { PessoaNaCena, VISIVEL_MIN, direcaoNoMundo } from './corpo';
 
 /** Juntas do corpo na cena, em metros. Pares: esquerda da pessoa, depois direita. */
 export const JUNTA = {
-  cabeca: 0, nariz: 1, ombro: 2, cotovelo: 4, punho: 6, mao: 8, quadril: 10, joelho: 12, tornozelo: 14, pe: 16, polegar: 18,
+  cabeca: 0, nariz: 1, ombro: 2, cotovelo: 4, punho: 6, mao: 8, quadril: 10, joelho: 12, tornozelo: 14, pe: 16, polegar: 18, topo: 20,
 } as const;
-export const TOTAL_JUNTAS = 20;
+export const TOTAL_JUNTAS = 21;
 
 export interface Esqueleto {
   juntas: Ponto[];
@@ -14,10 +15,12 @@ export interface Esqueleto {
   escala: number;
   /** Altura do cós da roupa acima do meio do quadril, em metros. */
   cos: number;
+  /** Cabeça presa aos traços do rosto; ausente se ele não está à vista. */
+  cabeca?: CabecaVista | null;
 }
 
 /** Ponto equivalente no detector (MediaPipe Pose, 33 pontos). A cabeça sai das orelhas. */
-const NO_DETECTOR = [-1, 0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28, 31, 32, 21, 22];
+const NO_DETECTOR = [-1, 0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28, 31, 32, 21, 22, -1];
 
 const mais = (a: Ponto, b: Ponto, k = 1): Ponto => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const entre = (a: Ponto, b: Ponto, k: number): Ponto => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * k) as Ponto;
@@ -51,6 +54,11 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
   const lidas = NO_DETECTOR.map((i) => (i < 0 ? { q: p.p, v: 0 } : lido(i)));
   const [oe, od] = [lido(7), lido(8)];
   lidas[JUNTA.cabeca] = { q: entre(oe.q, od.q, 0.5), v: Math.max(oe.v, od.v) };
+  const cabeca = encaixarCabeca(p.corpo.pontos, c, Math.max(0.15, [0, 1, 2].reduce((s, i) => s + (lidas[JUNTA.cabeca].q[i] - c.posicao[i]) * base.frente[i], 0)), e);
+  if (cabeca) {
+    lidas[JUNTA.cabeca].q = cabeca.centro;
+    lidas[JUNTA.nariz].q = mais(cabeca.centro, cabeca.frente, 0.12 * cabeca.tamanho);
+  }
   const q = lidas.map((l) => l.q);
   const visto = lidas.map((l) => suave(l.v, 0.25, 0.6));
   // Mão sem punho ou pé sem tornozelo é engano do detector.
@@ -58,6 +66,8 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
 
   const meio = (j: number) => entre(q[j], q[j + 1], 0.5);
   const ombros = meio(JUNTA.ombro);
+  // Alto da cabeça: diz para que lado ela pende. Sem rosto à vista, segue o pescoço.
+  q[JUNTA.topo] = cabeca ? mais(cabeca.centro, cabeca.cima, 0.12 * e) : mais(q[JUNTA.cabeca], unidade(mais(unidade(mais(q[JUNTA.cabeca], ombros, -1), [0, 1, 0]), [0, 1, 0]), [0, 1, 0]), 0.12 * e);
   const lado = unidade([q[3][0] - q[2][0], 0, q[3][2] - q[2][2]], base.direita);
   const frente = cruz([0, 1, 0], lado);
 
@@ -104,7 +114,7 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
     completa(JUNTA.pe, mais([tor[0], Math.max(0.03, tor[1] - 0.05), tor[2]], frente, 0.17 * e));
   }
   for (const j of q) j[1] = Math.max(0.02, j[1]);
-  return { juntas: q, visto, escala: e, cos: Math.max(0, tam(mais(meio(JUNTA.quadril), bacia, -1))) + 0.045 * e };
+  return { juntas: q, visto, escala: e, cos: Math.max(0, tam(mais(meio(JUNTA.quadril), bacia, -1))) + 0.045 * e, cabeca };
 }
 
 /** Altura do móvel de apoio (mesa, balcão) sob o ponto. */
@@ -164,6 +174,7 @@ export class Acompanhamento {
       if (!alvo) continue;
       p.esqueleto.escala += (alvo.escala - p.esqueleto.escala) * Math.min(1, dt * 3);
       p.esqueleto.visto = alvo.visto;
+      p.esqueleto.cabeca = alvo.cabeca;
       p.esqueleto.cos += (alvo.cos - p.esqueleto.cos) * Math.min(1, dt * 3);
       p.esqueleto.juntas = p.esqueleto.juntas.map((j, i) => {
         // Parado, filtra a tremida; em movimento, acompanha.

@@ -1,6 +1,6 @@
 # Monitoramento: quem é, animais e movimentos
 
-Data: 22/12/2026. Estado: **aguardando aprovação do dono**. Código atual: `feat/monitoramento` (f4730e10), sem publicar.
+Data: 22/12/2026. Estado: **aprovado pelo dono em 22/12**. Código atual: `feat/monitoramento` (f4730e10), sem publicar.
 
 ## O que é e por quê
 

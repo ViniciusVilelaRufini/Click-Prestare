@@ -13,7 +13,7 @@ export interface Medidas {
 export const MEDIDAS_PADRAO: Medidas = { cabeca: 1, braco: 1, antebraco: 1, peito: 1, cintura: 1 };
 
 /** Meia largura do corpo padrão em cada parte, em metros (peito e cintura: em relação à distância entre os ombros). */
-const PADRAO = { cabeca: 0.128, braco: 0.056, antebraco: 0.034, peito: 0.5, cintura: 0.43 };
+const PADRAO = { braco: 0.056, antebraco: 0.034, peito: 0.5, cintura: 0.43 };
 /** Fora disto a silhueta juntou duas partes (braço colado no corpo) ou o ponto caiu fora do lugar. */
 const ACEITA = [0.55, 1.35];
 const LIMITE = [0.68, 1.25];
@@ -58,7 +58,7 @@ export function tirarMedidas(l: Pick<LeituraCorpos, 'mascara' | 'larg' | 'alt'>,
   };
   const visto = (...i: number[]) => i.every((k) => pontos[k]?.visivel > 0.6);
   const r: Partial<Medidas> = {};
-  const guardar = (nome: keyof Medidas, fs: (number | null)[]) => {
+  const guardar = (nome: Exclude<keyof Medidas, 'cabeca'>, fs: (number | null)[]) => {
     const ha = fs.filter((f): f is number => f !== null);
     if (ha.length) r[nome] = Math.min(...ha); // o maior costuma ter encostado em outra parte
   };
@@ -79,14 +79,7 @@ export function tirarMedidas(l: Pick<LeituraCorpos, 'mascara' | 'larg' | 'alt'>,
     }
   }
 
-  // Cabeça: do meio das orelhas ao topo. Vale de frente e de lado.
-  if (visto(0) && Math.max(pontos[7].visivel, pontos[8].visivel) > 0.6) {
-    const meio = (a: number, b: number) => [(pontos[a].x + pontos[b].x) / 2, (pontos[a].y + pontos[b].y) / 2];
-    const [m, olhos, boca] = [meio(7, 8), meio(2, 5), meio(9, 10)] as [number, number][];
-    const [dx, dy] = [((olhos[0] - boca[0]) * 16) / 9, olhos[1] - boca[1]];
-    const t = Math.hypot(dx, dy);
-    const topo = t > 0.005 ? ateBorda(m[0], m[1], dx / t, dy / t) : null;
-    guardar('cabeca', [fator(topo && metros(m, topo, fundo(j[JUNTA.cabeca])), PADRAO.cabeca)]);
-  }
+  // A cabeça foi medida pelos traços do rosto; sem rosto à vista, fica a medida anterior.
+  if (e.cabeca) r.cabeca = e.cabeca.tamanho / e.escala;
   return r;
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
+import { encaixarCabeca } from './cabeca';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, corposNaCena } from './corpo';
 import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, montarEsqueleto } from './esqueleto';
@@ -82,6 +83,8 @@ void main() {
 interface Boneco {
   corpo: Pessoa3d;
   cores: Record<Parte, Cor3>;
+  /** Correção da imagem sobre a roupa: a mesma que levou a cor lida à cor do tecido. */
+  tecido: Cor3;
   medidas: Medidas;
   medido: Set<keyof Medidas>;
   /** Partes cuja cor real já foi vista. */
@@ -320,7 +323,7 @@ export class Palco3d {
     for (const p of this.acompanha.pessoas) {
       const b = this.pessoas.get(p.id);
       if (!b) continue;
-      b.corpo.atualizar(p, b.cores, b.vistas.has('pele') ? realceDaPele(b.cores.pele) : [1, 1, 1], b.medidas, this.luz, this.camera, h * dpr);
+      b.corpo.atualizar(p, b.cores, b.vistas.has('pele') ? realceDaPele(b.cores.pele) : [1, 1, 1], b.tecido, b.medidas, this.luz, this.camera, h * dpr);
       if (this.leuAgora && p.vistaEm === agora && p.esqueleto.visto[JUNTA.cabeca] > 0.5) b.corpo.lembrar(this.render);
     }
     this.render.render(this.mundo, this.camera);
@@ -509,6 +512,18 @@ export class Palco3d {
           b.medidas[nome] += (v - b.medidas[nome]) * (b.medido.has(nome) ? 0.08 : 1);
           b.medido.add(nome);
         }
+        const q = esqueletos[k];
+        const cabeca = q.juntas[JUNTA.cabeca];
+        // A outra câmera pode ver o mesmo rosto: ela também é presa pelos traços dele.
+        b.corpo.encaixar(IDS.map((id) => {
+          if (id === p.de) return q.cabeca ?? null;
+          const c = this.cameras[id];
+          const { frente } = baseDaCamera(c);
+          const fundo = cabeca.reduce((s, v, i) => s + (v - c.posicao[i]) * frente[i], 0);
+          if (fundo < 0.15) return null;
+          const vistas = (e.corpos[id]?.corpos ?? []).map((o) => encaixarCabeca(o.pontos, c, fundo, q.escala));
+          return vistas.find((v) => v && Math.hypot(...v.centro.map((x, i) => x - cabeca[i])) < 0.35) ?? null;
+        }));
       });
     }
     this.acompanha.andar(agora);
@@ -548,7 +563,7 @@ export class Palco3d {
   private pessoa(id: number): Boneco {
     let p = this.pessoas.get(id);
     if (!p) {
-      p = { corpo: new Pessoa3d(this.uniformes), cores: structuredClone(COR_PADRAO), medidas: { ...MEDIDAS_PADRAO }, medido: new Set(), vistas: new Set() };
+      p = { corpo: new Pessoa3d(this.uniformes), cores: structuredClone(COR_PADRAO), tecido: [1, 1, 1], medidas: { ...MEDIDAS_PADRAO }, medido: new Set(), vistas: new Set() };
       this.pessoas.set(id, p);
       this.mundo.add(p.corpo.grupo);
     }
@@ -591,6 +606,10 @@ export class Palco3d {
       if (!ha.length) return;
       const roupa = parte !== 'pele' && parte !== 'cabelo';
       const m = roupa ? corDaRoupa(ha, b.vistas.has('pele') ? b.cores.pele : null) : medianaDeCor(ha);
+      if (parte === 'tronco') {
+        const lido = medianaDeCor(ha);
+        b.tecido = misturar(b.tecido, m.map((v, k) => Math.min(1.5, Math.max(0.6, (v / Math.max(0.02, lido[k])) ** 0.7))) as Cor3, b.vistas.has(parte) ? 0.1 : 1);
+      }
       b.cores[parte] = misturar(b.cores[parte], m, b.vistas.has(parte) ? 0.1 : 1);
       b.vistas.add(parte);
     };
@@ -677,7 +696,7 @@ function emPe(cabeca: Ponto): Esqueleto {
     ? [...par(0.74, 0.1), ...par(0.74, 0.12, 0.42), [x + 0.44, 0.08, z - 0.12] as Ponto, [x + 0.44, 0.08, z + 0.12] as Ponto, [x + 0.6, 0.03, z - 0.12] as Ponto, [x + 0.6, 0.03, z + 0.12] as Ponto]
     : [...par(0.72, 0.1), ...par(1.12, 0.1), ...par(1.54, 0.1), ...par(1.59, 0.1, 0.15)];
   return {
-    juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas, ...par(0.81, 0.17, 0.1)],
+    juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas, ...par(0.81, 0.17, 0.1), [x, cabeca[1] + 0.12, z]],
     visto: new Array(TOTAL_JUNTAS).fill(0),
     escala: 1,
     cos: 0.045,
