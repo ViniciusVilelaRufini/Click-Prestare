@@ -416,7 +416,9 @@ export async function executarCenario(cenario, opcoes) {
       // Rápida: conta do FIM AUDÍVEL; o silêncio que a IA deixa no fim da fila (Tsil) não segura o
       // visitante — só áudio com energia ainda por sair (a IA não terminou a frase).
       const pronto = rapida
-        ? midia.energiaNaFilaMs() <= 0 && agora - fimAudivel >= alvo.ms
+        // 22/12: o fim audível tem de ser DESTE turno; no "Não consegui ouvir..." ele ainda era o da pergunta
+        // anterior e o visitante falava por cima do começo da IA (corte falso da 2ª resposta).
+        ? fimAudivel >= desde && midia.energiaNaFilaMs() <= 0 && agora - fimAudivel >= alvo.ms
           && (agora - ultimaFerramenta >= tempos.aposFerramentaMs || falou > ultimaFerramenta)
         : midia.filaMs() + facial.pendenteMs() <= 0 && agora - fimTocado >= tempos.silencioIaMs
           && agora - ultimaFerramenta >= tempos.aposFerramentaMs;

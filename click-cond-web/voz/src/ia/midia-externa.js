@@ -13,6 +13,9 @@ const BYTES_POR_MS = QUADRO_BYTES / QUADRO_MS; // 32
 const MAX_RECUPERAR = 3; // quadros enviados de uma vez quando o temporizador atrasa
 const FILA_MAX_QUADROS = 3000; // 60 s de áudio; acima disso descarta o mais antigo
 const LIMIAR_FALA_RMS = 600; // ~ -35 dBFS: acima disso conta como fala (VAD simples)
+// 22/12: fala baixa na cauda ("Edson." só passava de 600 em 60 ms). Só vale quando a cauda começou em silêncio
+// também neste limiar (nem eco baixo, nem ruído de rua): o motor ouviria o mesmo som ao vivo.
+const LIMIAR_FALA_BAIXA_RMS = 200;
 // Guarda do resgate: o eco do facial volta ~200 ms depois do último quadro enviado e a cauda dele dura
 // ~120 ms (caminho do sintético); antes de 400 ms, energia na cauda é tratada como eco.
 export const GUARDA_ECO_MS = 400;
@@ -202,14 +205,14 @@ export async function abrirMidiaExterna({
   }
 
   /** Guarda o quadro na cauda: descarta o pacote repetido; outro SSRC ou salto do carimbo invalidam a cauda. */
-  function guardarNaCauda(p, pcm, agora, energia) {
+  function guardarNaCauda(p, pcm, agora, rms) {
     if (cauda.some((q) => q.seq === p.seq)) return; // pacote duplicado na rede
     const ant = cauda.at(-1);
     if (ant) {
       const esperado = ((p.seq - ant.seq) & 0xffff) * tsQuadro;
       if (p.ssrc !== caudaSsrc || Math.abs(((p.ts - ant.ts) | 0) - esperado) > 3 * tsQuadro) caudaInvalida = true;
     } else caudaSsrc = p.ssrc;
-    cauda.push({ pcm: Buffer.from(pcm), chegada: agora - caudaDesde, ts: p.ts, seq: p.seq, energia, quadro: entrada });
+    cauda.push({ pcm: Buffer.from(pcm), chegada: agora - caudaDesde, ts: p.ts, seq: p.seq, rms, energia: rms >= LIMIAR_FALA_RMS, quadro: entrada });
     if (cauda.length > maxQuadrosCauda) cauda.shift();
   }
 
@@ -271,11 +274,17 @@ export async function abrirMidiaExterna({
           caudaDesde = ultimoEnvio;
           caudaInvalida = false;
         }
-        guardarNaCauda(p, pcm, agora, rms >= LIMIAR_FALA_RMS);
+        guardarNaCauda(p, pcm, agora, rms);
       } else if (cauda.length) {
         const qs = quadrosNoTempo();
         if (caudaInvalida) eco.caudas_invalidas += 1;
-        const achados = caudaSemResgate || caudaInvalida ? [] : escolherResgate(qs, rms >= LIMIAR_FALA_RMS, guardaDaCauda(qs));
+        const guardaAgora = guardaDaCauda(qs);
+        let achados = caudaSemResgate || caudaInvalida ? [] : escolherResgate(qs, rms >= LIMIAR_FALA_RMS, guardaAgora);
+        // Sem eco nenhum, procura a fala também no limiar baixo (acha mais, ou acha o começo antes).
+        if (!caudaSemResgate && !caudaInvalida && guardaAgora < guarda && !qs.some((q) => q.rms >= LIMIAR_FALA_BAIXA_RMS && q.t < guardaSemEco)) {
+          const baixa = escolherResgate(qs.map((q) => ({ ...q, energia: q.rms >= LIMIAR_FALA_BAIXA_RMS })), rms >= LIMIAR_FALA_BAIXA_RMS, guardaAgora);
+          if (baixa.length > achados.length) achados = baixa;
+        }
         if (!achados.length) anotarEcoDaCauda(qs, rms >= LIMIAR_FALA_RMS);
         if (achados.length) {
           eco.resgates += 1;

@@ -147,7 +147,7 @@ test('telemetria do meio-duplex: fala que atravessa o fim da cauda conta como co
 // (média 245 ms, máx. 600). A cauda segue zerada em tempo real (contra o eco), mas o áudio dela fica
 // guardado: quando o microfone volta, a fala que começou depois da guarda (400 ms, onde o eco já acabou)
 // vai ao motor antes do quadro ao vivo. Eco curto, fala curta demais e a IA voltando a falar não resgatam.
-async function cenarioCauda({ guardaMs, resgate = true } = {}) {
+async function cenarioCauda({ guardaMs, resgate = true, amplitude = 8000 } = {}) {
   const dgram = dgramFalso();
   const relogio = () => relogio.agora;
   relogio.agora = 4_000_000;
@@ -161,7 +161,7 @@ async function cenarioCauda({ guardaMs, resgate = true } = {}) {
   const socket = dgram.sockets[0];
   const recebidos = [];
   midia.aoAudio((pcm) => recebidos.push(pcm));
-  const voz = Buffer.alloc(160, amostraParaUlaw(8000));
+  const voz = Buffer.alloc(160, amostraParaUlaw(amplitude));
   const quieto = Buffer.alloc(160, amostraParaUlaw(0));
   let seq = 1;
   const chega = (carga) => socket.receber(montarRtp({ pt: 0, seq: seq++, ts: seq * 160, ssrc: 9, carga }));
@@ -461,5 +461,14 @@ test('22/12: terminal com eco (a cauda começa com energia) mantém a guarda de 
   assert.equal(rodada((t) => t >= 240 && t < 380, false).filter(comVoz).length, 0);
   // Depois da guarda, a resposta segue sendo resgatada.
   assert.equal(rodada((t) => t < 180 || t >= 450, true).filter(comVoz).length, 13);
+  await midia.fechar();
+});
+
+test('22/12: fala baixa sem eco é resgatada; com ruído baixo constante na cauda, vale a regra de sempre', async () => {
+  const { midia, rodada } = await cenarioCauda({ amplitude: 300 });
+  assert.ok(rodada((t) => t >= 260 && t < 460, false).length > 10, 'a palavra e o que veio depois dela, mais o quadro ao vivo');
+  assert.equal(midia.estatisticasEco().resgates, 1);
+  rodada(() => true, true);
+  assert.equal(midia.estatisticasEco().resgates, 1, 'som baixo desde o começo da cauda não é resposta');
   await midia.fechar();
 });

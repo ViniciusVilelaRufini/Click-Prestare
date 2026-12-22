@@ -27,6 +27,10 @@
   },
   "reacoes": [
     {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
       "se": "\\bpin\\b|seis números",
       "diga": "Não, eu não tenho o PIN.",
       "vezes": 2
@@ -64,10 +68,6 @@
         1200,
         1600
       ]
-    },
-    {
-      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
-      "diga": "Bloco A, cento e seis."
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
