@@ -3684,3 +3684,22 @@ test('22/12: pergunta no ar, "olhe para a câmera" e desistência não contam co
     assert.ok(!t.motor.textos.some((x) => /Você parou/.test(x)), ia);
   }
 });
+
+test('22/12: disse que tem convite e o nome ouvido não achou: a IA conta e pede o nome de novo, uma vez', async () => {
+  const consulta = { nome_visitante: 'José Vilela', tipo: 'visita', documento: '52998224725', documento_tipo: 'cpf' };
+  const api = apiFalsa({ async iaEsperado() { return { esperado: 'nao' }; } });
+  const t = await conversando({ api });
+  t.motor.falarIa('Qual o motivo da sua visita?');
+  t.motor.falarUsuario('Tenho um convite para hoje.');
+  const r = await t.motor.chamarFerramenta('esperados_hoje', consulta);
+  assert.equal(r.esperado, 'nao');
+  assert.match(r.orientacao, /Não encontrei convite com esse nome/);
+  assert.equal((await t.motor.chamarFerramenta('esperados_hoje', consulta)).orientacao, undefined, 'só uma vez');
+
+  for (const fala of ['Vim visitar um amigo.', 'Não tenho convite, não.']) {
+    const t2 = await conversando({ api: apiFalsa({ async iaEsperado() { return { esperado: 'nao' }; } }) });
+    t2.motor.falarIa('Qual o motivo da sua visita?');
+    t2.motor.falarUsuario(fala);
+    assert.equal((await t2.motor.chamarFerramenta('esperados_hoje', consulta)).orientacao, undefined, fala);
+  }
+});

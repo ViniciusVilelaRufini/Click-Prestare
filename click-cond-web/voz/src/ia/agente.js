@@ -181,6 +181,11 @@ const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
 // Ciclos 14/12 (sintético): o esperados_hoje de visita ou serviço espera a pergunta do documento (esperadosAntesDoDocumento).
 const TIPOS_ESPERA_DOCUMENTO = new Set(['visita', 'servico']);
 const PERGUNTA_DOCUMENTO_DITA = /\b(?:cpf|rg)\b|\bdocumento\b/i;
+// 22/12 (laboratório g01): a pessoa disse quatro vezes "tenho um convite", o nome chegou errado ("José" por
+// "Vinícius") e a IA nunca contou que não achou. Uma vez por chamada, ela conta e pede o nome de novo.
+export const ORIENTACAO_CONVITE_NAO_ACHADO = 'A pessoa disse que tem convite, mas ele não foi achado com esse nome. Diga: "Não encontrei convite com esse nome. Pode repetir o seu nome completo, começando com meu nome é?" Com o nome repetido, chame esperados_hoje de novo com ele (e o documento, se já disse), sem perguntar mais nada antes. Se ainda não achar, diga que vai avisar o morador e siga o cadastro normal com o último nome, sem falar mais do convite.';
+const DISSE_CONVITE = /\b(?:convite|convidad[oa]s?|agendad[oa])\b/i;
+const NEGOU_CONVITE = /\b(?:não|nao|sem)\b[^.!?]{0,25}\b(?:convite|convidad[oa]|agendad[oa])\b/i;
 export const ORIENTACAO_AGUARDE_DOCUMENTO = 'Antes de consultar, pergunte o documento numa frase: "Se quiser, diga o número do seu CPF ou RG." Depois chame esperados_hoje de novo, com o documento se a pessoa disser (sem ele, se ela não quiser).';
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
@@ -401,6 +406,7 @@ export function criarAgente({
     ultimaAtividade: 0,
     surdoAte: 0, // relógio até quando o motor recebe silêncio (gravação tocando na ponte)
     avisouSilencio: false,
+    conviteNaoAchado: false, // já contou que o convite não foi achado com o nome ouvido
     iaParou: 0, // quantas vezes a IA foi mandada continuar sozinha
     ferramentasEmCurso: 0,
     // 12/12: o que o silêncio faz antes de despedir (pedido de tempo, pergunta de dado sem resposta).
@@ -1461,6 +1467,12 @@ export function criarAgente({
         args = a;
       }
       let r = await executar(nome, args);
+      if (nome === 'esperados_hoje' && r?.esperado === 'nao' && !s.conviteNaoAchado && !s.estrangeiro
+        && falasDoVisitante().some((f) => DISSE_CONVITE.test(f) && !NEGOU_CONVITE.test(f))) {
+        s.conviteNaoAchado = true;
+        log.info(`${tag} esperados_hoje: a pessoa disse que tem convite e ele não foi achado (a IA conta e pede o nome de novo)`);
+        r = { ...r, orientacao: ORIENTACAO_CONVITE_NAO_ACHADO };
+      }
       if (unidadeEstrangeiro && r?.encontrada !== true) {
         // A orientação da API é para o português (nome completo do morador, "diga" pronto): troca.
         // Blocos possíveis (ambíguo) não contam como falha; erro da ferramenta (limite) encerra a busca.
