@@ -4,11 +4,17 @@ import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { CameraCalibrada, Cena, IdCamera, Ponto, baseDaCamera, pessoasNaCena } from './cena';
+import { LeituraCorpos, PessoaNaCena, corposNaCena, noPlanoDaPessoa } from './corpo';
 
 const IDS: IdCamera[] = ['facial', 'webcam'];
 const INTERVALO_QUADRO_MS = 50;
 /** Campo do mapa de profundidade: maior que o de qualquer das câmeras, para cobrir a distorção da borda. */
 const CAMPO_PROFUNDIDADE = 100;
+
+/** Lados da grade do recorte: dá para acompanhar a curvatura da lente. */
+const GRADE = 12;
+/** Folga em volta da silhueta, para o contorno suave não ser cortado. */
+const FOLGA = 0.015;
 
 const VERTICE = `
 varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
@@ -25,11 +31,19 @@ void main() { vec4 v = viewMatrix * modelMatrix * vec4(position, 1.0); vZ = -v.z
 const FRAGMENTO = `
 varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
 uniform vec3 cor; uniform sampler2D foto; uniform float temFoto; uniform float soAoVivo; uniform float lado;
-uniform sampler2D video[2]; uniform sampler2D prof[2];
+uniform sampler2D video[2]; uniform sampler2D prof[2]; uniform sampler2D gente[2]; uniform float temGente[2]; uniform sampler2D atras[2];
 uniform vec3 pos[2]; uniform vec3 frente[2]; uniform vec3 direita[2]; uniform vec3 cima[2];
 uniform float foco[2]; uniform float dist[2]; uniform float ligada[2];
 
-vec4 ver(sampler2D v, sampler2D p, int i) {
+// A pessoa aparece em pé no lugar dela, não esticada na parede de trás: o contorno (com folga) sai da projeção.
+float semGente(sampler2D g, int i, vec2 uv) {
+  if (temGente[i] < 0.5) return 1.0;
+  float m = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) m = max(m, texture2D(g, uv + vec2(float(x), float(y)) * vec2(0.014, 0.022)).r);
+  return 1.0 - smoothstep(0.15, 0.5, m);
+}
+// Onde a pessoa tampa, vale o que a mesma câmera já viu ali; em "só ao vivo", não vale.
+vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D f, int i) {
   vec3 d = vPos - pos[i];
   float z = dot(d, frente[i]);
   if (ligada[i] < 0.5 || z < 0.08 || dot(d, vNor) * lado > 0.0) return vec4(0.0); // de costas para a câmera
@@ -42,11 +56,16 @@ vec4 ver(sampler2D v, sampler2D p, int i) {
   float perto = texture2D(p, 0.5 + 0.5 * n / t).r;
   if (z > perto + 0.04 + 0.03 * z) return vec4(0.0);
   vec2 b = min(uv, 1.0 - uv);
-  return vec4(texture2D(v, uv).rgb, 0.001 + smoothstep(0.0, 0.08, min(b.x, b.y)));
+  float livre = semGente(g, i, uv);
+  vec4 antes = temGente[i] > 0.5 ? texture2D(f, uv) : vec4(0.0);
+  float lembra = (1.0 - livre) * smoothstep(0.5, 1.0, antes.a) * (1.0 - soAoVivo);
+  float peso = livre + lembra;
+  vec3 c = peso > 0.0 ? (texture2D(v, uv).rgb * livre + antes.rgb * lembra) / peso : vec3(0.0);
+  return vec4(c, (0.001 + smoothstep(0.0, 0.08, min(b.x, b.y))) * peso);
 }
 void main() {
-  vec4 a = ver(video[0], prof[0], 0);
-  vec4 b = ver(video[1], prof[1], 1);
+  vec4 a = ver(video[0], prof[0], gente[0], atras[0], 0);
+  vec4 b = ver(video[1], prof[1], gente[1], atras[1], 1);
   float s = a.a + b.a;
   float luz = 0.72 + 0.28 * abs(dot(normalize(vNor), normalize(vec3(0.5, 0.8, 0.35))));
   float lista = step(0.5, fract((vPos.x + vPos.y + vPos.z) * 6.0));
@@ -57,6 +76,23 @@ void main() {
   vec3 vivo = s > 0.0 ? (a.rgb * a.a + b.rgb * b.a) / s : fundo;
   gl_FragColor = vec4(mix(fundo, vivo, clamp(s, 0.0, 1.0)), 1.0);
 }`;
+
+const VERTICE_PESSOA = `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+
+const FRAGMENTO_PESSOA = `
+varying vec2 vUv; uniform sampler2D quadro; uniform sampler2D gente;
+void main() {
+  float a = smoothstep(0.35, 0.65, texture2D(gente, vUv).r);
+  if (a < 0.05) discard;
+  gl_FragColor = vec4(texture2D(quadro, vUv).rgb, a);
+}`;
+
+interface Recorte {
+  malha: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  de: IdCamera;
+}
 
 /** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e as pessoas marcadas. */
 @Component({
@@ -70,7 +106,7 @@ void main() {
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Listrado: nenhuma câmera enxerga agora.' : 'Partes mais apagadas: reconstruídas por foto e escaneamento, não são ao vivo.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Listrado: nenhuma câmera enxerga agora.' : 'Partes mais apagadas: reconstruídas por foto, escaneamento e IA, não são ao vivo.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('geral')">Geral</button>
@@ -87,6 +123,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   readonly telaWebcam = input.required<HTMLVideoElement>();
   readonly noAr = input.required<Record<IdCamera, boolean>>();
   readonly rostos = input.required<Record<IdCamera, RostoNoQuadro[]>>();
+  readonly corpos = input.required<Record<IdCamera, LeituraCorpos | null>>();
 
   readonly erro = signal(false);
   readonly soAoVivo = signal(false);
@@ -102,6 +139,11 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   private readonly descartar: { dispose(): void }[] = [];
   private readonly texturas: THREE.Texture[] = [];
   private readonly pessoas: THREE.Group[] = [];
+  private readonly recortes: Recorte[] = [];
+  private readonly quadros: THREE.CanvasTexture[] = [];
+  private readonly fundos: THREE.CanvasTexture[] = [];
+  private readonly silhuetas: THREE.DataTexture[] = [];
+  private readonly lidas: (LeituraCorpos | null)[] = [null, null];
   private uniformes: Record<string, THREE.IUniform> = {};
   private pedido = 0;
   private ultimo = 0;
@@ -162,6 +204,19 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
       t.minFilter = THREE.LinearFilter;
       this.texturas.push(t);
     }
+    for (let i = 0; i < IDS.length; i++) {
+      const s = this.guardar(new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat));
+      s.minFilter = s.magFilter = THREE.LinearFilter;
+      s.unpackAlignment = 1;
+      s.needsUpdate = true;
+      this.silhuetas.push(s);
+      for (const lista of [this.quadros, this.fundos]) {
+        const q = this.guardar(new THREE.CanvasTexture(document.createElement('canvas')));
+        q.generateMipmaps = false;
+        q.minFilter = THREE.LinearFilter;
+        lista.push(q);
+      }
+    }
     const cams = IDS.map((id) => cena.cameras[id]);
     const bases = cams.map(baseDaCamera);
     const vetor = (p: Ponto) => new THREE.Vector3(...p);
@@ -170,6 +225,9 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     );
     this.uniformes = {
       video: { value: this.texturas },
+      gente: { value: this.silhuetas },
+      temGente: { value: [0, 0] },
+      atras: { value: this.fundos },
       prof: { value: alvos.map((a) => a.texture) },
       pos: { value: cams.map((c) => vetor(c.posicao)) },
       frente: { value: bases.map((b) => vetor(b.frente)) },
@@ -294,8 +352,91 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     return g;
   }
 
+  /** Imagem real de cada pessoa, recortada e em pé onde ela está, sempre virada para quem olha. */
+  private recortarPessoas(): void {
+    const leituras = this.corpos();
+    const mudou = IDS.map((id, i) => {
+      const l = leituras[id];
+      if (l === this.lidas[i]) return false;
+      this.lidas[i] = l;
+      (this.uniformes['temGente'].value as number[])[i] = l?.corpos.length ? 1 : 0;
+      if (l?.corpos.length) this.atualizarImagens(i, l);
+      return true;
+    });
+    if (mudou.some(Boolean)) {
+      const pessoas = corposNaCena(leituras, this.cena());
+      // Cada pessoa herda o recorte mais perto da mesma câmera, para deslizar em vez de saltar.
+      const livres = new Set(this.recortes);
+      for (const p of pessoas) {
+        const perto = [...livres].filter((r) => r.de === p.de && r.malha.visible).sort((a, b) => this.dist(a, p) - this.dist(b, p))[0];
+        const r = perto && this.dist(perto, p) < 1.2 ? perto : ([...livres].find((x) => !x.malha.visible) ?? this.novoRecorte());
+        livres.delete(r);
+        this.posicionar(r, p, r !== perto);
+      }
+      livres.forEach((r) => (r.malha.visible = false));
+    }
+    for (const { malha } of this.recortes) {
+      malha.rotation.y = Math.atan2(this.camera.position.x - malha.position.x, this.camera.position.z - malha.position.z);
+    }
+  }
+
+  private dist(r: Recorte, p: PessoaNaCena): number {
+    return Math.hypot(r.malha.position.x - p.p[0], r.malha.position.z - p.p[2]);
+  }
+
+  private atualizarImagens(i: number, l: LeituraCorpos): void {
+    const s = this.silhuetas[i];
+    if (s.image.width !== l.larg || s.image.height !== l.alt) s.dispose(); // muda de tamanho: refaz na placa
+    s.image = { data: virada(l.mascara, l.larg, l.alt), width: l.larg, height: l.alt };
+    s.needsUpdate = true;
+    this.quadros[i].image = l.quadro;
+    this.quadros[i].needsUpdate = true;
+    this.fundos[i].image = l.fundo;
+    this.fundos[i].needsUpdate = true;
+  }
+
+  private novoRecorte(): Recorte {
+    const mat = this.guardar(
+      new THREE.ShaderMaterial({ vertexShader: VERTICE_PESSOA, fragmentShader: FRAGMENTO_PESSOA, uniforms: { quadro: { value: null }, gente: { value: null } }, transparent: true, side: THREE.DoubleSide }),
+    );
+    const malha = new THREE.Mesh(this.guardar(new THREE.PlaneGeometry(1, 1, GRADE, GRADE)), mat);
+    malha.frustumCulled = false; // a forma muda a cada leitura
+    malha.visible = false;
+    this.mundo.add(malha);
+    const r: Recorte = { malha, de: 'facial' };
+    this.recortes.push(r);
+    return r;
+  }
+
+  private posicionar(r: Recorte, p: PessoaNaCena, nova: boolean): void {
+    const i = IDS.indexOf(p.de);
+    const cam = this.cena().cameras[p.de];
+    const { esq, dir, topo, base } = p.corpo.caixa;
+    const { position, uv } = r.malha.geometry.attributes;
+    for (let k = 0; k < position.count; k++) {
+      const x = Math.min(1, Math.max(0, esq - FOLGA + (dir - esq + 2 * FOLGA) * ((k % (GRADE + 1)) / GRADE)));
+      const y = Math.min(1, Math.max(0, topo - FOLGA + (base - topo + 2 * FOLGA) * (Math.floor(k / (GRADE + 1)) / GRADE)));
+      const q = noPlanoDaPessoa(x, y, p.p, cam);
+      position.setXYZ(k, q?.s ?? 0, q?.y ?? 0, 0);
+      uv.setXY(k, x, 1 - y);
+    }
+    position.needsUpdate = true;
+    uv.needsUpdate = true;
+    r.de = p.de;
+    r.malha.material.uniforms['quadro'].value = this.quadros[i];
+    r.malha.material.uniforms['gente'].value = this.silhuetas[i];
+    r.malha.position.lerp(new THREE.Vector3(p.p[0], 0, p.p[2]), nova ? 1 : 0.4);
+    r.malha.visible = true;
+  }
+
   private marcarPessoas(): void {
-    const pontos = pessoasNaCena(this.rostos(), this.cena());
+    this.recortarPessoas();
+    // Boneco só para quem o detector de corpo não cobre (sem ele no navegador, ou só o rosto à vista).
+    const comCorpo = this.corpos();
+    const soRosto = (id: IdCamera) => (comCorpo[id]?.corpos.length ? [] : this.rostos()[id]);
+    const pontos = pessoasNaCena({ facial: soRosto('facial'), webcam: soRosto('webcam') }, this.cena()).filter(
+      (p) => !this.recortes.some((r) => r.malha.visible && Math.hypot(r.malha.position.x - p[0], r.malha.position.z - p[2]) < 1),
+    );
     pontos.forEach((p, i) => {
       const g = this.pessoas[i] ?? this.novaPessoa();
       const alvo = new THREE.Vector3(...p);
@@ -332,4 +473,11 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.marcarPessoas();
     r.render(this.mundo, this.camera);
   };
+}
+
+/** Textura de dados começa pela linha de baixo; a silhueta vem de cima para baixo. */
+function virada(m: Uint8Array, larg: number, alt: number): Uint8Array<ArrayBuffer> {
+  const v = new Uint8Array(larg * alt);
+  for (let y = 0; y < alt; y++) v.set(m.subarray(y * larg, (y + 1) * larg), (alt - 1 - y) * larg);
+  return v;
 }

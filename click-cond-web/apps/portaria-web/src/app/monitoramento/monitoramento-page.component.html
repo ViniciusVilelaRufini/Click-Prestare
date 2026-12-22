@@ -20,7 +20,7 @@
         <span class="ps-tag">{{ c.nome }}</span>
       </div>
       @defer {
-        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" />
+        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos()" />
       } @placeholder {
         <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
       }
@@ -57,7 +57,7 @@
         </div>
         <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
           <span class="text-sm text-[var(--ink-muted)]">
-            @if (pontoOk(facial.estado()) && analise() === 'ligada') { {{ pessoas(rostos().facial.length) }} }
+            @if (pontoOk(facial.estado()) && analise() === 'ligada') { {{ pessoas(contagem().facial) }} }
             @if (facial.via() === 'nuvem' && pontoOk(facial.estado())) { <span class="text-xs">· pela nuvem, mais lento</span> }
           </span>
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ampliar(quadroFacial)">Tela cheia</button>
@@ -91,7 +91,7 @@
         </div>
         <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
           <span class="text-sm text-[var(--ink-muted)]">
-            @if (pontoOk(webcam.estado()) && analise() === 'ligada') { {{ pessoas(rostos().webcam.length) }} }
+            @if (pontoOk(webcam.estado()) && analise() === 'ligada') { {{ pessoas(contagem().webcam) }} }
           </span>
           @if (pontoOk(webcam.estado())) {
             <div class="flex items-center gap-2">

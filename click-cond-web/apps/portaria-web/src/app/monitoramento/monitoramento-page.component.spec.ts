@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { AuthService } from '../auth/auth.service';
 import { DETECTOR_ROSTO } from '../shared/rosto-guia/detector-rosto';
+import { LeituraCorpos } from './corpo';
+import { DETECTOR_CORPO } from './detector-corpo';
 import { FonteFacial } from './fonte-facial';
 import { FonteWebcam } from './fonte-webcam';
 import { MonitoramentoPageComponent } from './monitoramento-page.component';
@@ -15,6 +17,8 @@ jest.mock('./visao-3d.component', () => {
 
 describe('MonitoramentoPageComponent', () => {
   let rostos: number;
+  let corpos: number | null;
+  const fechar = jest.fn();
 
   const montar = () => {
     TestBed.configureTestingModule({
@@ -22,6 +26,10 @@ describe('MonitoramentoPageComponent', () => {
       providers: [
         provideHttpClient(),
         { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1 }) } },
+        {
+          provide: DETECTOR_CORPO,
+          useValue: async () => (corpos === null ? null : { analisar: () => ({ corpos: Array(corpos).fill({}) }) as unknown as LeituraCorpos, fechar }),
+        },
         {
           provide: DETECTOR_ROSTO,
           useValue: async () => ({
@@ -43,6 +51,8 @@ describe('MonitoramentoPageComponent', () => {
     jest.useFakeTimers();
     localStorage.clear();
     rostos = 0;
+    corpos = null;
+    fechar.mockClear();
     jest.spyOn(FonteFacial.prototype, 'iniciar').mockImplementation(function (this: FonteFacial) { this.estado.set('ao_vivo'); });
   });
   afterEach(() => {
@@ -70,6 +80,17 @@ describe('MonitoramentoPageComponent', () => {
     await jest.advanceTimersByTimeAsync(5_000);
     expect(c.movimentos()).toHaveLength(1);
     expect(c.rostos().facial).toEqual([]);
+  });
+
+  it('conta quem está de costas (corpo sem rosto) e fecha os detectores ao sair', async () => {
+    corpos = 1;
+    const f = montar();
+    const c = f.componentInstance;
+    await jest.advanceTimersByTimeAsync(1_500);
+    expect(c.contagem()).toEqual({ facial: 1, webcam: 0 });
+    expect(c.movimentos().map((m) => m.texto)).toEqual(['Chegou alguém: 1 pessoa em frente']);
+    f.destroy();
+    expect(fechar).toHaveBeenCalledTimes(2);
   });
 
   it('sair da tela para as duas câmeras', () => {
