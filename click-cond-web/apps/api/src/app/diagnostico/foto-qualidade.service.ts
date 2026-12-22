@@ -74,12 +74,16 @@ export const TETOS_REKOGNITION: {
   readonly naHoraPorCondominio: number;
   readonly varreduraDia: number;
   readonly salvarPorCondominio: number;
+  readonly aoVivoPorCondominio: number;
+  readonly aoVivoDia: number;
   readonly colecaoDia: number;
 } = {
   get dia() { return inteiroDoEnv('REKOGNITION_TETO_DIA', 3000); },
   get naHoraPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_NA_HORA', 300); },
   get varreduraDia() { return inteiroDoEnv('REKOGNITION_TETO_VARREDURA', 1500); },
   get salvarPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_SALVAR', 300); },
+  get aoVivoPorCondominio() { return inteiroDoEnv('REKOGNITION_TETO_AO_VIVO', 500); },
+  get aoVivoDia() { return inteiroDoEnv('REKOGNITION_TETO_AO_VIVO_DIA', 3000); },
   get colecaoDia() { return inteiroDoEnv('REKOGNITION_TETO_COLECAO', 1000); },
 };
 
@@ -319,6 +323,23 @@ export class FotoQualidadeService {
       await this.estado
         .decrementar(chave)
         .catch((e: unknown) => this.logger.warn(`teto da coleção não devolvido: ${(e as Error)?.name ?? 'Error'}`));
+    }
+    return false;
+  }
+
+  /**
+   * Monitoramento (22/12): uma busca ao vivo, em contadores próprios. Não encosta no global do dia: a câmera não pode
+   * gastar o que é da conferência das fotos do cadastro. Nunca lança (erro = false, sem chamar a Amazon).
+   */
+  async reservarAoVivo(idCondominio: number): Promise<boolean> {
+    const dia = diaBrasilia();
+    const doCondominio = `rekognition:teto:${dia}:ao_vivo:${Number(idCondominio) || 0}`;
+    try {
+      if (!(await this.estado.incrementarSeAbaixo(doCondominio, TETOS_REKOGNITION.aoVivoPorCondominio, TTL_TETO_MS))) return false;
+      if (await this.estado.incrementarSeAbaixo(`rekognition:teto:${dia}:ao_vivo`, TETOS_REKOGNITION.aoVivoDia, TTL_TETO_MS)) return true;
+      await this.estado.decrementar(doCondominio);
+    } catch (e) {
+      this.logger.warn(`teto ao vivo ilegível: ${(e as Error)?.name ?? 'Error'}`);
     }
     return false;
   }

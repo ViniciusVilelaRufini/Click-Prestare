@@ -469,6 +469,16 @@ export class RostosColecaoService implements OnModuleInit, OnModuleDestroy {
     return r.valor ? { estado: 'sim', idCondominio, foto: linha.foto_pessoa } : { estado: 'nao', idCondominio };
   }
 
+  /** Este cadastro pode ser reconhecido agora? Relê o banco: o índice da Amazon pode estar atrasado. Dúvida = não. */
+  async podeSerReconhecida(tipo: TipoPessoaColecao, id: number, idCondominio: number): Promise<boolean> {
+    try {
+      const e = await this.elegibilidade(tipo, id, new Date());
+      return e.estado === 'sim' && e.idCondominio === idCondominio;
+    } catch {
+      return false;
+    }
+  }
+
   private lerLinha(tipo: TipoPessoaColecao, id: number): Promise<any> {
     switch (tipo) {
       case 'morador':
