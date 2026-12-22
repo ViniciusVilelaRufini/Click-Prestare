@@ -33,6 +33,8 @@ export interface Malha {
   dono: number[];
   idx: number[];
   /** A cadeira anda: triângulos do índice `de` em diante, com o centro (x, z) no chão e o lado para onde está virada. */
+  /** Tela do monitor: cantos superior esquerdo, superior direito e inferior esquerdo de quem olha para ela. */
+  tela?: [Ponto, Ponto, Ponto];
   cadeira?: { de: number; centro: [number, number]; giro: number };
 }
 

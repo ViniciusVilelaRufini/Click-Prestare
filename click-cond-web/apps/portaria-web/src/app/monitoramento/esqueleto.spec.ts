@@ -37,6 +37,13 @@ describe('montarEsqueleto', () => {
     expect(Math.hypot(quadril[0] - joelho[0], quadril[2] - joelho[2])).toBeGreaterThan(0.3);
   });
 
+  it('sentado em frente à mesa, pousa as mãos escondidas nela', () => {
+    const mesa = { nome: 'Mesa', min: [-3, 0, -3] as Ponto, max: [6, 0.75, 3] as Ponto };
+    const e = montarEsqueleto(pessoa(0.5), camera, [mesa]);
+    for (const j of [JUNTA.punho, JUNTA.punho + 1]) expect(e.juntas[j][1]).toBeCloseTo(0.795, 2);
+    expect(montarEsqueleto(pessoa(0.5), camera).juntas[JUNTA.punho][1]).toBeLessThan(0.75);
+  });
+
   it('mão sem punho à vista não conta como vista', () => {
     const p = pessoa(0.95);
     p.corpo.pontos[19] = { x: 0.5, y: 0.5, m: [0.1, -0.2, -0.1], visivel: 0.95 };

@@ -23,6 +23,9 @@ const INTERVALO_QUADRO_MS = 33;
       <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'O que as câmeras veem é ao vivo. O resto do ambiente vem de fotos do local.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
+        @if (podeEspelhar) {
+          <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!espelhando()" [attr.aria-pressed]="espelhando()" (click)="alternarTela()">Minha tela no monitor</button>
+        }
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('geral')">Geral</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('alto')">Do alto</button>
         <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="olhar('dentro')">De dentro</button>
@@ -41,6 +44,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   readonly estado = signal<'carregando' | 'pronto' | 'erro'>('carregando');
   readonly soAoVivo = signal(false);
+  readonly espelhando = signal(false);
+  readonly podeEspelhar = !!navigator.mediaDevices?.getDisplayMedia;
   private readonly tela = viewChild.required<ElementRef<HTMLCanvasElement>>('tela');
 
   private palco: Palco3d | null = null;
@@ -69,6 +74,15 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   olhar(de: 'geral' | 'alto' | 'dentro' | 'volta'): void {
     this.palco?.olhar(de);
+  }
+
+  async alternarTela(): Promise<void> {
+    if (this.espelhando()) {
+      this.palco?.pararDeEspelhar();
+      this.espelhando.set(false);
+      return;
+    }
+    if (await this.palco?.espelharTela(() => this.espelhando.set(false))) this.espelhando.set(true);
   }
 
   private readonly quadro = (agora: number): void => {

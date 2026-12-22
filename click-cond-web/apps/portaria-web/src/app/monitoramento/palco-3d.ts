@@ -4,13 +4,15 @@ import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, corposNaCena } from './corpo';
-import { Acompanhamento, Esqueleto, JUNTA, montarEsqueleto } from './esqueleto';
-import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, corDaRoupa, ganhoDaCamera, ganhoPorRegiao, luzDaCena, medianaDeCor } from './luz';
+import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, montarEsqueleto } from './esqueleto';
+import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, corDaRoupa, ganhoDaCamera, ganhoPorRegiao, luzDaCena, medianaDeCor, pareceCom, realceDaPele, soCabelo } from './luz';
+import { MEDIDAS_PADRAO, Medidas, tirarMedidas } from './medidas';
 import { COR_PADRAO, Parte, Pessoa3d } from './pessoa-3d';
+import { TelaMonitor } from './tela-monitor';
 
 export const IDS: IdCamera[] = ['facial', 'webcam'];
 /** Lado da imagem do molde usada para casar a cor. */
-const LADO_LUZ = 96;
+const LADO_LUZ = 128;
 const LUZ_MS = 700;
 /** Lado da vista do molde e largura do vídeo usados para conferir se a câmera saiu do lugar. */
 const LADO_RELEVO = 160;
@@ -34,12 +36,12 @@ void main() { vUv = uv; vec4 v = viewMatrix * modelMatrix * vec4(position, 1.0);
  */
 const FRAGMENTO = `
 varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying float vDono;
-uniform sampler2D foto; uniform float soAoVivo; uniform vec3 luz;
+uniform sampler2D foto; uniform float soAoVivo; uniform float comVivo; uniform vec3 luz;
 uniform sampler2D video[2]; uniform sampler2D prof[2]; uniform sampler2D halo[2]; uniform float temGente[2]; uniform sampler2D cor[2];
 uniform vec3 pos[2]; uniform vec3 frente[2]; uniform vec3 direita[2]; uniform vec3 cima[2]; uniform float foco[2]; uniform float dist[2]; uniform float ligada[2];
 
 // Silhueta alargada e esfumada: some aos poucos, sem recorte à vista na parede.
-float semGente(sampler2D g, int i, vec2 uv) { return temGente[i] < 0.5 ? 1.0 : 1.0 - smoothstep(0.04, 0.6, texture2D(g, uv).r); }
+float semGente(sampler2D g, int i, vec2 uv) { return temGente[i] < 0.5 ? 1.0 : 1.0 - smoothstep(0.02, 0.3, texture2D(g, uv).r); }
 vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D l, int i) {
   vec3 d = vPos - pos[i];
   float z = dot(d, frente[i]);
@@ -58,13 +60,16 @@ vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D l, int i) {
     livre += step(folga, texture2D(p, c + o * 0.0016).r) * 0.2;
   }
   vec2 b = min(uv, 1.0 - uv);
-  float peso = smoothstep(0.55, 1.0, livre) * smoothstep(0.03, 0.22, vira) * smoothstep(0.0, 0.16, min(b.x, b.y)) * semGente(g, i, uv);
-  return vec4(texture2D(v, uv).rgb * texture2D(l, c).rgb * 3.0, peso);
+  float peso = smoothstep(0.55, 1.0, livre) * smoothstep(0.2, 0.45, vira) * smoothstep(0.0, 0.16, min(b.x, b.y)) * semGente(g, i, uv);
+  // Janela estourada de luz não tem o que mostrar: fica a persiana do molde.
+  vec3 viva = texture2D(v, uv).rgb; peso *= 1.0 - smoothstep(0.86, 0.97, min(viva.r, min(viva.g, viva.b)));
+  return vec4(viva * texture2D(l, c).rgb * 3.0, peso);
 }
 void main() {
   if (vDono < 0.0) discard;
   vec4 a = ver(video[0], prof[0], halo[0], cor[0], 0);
   vec4 b = ver(video[1], prof[1], halo[1], cor[1], 1);
+  a.a *= comVivo; b.a *= comVivo;
   float s = a.a + b.a;
   vec3 f = texture2D(foto, vUv).rgb;
   float cinza = dot(f, vec3(0.3, 0.59, 0.11));
@@ -77,6 +82,8 @@ void main() {
 interface Boneco {
   corpo: Pessoa3d;
   cores: Record<Parte, Cor3>;
+  medidas: Medidas;
+  medido: Set<keyof Medidas>;
   /** Partes cuja cor real já foi vista. */
   vistas: Set<Parte>;
 }
@@ -91,7 +98,7 @@ export interface EstadoDoPalco {
 /** Pontos do quadro onde se lê a cor de cada parte: entre juntas do detector (a, b, quanto anda de a para b). */
 const AMOSTRAS: Record<Parte, [number, number, number][]> = {
   cabelo: [],
-  pele: [[0, 7, 0.45], [0, 8, 0.45]],
+  pele: [[0, 7, 0.45], [0, 8, 0.45], [0, 7, 0.28], [0, 8, 0.28], [9, 7, 0.35], [10, 8, 0.35]],
   tronco: [],
   manga: [[11, 13, 0.4], [12, 14, 0.4]],
   antebraco: [[13, 15, 0.45], [14, 16, 0.45]],
@@ -116,9 +123,17 @@ export class Palco3d {
   private readonly profundidades: THREE.WebGLRenderTarget[];
   private readonly uniformes: Record<string, THREE.IUniform>;
   private molde: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
-  private cadeira: { malha: THREE.Mesh; casa: NonNullable<Malha['cadeira']>; x: number; z: number; giro: number } | null = null;
+  private cadeira: { malha: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; casa: NonNullable<Malha['cadeira']>; x: number; z: number; giro: number } | null = null;
   private sombraDaCadeira = [0, 0, 0];
+  /** A cadeira está onde o molde diz? Se alguém a levou, ela não tampa mais a vista das câmeras. */
+  private cadeiraNoLugar = true;
+  private foraDoLugar = 0;
+  /** O que cada câmera vê do molde com a cadeira e sem ela. */
+  private readonly semCadeira: (Uint8Array | null)[] = [null, null];
   private temFoto = false;
+  private leuAgora = false;
+  private readonly monitor = new TelaMonitor();
+  private texturaDoMonitor: THREE.CanvasTexture | null = null;
 
   private readonly acompanha = new Acompanhamento();
   private readonly pessoas = new Map<number, Boneco>();
@@ -146,7 +161,7 @@ export class Palco3d {
   /** Achou a câmera longe do lugar: confirma nas próximas sem esperar a vez. */
   private readonly procurando = [false, false];
   private readonly amostraFina = Object.assign(document.createElement('canvas'), { width: LARG_RELEVO, height: 144 }).getContext('2d', { willReadFrequently: true });
-  private readonly amostra = Object.assign(document.createElement('canvas'), { width: 160, height: 90 }).getContext('2d', { willReadFrequently: true });
+  private readonly amostra = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }).getContext('2d', { willReadFrequently: true });
 
   constructor(
     private readonly tela: HTMLCanvasElement,
@@ -198,6 +213,7 @@ export class Palco3d {
       dist: { value: [0, 0] },
       ligada: { value: [0, 0] },
       cor: { value: this.correcoes },
+      corGeral: { value: IDS.map(() => new THREE.Vector3(1, 1, 1)) },
       luz: { value: new THREE.Vector3(1, 1, 1) },
       soAoVivo: { value: 0 },
     };
@@ -218,26 +234,38 @@ export class Palco3d {
     g.setIndex(m.idx);
     const foto = this.guardar(await new THREE.TextureLoader().loadAsync(this.cena.molde.textura));
     foto.anisotropy = 8;
-    const mat = this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: FRAGMENTO, uniforms: { ...this.uniformes, foto: { value: foto } } }));
+    const mat = this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: FRAGMENTO, uniforms: { ...this.uniformes, foto: { value: foto }, comVivo: { value: 1 } } }));
     this.molde = new THREE.Mesh(g, mat);
     this.molde.frustumCulled = false;
     if (m.cadeira) {
       const c = this.guardar(g.clone());
       c.setDrawRange(m.cadeira.de, Infinity);
       g.setDrawRange(0, m.cadeira.de);
-      const malha = new THREE.Mesh(c, mat);
+      const malha = new THREE.Mesh(c, this.guardar(mat.clone()));
+      malha.material.uniforms = { ...mat.uniforms, comVivo: { value: 1 } }; // o resto é o mesmo do molde
       malha.frustumCulled = false;
       const [x, z] = m.cadeira.centro;
       this.cadeira = { malha, casa: m.cadeira, x, z, giro: m.cadeira.giro };
       this.sombraDaCadeira = [x, z, m.cadeira.giro];
       this.mundo.add(malha);
     }
+    if (m.tela) this.ligarMonitor(m.tela);
     this.temFoto = true;
     IDS.forEach((_, i) => this.apontar(i, this.cameras[IDS[i]]));
     this.mundo.add(this.molde);
   }
 
+  /** Mostra no monitor da cena a tela que a pessoa escolher. */
+  espelharTela(aoParar: () => void): Promise<boolean> {
+    return this.monitor.espelhar(aoParar);
+  }
+
+  pararDeEspelhar(): void {
+    this.monitor.parar();
+  }
+
   fechar(): void {
+    this.monitor.parar();
     this.pessoas.forEach((p) => p.corpo.dispose());
     this.descartar.forEach((d) => d.dispose());
     this.render.dispose();
@@ -286,9 +314,37 @@ export class Palco3d {
       this.alinhar(this.vezDeAlinhar, e);
     }
     this.lerPessoas(e, agora);
+    const quadros = IDS.map((id) => ({ nome: id === 'facial' ? 'Terminal facial' : 'Webcam', fonte: this.fontes[id], noAr: e.noAr[id] }));
+    if (this.texturaDoMonitor && this.monitor.desenhar(quadros, agora)) this.texturaDoMonitor.needsUpdate = true;
     this.camera.updateMatrixWorld();
-    for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.corpo.atualizar(p, this.pessoas.get(p.id)!.cores, this.luz, this.camera, h * dpr);
+    for (const p of this.acompanha.pessoas) {
+      const b = this.pessoas.get(p.id);
+      if (!b) continue;
+      b.corpo.atualizar(p, b.cores, b.vistas.has('pele') ? realceDaPele(b.cores.pele) : [1, 1, 1], b.medidas, this.luz, this.camera, h * dpr);
+      if (this.leuAgora && p.vistaEm === agora && p.esqueleto.visto[JUNTA.cabeca] > 0.5) b.corpo.lembrar(this.render);
+    }
     this.render.render(this.mundo, this.camera);
+  }
+
+  private ligarMonitor([se, sd, ie]: [Ponto, Ponto, Ponto]): void {
+    const g = this.guardar(new THREE.BufferGeometry());
+    const id = sd.map((v, i) => v + ie[i] - se[i]);
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...se, ...sd, ...ie, ...id], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
+    g.setIndex([0, 2, 1, 1, 2, 3]);
+    const t = this.guardar(new THREE.CanvasTexture(this.monitor.canvas));
+    t.anisotropy = 8;
+    this.texturaDoMonitor = t;
+    const mat = this.guardar(
+      new THREE.ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec2 vUv; uniform sampler2D tela; void main() { gl_FragColor = vec4(texture2D(tela, vUv).rgb, 1.0); }',
+        uniforms: { tela: { value: t } },
+      }),
+    );
+    const m = new THREE.Mesh(g, mat);
+    m.frustumCulled = false;
+    this.mundo.add(m);
   }
 
   private guardar<T extends { dispose(): void }>(d: T): T {
@@ -307,14 +363,15 @@ export class Palco3d {
     const olho = new THREE.PerspectiveCamera(CAMPO_VISTA, 1, 0.05, 40);
     olho.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...b.direita), new THREE.Vector3(...b.cima), new THREE.Vector3(...b.frente).negate()));
     olho.position.set(...c.posicao);
-    this.vista(olho, this.profundidades[i], 'varying float vZ; void main() { gl_FragColor = vec4(vZ, 0.0, 0.0, 1.0); }', THREE.DoubleSide, 1000);
-    this.moldeVisto[i] = this.moldeDaqui(olho, LADO_LUZ, 2);
-    this.relevos[i] = relevo(this.moldeDaqui(olho, LADO_RELEVO, 1), LADO_RELEVO, LADO_RELEVO);
+    this.vista(olho, this.profundidades[i], 'varying float vZ; void main() { gl_FragColor = vec4(vZ, 0.0, 0.0, 1.0); }', THREE.DoubleSide, 1000, this.cadeiraNoLugar);
+    this.moldeVisto[i] = this.moldeDaqui(olho, LADO_LUZ, 2, true);
+    this.semCadeira[i] = this.moldeDaqui(olho, LADO_LUZ, 2, false);
+    this.relevos[i] = relevo(this.moldeDaqui(olho, LADO_RELEVO, 1, this.cadeiraNoLugar), LADO_RELEVO, LADO_RELEVO);
   }
 
-  private moldeDaqui(olho: THREE.Camera, lado: number, borra: number): Uint8Array {
+  private moldeDaqui(olho: THREE.Camera, lado: number, borra: number, comCadeira: boolean): Uint8Array {
     const alvo = new THREE.WebGLRenderTarget(lado, lado);
-    this.vista(olho, alvo, `varying vec2 vUv; uniform sampler2D foto; void main() { gl_FragColor = vec4(texture2D(foto, vUv, ${borra.toFixed(1)}).rgb, 1.0); }`, THREE.FrontSide, 0);
+    this.vista(olho, alvo, `varying vec2 vUv; uniform sampler2D foto; void main() { gl_FragColor = vec4(texture2D(foto, vUv, ${borra.toFixed(1)}).rgb, 1.0); }`, THREE.FrontSide, 0, comCadeira);
     const px = new Uint8Array(lado * lado * 4);
     this.render.readRenderTargetPixels(alvo, 0, 0, lado, lado, px);
     alvo.dispose();
@@ -342,10 +399,10 @@ export class Palco3d {
     this.apontar(i, this.cameras[id]);
   }
 
-  private vista(olho: THREE.Camera, alvo: THREE.WebGLRenderTarget, fragmentShader: string, side: THREE.Side, vazio: number): void {
+  private vista(olho: THREE.Camera, alvo: THREE.WebGLRenderTarget, fragmentShader: string, side: THREE.Side, vazio: number, comCadeira: boolean): void {
     const mat = new THREE.ShaderMaterial({ vertexShader: VERTICE_VISTA, fragmentShader, side, uniforms: { foto: this.molde!.material.uniforms['foto'] } });
     const cena = new THREE.Scene();
-    for (const de of [this.molde!, this.cadeira?.malha]) {
+    for (const de of [this.molde!, comCadeira ? this.cadeira?.malha : null]) {
       if (!de) continue;
       const m = new THREE.Mesh(de.geometry, mat);
       m.matrixAutoUpdate = false;
@@ -365,8 +422,10 @@ export class Palco3d {
   private casarLuz(e: EstadoDoPalco): void {
     if (!this.amostra || !this.temFoto) return;
     const { width: W, height: H } = this.amostra.canvas;
+    const votos = { la: 0, fora: 0 };
     IDS.forEach((id, i) => {
-      const molde = this.moldeVisto[i];
+      const sem = this.semCadeira[i];
+      const molde = this.cadeiraNoLugar ? this.moldeVisto[i] : sem;
       if (!e.noAr[id] || !molde) {
         this.ganhos[i] = null;
         return;
@@ -375,6 +434,7 @@ export class Palco3d {
       const px = this.amostra!.getImageData(0, 0, W, H).data;
       const c = this.cameras[id];
       const l = e.corpos[id];
+      const gente = l?.corpos.length ? emTorno(l) : null;
       const vista = new Uint8Array(molde.length);
       for (let k = 0; k < LADO_LUZ * LADO_LUZ; k++) {
         const nx = (((k % LADO_LUZ) + 0.5) / LADO_LUZ - 0.5) * 2 * MEIO_CAMPO;
@@ -384,10 +444,11 @@ export class Palco3d {
         const f = c.foco * (1 + c.distorcao * r2);
         const [x, y] = [0.5 + (f * nx) / 1280, 0.5 - (f * ny) / 720];
         if (x <= 0 || x >= 1 || y <= 0 || y >= 1) continue;
-        if (l?.corpos.length && l.mascara[Math.floor(y * l.alt) * l.larg + Math.floor(x * l.larg)] > 20) continue;
+        if (gente && gente[Math.floor(y * HALO[1]) * HALO[0] + Math.floor(x * HALO[0])] > 76) continue; // mede tudo o que aparece
         const o = (Math.floor(y * H) * W + Math.floor(x * W)) * 4;
         vista.set([px[o], px[o + 1], px[o + 2], 255], k * 4);
       }
+      if (this.moldeVisto[i] && sem) contarCadeira(vista, this.moldeVisto[i]!, sem, this.ganhos[i], votos);
       const g = ganhoDaCamera(vista, molde);
       const antes = this.ganhos[i];
       if (!g) return;
@@ -396,8 +457,10 @@ export class Palco3d {
       const r = this.porRegiao[i];
       this.porRegiao[i] = r ? r.map((v, k) => misturar(v, regioes[k], 0.35)) : regioes;
     });
+    this.conferirCadeira(votos);
     this.luz = luzDaCena(this.ganhos);
     (this.uniformes['luz'].value as THREE.Vector3).set(...this.luz);
+    this.ganhos.forEach((g, i) => (this.uniformes['corGeral'].value as THREE.Vector3[])[i].set(...(this.luz.map((v, k) => v / (g?.[k] ?? 1)) as Cor3)));
     this.correcoes.forEach((t, i) => {
       const d = t.image.data as Uint8Array;
       this.porRegiao[i]?.forEach((g, k) => g.forEach((v, c) => (d[k * 4 + c] = Math.min(255, ((this.luz[c] / v) * 255) / 3))));
@@ -405,8 +468,21 @@ export class Palco3d {
     });
   }
 
+  /** Muda de ideia só depois de três leituras iguais. Pouco dela à vista: continua como estava. */
+  private conferirCadeira({ la, fora }: { la: number; fora: number }): void {
+    if (!this.cadeira || la + fora < 40) return;
+    const esta = la >= fora;
+    this.foraDoLugar = esta === this.cadeiraNoLugar ? 0 : this.foraDoLugar + 1;
+    if (this.foraDoLugar < 3) return;
+    this.foraDoLugar = 0;
+    this.cadeiraNoLugar = esta;
+    this.cadeira.malha.material.uniforms['comVivo'].value = esta ? 1 : 0;
+    IDS.forEach((id, i) => this.apontar(i, this.cameras[id]));
+  }
+
   private lerPessoas(e: EstadoDoPalco, agora: number): void {
     let mudou = false;
+    this.leuAgora = false;
     IDS.forEach((id, i) => {
       const l = e.corpos[id];
       if (l === this.lidas[i]) return;
@@ -416,16 +492,23 @@ export class Palco3d {
       if (l?.corpos.length) this.atualizarImagens(i, l);
     });
     if (mudou) {
+      this.leuAgora = true;
       const cena = { ...this.cena, cameras: this.cameras };
       const achados = corposNaCena(e.corpos, cena);
-      const ids = this.acompanha.ler(achados.map((p) => montarEsqueleto(p, this.cameras[p.de])), agora);
+      const esqueletos = achados.map((p) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas));
+      const ids = this.acompanha.ler(esqueletos, agora);
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
       const soRosto = (id: IdCamera) => (e.corpos[id]?.corpos.length ? [] : e.rostos[id]);
       const rostos = pessoasNaCena({ facial: soRosto('facial'), webcam: soRosto('webcam') }, cena);
       this.acompanha.ler(rostos.filter((r) => !this.acompanha.pessoas.some((p) => p.vistaEm === agora && perto(p.esqueleto, r))).map((r) => emPe(r)), agora);
       achados.forEach((p, k) => {
         const leitura = e.corpos[p.de]!;
-        this.lerCores(IDS.indexOf(p.de), leitura, p.corpo.pontos, this.pessoa(ids[k]));
+        const b = this.pessoa(ids[k]);
+        this.lerCores(IDS.indexOf(p.de), leitura, p.corpo.pontos, b);
+        for (const [nome, v] of Object.entries(tirarMedidas(leitura, p.corpo.pontos, esqueletos[k], this.cameras[p.de])) as [keyof Medidas, number][]) {
+          b.medidas[nome] += (v - b.medidas[nome]) * (b.medido.has(nome) ? 0.08 : 1);
+          b.medido.add(nome);
+        }
       });
     }
     this.acompanha.andar(agora);
@@ -465,7 +548,7 @@ export class Palco3d {
   private pessoa(id: number): Boneco {
     let p = this.pessoas.get(id);
     if (!p) {
-      p = { corpo: new Pessoa3d(this.uniformes), cores: structuredClone(COR_PADRAO), vistas: new Set() };
+      p = { corpo: new Pessoa3d(this.uniformes), cores: structuredClone(COR_PADRAO), medidas: { ...MEDIDAS_PADRAO }, medido: new Set(), vistas: new Set() };
       this.pessoas.set(id, p);
       this.mundo.add(p.corpo.grupo);
     }
@@ -499,12 +582,14 @@ export class Palco3d {
     const cor = (x: number, y: number): Cor3 | null => {
       if (x <= 0 || x >= 1 || y <= 0 || y >= 1 || l.mascara[Math.floor(y * l.alt) * l.larg + Math.floor(x * l.larg)] < 160) return null;
       const o = (Math.floor(y * H) * W + Math.floor(x * W)) * 4;
-      return [0, 1, 2].map((k) => px[o + k] / 255 / (this.ganhos[i]?.[k] ?? 1)) as Cor3;
+      // O mesmo ganho que a imagem da pessoa recebe: senão a parte escondida destoa da que aparece.
+      const g = this.ganhos[i];
+      return [0, 1, 2].map((k) => px[o + k] / 255 / (g?.[k] ?? 1)) as Cor3;
     };
     const juntar = (parte: Parte, lidas: (Cor3 | null)[]) => {
       const ha = lidas.filter((v): v is Cor3 => !!v);
       if (!ha.length) return;
-      const roupa = parte !== 'pele' && parte !== 'antebraco' && parte !== 'cabelo';
+      const roupa = parte !== 'pele' && parte !== 'cabelo';
       const m = roupa ? corDaRoupa(ha, b.vistas.has('pele') ? b.cores.pele : null) : medianaDeCor(ha);
       b.cores[parte] = misturar(b.cores[parte], m, b.vistas.has(parte) ? 0.1 : 1);
       b.vistas.add(parte);
@@ -521,15 +606,34 @@ export class Palco3d {
       const larg = Math.abs(se.x - sd.x) * (1280 / 720);
       const beirada = [0.08, 0.16, 0.24].flatMap((k) => [0.06, 0.16, 0.84, 0.94].map((t) => cor(se.x + (sd.x - se.x) * t, (se.y + sd.y) / 2 + larg * k)));
       const mangas = ([[11, 13], [12, 14]] as const).flatMap(([o, c]) => (pontos[c].visivel > 0.5 ? [0.25, 0.4].map((k) => cor(pontos[o].x + (pontos[c].x - pontos[o].x) * k, pontos[o].y + (pontos[c].y - pontos[o].y) * k)) : []));
-      juntar('tronco', larg > 0.12 ? [...beirada, ...mangas] : TRONCO_DE_LADO.map(([a, b, k]) => (pontos[b].visivel > 0.5 ? cor(pontos[a].x + (pontos[b].x - pontos[a].x) * k, pontos[a].y + (pontos[b].y - pontos[a].y) * k) : null)));
+      juntar('tronco', larg > 0.12 ? [...beirada, ...mangas] : [...mangas, ...mangas, ...TRONCO_DE_LADO.map(([a, b, k]) => (pontos[b].visivel > 0.5 ? cor(pontos[a].x + (pontos[b].x - pontos[a].x) * k, pontos[a].y + (pontos[b].y - pontos[a].y) * k) : null))]);
+    }
+    // Calça ou short: logo abaixo do quadril, que aparece mesmo quando as pernas não cabem no quadro.
+    const [qe, qd] = [pontos[23], pontos[24]];
+    if (se && sd && qe && qd && Math.min(qe.visivel, qd.visivel) > 0.6) {
+      const desce = (qe.y + qd.y - se.y - sd.y) / 2;
+      juntar('coxa', [0.12, 0.2, 0.28].flatMap((k) => [0.15, 0.5, 0.85].map((t) => cor(qe.x + (qd.x - qe.x) * t, qe.y + (qd.y - qe.y) * t + desce * k))));
     }
     for (const [parte, de] of [['manga', 'tronco'], ['perna', 'coxa']] as const) if (!b.vistas.has(parte) && b.vistas.has(de)) b.cores[parte] = b.cores[de];
+    // Antebraço que ninguém viu, ou de quem está com o braço à mostra: pele, como a do rosto.
+    const f = realceDaPele(b.vistas.has('pele') ? b.cores.pele : null);
+    const pele = b.cores.pele.map((v, k) => v * f[k]) as Cor3;
+    const semCamisa = b.vistas.has('tronco') && pareceCom(b.cores.tronco, pele, 0.2);
+    if (semCamisa && !b.vistas.has('perna')) b.cores.perna = pele; // sem camisa: short, não calça
+    if (!b.vistas.has('antebraco') || (b.vistas.has('manga') && pareceCom(b.cores.manga, pele))) b.cores.antebraco = pele;
     const [n, oe, od] = [pontos[0], pontos[7], pontos[8]];
     if (n && oe && od && Math.max(oe.visivel, od.visivel) > 0.5) {
       const [mx, my] = [(oe.x + od.x) / 2, (oe.y + od.y) / 2];
       const [qx, qy] = [(pontos[9]?.x ?? n.x) / 2 + (pontos[10]?.x ?? n.x) / 2, (pontos[9]?.y ?? n.y) / 2 + (pontos[10]?.y ?? n.y) / 2];
       const [ex, ey] = [(pontos[2]?.x ?? mx) / 2 + (pontos[5]?.x ?? mx) / 2, (pontos[2]?.y ?? my) / 2 + (pontos[5]?.y ?? my) / 2];
-      juntar('cabelo', [1.0, 1.15, 1.3].map((k) => cor(mx + (ex - qx) * k, my + (ey - qy) * k)));
+      // Dos olhos para cima até sair da silhueta: o cabelo está logo abaixo do topo, seja qual for a altura da câmera.
+      const naPessoa = (k: number) => l.mascara[Math.floor((ey + (ey - qy) * k) * l.alt) * l.larg + Math.floor((ex + (ex - qx) * k) * l.larg)] >= 160;
+      let topo = 0.5;
+      while (topo < 4 && naPessoa(topo + 0.05)) topo += 0.05;
+      const lidas = [0.94, 0.9, 0.85, 0.78, 0.7].map((k) => cor(ex + (ex - qx) * topo * k, ey + (ey - qy) * topo * k)).filter((v): v is Cor3 => !!v);
+      const fios = b.vistas.has('pele') ? soCabelo(lidas, b.cores.pele) : [];
+      if (fios.length) juntar('cabelo', fios);
+      else if (lidas.length && b.vistas.has('pele') && !b.vistas.has('cabelo')) b.cores.cabelo = medianaDeCor(lidas); // careca, até que se veja cabelo
     }
   }
 
@@ -537,6 +641,17 @@ export class Palco3d {
     const m = new THREE.Mesh(this.guardar(new THREE.SphereGeometry(0.022, 16, 12)), this.guardar(new THREE.MeshBasicMaterial({ color: '#ffc83d' })));
     m.position.set(...p);
     this.mundo.add(m);
+  }
+}
+
+/** Nos pontos em que a cadeira tamparia o fundo, a câmera vê a cadeira ou o que está atrás dela? */
+function contarCadeira(vista: Uint8Array, com: Uint8Array, sem: Uint8Array, g: Cor3 | null, votos: { la: number; fora: number }): void {
+  for (let i = 0; i < vista.length; i += 4) {
+    if (!vista[i + 3] || !com[i + 3] || !sem[i + 3]) continue;
+    const dif = (m: Uint8Array) => [0, 1, 2].reduce((s, k) => s + Math.abs(vista[i + k] / (g?.[k] ?? 1) - m[i + k]), 0);
+    if ([0, 1, 2].reduce((s, k) => s + Math.abs(com[i + k] - sem[i + k]), 0) < 120) continue;
+    if (dif(com) <= dif(sem)) votos.la++;
+    else votos.fora++;
   }
 }
 
@@ -562,9 +677,10 @@ function emPe(cabeca: Ponto): Esqueleto {
     ? [...par(0.74, 0.1), ...par(0.74, 0.12, 0.42), [x + 0.44, 0.08, z - 0.12] as Ponto, [x + 0.44, 0.08, z + 0.12] as Ponto, [x + 0.6, 0.03, z - 0.12] as Ponto, [x + 0.6, 0.03, z + 0.12] as Ponto]
     : [...par(0.72, 0.1), ...par(1.12, 0.1), ...par(1.54, 0.1), ...par(1.59, 0.1, 0.15)];
   return {
-    juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas],
-    visto: new Array(18).fill(0),
+    juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas, ...par(0.81, 0.17, 0.1)],
+    visto: new Array(TOTAL_JUNTAS).fill(0),
     escala: 1,
+    cos: 0.045,
   };
 }
 
@@ -582,8 +698,7 @@ export function emTorno(l: Pick<LeituraCorpos, 'mascara' | 'larg' | 'alt'>): Uin
   const [W, H] = HALO;
   let v = new Float32Array(W * H);
   for (let i = 0; i < v.length; i++) v[i] = l.mascara[Math.floor((((i / W) | 0) + 0.5) * (l.alt / H)) * l.larg + Math.floor(((i % W) + 0.5) * (l.larg / W))];
-  const R = 3;
-  for (const alarga of [true, false, false]) for (const [passo, n] of [[1, W], [W, H]]) {
+  for (const [alarga, R] of [[true, 5], [false, 3], [false, 3]] as const) for (const [passo, n] of [[1, W], [W, H]]) {
     const s = new Float32Array(v.length);
     for (let i = 0; i < v.length; i++) {
       const k = Math.floor(i / passo) % n;

@@ -1,4 +1,4 @@
-import { REGIOES, corDaRoupa, ganhoDaCamera, ganhoPorRegiao, luzDaCena } from './luz';
+import { REGIOES, corDaRoupa, ganhoDaCamera, ganhoPorRegiao, luzDaCena, realceDaPele, soCabelo } from './luz';
 
 const imagem = (lado: number, cor: (i: number) => [number, number, number]) => {
   const v = new Uint8Array(lado * lado * 4);
@@ -38,5 +38,28 @@ describe('luz da cena', () => {
     expect(Math.abs(r - b)).toBeLessThan(0.08);
     const vermelha = corDaRoupa([[0.8, 0.1, 0.1]], [0.74, 0.58, 0.48]);
     expect(vermelha[0]).toBeGreaterThan(vermelha[1] * 5);
+  });
+
+  it('roupa cinza continua cinza mesmo com o rosto avermelhado', () => {
+    const c = corDaRoupa([[0.3, 0.3, 0.3]], [0.41, 0.16, 0.115]);
+    expect(Math.max(...c) - Math.min(...c)).toBeLessThan(0.01);
+  });
+
+  it('sem camisa, o corpo fica com a mesma cor do rosto', () => {
+    const pele: [number, number, number] = [0.41, 0.16, 0.115];
+    const f = realceDaPele(pele);
+    corDaRoupa([pele], pele).forEach((v, k) => expect(v).toBeCloseTo(pele[k] * f[k]));
+  });
+
+  it('leitura do cabelo que cai na testa não conta', () => {
+    expect(soCabelo([[0.4, 0.16, 0.11], [0.05, 0.03, 0.03], [0.6, 0.5, 0.2]], [0.41, 0.16, 0.115])).toEqual([[0.05, 0.03, 0.03]]);
+  });
+
+  it('a pele avermelhada pela tela volta ao tom natural sem ficar mais clara', () => {
+    const pele = [0.41, 0.16, 0.115];
+    const certa = realceDaPele([0.41, 0.16, 0.115]).map((v, k) => v * pele[k]);
+    expect(certa[0] / certa[2]).toBeLessThan(2.6);
+    expect(certa[0] + certa[1] + certa[2]).toBeCloseTo(0.685);
+    expect(realceDaPele(null)).toEqual([1, 1, 1]);
   });
 });
