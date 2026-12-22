@@ -1,6 +1,6 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, input, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, input, output, signal, viewChild } from '@angular/core';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
-import { Cena, IdCamera } from './cena';
+import { Cena, IdCamera, Ponto } from './cena';
 import { LeituraCorpos } from './corpo';
 import { Palco3d } from './palco-3d';
 
@@ -12,7 +12,7 @@ const INTERVALO_QUADRO_MS = 33;
   standalone: true,
   template: `
     <div class="relative aspect-[4/3] min-[760px]:aspect-[21/9] bg-black overflow-hidden">
-      <canvas #tela class="absolute inset-0 w-full h-full touch-none" aria-label="Visão 3D do local com as câmeras unidas"></canvas>
+      <canvas #tela class="absolute inset-0 w-full h-full touch-none" [class.cursor-pointer]="sobrePessoa()" aria-label="Visão 3D do local com as câmeras unidas" (pointerdown)="apertou($event)" (pointerup)="soltou($event)" (pointermove)="passou($event)"></canvas>
       @if (estado() === 'carregando') {
         <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Montando o ambiente…</p>
       } @else if (estado() === 'erro') {
@@ -20,7 +20,7 @@ const INTERVALO_QUADRO_MS = 33;
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'O que as câmeras veem é ao vivo. O resto do ambiente vem de fotos do local.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Clique numa pessoa para ver o rosto dela. As pessoas são ao vivo; o ambiente vem de fotos do local.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
         @if (podeEspelhar) {
@@ -41,6 +41,11 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   readonly noAr = input.required<Record<IdCamera, boolean>>();
   readonly rostos = input.required<Record<IdCamera, RostoNoQuadro[]>>();
   readonly corpos = input.required<Record<IdCamera, LeituraCorpos | null>>();
+
+  /** Clicaram numa pessoa: onde está a cabeça dela na cena. */
+  readonly pessoa = output<Ponto>();
+  readonly sobrePessoa = signal(false);
+  private aperto: { x: number; y: number } | null = null;
 
   readonly estado = signal<'carregando' | 'pronto' | 'erro'>('carregando');
   readonly soAoVivo = signal(false);
@@ -70,6 +75,27 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.destruida = true;
     cancelAnimationFrame(this.pedido);
     this.palco?.fechar();
+  }
+
+  private em(e: PointerEvent): Ponto | null {
+    const r = this.tela().nativeElement.getBoundingClientRect();
+    return this.palco?.pessoaEm((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
+  }
+
+  apertou(e: PointerEvent): void {
+    this.aperto = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  }
+
+  /** Arrastar gira a vista; só o clique parado escolhe a pessoa. */
+  soltou(e: PointerEvent): void {
+    const parado = this.aperto && Math.hypot(e.clientX - this.aperto.x, e.clientY - this.aperto.y) < 6;
+    this.aperto = null;
+    const cabeca = parado ? this.em(e) : null;
+    if (cabeca) this.pessoa.emit(cabeca);
+  }
+
+  passou(e: PointerEvent): void {
+    if (!e.buttons) this.sobrePessoa.set(!!this.em(e));
   }
 
   olhar(de: 'geral' | 'alto' | 'dentro' | 'volta'): void {

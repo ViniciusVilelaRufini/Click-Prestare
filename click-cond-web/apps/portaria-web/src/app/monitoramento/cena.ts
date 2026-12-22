@@ -85,3 +85,14 @@ export function pessoasNaCena(rostos: Record<IdCamera, RostoNoQuadro[]>, cena: C
   }
   return achadas.map((a) => a.p);
 }
+
+/** Onde a câmera vê o ponto da cena, no quadro de 0 a 1 (pode cair fora dele). null = atrás da câmera. */
+export function noQuadroDaCamera(p: Ponto, c: CameraCalibrada): [number, number] | null {
+  const { frente, direita, cima } = baseDaCamera(c);
+  const em = (e: Ponto) => e.reduce((s, v, i) => s + v * (p[i] - c.posicao[i]), 0);
+  const z = em(frente);
+  if (z < 0.05) return null;
+  const [u, v] = [em(direita) / z, em(cima) / z];
+  const k = 1 + c.distorcao * (u * u + v * v);
+  return [0.5 + (c.foco * u * k) / 1280, 0.5 - (c.foco * v * k) / 720];
+}

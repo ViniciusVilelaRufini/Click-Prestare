@@ -291,6 +291,22 @@ export class Palco3d {
     this.controles.update();
   }
 
+  /** Cabeça da pessoa desenhada sob o ponto da tela (0 a 1); com duas, a mais próxima de quem olha. */
+  pessoaEm(x: number, y: number): Ponto | null {
+    const ha = this.acompanha.pessoas.flatMap((p) => {
+      const j = p.esqueleto.juntas;
+      const v = new THREE.Vector3();
+      const naTela = j.map((q) => v.set(...q).project(this.camera).toArray()).filter((q) => q[2] < 1);
+      if (naTela.length < 2 || p.presenca < 0.2) return [];
+      const [xs, ys] = [0, 1].map((k) => naTela.map((q) => (k ? 0.5 - q[1] / 2 : 0.5 + q[0] / 2)));
+      const longe = this.camera.position.distanceTo(v.set(...j[JUNTA.cabeca]));
+      const folga = 0.14 / (longe * 2 * Math.tan((this.camera.fov * Math.PI) / 360));
+      const dentro = x > Math.min(...xs) - folga / this.camera.aspect && x < Math.max(...xs) + folga / this.camera.aspect && y > Math.min(...ys) - folga && y < Math.max(...ys) + folga;
+      return dentro ? [{ cabeca: j[JUNTA.cabeca], longe }] : [];
+    });
+    return ha.sort((a, b) => a.longe - b.longe)[0]?.cabeca ?? null;
+  }
+
   desenhar(e: EstadoDoPalco, agora: number): void {
     const { clientWidth: w, clientHeight: h } = this.tela;
     if (!w || !h) return;
