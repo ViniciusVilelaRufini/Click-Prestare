@@ -1,0 +1,81 @@
+import { signal } from '@angular/core';
+import { EstadoCamera } from './fonte-camera';
+
+const MOTIVOS: Record<string, string> = {
+  NotAllowedError: 'O navegador bloqueou a câmera. Libere no cadeado ao lado do endereço e tente de novo.',
+  NotFoundError: 'Nenhuma webcam encontrada neste computador.',
+  NotReadableError: 'A webcam está em uso por outro programa. Feche-o e tente de novo.',
+  OverconstrainedError: 'A webcam escolhida não está mais conectada. Escolha outra.',
+};
+
+/** Webcam deste computador, mostrada num <video>. A imagem não sai do navegador. */
+export class FonteWebcam {
+  readonly estado = signal<EstadoCamera>('desligada');
+  readonly motivo = signal('');
+  readonly tamanho = signal({ w: 1280, h: 720 });
+  readonly aparelhos = signal<{ id: string; nome: string }[]>([]);
+  readonly escolhido = signal('');
+
+  private fluxo: MediaStream | null = null;
+  /** Muda a cada ligar/desligar: a permissão pode ser aceita depois de a pessoa já ter saído da tela. */
+  private geracao = 0;
+
+  async iniciar(video: HTMLVideoElement, id = ''): Promise<boolean> {
+    this.parar();
+    const minha = this.geracao;
+    this.estado.set('conectando');
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('sem suporte');
+      const fluxo = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, ...(id ? { deviceId: { exact: id } } : {}) },
+      });
+      if (minha !== this.geracao) {
+        fluxo.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      this.fluxo = fluxo;
+      const trilha = fluxo.getVideoTracks()[0];
+      trilha?.addEventListener('ended', () => {
+        if (minha === this.geracao) this.falhar('A webcam foi desconectada.');
+      });
+      video.srcObject = fluxo;
+      await video.play();
+      if (minha !== this.geracao) return false;
+      this.tamanho.set({ w: video.videoWidth || 1280, h: video.videoHeight || 720 });
+      this.escolhido.set(trilha?.getSettings().deviceId ?? id);
+      this.estado.set('ao_vivo');
+      await this.listar();
+      return true;
+    } catch (e) {
+      if (minha !== this.geracao) return false;
+      this.falhar(MOTIVOS[(e as Error)?.name] ?? 'Não consegui abrir a webcam.');
+      return false;
+    }
+  }
+
+  parar(): void {
+    this.geracao++;
+    this.soltar();
+    this.estado.set('desligada');
+    this.motivo.set('');
+  }
+
+  private falhar(motivo: string): void {
+    this.soltar();
+    this.estado.set('sem_sinal');
+    this.motivo.set(motivo);
+  }
+
+  private soltar(): void {
+    this.fluxo?.getTracks().forEach((t) => t.stop());
+    this.fluxo = null;
+  }
+
+  private async listar(): Promise<void> {
+    const todos = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    this.aparelhos.set(
+      todos.filter((d) => d.kind === 'videoinput').map((d, i) => ({ id: d.deviceId, nome: d.label || `Câmera ${i + 1}` })),
+    );
+  }
+}

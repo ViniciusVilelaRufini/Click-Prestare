@@ -211,6 +211,14 @@ export const appRoutes: Route[] = [
           ),
       },
       {
+        path: 'monitoramento',
+        title: 'Monitoramento',
+        loadComponent: () =>
+          import('./monitoramento/monitoramento-page.component').then(
+            (m) => m.MonitoramentoPageComponent,
+          ),
+      },
+      {
         // A Saúde do condomínio mora em Configurações (aba "Saúde do condomínio"): link antigo e favoritos caem lá.
         path: 'saude',
         redirectTo: '/configuracoes?aba=saude',

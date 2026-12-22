@@ -1,0 +1,45 @@
+import { FonteWebcam } from './fonte-webcam';
+
+const video = () => ({ play: async () => undefined, videoWidth: 640, videoHeight: 480, srcObject: null }) as unknown as HTMLVideoElement;
+
+describe('FonteWebcam', () => {
+  const trilha = { stop: jest.fn(), addEventListener: jest.fn(), getSettings: () => ({ deviceId: 'cam1' }) };
+  const fluxo = { getTracks: () => [trilha], getVideoTracks: () => [trilha] };
+  const getUserMedia = jest.fn();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'cam1', label: 'Integrada' }] },
+    });
+  });
+
+  it('liga, lista as câmeras e apaga a luz da webcam ao parar', async () => {
+    getUserMedia.mockResolvedValue(fluxo);
+    const w = new FonteWebcam();
+    expect(await w.iniciar(video())).toBe(true);
+    expect([w.estado(), w.escolhido(), w.aparelhos()[0].nome]).toEqual(['ao_vivo', 'cam1', 'Integrada']);
+    w.parar();
+    expect(trilha.stop).toHaveBeenCalled();
+  });
+
+  it('permissão aceita depois de sair da tela não deixa a webcam ligada', async () => {
+    let aceitar!: (f: unknown) => void;
+    getUserMedia.mockReturnValue(new Promise((r) => (aceitar = r)));
+    const w = new FonteWebcam();
+    const p = w.iniciar(video());
+    w.parar();
+    aceitar(fluxo);
+    expect(await p).toBe(false);
+    expect(trilha.stop).toHaveBeenCalled();
+    expect(w.estado()).toBe('desligada');
+  });
+
+  it('permissão negada explica o que fazer', async () => {
+    getUserMedia.mockRejectedValue(Object.assign(new Error(), { name: 'NotAllowedError' }));
+    const w = new FonteWebcam();
+    expect(await w.iniciar(video())).toBe(false);
+    expect(w.motivo()).toContain('bloqueou a câmera');
+  });
+});

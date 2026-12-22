@@ -245,6 +245,10 @@ customHeaders:
     headers:
       - key: X-Robots-Tag
         value: noindex
+  - pattern: '/monitoramento'
+    headers:
+      - key: X-Robots-Tag
+        value: noindex
   - pattern: '/terminais-faciais'
     headers:
       - key: X-Robots-Tag
