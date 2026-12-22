@@ -14,6 +14,11 @@
   "abertura": "Boa tarde, vim visitar a minha irmã no bloco A, cento e seis. Meu nome é Marcelo Tavares Lima.",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "mais alguma|algo mais|mais algum",
       "diga": "Não, só isso. Obrigado.",
       "vezes": 2

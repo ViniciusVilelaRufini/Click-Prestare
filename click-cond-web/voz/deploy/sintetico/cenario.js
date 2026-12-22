@@ -275,10 +275,12 @@ export function criarRoteiro(cenario) {
       if (consumir) abertura = false;
       return consumir ? fixas.shift() : fixas[0];
     }
+    // 22/12: a IA disse que não ouviu e repetiu a pergunta: a pessoa responde de novo, como no portão.
+    const deNovo = /não (?:consegui )?ouvi/i.test(String(textoIa ?? '')) ? 1 : 0;
     for (const frase of frasesDoFim(textoIa)) {
       for (const [i, r] of cenario.reacoes.entries()) {
         const n = usos.get(i) ?? 0;
-        if (n < r.vezes && regex[i].test(frase)) {
+        if (n < r.vezes + deNovo && regex[i].test(frase)) {
           if (consumir) usos.set(i, n + 1);
           return { texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml, reacao: r.se, ...(r.reacao_ms ? { reacao_ms: r.reacao_ms } : {}) };
         }

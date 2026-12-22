@@ -2,10 +2,50 @@
   "cadastro": "_cadastro.json",
   "cadastro_extra": {
     "unidades": [
-      { "bloco": "A", "apto": "107", "moradores": [{ "nome": "Vinicius Vilela Rufini", "app": true }, { "nome": "Vinicius Família", "app": true }] },
-      { "bloco": "B", "apto": "102", "moradores": [{ "nome": "Vinicius Silva Santos", "app": true }] },
-      { "bloco": "B", "apto": "110", "moradores": [{ "nome": "Vinicius Gomes Vieira", "app": true }] },
-      { "bloco": "D", "apto": "109", "moradores": [{ "nome": "Vinicius Pereira Martins", "app": true }] }
+      {
+        "bloco": "A",
+        "apto": "107",
+        "moradores": [
+          {
+            "nome": "Vinicius Vilela Rufini",
+            "app": true
+          },
+          {
+            "nome": "Vinicius Família",
+            "app": true
+          }
+        ]
+      },
+      {
+        "bloco": "B",
+        "apto": "102",
+        "moradores": [
+          {
+            "nome": "Vinicius Silva Santos",
+            "app": true
+          }
+        ]
+      },
+      {
+        "bloco": "B",
+        "apto": "110",
+        "moradores": [
+          {
+            "nome": "Vinicius Gomes Vieira",
+            "app": true
+          }
+        ]
+      },
+      {
+        "bloco": "D",
+        "apto": "109",
+        "moradores": [
+          {
+            "nome": "Vinicius Pereira Martins",
+            "app": true
+          }
+        ]
+      }
     ]
   },
   "chamada": {
@@ -27,6 +67,11 @@
     "sim_ou_nao": "Não, sou só o entregador."
   },
   "reacoes": [
+    {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
     {
       "se": "mais alguma|algo mais|mais algum",
       "diga": "Não, só isso. Obrigado.",

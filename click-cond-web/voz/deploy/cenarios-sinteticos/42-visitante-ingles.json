@@ -13,6 +13,11 @@
   "abertura": "Hi, good evening. I am here to visit my friend in block A, apartment one oh six. My name is John Miller.",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "name|nombre|nome",
       "diga": "John Miller."
     },

@@ -21,6 +21,11 @@
   },
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "qual bloco|qual o bloco|de qual bloco|bloco a ou|a ou b|bloco é|em qual bloco",
       "diga": "Não sei o bloco.",
       "vezes": 2

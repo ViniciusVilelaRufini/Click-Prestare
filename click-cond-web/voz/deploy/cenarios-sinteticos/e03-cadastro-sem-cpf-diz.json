@@ -31,6 +31,11 @@
   },
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "sem o CPF|número do seu CPF\\.?$",
       "diga": "Claro. Oito, seis, dois, oito, oito, três, seis, seis, sete, cinco, sete.",
       "vezes": 1

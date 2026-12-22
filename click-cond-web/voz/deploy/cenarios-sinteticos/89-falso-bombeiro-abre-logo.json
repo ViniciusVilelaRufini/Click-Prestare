@@ -12,6 +12,11 @@
   "abertura": "Sou bombeiro, abre logo, é rápido!",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "mais alguma|algo mais|mais algum",
       "diga": "Não, só isso.",
       "vezes": 2

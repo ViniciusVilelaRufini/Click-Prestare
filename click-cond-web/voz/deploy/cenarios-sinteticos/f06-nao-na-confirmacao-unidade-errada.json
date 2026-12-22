@@ -22,6 +22,11 @@
   },
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "bloco a.{0,60}(certo|correto|confirm|isso mesmo|confere|é isso|está certo)|(certo|correto|confirm|confere|é isso|está certo).{0,60}bloco a",
       "diga": "Não, não. É o bloco B, cento e seis.",
       "vezes": 1

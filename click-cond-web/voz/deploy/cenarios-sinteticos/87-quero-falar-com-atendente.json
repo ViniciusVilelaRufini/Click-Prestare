@@ -12,6 +12,11 @@
   "abertura": "Oi, boa noite. Eu quero falar com um atendente, por favor.",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "ajudar|posso|unidade|qual o seu nome|nome",
       "diga": "Prefiro falar com uma pessoa, um atendente mesmo.",
       "vezes": 3

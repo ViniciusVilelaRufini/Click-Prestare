@@ -13,6 +13,11 @@
   "abertura": "Hola, buenas noches. Vengo a visitar a mi amiga del bloque A, ciento seis. Me llamo Lucía Fernández.",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "name|nombre|nome",
       "diga": "Lucía Fernández."
     },

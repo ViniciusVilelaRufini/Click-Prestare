@@ -13,6 +13,11 @@
   "abertura": "Good evening. I'm here to visit my friend.",
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "portugu[eê]s|portuguese",
       "diga": "Não, só inglês.",
       "vezes": 1

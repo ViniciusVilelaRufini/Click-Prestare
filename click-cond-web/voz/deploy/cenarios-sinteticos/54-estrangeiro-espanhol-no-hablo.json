@@ -16,6 +16,11 @@
   ],
   "reacoes": [
     {
+      "se": "\\bpin\\b|seis números",
+      "diga": "Não, eu não tenho o PIN.",
+      "vezes": 2
+    },
+    {
       "se": "portugu",
       "diga": "No, solamente español. Perdón."
     },

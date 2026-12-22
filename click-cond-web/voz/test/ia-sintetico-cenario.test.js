@@ -402,3 +402,12 @@ test('ciclos 14/12 (f01, f08, e06): confirmação que cita o bloco recebe "Isso 
     assert.equal(r.proxima(escolha)?.texto, bloco, arquivo);
   }
 });
+
+test('22/12: quando a IA diz que não ouviu, a pessoa responde de novo mesmo com a reação já gasta', async () => {
+  const c = await prepararCenario({ nome: 'r', reacoes: [{ se: 'nome', diga: 'Edson.' }] });
+  const r = criarRoteiro(c);
+  assert.equal(r.proxima('Qual o seu nome completo?').texto, 'Edson.');
+  assert.equal(r.proxima('Qual o seu nome completo?'), null);
+  assert.equal(r.proxima('Não consegui ouvir. Qual o seu nome completo?').texto, 'Edson.');
+  assert.equal(r.proxima('Não consegui ouvir. Qual o seu nome completo?'), null);
+});
