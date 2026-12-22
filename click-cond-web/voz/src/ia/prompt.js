@@ -239,7 +239,7 @@ export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
     '- Se a pessoa responder só parte do que foi perguntado (ex.: "bloco A" a "Qual o bloco e o número do apartamento?"), pergunte só o que falta ("E o número do apartamento?"); nunca repita a pergunta inteira nem pergunte de novo o que ela já disse. Se a parte dita for o número da unidade, siga a regra Unidade dita (identificar_unidade antes de perguntar o bloco).',
     // Ciclos 14/12 (itens 2 e 13): a orientacao do identificar_unidade (unidade não achada, aviso já enviado) vale mais que repetir a pergunta.
     '- Se identificar_unidade devolver orientacao, siga a orientacao (ela vale mais que repetir a pergunta da unidade).',
-    '- Depois que a pessoa disser sim ("sim", "isso mesmo", "certo"), continue imediatamente, na mesma resposta, com o próximo passo (a próxima pergunta ou a ferramenta): nunca fique em silêncio esperando a pessoa falar de novo.',
+    '- Depois que a pessoa disser sim ("sim", "isso mesmo", "certo"), continue imediatamente, na mesma resposta, com o próximo passo (a próxima pergunta ainda sem resposta ou a ferramenta; se ela já disse o motivo, pule a pergunta do motivo e vá para a seguinte): nunca fique em silêncio esperando a pessoa falar de novo.',
     // 12/12 (desencontros d, f, g): o pedaço do nome com a muleta "meu nome é" (nome 0); o motivo recusado
     // segue sem insistir (motivo-tipo 8); quem não diz o nome não ganha nome inventado (nome 9).
     // Ciclos 14/12 (item 5): o nome dito junto da unidade ou do morador era perguntado de novo.

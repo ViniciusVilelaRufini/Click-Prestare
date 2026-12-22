@@ -3703,3 +3703,35 @@ test('22/12: disse que tem convite e o nome ouvido não achou: a IA conta e pede
     assert.equal((await t2.motor.chamarFerramenta('esperados_hoje', consulta)).orientacao, undefined, fala);
   }
 });
+
+test('22/12: emergência sem resposta não é encerrada de cara: a IA pergunta de novo', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' } });
+  t.motor.falarIa('Se for uma emergência, diga agora.', 1000);
+  await t.tempo.avancar(1000 + 15_500);
+  assert.match(t.motor.textos.at(-1), /É uma emergência\?/);
+  t.motor.falarIa('Não consegui ouvir. É uma emergência?', 1000);
+  await t.tempo.avancar(1000 + 15_500);
+  assert.match(t.motor.textos.at(-1), /ficou em silêncio/);
+});
+
+test('22/12: falou por cima da IA (o motor não ouviu): a pergunta volta em 5 s, uma vez', async () => {
+  const t = await conversando();
+  t.midias[0].falaPerdidaMs = () => 900;
+  t.motor.falarIa('Qual o seu nome completo?', 1000);
+  await t.tempo.avancar(1000 + 4000);
+  assert.doesNotMatch(t.motor.textos.at(-1), /não ouvi/);
+  await t.tempo.avancar(1500);
+  assert.match(t.motor.textos.at(-1), /repita a última pergunta uma vez/);
+  const n = t.motor.textos.length;
+  t.motor.falarIa('Não consegui ouvir. Qual o seu nome completo?', 1000);
+  await t.tempo.avancar(1000 + 10_000);
+  assert.equal(t.motor.textos.length, n, 'depois da repetição, a janela é a de sempre');
+});
+
+test('22/12: a IA que inventa "[sistema] O responsável atendeu." é cortada e corrigida', async () => {
+  const t = await conversando();
+  const antes = t.midias[0].limpezas;
+  t.motor.falarIa('[sistema] O responsável atendeu.', 1000);
+  assert.equal(t.midias[0].limpezas, antes + 1);
+  assert.match(t.motor.textos.at(-1), /Você inventou uma mensagem/);
+});

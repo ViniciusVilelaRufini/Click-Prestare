@@ -124,6 +124,11 @@ export async function abrirMidiaExterna({
   let caudaSsrc = null;
   let caudaInvalida = false; // outro SSRC ou salto do carimbo no meio da cauda: o tempo não é confiável
   let caudaSemResgate = false; // a IA foi interrompida (limpar): o áudio cortado no meio não tem fim de frase
+  // 22/12 (laboratório 46: "Socorro!" gritado por cima do aviso): fala do visitante jogada fora enquanto a IA
+  // falava. O agente usa para perguntar de novo logo, sem esperar o silêncio inteiro.
+  let perdidaMs = 0;
+  let quadrosSurdos = 0;
+  let quadrosSurdosComVoz = 0;
   let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
   const maxQuadrosCauda = Math.ceil(silencioAposFalaMs / QUADRO_MS) + 2;
   const guarda = Math.max(0, Math.min(guardaEcoMs, silencioAposFalaMs));
@@ -305,8 +310,18 @@ export async function abrirMidiaExterna({
         caudaSemResgate = false;
       }
     }
-    if (iaFalando) pcm = Buffer.alloc(pcm.length);
-    else if (rms >= LIMIAR_FALA_RMS) ultimaFala = agora;
+    if (iaFalando) {
+      pcm = Buffer.alloc(pcm.length);
+      quadrosSurdos += 1;
+      if (rms >= LIMIAR_FALA_RMS) {
+        quadrosSurdosComVoz += 1;
+        perdidaMs += QUADRO_MS;
+      }
+    } else if (rms >= LIMIAR_FALA_RMS) {
+      ultimaFala = agora;
+      perdidaMs = 0;
+    }
+    if (resgatados.length) perdidaMs = 0;
     if (aoAudioFn) {
       try {
         // 2º argumento: { quadro, resgate? } — o motor ignora; o sintético usa para medir o corte.
@@ -407,6 +422,8 @@ export async function abrirMidiaExterna({
     taxaAoAudio,
     filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
+    /** Ms de fala do visitante perdidos por cima da IA desde a última ouvida (0 se o terminal devolve eco). */
+    falaPerdidaMs: () => (quadrosSurdosComVoz <= quadrosSurdos * 0.4 ? perdidaMs : 0),
     quadrosEnviados: () => enviados,
     /** Telemetria do meio-duplex (só números): caudas, cortes, ms zerados de fala, energia na cauda. */
     estatisticasEco: () => ({ ...eco, cauda_ms: silencioAposFalaMs, guarda_ms: modoResgate === 'desligado' ? null : guarda, resgate: modoResgate }),

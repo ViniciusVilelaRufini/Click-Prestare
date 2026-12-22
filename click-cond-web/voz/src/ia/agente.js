@@ -60,6 +60,12 @@ const SILENCIO_REPITA = 'A pessoa não respondeu ou eu não ouvi. Diga "Não con
 const IA_PAROU = 'Você parou e a pessoa está esperando. Continue agora, sem esperar ela falar: se ainda falta alguma pergunta do cadastro, faça a próxima; se não falta, chame avisar_morador com o que ela já disse e diga que está aguardando a resposta do morador.';
 const IA_NAO_RESPONDEU = 'A pessoa falou e você não respondeu. Responda ao que ela disse por último e continue o atendimento; não se despeça.';
 const IA_PAROU_MS = 7_000;
+const SILENCIO_REPITA_EMERGENCIA = 'A pessoa não respondeu ou eu não ouvi. Diga: "Não consegui ouvir. É uma emergência?" e espere a resposta; não se despeça.';
+// 22/12: a pessoa falou por cima da IA (o motor não ouviu): pergunta de novo em 5 s, não em 15.
+const FALOU_POR_CIMA_MS = 5_000;
+const FALA_PERDIDA_MINIMA_MS = 400;
+// 22/12 (laboratório 47): a IA disse em voz alta "[sistema] O responsável atendeu." sem ninguém ter atendido.
+const INVENTOU_SISTEMA = 'Você inventou uma mensagem da portaria: nada disso aconteceu e ninguém atendeu. Nunca diga "[sistema]" nem crie mensagens dela. Diga só "Um instante, por favor." e espere a mensagem de verdade.';
 const MAX_IA_PAROU = 2; // por chamada
 /** A fala da IA espera algo da pessoa: pergunta ou pedido ("diga", "repita", "soletre", "olhe para a câmera"). */
 const PERGUNTA_A_PESSOA = /\?|\b(?:diga|fale|repita|soletre|informe|pode falar|pode dizer)\b/i;
@@ -614,6 +620,12 @@ export function criarAgente({
       const vad = s.midia?.ultimaFalaEm?.();
       s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
     } else if (papel === 'ASSISTANT') {
+      if (/\[\s*sistema\s*\]/i.test(t)) {
+        log.warn(`${tag} a IA inventou uma mensagem do sistema; áudio cortado e corrigida`);
+        s.midia?.limpar?.();
+        enviarSistema(INVENTOU_SISTEMA);
+        return;
+      }
       registrarFala('ia', t);
       // A pergunta de documento, rosto ou idade fica marcada até a resposta (o silêncio pergunta de novo);
       // outra pergunta da IA tira a marca.
@@ -1054,8 +1066,16 @@ export function criarAgente({
     return { bloco: k >= 0 ? falas.join(' ').trim() : '' };
   }
 
+  /** A pergunta pode ser repetida agora (uma vez por resposta que faltou). */
+  function podeRepetirPergunta() {
+    const sil = s.silencio;
+    if (sil.dado || sil.gentil || sil.repetiu || sil.pediuTempo || s.pedidoPendente || s.aguardandoMorador) return false;
+    return (emergencia || avisoFaltando()) && !visitanteDesistiu(s.transcricao);
+  }
+
   function limiteDoSilencio() {
     if (iaParou()) return IA_PAROU_MS;
+    if (podeRepetirPergunta() && (s.midia?.falaPerdidaMs?.() ?? 0) >= FALA_PERDIDA_MINIMA_MS) return FALOU_POR_CIMA_MS;
     if (s.aguardandoMorador || s.silencio.pediuTempo) return SILENCIO_ESPERANDO_MS;
     return s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
   }
@@ -1102,7 +1122,11 @@ export function criarAgente({
       s.iaParou += 1;
       return degrau(IA_PAROU, 'a IA parou sem perguntar nem avisar: continua sozinha');
     }
-    if (!emergencia && !sil.dado && !sil.gentil && !sil.repetiu && avisoFaltando() && !visitanteDesistiu(s.transcricao)) {
+    if (emergencia && podeRepetirPergunta()) {
+      sil.repetiu = true;
+      return degrau(SILENCIO_REPITA_EMERGENCIA, 'emergência sem resposta, a IA pergunta de novo uma vez');
+    }
+    if (!emergencia && podeRepetirPergunta()) {
       const falas = s.transcricao.filter((f) => f.papel !== 'sistema');
       const ultima = falas.at(-1);
       if (ultima?.papel === 'visitante') {
