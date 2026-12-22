@@ -5,10 +5,10 @@ import { ReqUser } from '../auth/req-user.decorator';
 import { assertTenantStrict, isSindicoEstrito } from '../auth/tenant.util';
 import { idFuncionarioPortariaDoToken } from '../auth/usuario-do-token.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
+import { jpegDaDataUrl } from './avisos/jpeg';
 import { IdentificarService, RespostaIdentificar } from './identificar.service';
 
 const MAX_BYTES = 200 * 1024;
-const DATA_URL = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/;
 
 /** Quem é a pessoa que a câmera está vendo. @SkipAudit: o interceptor global gravaria o corpo (o rosto) no audit_logs. */
 @SkipAudit()
@@ -38,9 +38,8 @@ export class IdentificarController {
     @ReqUser() user: JwtPayload,
   ): Promise<RespostaIdentificar> {
     this.conferir(idCondominio, user);
-    const foto = typeof body?.foto === 'string' && body.foto.length <= MAX_BYTES * 1.4 ? DATA_URL.exec(body.foto) : null;
-    const jpeg = foto && Buffer.from(foto[1], 'base64');
-    if (!jpeg || jpeg.length > MAX_BYTES || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new BadRequestException('Envie só o recorte do rosto, em JPEG de até 200 KB.');
+    const jpeg = jpegDaDataUrl(body?.foto, MAX_BYTES);
+    if (!jpeg) throw new BadRequestException('Envie só o recorte do rosto, em JPEG de até 200 KB.');
     return this.identificar.identificar(idCondominio, jpeg);
   }
 }

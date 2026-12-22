@@ -70,6 +70,8 @@ const {
   respostaTransitoria,
 } = require('./core/fila-offline');
 const { criarSuporte } = require('./core/suporte');
+const { criarCameras } = require('./core/cameras');
+const cameraIp = require('./drivers/camera-ip');
 const { isSeaReal, temLacoDeReinicio } = require('./core/atualizador');
 const { montarRegistros, bufferInstalado } = require('./core/registros');
 const {
@@ -658,6 +660,18 @@ async function runCondoLoop(token) {
     log: console,
   });
 
+  // Câmeras IP do Monitoramento (core/cameras.js): vigia própria, fora do laço e das filas de comando.
+  const enviarDaCamera = async (caminho, corpo) => {
+    const res = await cloudRequest('POST', `/api/facial/agent/condo/${token}${caminho}`, corpo);
+    if (res.status < 200 || res.status >= 300) throw new Error(`nuvem recusou (HTTP ${res.status})`);
+    return res.data;
+  };
+  cameras = criarCameras({
+    driver: cameraIp,
+    enviarLeitura: (id, leitura) => enviarDaCamera(`/cameras/${id}/leitura`, leitura),
+    enviarFoto: (aviso, jpeg) => enviarDaCamera(`/avisos/${aviso}/foto`, { foto: `data:image/jpeg;base64,${jpeg.toString('base64')}` }),
+  });
+
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
@@ -701,6 +715,7 @@ async function runCondoLoop(token) {
       // Tela inteira (forma B): instalar/remover e entregar inícios. Síncrono,
       // nunca lança; o trabalho roda solto (core/tela.js).
       tela.aplicarPoll(body.tela);
+      cameras.atualizar(body.cameras);
       // Rotação do AGENT_TOKEN (core/rotacao-token.js): grava o novo no .env
       // (atômico) e só então passa a usá-lo — o próximo poll já sai com ele e a
       // API, ao ver o novo em uso, aposenta o antigo. Falha aqui nunca derruba o laço.
@@ -986,6 +1001,9 @@ function criarTelaSemFalha() {
   }
 }
 
+// Vigia das câmeras IP do condomínio (null no modo por dispositivo); o servidor local mostra a imagem delas.
+let cameras = null;
+
 function startLiveViewServer() {
   // Só o portaria-web lê o preview: Host local + Origin da lista (ver core/liveview-acesso.js).
   const origensPreview = origensLiveView(process.env);
@@ -1006,14 +1024,26 @@ function startLiveViewServer() {
       res.writeHead(404);
       return res.end('not found');
     }
-    const device = lastDevices.find((d) => resolverDriverDeEventos(d) === dahuaFacial);
-    if (!device) {
-      res.writeHead(503);
-      return res.end('nenhum terminal facial conectado');
+    const idCamera = new URLSearchParams(String(req.url || '').split('?')[1] || '').get('camera');
+    let capturar;
+    if (idCamera !== null) {
+      const camera = cameras && cameras.achar(Number(idCamera));
+      if (!camera) {
+        res.writeHead(503);
+        return res.end('camera nao encontrada neste agente');
+      }
+      capturar = () => cameraIp.foto(camera);
+    } else {
+      const device = lastDevices.find((d) => resolverDriverDeEventos(d) === dahuaFacial);
+      if (!device) {
+        res.writeHead(503);
+        return res.end('nenhum terminal facial conectado');
+      }
+      const st = {}; // estado do Digest (reusa o nonce entre quadros = mais fps)
+      capturar = () => dahuaFacial.snapshotComDigest(device, st);
     }
     if (reqPath === '/snapshot') {
-      dahuaFacial
-        .snapshotComDigest(device, {})
+      capturar()
         .then((jpeg) => {
           res.writeHead(200, {
             'Content-Type': 'image/jpeg',
@@ -1027,7 +1057,7 @@ function startLiveViewServer() {
         });
       return;
     }
-    streamLiveView(device, res);
+    streamLiveView(capturar, res);
   });
   server.on('error', (e) =>
     console.error(
@@ -1041,7 +1071,7 @@ function startLiveViewServer() {
   );
 }
 
-async function streamLiveView(device, res) {
+async function streamLiveView(capturar, res) {
   const boundary = 'liveviewframe';
   res.writeHead(200, {
     'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
@@ -1056,11 +1086,10 @@ async function streamLiveView(device, res) {
 
   // O preview NÃO mexe no LED do aparelho: reforçar "ligado" a cada 800 ms e
   // voltar ao automático ao fechar fazia o LED piscar o tempo todo.
-  const st = {}; // estado do Digest (reusa o nonce entre quadros = mais fps)
   while (alive) {
     let jpeg = null;
     try {
-      jpeg = await dahuaFacial.snapshotComDigest(device, st);
+      jpeg = await capturar();
     } catch {
       /* tenta no próximo ciclo */
     }

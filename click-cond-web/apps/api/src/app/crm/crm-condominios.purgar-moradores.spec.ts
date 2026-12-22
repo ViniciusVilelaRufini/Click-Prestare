@@ -118,7 +118,7 @@ describe('CrmCondominiosService.purgar — cadastros de morador não ficam órf�
         'https://b/interfone/rosto/r.jpg',
       ].sort(),
     );
-    expect(prefixos).toEqual(PREFIXOS_VARREDURA_FOTOS);
+    expect(prefixos).toEqual([...PREFIXOS_VARREDURA_FOTOS, 'monitoramento/']);
     expect(ordem.indexOf('apagar-fotos')).toBeGreaterThan(ordem.indexOf('delete-condominio'));
   });
 

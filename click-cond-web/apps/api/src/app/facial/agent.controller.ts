@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Logger, NotFoundException, Optional, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Logger, NotFoundException, Optional, Param, ParseIntPipe, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ERRO_CONDOMINIO_INATIVO, separarComandosCondominioInativo } from './agente-condominio-inativo.util';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -13,6 +13,11 @@ import { AgentBridgeService, AgentResult } from './agent-bridge.service';
 import { AgentVersionService } from './agent-version.service';
 import { DescobertaService } from './descoberta.service';
 import { SuportePedidosService } from '../suporte/suporte-pedidos.service';
+import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
+import { AvisosService } from '../monitoramento/avisos/avisos.service';
+import type { Leitura } from '../monitoramento/avisos/avisos.service';
+import { CameraDoAgente, CamerasService } from '../monitoramento/avisos/cameras.service';
+import { jpegDaDataUrl } from '../monitoramento/avisos/jpeg';
 import { TokenAgente } from '../common/token-agente.decorator';
 import { SUPORTE_TELA } from '../suporte-tela/suporte-tela.token';
 // Só tipos: o SuporteTelaModule importa (via conversas → diagnóstico) o FacialModule; importar o módulo
@@ -35,6 +40,8 @@ type TelaDoPoll = Pick<SuporteTelaService, 'pcLiberada' | 'pegarIniciosPc' | 're
  */
 /** Teto da leitura dos pedidos de suporte no poll (ms). */
 const PEDIDOS_SUPORTE_TETO_MS = 800;
+/** Foto de câmera IP em resolução cheia. */
+const FOTO_CAMERA_MAX = 7 * 1024 * 1024;
 
 // Polling do agente é tráfego de máquina (a cada ~2s) e autenticado por token.
 // Fica fora do rate-limit global para não consumir o orçamento por IP que o
@@ -51,6 +58,8 @@ export class AgentController {
     private readonly descoberta: DescobertaService,
     private readonly pedidos: SuportePedidosService,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly cameras?: CamerasService,
+    @Optional() private readonly avisos?: AvisosService,
   ) {}
 
   /** SuporteTelaService pelo token (sem importar o módulo: ciclo). Sem ele (testes antigos), null. */
@@ -228,9 +237,10 @@ export class AgentController {
     // Depois dos comandos dos dispositivos e com teto de 800 ms cada: nada do canal de
     // suporte pode atrasar a abertura do portão na mesma resposta. Suporte e tela são
     // independentes e vão em paralelo (os tetos não se somam). Sem resposta a tempo, a chave não vai.
-    const [pedidosSuporte, campoTela] = await Promise.all([
+    const [pedidosSuporte, campoTela, cameras] = await Promise.all([
       declaraSuporte && soDispositivo == null ? this.pedidosDeSuporteComTeto(idCondominio) : null,
       declaraTela && soDispositivo == null ? this.telaComTeto(idCondominio) : null,
+      listaCapacidades.includes('cameras') && soDispositivo == null ? this.camerasComTeto(idCondominio) : null,
     ]);
     return {
       devices: out,
@@ -251,6 +261,8 @@ export class AgentController {
       ...(pedidosSuporte ? { suporte: pedidosSuporte } : {}),
       // Tela inteira: liberação do condomínio e inícios de sessão (token do ajudante, entregue uma vez).
       ...(campoTela ? { tela: campoTela } : {}),
+      // Câmeras IP do Monitoramento. Sem a chave (erro ou demora) o agente mantém as que já tem.
+      ...(cameras ? { cameras } : {}),
     };
   }
 
@@ -293,6 +305,56 @@ export class AgentController {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  /** Câmeras IP do condomínio; null se falhar ou passar do teto. */
+  private async camerasComTeto(idCondominio: number): Promise<CameraDoAgente[] | null> {
+    if (!this.cameras) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const teto = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), PEDIDOS_SUPORTE_TETO_MS);
+    });
+    const leitura = this.cameras.paraAgente(idCondominio).catch((e: any) => {
+      this.logger.warn(`Câmeras do poll (condomínio ${idCondominio}): ${e?.message ?? e}`);
+      return null;
+    });
+    try {
+      return await Promise.race([leitura, teto]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** O que uma câmera IP viu. O condomínio vem do token, e só o do condomínio inteiro vale. */
+  @Public()
+  @SkipAudit()
+  @Post('condo/:token/cameras/:id/leitura')
+  @HttpCode(200)
+  async condoCameraLeitura(@TokenAgente() token: string, @Param('id', ParseIntPipe) id: number, @Body() body: Leitura) {
+    const { idCondominio, avisos } = await this.escopoDosAvisos(token);
+    return avisos.leitura(idCondominio, id, {
+      pessoa: body?.pessoa === true,
+      ha_ms: body?.ha_ms,
+      cruzou: Number(body?.cruzou) || 0,
+      sem_imagem_ms: body?.sem_imagem_ms,
+    });
+  }
+
+  @Public()
+  @SkipAudit()
+  @Post('condo/:token/avisos/:id/foto')
+  @HttpCode(200)
+  async condoAvisoFoto(@TokenAgente() token: string, @Param('id', ParseIntPipe) id: number, @Body() body: { foto?: unknown }) {
+    const { idCondominio, avisos } = await this.escopoDosAvisos(token);
+    const jpeg = jpegDaDataUrl(body?.foto, FOTO_CAMERA_MAX);
+    if (!jpeg) throw new BadRequestException('Foto inválida.');
+    return avisos.foto(idCondominio, id, jpeg);
+  }
+
+  private async escopoDosAvisos(token: string): Promise<{ idCondominio: number; avisos: AvisosService }> {
+    const { idCondominio, soDispositivo } = await this.escopo(token);
+    if (soDispositivo != null || !this.avisos) throw new NotFoundException('Não encontrado.');
+    return { idCondominio, avisos: this.avisos };
   }
 
   /** Pedidos de suporte do condomínio; vazio se falhar ou passar do teto. */

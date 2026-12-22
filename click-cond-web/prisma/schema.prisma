@@ -390,6 +390,9 @@ model Condominios {
   /// Monitoramento (22/12): quem a busca de rosto ao vivo pode reconhecer. null = desligada (padrão); 'todos'; ou a
   /// lista do piloto ('morador:12,pessoa:7'). prisma/sql/2026-12-22-monitoramento-identificar.sql
   monitoramento_identificar  String? @db.VarChar(500)
+  /// Monitoramento (22/12): câmeras e avisos ao porteiro. prisma/sql/2026-12-22-monitoramento-avisos.sql
+  monitoramentoCameras       Monitoramento_Cameras[]
+  monitoramentoAvisos        Monitoramento_Avisos[]
   saudeFotos                 Saude_Fotos[]
   saudeVarreduras            Saude_Varreduras[]
   /// Entrega C (17/12): coleção de rostos do Rekognition e avisos de rosto duplicado/trocado.
@@ -708,6 +711,7 @@ model Areas_Sociais {
   agendamentos        Areas_Sociais_Agendamentos[]
   manutencoes         Areas_Sociais_Manutencoes[]
   devices             Facial_Devices[]
+  monitoramentoCameras Monitoramento_Cameras[]
 
   @@index([id_condominio], map: "fk_areas_cond")
 }
@@ -1794,6 +1798,8 @@ model Facial_Devices {
   interfoneCopia     Interfone_Facial_Copias?
   /// Suporte remoto: pedidos que miraram este aparelho (SET NULL ao excluir).
   suportePedidos     Suporte_Pedidos[]
+  /// Câmeras que veem a passagem deste facial (aviso de carona).
+  monitoramentoCameras Monitoramento_Cameras[]
 
   @@index([id_condominio], map: "idx_facdev_cond")
   @@index([id_area_social], map: "idx_facdev_area")
@@ -3196,4 +3202,72 @@ model Fotos_Avaliacao {
   recortar    Int      @default(0) @db.TinyInt
 
   @@map("fotos_avaliacao")
+}
+
+/// Câmeras do Monitoramento e as regras de aviso de cada uma. prisma/sql/2026-12-22-monitoramento-avisos.sql
+model Monitoramento_Cameras {
+  id                 Int                    @id @default(autoincrement())
+  id_condominio      Int
+  /// 'ip' (lida pelo agente) | 'facial' | 'webcam' (lidas pelo console; no máximo uma de cada por condomínio)
+  tipo               String                 @db.VarChar(10)
+  nome               String                 @db.VarChar(100)
+  /// 'dahua' (Intelbras também) | 'hikvision'. Só câmera IP.
+  fabricante         String?                @db.VarChar(20)
+  ip                 String?                @db.VarChar(253)
+  porta              Int?
+  canal              Int                    @default(1)
+  api_user           String?                @db.VarChar(100)
+  /// Cifrada (device-secret.util). Nunca vai ao navegador.
+  api_password       String?                @db.VarChar(500)
+  /// Área que a câmera mostra: pessoa nela com a área fechada vira aviso.
+  id_area_social     Int?
+  avisar_parado      Int                    @default(0) @db.TinyInt
+  parado_seg         Int                    @default(120)
+  parado_de          String                 @default("22:00") @db.Char(5)
+  parado_ate         String                 @default("06:00") @db.Char(5)
+  avisar_sem_imagem  Int                    @default(0) @db.TinyInt
+  avisar_carona      Int                    @default(0) @db.TinyInt
+  /// Facial que libera a passagem vista pela câmera (carona).
+  id_device_passagem Int?
+  sem_imagem_desde   DateTime?              @db.DateTime(3)
+  /// Última notícia de quem lê a câmera (agente ou console).
+  visto_em           DateTime?              @db.DateTime(3)
+  criado_em          DateTime               @default(now()) @db.DateTime(3)
+  condominio         Condominios            @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_moncam_cond")
+  area               Areas_Sociais?         @relation(fields: [id_area_social], references: [id], onDelete: SetNull, map: "fk_moncam_area")
+  passagem           Facial_Devices?        @relation(fields: [id_device_passagem], references: [id], onDelete: SetNull, map: "fk_moncam_device")
+  avisos             Monitoramento_Avisos[]
+
+  @@index([id_condominio], map: "idx_moncam_cond")
+  @@index([id_area_social], map: "fk_moncam_area")
+  @@index([id_device_passagem], map: "fk_moncam_device")
+  @@map("monitoramento_cameras")
+}
+
+/// Avisos ao porteiro. Apagados (com a foto) depois de 30 dias.
+model Monitoramento_Avisos {
+  id            Int                    @id @default(autoincrement())
+  id_condominio Int
+  id_camera     Int?
+  camera_nome   String                 @db.VarChar(100)
+  /// 'area_fechada' | 'parado' | 'sem_imagem' | 'carona'
+  tipo          String                 @db.VarChar(20)
+  texto         String                 @db.VarChar(255)
+  foto          String?                @db.VarChar(500)
+  /// 'aberto' | 'ok' | 'ocorrencia' | 'voltou' | 'sem_resposta'
+  situacao      String                 @default("aberto") @db.VarChar(15)
+  /// '<id_camera>:<tipo>' enquanto aberto, null depois: impede dois avisos da mesma situação.
+  chave_aberta  String?                @unique(map: "uq_monav_chave") @db.VarChar(40)
+  criado_em     DateTime               @db.DateTime(3)
+  ultima_em     DateTime               @db.DateTime(3)
+  resolvido_em  DateTime?              @db.DateTime(3)
+  resolvido_por String?                @db.VarChar(255)
+  id_ocorrencia Int?
+  condominio    Condominios            @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_monav_cond")
+  camera        Monitoramento_Cameras? @relation(fields: [id_camera], references: [id], onDelete: SetNull, map: "fk_monav_camera")
+
+  @@index([id_condominio, situacao], map: "idx_monav_cond")
+  @@index([id_camera, tipo], map: "idx_monav_camera")
+  @@index([criado_em], map: "idx_monav_criado")
+  @@map("monitoramento_avisos")
 }

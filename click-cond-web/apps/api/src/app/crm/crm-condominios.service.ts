@@ -16,6 +16,7 @@ import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.u
 import { contaOrfaAutocriada, invalidarPosseDaConta } from '../common/adocao-conta.util';
 import { MailService } from '../common/mail/mail.service';
 import { StorageService } from '../common/storage/storage.service';
+import { PASTA_FOTO_AVISO } from '../monitoramento/avisos/pasta-foto';
 import { PREFIXOS_VARREDURA_FOTOS, apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -905,7 +906,7 @@ export class CrmCondominiosService {
 
     // 4b. Fotos dos cadastros apagados: só as que mais nada no banco referencia. C10 (12/12): antes só
     // as de morador; Pessoas, Visitantes, prestadores e o interfone caíam na cascata e o arquivo ficava.
-    await apagarFotosSemReferencia(this.prisma, this.storage, fotosDoCondominio, PREFIXOS_VARREDURA_FOTOS, this.logger);
+    await apagarFotosSemReferencia(this.prisma, this.storage, fotosDoCondominio, [...PREFIXOS_VARREDURA_FOTOS, PASTA_FOTO_AVISO], this.logger);
 
     // 5. LGPD: audit_logs não tem FK, a cascata não a alcança. Anonimiza o que
     // já existe ANTES de gravar a linha da exclusão, para que essa (operador
@@ -1036,6 +1037,7 @@ export class CrmCondominiosService {
       p.prestadores_servico?.findMany({ where, select: comFotos }),
       p.interfone_Chamadas?.findMany({ where: { ...where, foto: { not: null } }, select: { foto: true } }),
       p.interfone_Pedidos?.findMany({ where: { ...where, foto: { not: null } }, select: { foto: true } }),
+      p.monitoramento_Avisos?.findMany({ where: { ...where, foto: { not: null } }, select: { foto: true } }),
     ];
     const urls = new Set<string>();
     for (const r of await Promise.allSettled(leituras.map((l) => Promise.resolve(l ?? [])))) {

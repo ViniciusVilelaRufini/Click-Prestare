@@ -35,7 +35,7 @@ Onde a imagem é analisada:
 | Pessoa em área fechada | Pessoa vista na câmera ligada a uma área social, fora da grade de horários, com 15 min de tolerância depois de fechar. Área sem horário cadastrado nunca avisa. | ligado quando a câmera tem área |
 | Alguém parado | Pessoa na câmera sem interrupção por `parado_seg` (30 a 1800 s), dentro da faixa de horário da regra | desligado; 120 s, 22:00 às 06:00 |
 | Câmera sem imagem | 2 min sem resposta. Fecha sozinho quando volta. | ligado para câmera IP |
-| Carona | Câmera IP com linha de cruzamento apontada para uma passagem: em 12 s, mais pessoas cruzaram do que acessos liberados no facial ligado a ela | desligado; experimental |
+| Carona | Câmera IP com linha de cruzamento apontada para uma passagem: em 12 s, houve acesso liberado no facial ligado a ela e cruzaram mais pessoas do que acessos | desligado; experimental |
 
 - Um aviso aberto por câmera e tipo. A mesma situação só atualiza a hora do aviso aberto.
 - "Está tudo certo" e "Registrar ocorrência" silenciam câmera + tipo por 30 min.
