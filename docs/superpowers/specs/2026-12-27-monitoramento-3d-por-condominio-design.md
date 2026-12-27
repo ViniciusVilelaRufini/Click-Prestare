@@ -81,8 +81,9 @@ No 3D:
 
 ## Como é feito
 
-- **Dados:** o desenho do local (áreas, andares, escala) é um JSON por condomínio em tabela nova; o encaixe da câmera é uma
-  coluna nova em `Monitoramento_Cameras`. Tudo sai junto quando o condomínio é apagado. SQL só acrescenta.
+- **Dados:** o desenho do local (andares, áreas, escala e o encaixe de cada câmera) é um arquivo JSON por condomínio no
+  armazenamento privado (`moldes-3d/<id>/desenho.json`), com as plantas ao lado. Decidido na construção: grava tudo de uma
+  vez, sem SQL. Tudo sai junto quando o condomínio é apagado; trocar o molde detalhado no CRM não mexe no desenho.
 - **Arquivos** (planta e molde detalhado): bucket privado, em `moldes-3d/<id do condomínio>/`, entregues só pela API, com a
   mesma conferência de condomínio e perfil do Monitoramento. Nunca em endereço público. A purga do condomínio os apaga.
 - **Encaixe:** os 4 pares dão a posição, a direção e o foco da câmera. A tela mostra o erro do encaixe e pede um 5º ponto
