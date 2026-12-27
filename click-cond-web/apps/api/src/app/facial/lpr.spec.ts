@@ -143,6 +143,19 @@ describe('FacialService — LPR (leitura de placa)', () => {
     ...extra,
   });
 
+  describe('painel de carros da portaria', () => {
+    it('recebe a leitura ao vivo com a aparência; a que veio atrasada não', async () => {
+      const { svc } = build();
+      const aoLer = jest.fn(async () => undefined);
+      svc.placas = { aoLer };
+      await svc.processWebhook('tok-lpr', evento('ABC1D23', { veiculo_cor: 'White', veiculo_tipo: 'Car' })).catch(() => undefined);
+      expect(aoLer).toHaveBeenCalledTimes(1);
+      expect(aoLer).toHaveBeenCalledWith(expect.objectContaining({ id: 42 }), expect.objectContaining({ placa: 'ABC1D23', cor: 'White', tipo: 'Car' }));
+      await svc.processWebhook('tok-lpr', evento('ABC1D23', { backlog: true })).catch(() => undefined);
+      expect(aoLer).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('casamento com o cadastro', () => {
     it('placa de veículo de morador identifica o dono', async () => {
       const { svc, prisma } = build({

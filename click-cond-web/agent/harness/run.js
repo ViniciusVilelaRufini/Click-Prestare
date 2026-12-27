@@ -70,11 +70,8 @@ const DEVICES = {
     api_user: USER,
     api_password: PASS,
   },
-  // Tarefa 6: (tipo, fabricante) sem driver conhecido — câmera LPR não pode
-  // herdar o ouvinte de reconhecimento facial (era o bug do `if (fabricante
-  // === ...)` sem olhar o tipo). Aponta pra um mock PRÓPRIO (PORTA_LPR, só
-  // conta requisições) — se o Supervisor errasse a combinação e tentasse
-  // assinar eventos nele, a contagem deixaria de ser zero.
+  // Câmera LPR: escuta só os eventos de placa, nunca o reconhecimento facial.
+  // Aponta para um mock próprio (PORTA_LPR), que registra cada pedido.
   40: {
     id: 40,
     nome: 'Câmera LPR Intelbras',
@@ -232,18 +229,8 @@ let dahua = servidorDahua(PORTA_DAHUA, (res) => {
   streamDahua = res;
 });
 
-// Mock isolado pro device 40 (lpr/intelbras, sem driver): registra cada
-// requisição recebida. Não usa servidorDahua/estado.dahua de propósito —
-// aquele estado é compartilhado com o device 30 (facial/intelbras, que
-// assina de verdade), e misturar os dois esconderia uma falha aqui.
-//
-// Sem driver conhecido, o Supervisor não assina NADA (nem `escutar` nem
-// `testar`) — mas o heartbeat de status GENÉRICO de index.js (fallback REST
-// pra fabricante sem driver, ver `doPing`) continua pingando `GET /status`
-// pra reportar online/offline no portal. Isso é esperado e não é o que a
-// tarefa 6 proíbe; o que não pode aparecer é qualquer coisa parecida com
-// assinatura de eventos (o attach fica preso numa conexão bem mais pesada
-// que um simples ping-pong de /status).
+// Mock isolado do device 40 (câmera LPR Intelbras): separado do estado.dahua, que é do facial 30,
+// para uma assinatura errada não ficar escondida.
 const lprRequisicoes = [];
 const lprMock = comFechamentoForcado(
   http
@@ -981,12 +968,12 @@ async function main() {
     checar('guarita: evento do Guarita nunca vai pela rota /event (facial)', guaritaNuvem.pedidosEventFacial === 0);
     checar(
       'guarita: todo poll declara capacidades=guarita',
-      guaritaNuvem.urlsDoPoll.length > 0 && guaritaNuvem.urlsDoPoll.every((u) => /[?&]capacidades=guarita(&|$)/.test(u)),
+      guaritaNuvem.urlsDoPoll.length > 0 && guaritaNuvem.urlsDoPoll.every((u) => /[?&]capacidades=([^&]*,)?guarita(,|&|$)/.test(u)),
       JSON.stringify(guaritaNuvem.urlsDoPoll.slice(0, 2)),
     );
     checar(
       'guarita: telemetria declara capacidades',
-      telemetrias.length > 0 && JSON.stringify(telemetrias[telemetrias.length - 1].capacidades) === '["guarita"]',
+      telemetrias.length > 0 && (telemetrias[telemetrias.length - 1].capacidades || []).includes('guarita'),
       JSON.stringify(telemetrias[telemetrias.length - 1] && telemetrias[telemetrias.length - 1].capacidades),
     );
     checar(

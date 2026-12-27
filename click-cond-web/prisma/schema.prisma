@@ -393,6 +393,9 @@ model Condominios {
   /// Monitoramento (22/12): câmeras e avisos ao porteiro. prisma/sql/2026-12-22-monitoramento-avisos.sql
   monitoramentoCameras       Monitoramento_Cameras[]
   monitoramentoAvisos        Monitoramento_Avisos[]
+  placasLeituras             Placas_Leituras[]
+  placasVisitantes           Placas_Visitantes[]
+  turnoPassagens             Turno_Passagens[]
   saudeFotos                 Saude_Fotos[]
   saudeVarreduras            Saude_Varreduras[]
   /// Entrega C (17/12): coleção de rostos do Rekognition e avisos de rosto duplicado/trocado.
@@ -1116,6 +1119,7 @@ model Pessoas {
   @@index([id_condominio, nome], map: "idx_pes_cond_nome")
   @@map("pessoas")
   acessosFacial Acessos_Facial[] @relation("AcessoPessoaRef")
+  placas        Placas_Visitantes[]
 }
 
 model Visitas {
@@ -1721,6 +1725,7 @@ model FechamentoMensal {
 
 model Facial_Devices {
   id                 Int                   @id @default(autoincrement())
+  placasLeituras     Placas_Leituras[]
   id_condominio      Int
   nome               String                @db.VarChar(100)
   tipo               String                @default("facial") @db.VarChar(30)
@@ -3270,4 +3275,61 @@ model Monitoramento_Avisos {
   @@index([id_camera, tipo], map: "idx_monav_camera")
   @@index([criado_em], map: "idx_monav_criado")
   @@map("monitoramento_avisos")
+}
+
+/// Carros lidos pela câmera LPR, para o painel da portaria. Expurgo em 90 dias. Só informa: não abre portão.
+model Placas_Leituras {
+  id            Int             @id @default(autoincrement())
+  id_condominio Int
+  id_device     Int?
+  camera        String          @db.VarChar(100)
+  placa         String          @db.VarChar(20)
+  /// Como a câmera leu, antes da correção de caractere parecido (0/O, 1/I).
+  placa_lida    String          @db.VarChar(20)
+  cor           String?         @db.VarChar(20)
+  marca         String?         @db.VarChar(40)
+  tipo          String?         @db.VarChar(20)
+  criado_em     DateTime        @db.DateTime(3)
+  ultima_em     DateTime        @db.DateTime(3)
+  condominio    Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_placalei_cond")
+  device        Facial_Devices? @relation(fields: [id_device], references: [id], onDelete: SetNull, map: "fk_placalei_device")
+
+  @@index([id_condominio, criado_em], map: "idx_placalei_cond")
+  @@index([id_condominio, placa], map: "idx_placalei_placa")
+  @@index([id_device], map: "fk_placalei_device")
+  @@index([criado_em], map: "idx_placalei_criado")
+  @@map("placas_leituras")
+}
+
+/// Placa que o porteiro ligou a um visitante já cadastrado. Nunca libera acesso.
+model Placas_Visitantes {
+  id            Int         @id @default(autoincrement())
+  id_condominio Int
+  placa         String      @db.VarChar(20)
+  id_pessoa     Int
+  visto_em      DateTime    @db.DateTime(3)
+  criado_em     DateTime    @db.DateTime(3)
+  condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_placavis_cond")
+  pessoa        Pessoas     @relation(fields: [id_pessoa], references: [id], onDelete: Cascade, map: "fk_placavis_pessoa")
+
+  @@unique([id_condominio, placa], name: "un_placavis_cond_placa", map: "uq_placavis_cond_placa")
+  @@index([id_pessoa], map: "fk_placavis_pessoa")
+  @@index([visto_em], map: "idx_placavis_visto")
+  @@map("placas_visitantes")
+}
+
+/// Passagem de turno: o recado do porteiro e o retrato da portaria naquele momento.
+model Turno_Passagens {
+  id             Int         @id @default(autoincrement())
+  id_condominio  Int
+  id_funcionario Int?
+  nome           String      @db.VarChar(120)
+  recado         String?     @db.Text
+  resumo         String      @db.Text
+  numeros        Json
+  criado_em      DateTime    @db.DateTime(3)
+  condominio     Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_turnopass_cond")
+
+  @@index([id_condominio, criado_em], map: "idx_turnopass_cond")
+  @@map("turno_passagens")
 }

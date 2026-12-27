@@ -3,6 +3,7 @@ import { normalizarFotoParaTerminal } from './foto-terminal.util';
 import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
 import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
 import { moradorComVinculoAtual, motivoPlacaParecida } from './lpr-vinculo.util';
+import { PlacasService } from '../placas/placas.service';
 import {
   aberturasDoFallback,
   chaveAvisoLeitorSemConfiguracao,
@@ -660,6 +661,10 @@ export interface WebhookEventDto {
    * o campo genérico usado pelos demais leitores.
    */
   placa?: string;
+  /** Aparência do veículo dita pela câmera LPR. Só para a tela do porteiro; nunca decide acesso. */
+  veiculo_cor?: string;
+  veiculo_marca?: string;
+  veiculo_tipo?: string;
   /**
    * Evento REENVIADO pelo store-and-forward do agente (aconteceu enquanto a
    * internet estava fora). Processa normalmente (auditoria + estado de
@@ -1019,6 +1024,8 @@ export class FacialService {
     // Entrega A (17/12): caixa do rosto do cache para recortar a cópia que vai ao terminal e avaliação da foto
     // nova ao salvar. Opcional e no fim: specs antigos instanciam por posição com a lista curta.
     @Optional() private readonly fotoQualidade?: FotoQualidadeService,
+    // Painel de carros da câmera LPR (só informa).
+    @Optional() private readonly placas?: PlacasService,
   ) {
     // Ruling 13: enroll/update com credencial confirmado depois do prazo — a linha vira nossa.
     this.agent?.aoResultadoAtrasado?.((r) => this.gravacaoAtrasada(r));
@@ -8763,6 +8770,13 @@ export class FacialService {
         }`,
       );
       return { ok: true, debounced: true };
+    }
+
+    // Painel do porteiro: quem é o carro que está no portão. Solto e sem lançar: não atrasa nem muda a decisão.
+    if (placaLida && !isBacklog) {
+      void this.placas?.aoLer(device, {
+        placa: placaLida, lida: placaSemCorrecao, cor: payload.veiculo_cor, marca: payload.veiculo_marca, tipo: payload.veiculo_tipo,
+      });
     }
 
     // Segurança 11/12 (A1/P7): leitor travado por rajada de códigos desconhecidos nega TUDO.

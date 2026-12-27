@@ -53,7 +53,7 @@ function hikvisionXml(raw: unknown): WebhookEventDto | null {
   const dateTime = isoValido(tag('dateTime'));
   const placa = tag('licensePlate') || tag('plateNumber');
   if (placa) {
-    return { placa, event: 'recognized', timestamp: dateTime };
+    return { placa, event: 'recognized', timestamp: dateTime, ...aparencia(tag('color'), undefined, tag('vehicleType')) };
   }
   const employeeNo = tag('employeeNoString') || tag('employeeNo');
   const cardNo = tag('cardNo');
@@ -122,6 +122,7 @@ function hikvisionAnpr(raw: unknown): WebhookEventDto | null {
     placa: String(placa),
     event: 'recognized',
     timestamp: isoValido(alerta.dateTime),
+    ...aparencia(anpr.vehicleInfo?.color ?? anpr.vehicleColor, undefined, anpr.vehicleType),
   };
 }
 
@@ -141,7 +142,20 @@ function dahuaTrafficCar(raw: unknown): WebhookEventDto | null {
     event: 'recognized',
     // UTC vem em segundos; alguns modelos mandam a hora formatada em `Time`.
     timestamp: data.UTC ? epochParaIso(data.UTC) : isoValido(data.Time),
+    ...aparencia(
+      data.TrafficCar?.VehicleColor ?? data.VehicleColor,
+      data.TrafficCar?.VehicleSign ?? data.VehicleSign,
+      data.Vehicle?.Category ?? data.TrafficCar?.VehicleSize ?? data.VehicleSize,
+    ),
   };
+}
+
+/** Cor, marca e tipo do veículo, quando a câmera informa. Sem nada, o evento fica como sempre foi. */
+function aparencia(cor: unknown, marca: unknown, tipo: unknown): Partial<WebhookEventDto> {
+  const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
+  return Object.fromEntries(
+    Object.entries({ veiculo_cor: texto(cor), veiculo_marca: texto(marca), veiculo_tipo: texto(tipo) }).filter(([, v]) => v),
+  );
 }
 
 /**
