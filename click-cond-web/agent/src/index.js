@@ -101,6 +101,7 @@ const dahuaFacial = require('./drivers/dahua-facial');
 const hikvisionFacial = require('./drivers/hikvision-facial');
 const controlidFacial = require('./drivers/controlid-facial');
 const linearGuarita = require('./drivers/linear-guarita');
+const lprCamera = require('./drivers/lpr-camera');
 const { avaliarAcessoLiveView, origensLiveView } = require('./core/liveview-acesso');
 
 /**
@@ -486,7 +487,8 @@ async function runCondoLoop(token) {
   });
   const supervisor = new Supervisor({
     resolverDriver: resolverOuvinte,
-    aoEvento: (device, data) => forwardAccessEvent(token, device, data),
+    aoEvento: (device, data) =>
+      device.tipo === 'lpr' ? encaminharPlaca(token, device, data) : forwardAccessEvent(token, device, data),
     aoRecuperarOffline: (device) => {
       const estavaOffline = lastDeviceOnline.get(device.id) === false;
       if (estavaOffline) {
@@ -1312,6 +1314,24 @@ async function forwardAccessEvent(token, device, data, opts = {}) {
       ecoReplay.registrarAposEnvio(device.id, userId, recebidoEm, { aceito: false, enfileirado: true });
     }
     return false;
+  }
+}
+
+/** Placa lida pela câmera LPR → nuvem, que decide se abre. A câmera relê o carro parado: um envio por placa a cada 8 s. */
+async function encaminharPlaca(token, device, leitura) {
+  const chave = `${device.id}:placa:${leitura.placa}`;
+  const agora = Date.now();
+  if (agora - (lastAccessForwardedAt.get(chave) || 0) < AGENT_EVENT_DEBOUNCE_MS) return;
+  lastAccessForwardedAt.set(chave, agora);
+  const body = lprCamera.corpoDaPlaca(device, leitura, agoraDaNuvem());
+  try {
+    const res = await cloudRequest('POST', `/api/facial/agent/condo/${token}/event`, body);
+    // 400 = placa sem acesso: é a resposta normal para carro desconhecido, já registrada na nuvem.
+    console.log(`[agente] ${device.nome} ◂ placa ${mascararId(leitura.placa)} → ${res.status < 300 ? 'OK' : `HTTP ${res.status}`}`);
+    if (respostaTransitoria(res.status)) enqueueOfflineEvent(body, device.nome);
+  } catch (err) {
+    console.error(`[agente] ${device.nome}: falha ao enviar placa: ${err.message || err}`);
+    enqueueOfflineEvent(body, device.nome);
   }
 }
 

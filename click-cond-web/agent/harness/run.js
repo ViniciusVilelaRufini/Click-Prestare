@@ -248,7 +248,8 @@ const lprRequisicoes = [];
 const lprMock = comFechamentoForcado(
   http
     .createServer((req, res) => {
-      lprRequisicoes.push(`${req.method} ${(req.url || '').split('?')[0]}`);
+      const url = req.url || '';
+      lprRequisicoes.push(`${req.method} ${url.includes('eventManager') ? url : url.split('?')[0]}`);
       res.writeHead(404);
       res.end();
     })
@@ -910,20 +911,14 @@ async function main() {
     // ===== Supervisor (tarefa 6): (tipo, fabricante) sem ouvinte =====
     // Uma câmera LPR Intelbras não pode herdar o ouvinte de eventos de
     // reconhecimento facial (o bug original: decisão só pelo `fabricante`,
-    // sem olhar o `tipo`). Ao longo de toda a execução acima (dezenas de
-    // segundos, vários ciclos de poll), o mock do device 40 só pode ter
-    // recebido o PING da marca (comandos resolvem por família do fabricante
-    // — C2 da revisão final: Dahua/Intelbras pinga em magicBox.cgi) — nunca
-    // assinatura de eventos (eventManager attach), busca de log
-    // (recordFinder) ou acerto de relógio (global.cgi).
+    // sem olhar o `tipo`). O mock do device 40 só pode ter recebido o PING da
+    // marca e a assinatura de PLACAS (lpr-camera.js) — nunca a de rostos
+    // (codes=[All]), busca de log (recordFinder) ou acerto de relógio (global.cgi).
     checar(
-      'lpr/intelbras: mock só recebe o ping da marca, nenhuma assinatura de eventos',
-      lprRequisicoes.length > 0 && lprRequisicoes.every((r) => r === 'GET /cgi-bin/magicBox.cgi'),
+      'lpr/intelbras: mock só recebe o ping da marca e a assinatura de placas',
+      lprRequisicoes.some((r) => /TrafficJunction/.test(r)) &&
+        lprRequisicoes.every((r) => r === 'GET /cgi-bin/magicBox.cgi' || /^GET \/cgi-bin\/eventManager\.cgi\?.*TrafficJunction/.test(r)),
       `requisições recebidas: ${JSON.stringify([...new Set(lprRequisicoes)])}`,
-    );
-    checar(
-      'lpr/intelbras: agente loga "sem driver" (uma vez) em vez de tentar assinar',
-      logAgente.join('').includes(`sem driver para ${DEVICES[40].tipo}/${DEVICES[40].fabricante}`),
     );
 
     // ===== Descoberta na rede (etapa 3) =====

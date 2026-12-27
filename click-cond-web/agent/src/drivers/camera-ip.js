@@ -131,12 +131,13 @@ function lerEventos(fabricante, buf, canal = 1) {
 
 /**
  * Abre UMA conexão de eventos. `aoEvento({ tipo, ativo })`; `aoVivo()` a cada dado recebido. Resolve/rejeita quando a
- * conexão acaba. `controle.fechar()` encerra por fora.
+ * conexão acaba. `controle.fechar()` encerra por fora. `caminho` e `ler` trocam o assunto (placas: lpr-camera.js).
  */
-function escutarUmaVez(camera, { aoEvento, aoVivo, controle = {}, semBatimentoMs = SEM_BATIMENTO_MS }) {
+function escutarUmaVez(camera, { aoEvento, aoVivo, controle = {}, semBatimentoMs = SEM_BATIMENTO_MS, caminho, ler }) {
   return new Promise((resolve, reject) => {
     const lib = Number(camera.porta) === 443 ? https : http;
-    const path = caminhoEventos(camera);
+    const path = caminho || caminhoEventos(camera);
+    const lerBuffer = ler || ((texto) => lerEventos(camera.fabricante, texto, Number(camera.canal) || 1));
     const base = { host: camera.ip, port: camera.porta, path, method: 'GET', rejectUnauthorized: false };
     let atual = null;
     controle.fechar = () => atual && atual.destroy(new Error('encerrado'));
@@ -149,7 +150,7 @@ function escutarUmaVez(camera, { aoEvento, aoVivo, controle = {}, semBatimentoMs
       res.setEncoding('utf8');
       res.on('data', (pedaco) => {
         aoVivo();
-        const lido = lerEventos(camera.fabricante, buf + pedaco, Number(camera.canal) || 1);
+        const lido = lerBuffer(buf + pedaco);
         buf = lido.resto.length > BUFFER_MAX ? '' : lido.resto;
         lido.eventos.forEach(aoEvento);
       });
@@ -184,4 +185,4 @@ async function foto(camera, prazoMs = DESAFIO_MS) {
   return b;
 }
 
-module.exports = { lerEventos, escutarUmaVez, foto };
+module.exports = { fimDoObjeto, lerEventos, escutarUmaVez, foto };

@@ -626,7 +626,9 @@ test('registro: devices de outros tipos/fabricantes escolhem EXATAMENTE os drive
       const d = { tipo, fabricante };
       assert.equal(registro.resolverDriver(d), antigoComando(d), `comando ${tipo}/${fabricante}`);
       assert.equal(registro.resolverDriverDeEventos(d), antigoOuvinte(d), `eventos ${tipo}/${fabricante}`);
-      assert.equal(registro.resolverOuvinte(d), antigoOuvinte(d), `ouvinte ${tipo}/${fabricante}`);
+      // 27/12: a câmera LPR ganhou ouvinte próprio, só de placas (Dahua/Intelbras e Hikvision).
+      const lpr = tipo === 'lpr' && [dahua, hik].includes(antigoComando(d)) ? require('../src/drivers/lpr-camera') : null;
+      assert.equal(registro.resolverOuvinte(d), lpr || antigoOuvinte(d), `ouvinte ${tipo}/${fabricante}`);
       casos++;
     }
   }

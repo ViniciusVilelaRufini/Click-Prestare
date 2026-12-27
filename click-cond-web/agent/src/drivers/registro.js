@@ -40,8 +40,10 @@ const dahuaFacial = require('./dahua-facial');
 const hikvisionFacial = require('./hikvision-facial');
 const controlidFacial = require('./controlid-facial');
 const linearGuarita = require('./linear-guarita');
+const lprCamera = require('./lpr-camera');
 
 const TIPO_GUARITA = 'guarita';
+const TIPO_LPR = 'lpr';
 
 // fabricante → família de driver: a tabela de aliases e a normalização
 // (trim, minúsculas, sem acento) moram em lib/fabricante.js. O campo é texto
@@ -75,10 +77,12 @@ function resolverDriverDeEventos(device) {
 /**
  * Driver que o Supervisor assina (`escutar`) para o device: o ouvinte
  * facial de sempre (`resolverDriverDeEventos`) e, para `tipo` 'guarita', o
- * laço de serviço do Módulo Guarita (sessão TCP, eventos, operações).
+ * laço de serviço do Módulo Guarita (sessão TCP, eventos, operações). `tipo`
+ * 'lpr' tem ouvinte próprio, só de placas (lpr-camera.js).
  */
 function resolverOuvinte(device) {
   if (device && device.tipo === TIPO_GUARITA) return linearGuarita;
+  if (device && device.tipo === TIPO_LPR) return lprCamera.atende(device) ? lprCamera : null;
   return resolverDriverDeEventos(device);
 }
 
