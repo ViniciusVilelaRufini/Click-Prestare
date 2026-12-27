@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Roupa, lerRoupa } from './roupa';
-import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
+import { Alinhador, Confianca, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, noQuadroDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, PessoaNaCena, corposNaCena } from './corpo';
 import { Acompanhamento, Esqueleto, JUNTA, TOTAL_JUNTAS, juntarEsqueletos, montarEsqueleto } from './esqueleto';
@@ -27,6 +27,7 @@ const SOSSEGO_MS = 350;
 const CONFERIR_JA_MS = 5_000;
 const CONFERIR_JA_A_CADA_MS = 250;
 /** Perdida por mais que isto (tamparam, trocaram a luz): recomeça da imagem de agora e pergunta ao molde. */
+const LONGE_DE_CASA_M = 0.03;
 const PERDIDA_MS = 1_500;
 /** A imagem de base envelhece: a luz e os objetos mudam. */
 const BASE_NOVA_MS = 8_000;
@@ -169,7 +170,7 @@ export class Palco3d {
   private readonly semCadeira: (Uint8Array | null)[] = [null, null];
   private temFoto = false;
   /** A folha do molde com a última imagem real de cada ponto, e a hora dela. Só na memória da placa: some ao fechar. */
-  private memoria: { cor: THREE.WebGLRenderTarget; quando: THREE.WebGLRenderTarget; folha: THREE.Scene; malha: THREE.Mesh; gravaCor: THREE.ShaderMaterial; gravaHora: THREE.ShaderMaterial } | null = null;
+  private memoria: { cor: THREE.WebGLRenderTarget; quando: THREE.WebGLRenderTarget; folha: THREE.Scene; malha: THREE.Mesh; inteira: THREE.BufferGeometry; copia: THREE.ShaderMaterial; pecas: THREE.BufferGeometry; gravaCor: THREE.ShaderMaterial; gravaHora: THREE.ShaderMaterial } | null = null;
   private gravadaEm = -Infinity;
   private roupaEm = -Infinity;
   private readonly monitor = new TelaMonitor();
@@ -197,6 +198,9 @@ export class Palco3d {
   /** Onde cada câmera está agora: parte da calibração e acompanha se alguém esbarrar nela. */
   private readonly cameras: Record<IdCamera, CameraCalibrada>;
   private readonly alinhadores = IDS.map(() => new Alinhador());
+  private readonly confianca = IDS.map(() => new Confianca());
+  /** O que cada câmera veria do lugar em que foi calibrada. */
+  private readonly relevosDaCasa: (Relevo | null)[] = [null, null];
   /** Acompanha cada câmera imagem a imagem; o molde tira o erro que sobrar. */
   private readonly rastreio = IDS.map(() => ({
     segue: new SeguidorDeCamera(),
@@ -310,7 +314,10 @@ export class Palco3d {
     }
     if (m.tela) this.ligarMonitor(m.tela);
     this.temFoto = true;
-    IDS.forEach((_, i) => this.posicionar(i, this.cameras[IDS[i]]));
+    IDS.forEach((id, i) => {
+      this.posicionar(i, this.cameras[id]);
+      this.relevosDaCasa[i] = this.relevos[i];
+    });
     this.mundo.add(this.molde);
   }
 
@@ -323,14 +330,20 @@ export class Palco3d {
     malha.frustumCulled = false;
     const folha = new THREE.Scene();
     folha.add(malha);
-    const m = { cor, quando, folha, malha, gravaCor: material(GRAVA_COR, { transparent: true }), gravaHora: material(GRAVA_HORA) };
-    this.pintarFolha(m, cor, malha.material as THREE.ShaderMaterial, true); // a foto inteira: peça pequena não cobriria nem um ponto
-    malha.geometry = g;
-    this.render.setRenderTarget(quando);
+    const m = { cor, quando, folha, malha, inteira: malha.geometry, copia: malha.material as THREE.ShaderMaterial, pecas: g, gravaCor: material(GRAVA_COR, { transparent: true }), gravaHora: material(GRAVA_HORA) };
+    this.esquecerVisto(m);
+    return m;
+  }
+
+  /** Volta a lembrança para a foto do dia da montagem. */
+  private esquecerVisto(m: NonNullable<Palco3d['memoria']>): void {
+    m.malha.geometry = m.inteira; // a folha toda: peça pequena não cobriria nem um ponto
+    this.pintarFolha(m, m.cor, m.copia, true);
+    m.malha.geometry = m.pecas;
+    this.render.setRenderTarget(m.quando);
     this.render.setClearColor(0x000000, 0);
     this.render.clear();
     this.render.setRenderTarget(null);
-    return m;
   }
 
   private pintarFolha(m: NonNullable<Palco3d['memoria']>, alvo: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, limpa: boolean): void {
@@ -360,7 +373,7 @@ export class Palco3d {
 
   private noLugar(i: number, agora: number): boolean {
     const k = this.rastreio[i];
-    return k.mexeuEm === null && k.perdidaEm === null && k.baseEm > -Infinity && agora >= k.conferirAte && !this.procurando[i];
+    return k.mexeuEm === null && k.perdidaEm === null && k.baseEm > -Infinity && agora >= k.conferirAte && !this.procurando[i] && !this.confianca[i].perdida;
   }
 
   /** Nenhuma câmera ligada mostra este ponto com folga (a borda da imagem é por onde as pessoas somem). */
@@ -454,7 +467,7 @@ export class Palco3d {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
-    this.uniformes['ligada'].value = IDS.map((id) => (e.noAr[id] ? 1 : 0));
+    this.uniformes['ligada'].value = IDS.map((id, i) => (e.noAr[id] && !this.confianca[i].perdida ? 1 : 0));
     this.uniformes['soAoVivo'].value = e.soAoVivo ? 1 : 0;
     this.uniformes['pontosCegos'].value = e.pontosCegos ? 1 : 0;
     this.videos.forEach((t, i) => {
@@ -638,6 +651,22 @@ export class Palco3d {
     const ampla = this.procurando[i] || this.conferencias++ % (AMPLA_A_CADA * IDS.length) < IDS.length;
     const m = medirDesvio(molde, MEIO_CAMPO, relevo(px, W, H), this.cameras[id], ampla);
     this.procurando[i] = ampla && !!m && m.antes < NOTA_BOA && m.nota >= NOTA_BOA;
+    if (m) this.confianca[i].ler(m.nota);
+    const casa = this.cena.cameras[id];
+    const { perdida } = this.confianca[i];
+    if (perdida) this.rastreio[i].conferirAte = agora + CONFERIR_JA_MS; // não espera a vez para se achar
+    // Fora do lugar da calibração, confere de vez em quando se ele não explica melhor: a sobra de um tranco some aqui.
+    if (perdida || (ampla && Math.hypot(...casa.posicao.map((v, k) => v - this.cameras[id].posicao[k])) > LONGE_DE_CASA_M)) {
+      const daCasa = this.relevosDaCasa[i] && medirDesvio(this.relevosDaCasa[i]!, MEIO_CAMPO, relevo(px, W, H), casa);
+      if (daCasa && this.confianca[i].volta(m?.nota ?? -1, daCasa.nota)) {
+        this.cameras[id] = girar(casa, daCasa.desvio);
+        this.posicionar(i, this.cameras[id]);
+        this.rastreio[i].baseEm = -Infinity;
+        if (this.memoria) this.esquecerVisto(this.memoria); // o que ela gravou perdida está no lugar errado
+        return;
+      }
+      if (perdida) return;
+    }
     const giro = this.alinhadores[i].conferir(m);
     if (!giro) return;
     this.cameras[id] = girar(this.cameras[id], giro);

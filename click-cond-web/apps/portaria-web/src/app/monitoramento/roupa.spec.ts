@@ -56,7 +56,7 @@ describe('lerRoupa', () => {
     const r = lerRoupa(px, W, H, corpo, [0.82, 0.8, 0.9]);
     const [vermelho, verde, azul] = r.camisa!.map(srgb);
     expect(Math.min(vermelho, verde, azul)).toBeGreaterThan(130);
-    expect(vermelho - azul).toBeLessThan(70);
+    expect(Math.max(vermelho, verde) - azul).toBeLessThan(35);
     expect(r.manga).toBe(0);
   });
 
