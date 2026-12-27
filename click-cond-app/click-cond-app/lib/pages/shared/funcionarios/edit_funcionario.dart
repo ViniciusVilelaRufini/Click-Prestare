@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/foto_perfil_voo.dart';
 import 'dart:io' as io;
 
 import 'package:click/controllers/controller_condominio.dart';
@@ -43,6 +44,7 @@ class _EditFuncionarioPageState extends State<EditFuncionario> {
   String _telefoneCarregado = '';
 
   dynamic imageFile;
+  final _chaveFoto = GlobalKey();
   var changed = false;
   var myId = -1;
 
@@ -179,7 +181,7 @@ class _EditFuncionarioPageState extends State<EditFuncionario> {
     return AppScaffold(
       title: getText('funcionario_nav_edit'),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? PerfilCarregando(chave: _chaveFoto, fundo: AppColors.primary.withValues(alpha: 0.1))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
@@ -188,7 +190,7 @@ class _EditFuncionarioPageState extends State<EditFuncionario> {
                   Center(
                     child: GestureDetector(
                       onTap: _selectPhoto,
-                      child: Stack(
+                      child: FotoPerfilVoo(key: _chaveFoto, child: Stack(
                         children: [
                           CircleAvatar(
                             radius: 52,
@@ -213,7 +215,7 @@ class _EditFuncionarioPageState extends State<EditFuncionario> {
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xl),

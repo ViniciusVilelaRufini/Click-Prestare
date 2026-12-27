@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/assembleias/new_votacao.dart';
 import 'package:click/pages/shared/enquetes/detail_enquete.dart';
@@ -78,8 +79,8 @@ class _ListEnquetesPageState extends State<ListEnquetes> {
     return [for (final e in indexados) e.$2];
   }
 
-  void _abrir(dynamic item) {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => DetailEnquete(id: item['id'])))
+  void _abrir(dynamic item, OrigemToque? origem) {
+    Navigator.push(context, rotaDoToque(origem, (_) => DetailEnquete(id: item['id'])))
         .then((_) => loadList());
   }
 
@@ -93,13 +94,17 @@ class _ListEnquetesPageState extends State<ListEnquetes> {
     return AppScaffold(
       title: getText('lb_enquetes'),
       floatingActionButton: isSindico
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewVotacao(isEnquete: true)))
+                      rotaDoToque(origem(), (_) => NewVotacao(isEnquete: true)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -137,11 +142,13 @@ class _ListEnquetesPageState extends State<ListEnquetes> {
                             itemBuilder: (_, i) {
                               final item = filtered[i];
                               final descricao = (item['descricao'] ?? '').toString().trim();
-                              return VotacaoCard.fromItem(
+                              return PontoDeAbertura(
+                                estilo: EstiloAbertura.faixa,
+                                builder: (_, origem) => VotacaoCard.fromItem(
                                 item,
                                 subtitulo: descricao.isEmpty || descricao == 'null' ? null : descricao,
-                                onTap: () => _abrir(item),
-                              );
+                                onTap: () => _abrir(item, origem()),
+                              ));
                             },
                           ),
                   ),

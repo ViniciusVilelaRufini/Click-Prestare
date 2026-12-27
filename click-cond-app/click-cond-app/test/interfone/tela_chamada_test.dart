@@ -331,12 +331,24 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('novo desenho: vídeo em largura toda, ~60% da altura, selo AO VIVO, portão e unidade sobre o vídeo', (tester) async {
+  test('nome do portão: modelo ou IP do aparelho vira "Portão"; nome de gente fica', () {
+    for (final n in ['INTELBRAS SS 3530 MF FACE W (.175)', 'Hikvision DS-K1T671', 'Facial 192.168.0.175', '  ', '']) {
+      expect(nomeDoPortao(n), 'Portão', reason: n);
+    }
+    for (final n in ['Entrada social', 'Portão 2', 'Garagem (fundos)', 'Bloco 12']) {
+      expect(nomeDoPortao(n), n);
+    }
+  });
+
+  testWidgets('novo desenho: vídeo em largura toda, em todo o espaço livre, selo AO VIVO, portão e unidade sobre o vídeo', (tester) async {
     await abrir(tester);
     final tela = tester.getSize(find.byType(TelaChamada));
     final video = tester.getRect(find.byKey(const Key('interfone-video')));
     expect(video.width, tela.width);
-    expect(video.height, closeTo(tela.height * 0.6, tela.height * 0.06));
+    expect(video.height, greaterThan(tela.height * 0.6));
+    // Sem vazio embaixo: o deslizar fica junto ao fim da tela, e nada fica fora.
+    final deslizar = tester.getRect(find.byType(DeslizarParaAbrir));
+    expect(tela.height - deslizar.bottom, inInclusiveRange(0, 40));
     // Antes do vídeo: placeholder escuro com aviso (não quadro claro).
     expect(find.text('Conectando vídeo…'), findsOneWidget);
     expect(find.text('CONECTANDO…'), findsOneWidget);
@@ -684,10 +696,11 @@ void main() {
       visitanteNoEstado = {'escuta': 'ouvindo'};
       await abrir(tester);
       expect(find.text('IA ouvindo'), findsOneWidget);
-      // O selo fica no topo do painel, abaixo do vídeo e acima dos botões.
+      // O selo fica sobre o vídeo, no rodapé, junto do nome do portão.
       final video = tester.getRect(find.byKey(const Key('interfone-video')));
       final selo = tester.getCenter(find.text('IA ouvindo'));
-      expect(selo.dy, greaterThan(video.bottom));
+      expect(video.contains(selo), isTrue);
+      expect(selo.dy, greaterThan(tester.getCenter(find.text('PORTÃO SOCIAL')).dy));
       expect(selo.dy, lessThan(tester.getCenter(find.text('Encerrar')).dy));
       // Sem nome ouvido, o deslizar é o de sempre.
       expect(find.text('Deslize para abrir'), findsOneWidget);

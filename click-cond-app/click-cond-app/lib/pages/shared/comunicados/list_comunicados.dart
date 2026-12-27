@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/comunicados/comunicado_helpers.dart';
 import 'package:click/pages/shared/comunicados/detail_comunidado.dart';
@@ -47,13 +48,17 @@ class _ListComunicadosPageState extends State<ListComunicados> {
     return AppScaffold(
       title: getText('lb_comunicados'),
       floatingActionButton: canAdd
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewComunicado(isEdit: false)))
+                      rotaDoToque(origem(), (_) => NewComunicado(isEdit: false)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(
@@ -70,12 +75,14 @@ class _ListComunicadosPageState extends State<ListComunicados> {
                     padding: const EdgeInsets.all(AppSpacing.lg),
                     itemCount: list.length,
                     separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
-                    itemBuilder: (_, i) => _ComunicadoCard(
+                    itemBuilder: (_, i) => PontoDeAbertura(
+                      estilo: EstiloAbertura.faixa,
+                      builder: (_, origem) => _ComunicadoCard(
                       item: list[i],
                       onTap: () => Navigator.push(context,
-                              MaterialPageRoute(builder: (_) => DetailComunicado(id: list[i]['id'])))
+                              rotaDoToque(origem(), (_) => DetailComunicado(id: list[i]['id'])))
                           .then((_) => loadList()),
-                    ),
+                    )),
                   ),
                 ),
     );

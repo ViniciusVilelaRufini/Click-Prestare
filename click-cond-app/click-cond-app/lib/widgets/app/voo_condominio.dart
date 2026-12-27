@@ -215,59 +215,30 @@ class BarraFixaNaTroca extends StatelessWidget {
 
 /// Rota da tela do condomínio aberta pelo cartão. O fundo cobre a lista antes de
 /// o conteúdo aparecer: as duas telas nunca se misturam, e o cartão voa por cima.
-///
-/// Não é `MaterialPageRoute`, para a lista não deslizar por baixo do voo. No
-/// iPhone o gesto de voltar pela borda continua, com o deslizar nativo.
-class RotaCondominio<T> extends PageRoute<T> {
-  RotaCondominio({required this.builder});
+class RotaCondominio<T> extends RotaAnimada<T> {
+  RotaCondominio({required super.builder});
 
-  final WidgetBuilder builder;
-
-  @override
-  Color? get barrierColor => null;
-  @override
-  String? get barrierLabel => null;
-  @override
-  bool get maintainState => true;
   @override
   Duration get transitionDuration => const Duration(milliseconds: 560);
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 420);
 
   @override
-  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
-      Semantics(scopesRoute: true, explicitChildNodes: true, child: builder(context));
-
-  @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation,
-      Widget child) {
-    final iphone = Theme.of(context).platform == TargetPlatform.iOS;
-    final parado = popGestureInProgress || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    final a = parado ? kAlwaysCompleteAnimation : animation;
-    final tela = Stack(
-      fit: StackFit.expand,
-      children: [
-        FadeTransition(
-          opacity: a.drive(CurveTween(curve: const Interval(0, 0.35, curve: Curves.easeOut))),
-          child: ColoredBox(color: AppColors.bg(context)),
-        ),
-        FadeTransition(
-          opacity: a.drive(CurveTween(curve: const Interval(0.35, 0.8, curve: Curves.easeOut))),
-          child: SlideTransition(
-            position: a.drive(Tween(begin: const Offset(0, 0.04), end: Offset.zero)
-                .chain(CurveTween(curve: const Interval(0.35, 1, curve: Curves.easeOutCubic)))),
-            child: child,
+  Widget animar(BuildContext context, Animation<double> a, Widget child) => Stack(
+        fit: StackFit.expand,
+        children: [
+          FadeTransition(
+            opacity: a.drive(CurveTween(curve: const Interval(0, 0.35, curve: Curves.easeOut))),
+            child: ColoredBox(color: AppColors.bg(context)),
           ),
-        ),
-      ],
-    );
-    if (!iphone) return recuarTela(context, secondaryAnimation, tela);
-    return CupertinoRouteTransitionMixin.buildPageTransitions<T>(
-      this,
-      context,
-      popGestureInProgress ? animation : kAlwaysCompleteAnimation,
-      secondaryAnimation,
-      tela,
-    );
-  }
+          FadeTransition(
+            opacity: a.drive(CurveTween(curve: const Interval(0.35, 0.8, curve: Curves.easeOut))),
+            child: SlideTransition(
+              position: a.drive(Tween(begin: const Offset(0, 0.04), end: Offset.zero)
+                  .chain(CurveTween(curve: const Interval(0.35, 1, curve: Curves.easeOutCubic)))),
+              child: child,
+            ),
+          ),
+        ],
+      );
 }

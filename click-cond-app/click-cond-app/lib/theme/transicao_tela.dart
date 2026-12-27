@@ -1,4 +1,5 @@
 import 'package:click/theme/app_colors.dart';
+import 'package:flutter/cupertino.dart' show CupertinoRouteTransitionMixin;
 import 'package:flutter/material.dart';
 
 /// Borda de marca que puxa a tela nova: filete amarelo de 4px do lado de onde
@@ -104,5 +105,44 @@ class TransicaoTelaIphone extends CupertinoPageTransitionsBuilder {
   ) {
     return super.buildTransitions(route, context, animation, secondaryAnimation,
         _semMovimento(context) ? child : FileteDeMarca(animation: animation, child: child));
+  }
+}
+
+/// Base das rotas com movimento próprio (cartão do condomínio, peça tocada).
+///
+/// Não é `MaterialPageRoute`, para a tela de baixo não deslizar junto. No iPhone
+/// o gesto de voltar pela borda continua, com o deslizar nativo.
+abstract class RotaAnimada<T> extends PageRoute<T> {
+  RotaAnimada({required this.builder});
+
+  final WidgetBuilder builder;
+
+  /// [animation] já vem parada em 1 no gesto do iPhone e com movimento reduzido.
+  Widget animar(BuildContext context, Animation<double> animation, Widget child);
+
+  @override
+  Color? get barrierColor => null;
+  @override
+  String? get barrierLabel => null;
+  @override
+  bool get maintainState => true;
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
+      Semantics(scopesRoute: true, explicitChildNodes: true, child: builder(context));
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation,
+      Widget child) {
+    final parado = popGestureInProgress || _semMovimento(context);
+    final tela = animar(context, parado ? kAlwaysCompleteAnimation : animation, child);
+    if (Theme.of(context).platform != TargetPlatform.iOS) return recuarTela(context, secondaryAnimation, tela);
+    return CupertinoRouteTransitionMixin.buildPageTransitions<T>(
+      this,
+      context,
+      popGestureInProgress ? animation : kAlwaysCompleteAnimation,
+      secondaryAnimation,
+      tela,
+    );
   }
 }

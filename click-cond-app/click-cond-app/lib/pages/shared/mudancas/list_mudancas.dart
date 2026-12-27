@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/utils/rotulo_bloco.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/mudancas/new_mudanca.dart';
@@ -71,13 +72,17 @@ class _ListMudancasPageState extends State<ListMudancas> {
     return AppScaffold(
       title: getText('mudanca_nav'),
       floatingActionButton: canAdd
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewMudanca(isEdit: false)))
+                      rotaDoToque(origem(), (_) => NewMudanca(isEdit: false)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

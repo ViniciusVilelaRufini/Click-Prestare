@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/funcionarios/new_funcionario_1.dart';
 import 'package:click/theme/app_colors.dart';
@@ -44,13 +45,17 @@ class _ListFuncionariosPageState extends State<ListFuncionarios> {
     return AppScaffold(
       title: getText('lb_funcionarios'),
       floatingActionButton: isSindico
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewFuncionario1(isEdit: false)))
+                      rotaDoToque(origem(), (_) => NewFuncionario1(isEdit: false)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

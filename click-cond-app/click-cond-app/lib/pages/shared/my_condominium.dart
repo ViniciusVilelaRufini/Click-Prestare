@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/widgets/app/app_card.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -445,10 +446,10 @@ class _MyCondominiumState extends State<MyCondominium> {
     }
   }
 
-  void _navigate(Widget page) {
+  void _navigate(Widget page, [OrigemToque? origem]) {
     // Na volta de um módulo é recarga: mantém a tela se falhar e não busca o
     // clima de novo (eram 2 chamadas externas a cada volta).
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) {
+    Navigator.push(context, rotaDoToque(origem, (_) => page)).then((_) {
       _loadCond(recarga: true);
       unawaited(_atualizarSeloInterfone());
     });
@@ -515,7 +516,7 @@ class _MyCondominiumState extends State<MyCondominium> {
                         ordem: i,
                         child: _MenuRow(
                           item: _menu[i],
-                          onTap: () => _navigate(_menu[i].page),
+                          onTap: (origem) => _navigate(_menu[i].page, origem),
                         ),
                       ),
                     ],
@@ -663,11 +664,15 @@ class _MyCondominiumState extends State<MyCondominium> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: EdgeInsets.only(top: _isNavBarVisible ? 6 : 4),
-          child: PressScale(escala: 0.86, filete: false, child: InkWell(
+          child: PontoDeAbertura(
+            cor: AppColors.brand,
+            icone: const Icon(PhosphorIcons.buildings),
+            corIcone: AppColors.onBrand,
+            builder: (_, origem) => PressScale(escala: 0.86, filete: false, child: InkWell(
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const ChatIaPage()),
+                rotaDoToque(origem(), (_) => const ChatIaPage()),
               ).then((_) {
                 // O PRESTARE IA cria visitante, reserva e ocorrência. As abas
                 // vivem num IndexedStack e só carregam no initState, então sem
@@ -688,7 +693,7 @@ class _MyCondominiumState extends State<MyCondominium> {
               child: Icon(PhosphorIcons.buildings,
                   color: AppColors.onBrand, size: 22),
             ),
-          )),
+          ))),
         ),
       ),
     );
@@ -803,9 +808,9 @@ class _MyCondominiumState extends State<MyCondominium> {
   }
 
   /// `.iconbtn`: quadrado de 40px com contorno line-100.
-  Widget _iconBtn(BuildContext context, IconData icon, VoidCallback onTap) {
-    return PressScale(escala: 0.86, filete: false, child: InkWell(
-      onTap: onTap,
+  Widget _iconBtn(BuildContext context, IconData icon, void Function(OrigemToque? origem) onTap) {
+    return PontoDeAbertura(icone: Icon(icon), builder: (_, origem) => PressScale(escala: 0.86, filete: false, child: InkWell(
+      onTap: () => onTap(origem()),
       child: Container(
         width: 40,
         height: 40,
@@ -814,7 +819,7 @@ class _MyCondominiumState extends State<MyCondominium> {
         ),
         child: Icon(icon, color: AppColors.textPrimary(context), size: 18),
       ),
-    ));
+    )));
   }
 
   Widget _buildHeader(BuildContext context) {
@@ -823,7 +828,7 @@ class _MyCondominiumState extends State<MyCondominium> {
           AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, AppSpacing.lg),
       child: Row(
         children: [
-          _iconBtn(context, PhosphorIcons.caretLeft, () => Navigator.pop(context)),
+          _iconBtn(context, PhosphorIcons.caretLeft, (_) => Navigator.pop(context)),
           AppSpacing.gapMd,
           Expanded(
             child: Column(
@@ -856,10 +861,8 @@ class _MyCondominiumState extends State<MyCondominium> {
               ],
             ),
           ),
-          _iconBtn(context, PhosphorIcons.car, () {
-            Navigator.push(context, MaterialPageRoute(
-              builder: (_) => const ListVeiculos(),
-            )).then((_) => _loadCond(recarga: true));
+          _iconBtn(context, PhosphorIcons.car, (origem) {
+            Navigator.push(context, rotaDoToque(origem, (_) => const ListVeiculos())).then((_) => _loadCond(recarga: true));
           }),
           const SizedBox(width: AppSpacing.sm),
           if (_isLoading)
@@ -868,10 +871,8 @@ class _MyCondominiumState extends State<MyCondominium> {
               child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.primary),
             )
           else
-            _iconBtn(context, PhosphorIcons.gearSix, () {
-              Navigator.push(context, MaterialPageRoute(
-                builder: (_) => ConfiguracoesView(condominio: _cond),
-              )).then((_) => _loadCond());
+            _iconBtn(context, PhosphorIcons.gearSix, (origem) {
+              Navigator.push(context, rotaDoToque(origem, (_) => ConfiguracoesView(condominio: _cond))).then((_) => _loadCond());
             }),
         ],
       ),
@@ -927,14 +928,16 @@ class _MyCondominiumState extends State<MyCondominium> {
   /// Cartão de solicitações pendentes: contorno `line-200`, ícone quadrado,
   /// tag "Aguardando" com ponto de 6px (sinal) e seta.
   Widget _buildPendentesBanner(BuildContext context) {
-    return PressScale(child: Material(
+    return PontoDeAbertura(
+      estilo: EstiloAbertura.faixa,
+      builder: (_, origem) => PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.all(color: AppColors.borderStrong(context)),
       child: InkWell(
         onTap: () {
           Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const PendentesVisitantePage()),
+            rotaDoToque(origem(), (_) => const PendentesVisitantePage()),
           ).then((_) {
             if (mounted) _carregarPendentes();
           });
@@ -1019,7 +1022,7 @@ class _MyCondominiumState extends State<MyCondominium> {
           ),
         ),
       ),
-    ));
+    )));
   }
 
   Widget _buildStats(BuildContext context, bool saldoNeg) {
@@ -1337,7 +1340,7 @@ class _MenuItem {
 
 class _MenuRow extends StatelessWidget {
   final _MenuItem item;
-  final VoidCallback onTap;
+  final void Function(OrigemToque? origem) onTap;
   const _MenuRow({required this.item, required this.onTap});
 
   static const double _altura = 68;
@@ -1347,12 +1350,19 @@ class _MenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     // O Material é o próprio cartão: a tinta do toque é pintada nele, por
     // cima do fundo (um Container opaco acima do InkWell a escondia).
-    return PressScale(child: Material(
+    return PontoDeAbertura(
+      estilo: EstiloAbertura.faixa,
+      nome: item.label,
+      icone: item.asset != null
+          ? Image.asset(item.asset!, width: 26, height: 26, color: AppColors.textPrimary(context))
+          : Icon(item.icon, size: 22),
+      centroIcone: (t) => Offset(AppSpacing.lg + _moldura / 2, t.height / 2),
+      builder: (_, origem) => PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.fromBorderSide(BorderSide(color: AppColors.border(context))),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
+        onTap: () => onTap(origem()),
         child: SizedBox(
           height: _altura,
           child: Row(
@@ -1406,7 +1416,7 @@ class _MenuRow extends StatelessWidget {
           ),
         ),
       ),
-    ));
+    )));
   }
 }
 
