@@ -88,7 +88,7 @@ export class CameraPainelComponent implements AfterViewInit, OnDestroy {
     this.titulo.set(v.titulo);
     this.camera.set(v.camera);
     this.temRosto.set(v.temRosto);
-    this.situacao.set(!v.fonte ? 'Esta câmera está sem imagem agora.' : v.caixa ? 'Ao vivo, com a marca na imagem.' : 'Ao vivo. Foi a última câmera que viu; agora nenhuma está vendo.');
+    this.situacao.set(!v.fonte ? 'Esta câmera está sem imagem agora.' : v.caixa ? 'Ao vivo. A pessoa está marcada na imagem.' : 'Ao vivo. Foi a última câmera que viu esta pessoa; agora nenhuma a vê.');
     this.desenhar(v);
   };
 

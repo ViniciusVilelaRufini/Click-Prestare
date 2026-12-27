@@ -5,10 +5,6 @@ import { Acompanhamento, Esqueleto, JUNTA } from '../esqueleto';
 import { Pessoa3d } from '../pessoa-3d';
 import { Caixa, PessoaNaCamera, QuemVe } from '../quem-ve';
 import { FonteDeQuadro } from '../recorte-rosto';
-import { Cor3 } from '../luz';
-import { Mancha } from './movimento';
-import { Veiculo3d } from './veiculo-3d';
-import { TAMANHO, VEICULO, Veiculos, caixaNaCamera } from './veiculos';
 import { Desenho, Retangulo, chaoDaCamera, limites } from './desenho';
 
 /** Parede baixa: dá para ver dentro de todas as áreas ao mesmo tempo. */
@@ -81,20 +77,14 @@ export class PalcoPlanta {
   private readonly cegos = { value: 0 };
   private readonly acompanha = new Acompanhamento();
   private readonly pessoas = new Map<number, Pessoa3d>();
+  private readonly amostras: Pessoa3d[] = [];
+  /** A placa de vídeo já sabe desenhar gente. */
+  private aquecido = false;
   /** Anel no chão embaixo de cada pessoa: num terreno grande, o boneco sozinho some. */
   private readonly aneis = new Map<number, THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
   private readonly formaDoAnel = new THREE.RingGeometry(0.75, 1, 40).rotateX(-Math.PI / 2);
   private montagem = 0;
-  private readonly amostras: Pessoa3d[] = [];
-  private readonly amostraDeVeiculo = Veiculo3d.amostra();
-  /** A placa de vídeo já sabe desenhar gente. */
-  private aquecido = false;
-  /** E veículo, que fica pronto bem antes. */
-  private veiculoPronto = false;
   private readonly quem = new QuemVe();
-  private readonly veiculos = new Veiculos();
-  private readonly modelos = new Map<number, Veiculo3d>();
-  private cameras: Record<string, CameraCalibrada> = {};
   /** Pessoa sob o cursor. */
   private apontada: number | null = null;
 
@@ -103,17 +93,7 @@ export class PalcoPlanta {
     this.mundo.background = new THREE.Color('#0b0b0c');
     this.controles = new OrbitControls(this.olho, tela);
     const pronto = () => (this.aquecido = true);
-    const veiculo = () => (this.veiculoPronto = true);
-    void this.render.compileAsync(this.amostraDeVeiculo.grupo, this.olho, this.mundo).then(veiculo, veiculo);
     void Pessoa3d.aquecer(this.render, this.olho, this.mundo, this.amostras).then(pronto, pronto);
-    this.veiculos.aoReconhecer = (caminho) => {
-      // Até ter certeza, a moto de frente passava por gente.
-      const ps = this.acompanha.pessoas;
-      for (const p of [...ps]) {
-        const [x, , z] = p.esqueleto.juntas[JUNTA.cabeca];
-        if (caminho.some((q) => Math.hypot(q.x - x, q.z - z) < 1.5)) ps.splice(ps.indexOf(p), 1);
-      }
-    };
     this.controles.maxPolarAngle = Math.PI * 0.48; // nunca por baixo do chão
   }
 
@@ -121,7 +101,6 @@ export class PalcoPlanta {
     const vez = ++this.montagem;
     this.limparAndar();
     this.limite = limites(d, andar);
-    this.cameras = Object.fromEntries(Object.entries(d.encaixes).filter(([, e]) => e.andar === andar).map(([id, e]) => [id, e.camera]));
     const p = d.andares[andar]?.planta;
     if (p && planta) {
       const g = this.guardar(new THREE.PlaneGeometry(p.larg, p.alto).rotateX(-Math.PI / 2).translate(p.larg / 2, -0.03, p.alto / 2));
@@ -216,23 +195,8 @@ export class PalcoPlanta {
     this.acompanha.ler(dela.map((a) => a.esqueleto), agora).forEach((id, i) => this.quem.viu(id, camera, dela[i].caixa, agora, dela[i].detalhe));
   }
 
-  /** Carros e motos que uma câmera vê agora. Devolve as manchas que são deles, e onde estão os estacionados na imagem. */
-  lerVeiculos(camera: string, chao: Retangulo[], manchas: Mancha[], agora: number, corDe: (m: Mancha) => Cor3 | undefined): { deles: Set<Mancha>; estacionados: Mancha[] } {
-    const c = this.cameras[camera];
-    if (!c) return { deles: new Set(), estacionados: [] };
-    const deles = this.veiculos.ler(camera, c, chao, manchas, agora, corDe);
-    const estacionados: Mancha[] = [];
-    for (const v of this.veiculos.lista) {
-      const caixa = caixaNaCamera(v, c);
-      if (caixa && v.parado) estacionados.push(caixa);
-      if (caixa && (v.parado || v.vistoEm === agora)) this.quem.viu(VEICULO + v.id, camera, caixa, agora);
-    }
-    return { deles, estacionados };
-  }
-
-  /** Algo se mexendo: o desenho precisa de todos os quadros. */
   get temGente(): boolean {
-    return this.acompanha.pessoas.length > 0 || this.veiculos.lista.some((v) => !v.parado);
+    return this.acompanha.pessoas.length > 0;
   }
 
   /** A câmera que está vendo a pessoa, de preferência a `atual`. */
@@ -243,7 +207,6 @@ export class PalcoPlanta {
   /** Pessoa neste ponto da tela (0 a 1), com folga: num terreno grande o boneco é pequeno. Fica destacada até a próxima chamada. */
   apontar(x: number, y: number): number | null {
     const v = new THREE.Vector3();
-    const v3 = (a: number, b: number, c: number) => v.set(a, b, c).project(this.olho).toArray();
     const ha = this.acompanha.pessoas.flatMap((p) => {
       const naTela = (this.pessoas.get(p.id)?.juntas ?? []).map((q) => v.set(...q).project(this.olho).toArray()).filter((q) => q[2] < 1);
       if (naTela.length < 2 || p.presenca < 0.2) return [];
@@ -252,14 +215,6 @@ export class PalcoPlanta {
       const longe = Math.hypot(fora(x, xs) * this.olho.aspect, fora(y, ys));
       return longe < 0.025 ? [{ id: p.id, longe, funda: this.olho.position.distanceTo(v.set(...p.esqueleto.juntas[JUNTA.cabeca])) }] : [];
     });
-    for (const v of this.veiculos.lista) {
-      const [c, l, a] = TAMANHO[v.classe].map((m) => (m * v.escala) / 2);
-      const [cos, sen] = [Math.cos(v.giro), Math.sin(v.giro)];
-      const naTela = [-c, c].flatMap((p) => [-l, l].flatMap((q) => [0, 2 * a].map((h) => v3(p * cos - q * sen + v.x, h, p * sen + q * cos + v.z)))).filter((q) => q[2] < 1);
-      if (naTela.length < 8 || v.presenca < 0.2) continue;
-      const [xs, ys] = [naTela.map((q) => 0.5 + q[0] / 2), naTela.map((q) => 0.5 - q[1] / 2)];
-      if (x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys)) ha.push({ id: VEICULO + v.id, longe: 0.001, funda: this.olho.position.distanceTo(new THREE.Vector3(v.x, a, v.z)) });
-    }
     this.apontada = ha.sort((a, b) => a.longe - b.longe || a.funda - b.funda)[0]?.id ?? null;
     return this.apontada;
   }
@@ -299,7 +254,7 @@ export class PalcoPlanta {
     }
     this.acompanha.andar(agora);
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
-    this.quem.soVivos(new Set([...vivos, ...this.veiculos.lista.map((v) => VEICULO + v.id)]));
+    this.quem.soVivos(vivos);
     for (const p of this.acompanha.pessoas) {
       if (!this.aquecido || this.pessoas.has(p.id)) continue;
       const nova = new Pessoa3d();
@@ -324,31 +279,9 @@ export class PalcoPlanta {
       anel.scale.setScalar(raio);
       anel.material.opacity = 0.9 * p.presenca;
     }
-    this.desenharVeiculos(agora);
     this.olho.updateMatrixWorld();
     for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, [1, 1, 1], p.id === this.apontada, this.olho, h * dpr);
     this.render.render(this.mundo, this.olho);
-  }
-
-  private desenharVeiculos(agora: number): void {
-    this.veiculos.andar(agora);
-    const vivos = new Set(this.veiculos.lista.map((v) => v.id));
-    for (const v of this.veiculos.lista) {
-      let m = this.modelos.get(v.id);
-      if (!m && !this.veiculoPronto) continue;
-      if (!m) {
-        m = new Veiculo3d();
-        this.modelos.set(v.id, m);
-        this.mundo.add(m.grupo);
-      }
-      m.atualizar(v, this.apontada === VEICULO + v.id, agora);
-    }
-    for (const [id, m] of this.modelos) {
-      if (vivos.has(id)) continue;
-      this.mundo.remove(m.grupo);
-      m.dispose();
-      this.modelos.delete(id);
-    }
   }
 
   /** A placa reserva a textura no tamanho da primeira imagem: se mudou de fonte ou de tamanho, começa outra. */
@@ -385,15 +318,12 @@ export class PalcoPlanta {
     this.descartar.forEach((d) => d.dispose());
     [this.andar, this.projecoes, this.descartar] = [new THREE.Group(), [], []];
     this.acompanha.pessoas.splice(0);
-    this.veiculos.limpar();
   }
 
   fechar(): void {
     this.montagem++;
     this.limparAndar();
-    this.pessoas.forEach((p) => p.dispose());
-    this.modelos.forEach((m) => m.dispose());
-    [...this.amostras, this.amostraDeVeiculo].forEach((a) => a.dispose());
+    [...this.pessoas.values(), ...this.amostras].forEach((p) => p.dispose());
     [...this.aneis.keys()].forEach((id) => this.tirarAnel(id));
     this.formaDoAnel.dispose();
     this.controles.dispose();

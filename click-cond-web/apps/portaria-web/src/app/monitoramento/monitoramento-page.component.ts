@@ -33,7 +33,6 @@ import { CameraIpNaTela, FotosIp } from './planta/fotos-ip';
 import { CameraParaMontar, Montar3dComponent } from './planta/montar-3d.component';
 import { LARG_MOV, Movimento as MovimentoNaImagem, guardarSemGente, pesNoChao } from './planta/movimento';
 import { Plantas } from './planta/plantas';
-import { VEICULO, corDoVeiculo } from './planta/veiculos';
 import { VisaoPlantaComponent } from './planta/visao-planta.component';
 import { Presenca, textoDaMudanca } from './presenca';
 import { Visao3dComponent } from './visao-3d.component';
@@ -256,9 +255,9 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.atualizarDestaque();
   }
 
-  /** Clicaram num boneco ou veículo do 3D: abre a câmera que o está vendo. */
+  /** Clicaram num boneco do 3D: abre a câmera que está vendo a pessoa. */
   verPessoa(id: number): void {
-    this.bonecoAberto.set({ id, titulo: id >= VEICULO ? 'Veículo' : 'Pessoa' });
+    this.bonecoAberto.set({ id, titulo: 'Pessoa' });
   }
 
   private donoDoBoneco: PessoaNoLocal | null = null;
@@ -269,7 +268,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     const onde = (this.visaoPlanta() ?? this.visaoMolde())?.quemVe(b.id, b.camera) ?? (b.camera ? { camera: b.camera, caixa: null } : null);
     if (!onde) return null;
     const { camera, caixa } = onde;
-    this.donoDoBoneco = caixa && b.id < VEICULO ? pessoaNaCaixa(this.noLocal(), camera, caixa) : null;
+    this.donoDoBoneco = caixa ? pessoaNaCaixa(this.noLocal(), camera, caixa) : null;
     const nome = this.donoDoBoneco?.identidade ? this.donoDoBoneco.titulo : b.titulo;
     if (camera !== b.camera || nome !== b.titulo) this.bonecoAberto.set({ ...b, camera, titulo: nome });
     return { titulo: nome, camera: this.camerasParaMontar().find((c) => c.id === camera)?.nome ?? 'Câmera', fonte: this.imagemDe(camera), caixa, temRosto: !!this.donoDoBoneco };
@@ -458,10 +457,8 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.movimentoIp.set(id, m);
     const px = ctx.getImageData(0, 0, LARG_MOV, alt).data;
     const manchas = m.leitor.ler(px, LARG_MOV, alt, performance.now());
-    const chao = chaoDaCamera(this.desenho() as Desenho, e);
-    const { deles, estacionados } = visao.lerVeiculos(e.andar, String(id), chao, manchas, (x) => corDoVeiculo(px, LARG_MOV, alt, x));
-    guardarSemGente(m.limpa, canvas, [...manchas, ...estacionados]);
-    const achados = pesNoChao(manchas.filter((x) => !deles.has(x)), e.camera, chao);
+    guardarSemGente(m.limpa, canvas, manchas);
+    const achados = pesNoChao(manchas, e.camera, chaoDaCamera(this.desenho() as Desenho, e));
     visao.ler(e.andar, String(id), achados.map(({ mancha, pe: [x, z] }) => ({ esqueleto: { ...emPe([x, ALTURA_PESSOA_M, z]), roupa: lerRoupaDeLonge(px, LARG_MOV, alt, mancha) }, caixa: mancha })));
   }
 

@@ -1,9 +1,7 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, effect, input, output, signal, untracked, viewChild } from '@angular/core';
 import { RitmoDoDesenho } from '../ritmo-desenho';
 import { PessoaNaCamera } from '../quem-ve';
-import { Cor3 } from '../luz';
-import { Desenho, Retangulo } from './desenho';
-import { Mancha } from './movimento';
+import { Desenho } from './desenho';
 import { AchadoNaPlanta, CameraNoPalco, PalcoPlanta } from './palco-planta';
 
 /** O condomínio em 3D, montado a partir da planta. */
@@ -16,7 +14,7 @@ import { AchadoNaPlanta, CameraNoPalco, PalcoPlanta } from './palco-planta';
       @if (erro()) { <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Este navegador não conseguiu abrir a visão 3D. As câmeras continuam funcionando no botão Câmeras.</p> }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ pontosCegos() ? 'Laranja: nenhuma câmera ligada mostra este lugar.' : 'Clique em uma pessoa, carro ou moto para abrir a câmera que mostra, ou no ponto amarelo de uma câmera. Ponto cinza: câmera sem imagem.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ pontosCegos() ? 'Laranja: nenhuma câmera ligada mostra este lugar.' : 'Clique em uma pessoa para abrir a câmera que está vendo ela, ou no ponto amarelo de uma câmera. Ponto cinza: câmera sem imagem.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         @if (desenho().andares.length > 1) {
           @for (a of desenho().andares; track $index) {
@@ -37,7 +35,7 @@ export class VisaoPlantaComponent implements AfterViewInit, OnDestroy {
   /** Lido a cada quadro: a imagem de cada câmera agora. */
   readonly cameras = input.required<() => Record<string, CameraNoPalco>>();
   readonly camera = output<string>();
-  /** Clicaram numa pessoa ou num veículo. */
+  /** Clicaram numa pessoa. */
   readonly pessoa = output<number>();
 
   readonly andar = signal(0);
@@ -82,11 +80,7 @@ export class VisaoPlantaComponent implements AfterViewInit, OnDestroy {
     if (andar === this.andar()) this.palco?.ler(camera, achados, performance.now());
   }
 
-  lerVeiculos(andar: number, camera: string, chao: Retangulo[], manchas: Mancha[], corDe: (m: Mancha) => Cor3 | undefined): { deles: Set<Mancha>; estacionados: Mancha[] } {
-    return (andar === this.andar() && this.palco?.lerVeiculos(camera, chao, manchas, performance.now(), corDe)) || { deles: new Set(), estacionados: [] };
-  }
-
-  /** A câmera que está vendo a pessoa ou o veículo agora. */
+  /** A câmera que está vendo a pessoa agora. */
   quemVe(id: number, atual?: string): PessoaNaCamera | null {
     return this.palco?.pessoa(id, atual) ?? null;
   }
