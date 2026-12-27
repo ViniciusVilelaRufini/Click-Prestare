@@ -14,7 +14,7 @@ export interface MoldeLido {
 }
 
 const MAX_VERTICES = 400_000;
-const MAX_TEXTURA = 12 * 1024 * 1024;
+export const MAX_IMAGEM = 12 * 1024 * 1024;
 
 const numero = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const lista = (v: unknown): v is number[] => Array.isArray(v) && v.every(numero);
@@ -62,11 +62,17 @@ function lerMalha(m: any): Buffer {
   return Buffer.from(JSON.stringify(limpa));
 }
 
-function lerTextura(v: unknown): Buffer {
+/** Bytes de um JPEG em data URL; null se não for um. */
+export function lerJpeg(v: unknown): Buffer | null {
   const m = typeof v === 'string' ? /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(v) : null;
   const b = m ? Buffer.from(m[1], 'base64') : null;
-  if (!b || b.length < 100 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return recusar('a imagem precisa ser JPEG');
-  if (b.length > MAX_TEXTURA) recusar('a imagem passa de 12 MB');
+  return b && b.length >= 100 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? b : null;
+}
+
+function lerTextura(v: unknown): Buffer {
+  const b = lerJpeg(v);
+  if (!b) return recusar('a imagem precisa ser JPEG');
+  if (b.length > MAX_IMAGEM) recusar('a imagem passa de 12 MB');
   return b;
 }
 

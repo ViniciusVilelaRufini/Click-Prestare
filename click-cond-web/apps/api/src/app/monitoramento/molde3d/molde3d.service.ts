@@ -1,13 +1,17 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import type { autorDoToken } from '../../auth/usuario-do-token.util';
 import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CenaDoMolde, lerMolde } from './molde';
+import { Desenho, ID_PLANTA, lerDesenho } from './desenho';
+import { CenaDoMolde, MAX_IMAGEM, lerJpeg, lerMolde } from './molde';
 
 const PASTA = 'moldes-3d/';
 const pastaDo = (idCondominio: number) => `${PASTA}${idCondominio}/`;
+/** Arquivos de um envio do CRM. O desenho e as plantas, feitos no console, ficam fora desta pasta. */
+const DE_UM_ENVIO = /^moldes-3d\/\d+\/[0-9a-f]{16}\//;
+const PLANTA = /\/planta-([0-9a-f]{16})\.jpg$/;
 const VERSAO = /^[0-9a-f]{16}$/;
 const MAX_ARQUIVO = 32 * 1024 * 1024;
 
@@ -22,7 +26,8 @@ interface Atual {
 /**
  * Molde 3D do Monitoramento, um por condomínio, no bucket privado. Só sai pelas rotas da API: nunca vira link.
  *
- * Cada envio vai para uma pasta nova; `atual.json`, gravado por último, diz qual vale. Envio que falha no meio não mexe no
+ * Duas formas de montar: o desenho feito no console (planta + câmeras) e o molde detalhado enviado pelo CRM.
+ * Cada envio do CRM vai para uma pasta nova; `atual.json`, gravado por último, diz qual vale. Envio que falha no meio não mexe no
  * que está no ar.
  */
 @Injectable()
@@ -41,10 +46,44 @@ export class Molde3dService {
   }
 
   /** Para o console. Sem o módulo, nem diz se existe molde. */
-  async abrir(idCondominio: number): Promise<{ contratado: boolean; versao: string | null; cena: CenaDoMolde | null }> {
-    if (!(await this.contratado(idCondominio))) return { contratado: false, versao: null, cena: null };
-    const a = await this.atual(idCondominio);
-    return { contratado: true, versao: a?.versao ?? null, cena: a?.cena ?? null };
+  async abrir(idCondominio: number): Promise<{ contratado: boolean; versao: string | null; cena: CenaDoMolde | null; desenho: Desenho | null }> {
+    if (!(await this.contratado(idCondominio))) return { contratado: false, versao: null, cena: null, desenho: null };
+    const [a, desenho] = await Promise.all([this.atual(idCondominio), this.desenho(idCondominio)]);
+    return { contratado: true, versao: a?.versao ?? null, cena: a?.cena ?? null, desenho };
+  }
+
+  // ───────────── montagem, pelo síndico (o implementador usa o login dele)
+
+  async salvarDesenho(idCondominio: number, corpo: unknown, ator: AtorMolde): Promise<Desenho> {
+    await this.exigirModulo(idCondominio);
+    const novo = lerDesenho(corpo);
+    const antes = await this.desenho(idCondominio);
+    if ((antes?.revisao ?? 0) !== novo.revisao) throw new ConflictException('O 3D foi alterado em outro computador. Abra a montagem de novo para não perder o que foi feito lá.');
+    const cadastradas = await this.prisma.monitoramento_Cameras.findMany({ where: { id_condominio: idCondominio, tipo: 'ip' }, select: { id: true } });
+    const valem = new Set(['facial', 'webcam', ...cadastradas.map((c) => String(c.id))]);
+    // Câmera removida do cadastro sai do desenho sozinha.
+    novo.encaixes = Object.fromEntries(Object.entries(novo.encaixes).filter(([k]) => valem.has(k)));
+    novo.revisao += 1;
+    await this.gravar(`${pastaDo(idCondominio)}desenho.json`, Buffer.from(JSON.stringify(novo)), 'application/json');
+    const emUso = new Set([...(antes?.andares ?? []), ...novo.andares].map((a) => a.planta?.id));
+    await this.limpar(idCondominio, (k) => PLANTA.test(k) && !emUso.has((PLANTA.exec(k) as RegExpExecArray)[1]));
+    await this.auditar(idCondominio, ator, `Alterou o 3D do Monitoramento (${novo.areas.length} áreas, ${Object.keys(novo.encaixes).length} câmeras)`);
+    return novo;
+  }
+
+  async salvarPlanta(idCondominio: number, imagem: unknown): Promise<{ id: string }> {
+    await this.exigirModulo(idCondominio);
+    const b = lerJpeg(imagem);
+    if (!b || b.length > MAX_IMAGEM) throw new BadRequestException('Envie a planta como imagem de até 12 MB.');
+    const id = randomBytes(8).toString('hex');
+    await this.gravar(`${pastaDo(idCondominio)}planta-${id}.jpg`, b, 'image/jpeg');
+    return { id };
+  }
+
+  async planta(idCondominio: number, id: string): Promise<Buffer> {
+    const b = ID_PLANTA.test(id) && (await this.contratado(idCondominio)) ? await this.storage.lerArquivoBytes(`${pastaDo(idCondominio)}planta-${id}.jpg`, MAX_ARQUIVO) : null;
+    if (!b) throw new NotFoundException('Planta não encontrada.');
+    return b;
   }
 
   async arquivo(idCondominio: number, versao: string, qual: ArquivoDoMolde): Promise<Buffer> {
@@ -97,14 +136,15 @@ export class Molde3dService {
       if (noAr?.versao !== versao) await this.limpar(idCondominio, (k) => k.startsWith(pasta));
       throw new ServiceUnavailableException('Não foi possível guardar o molde agora. O anterior continua valendo.');
     }
-    await this.limpar(idCondominio, (k) => !k.startsWith(pasta) && !k.endsWith('/atual.json'));
+    await this.limpar(idCondominio, (k) => DE_UM_ENVIO.test(k) && !k.startsWith(pasta));
     await this.auditar(idCondominio, ator, `Molde 3D "${cena.nome}" enviado pelo CRM`);
     return { id: idCondominio, molde: cena.nome };
   }
 
   async remover(idCondominio: number, ator: AtorMolde): Promise<{ id: number; molde: null }> {
     await this.exigirCondominio(idCondominio);
-    if (!(await this.apagarDoCondominio(idCondominio))) throw new ServiceUnavailableException('Não foi possível remover o molde inteiro. Tente de novo.');
+    // Só o molde detalhado: o desenho feito no condomínio continua valendo.
+    if (!(await this.limpar(idCondominio, (k) => DE_UM_ENVIO.test(k) || k.endsWith('/atual.json')))) throw new ServiceUnavailableException('Não foi possível remover o molde inteiro. Tente de novo.');
     await this.auditar(idCondominio, ator, 'Molde 3D removido pelo CRM');
     return { id: idCondominio, molde: null };
   }
@@ -121,6 +161,24 @@ export class Molde3dService {
     if (!t) return null;
     const a = JSON.parse(t) as Atual;
     return VERSAO.test(a?.versao) ? a : null;
+  }
+
+  private async desenho(idCondominio: number): Promise<Desenho | null> {
+    const t = await this.storage.lerObjetoTexto(`${pastaDo(idCondominio)}desenho.json`);
+    return t ? (JSON.parse(t) as Desenho) : null;
+  }
+
+  private async gravar(chave: string, corpo: Buffer, tipo: string): Promise<void> {
+    try {
+      await this.storage.gravarObjeto(chave, corpo, tipo);
+    } catch (e: any) {
+      this.logger.error(`${chave} não gravado: ${e?.message ?? e}`);
+      throw new ServiceUnavailableException('Não foi possível guardar agora. Tente de novo.');
+    }
+  }
+
+  private async exigirModulo(idCondominio: number): Promise<void> {
+    if (!(await this.contratado(idCondominio))) throw new ForbiddenException('Este condomínio não tem o Monitoramento 3D.');
   }
 
   private async limpar(idCondominio: number, qual: (chave: string) => boolean): Promise<boolean> {

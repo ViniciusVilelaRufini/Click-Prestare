@@ -43,6 +43,7 @@ describe('Molde 3D por condomínio', () => {
         findMany: async () => Object.entries(ligados).map(([id, v]) => ({ id: Number(id), nome: `C${id}`, monitoramento_3d: v })),
         update: async ({ where, data }: any) => (ligados[where.id] = data.monitoramento_3d),
       },
+      monitoramento_Cameras: { findMany: async () => [{ id: 12 }] },
     };
     s = new Molde3dService(prisma as any, storage as any, { registrar } as any);
     c = new Molde3dController(s);
@@ -69,7 +70,7 @@ describe('Molde 3D por condomínio', () => {
     await s.salvar(5, corpo(), ator);
     const { versao } = await s.abrir(5);
     await s.definirContratado(5, false, ator);
-    expect(await s.abrir(5)).toEqual({ contratado: false, versao: null, cena: null });
+    expect(await s.abrir(5)).toEqual({ contratado: false, versao: null, cena: null, desenho: null });
     await expect(s.arquivo(5, versao!, 'malha')).rejects.toThrow('não encontrado');
     await s.definirContratado(5, true, ator);
     expect((await s.abrir(5)).cena?.nome).toBe('Portaria');
@@ -77,7 +78,7 @@ describe('Molde 3D por condomínio', () => {
   });
 
   it('contratado e ainda sem molde', async () => {
-    expect(await s.abrir(5)).toEqual({ contratado: true, versao: null, cena: null });
+    expect(await s.abrir(5)).toEqual({ contratado: true, versao: null, cena: null, desenho: null });
   });
 
   it.each(['malha.json', 'textura.jpg', 'atual.json'])('envio que falha em %s deixa o anterior valendo, sem sobras', async (onde) => {
@@ -123,5 +124,60 @@ describe('Molde 3D por condomínio', () => {
     expect(() => lerMolde(m())).toThrow('não é um molde válido');
     await expect(s.salvar(5, m(), ator)).rejects.toThrow('não é um molde válido');
     expect(bucket.size).toBe(0);
+  });
+
+  describe('desenho feito no console', () => {
+    const sindico = { sub: 3, nome: 'Rita', id_condominio: 5, typeAccess: 'sindico' } as any;
+    const encaixe = { andar: 0, pontos: Array(4).fill({ naImagem: [0.1, 0.2], noChao: [1, 2] }), camera: { ...camera, posicao: [1, 3, 1], alto: 720 } };
+    const desenho = (m: object = {}) => ({ revisao: 0, andares: [{ nome: 'Térreo', planta: null }], areas: [{ id: 'a1', nome: 'Portaria', andar: 0, x: 0, z: 0, larg: 4, fundo: 3 }], encaixes: { 12: encaixe, 99: encaixe, facial: encaixe }, ...m });
+
+    it('o síndico monta; o porteiro só vê; câmera fora do cadastro sai', async () => {
+      await expect(c.salvarDesenho(5, desenho(), porteiro)).rejects.toThrow(ForbiddenException);
+      await expect(c.salvarDesenho(6, desenho(), sindico)).rejects.toThrow(ForbiddenException);
+      const r = await s.salvarDesenho(5, desenho(), ator);
+      expect(r.revisao).toBe(1);
+      expect(Object.keys(r.encaixes).sort()).toEqual(['12', 'facial']);
+      expect((await c.abrir(5, porteiro)).desenho).toEqual(r);
+      await expect(s.salvarDesenho(6, desenho(), ator)).rejects.toThrow('não tem o Monitoramento 3D');
+    });
+
+    it('quem salva por cima do que não viu é avisado, e nada se perde', async () => {
+      await s.salvarDesenho(5, desenho(), ator);
+      await expect(s.salvarDesenho(5, desenho({ areas: [] }), ator)).rejects.toThrow('outro computador');
+      expect((await s.abrir(5)).desenho?.areas).toHaveLength(1);
+    });
+
+    it('planta: guarda, entrega só com acesso e apaga a que saiu do desenho', async () => {
+      const [a, b] = [await s.salvarPlanta(5, jpeg), await s.salvarPlanta(5, jpeg)];
+      const com = (id: string, revisao: number) => desenho({ revisao, andares: [{ nome: 'T', planta: { id, larg: 30, alto: 20 } }] });
+      await s.salvarDesenho(5, com(a.id, 0), ator);
+      await expect(s.planta(5, b.id)).rejects.toThrow('não encontrada');
+      expect((await s.planta(5, a.id))[0]).toBe(0xff);
+      await expect(c.planta(6, a.id, porteiro, resposta())).rejects.toThrow(ForbiddenException);
+      await expect(s.salvarPlanta(5, 'data:image/png;base64,AAAA')).rejects.toThrow('imagem');
+    });
+
+    it('mexer no molde do CRM não toca no desenho; excluir o condomínio leva tudo', async () => {
+      await s.salvarDesenho(5, desenho(), ator);
+      await s.salvar(5, corpo('A'), ator);
+      await s.salvar(5, corpo('B'), ator);
+      await s.remover(5, ator);
+      const r = await s.abrir(5);
+      expect([r.cena, r.desenho?.areas.length]).toEqual([null, 1]);
+      expect(await s.apagarDoCondominio(5)).toBe(true);
+      expect(bucket.size).toBe(0);
+    });
+
+    it.each([
+      ['sem andar', { andares: [] }, 'precisa de um andar'],
+      ['área sem nome', { areas: [{ id: 'a', nome: ' ', andar: 0, x: 0, z: 0, larg: 1, fundo: 1 }] }, 'nome'],
+      ['área em andar que não existe', { areas: [{ id: 'a', nome: 'A', andar: 3, x: 0, z: 0, larg: 1, fundo: 1 }] }, 'Andar'],
+      ['medida infinita', { areas: [{ id: 'a', nome: 'A', andar: 0, x: Infinity, z: 0, larg: 1, fundo: 1 }] }, 'medida'],
+      ['chave de câmera torta', { encaixes: { __proto__x: encaixe } }, 'Câmera'],
+      ['poucos pontos', { encaixes: { 12: { ...encaixe, pontos: [] } } }, '4 pontos'],
+    ])('recusa %s', async (_, m, erro) => {
+      await expect(s.salvarDesenho(5, desenho(m), ator)).rejects.toThrow(erro);
+      expect(bucket.size).toBe(0);
+    });
   });
 });

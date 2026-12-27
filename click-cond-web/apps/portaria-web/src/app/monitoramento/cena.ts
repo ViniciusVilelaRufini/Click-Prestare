@@ -13,6 +13,8 @@ export interface CameraCalibrada {
   giro: number;
   inclinacao: number;
   rolagem: number;
+  /** Altura do quadro quando a largura vale 1280. Câmera 4:3 = 960; sem isto, 720 (16:9). */
+  alto?: number;
 }
 
 export interface Cena {
@@ -67,7 +69,7 @@ const LARGURA_ROSTO_M = 0.16;
 export function posicaoDoRosto(r: RostoNoQuadro, c: CameraCalibrada): Ponto {
   const { frente, direita, cima } = baseDaCamera(c);
   const a = ((r.esq + r.larg / 2) * 1280 - 640) / c.foco;
-  const b = (360 - (r.topo + r.alt / 2) * 720) / c.foco;
+  const b = (0.5 - (r.topo + r.alt / 2)) * (c.alto ?? 720) / c.foco;
   const dist = (LARGURA_ROSTO_M * c.foco) / Math.max(1, r.larg * 1280);
   return [0, 1, 2].map((i) => c.posicao[i] + dist * (frente[i] + a * direita[i] + b * cima[i])) as Ponto;
 }
@@ -94,5 +96,5 @@ export function noQuadroDaCamera(p: Ponto, c: CameraCalibrada): [number, number]
   if (z < 0.05) return null;
   const [u, v] = [em(direita) / z, em(cima) / z];
   const k = 1 + c.distorcao * (u * u + v * v);
-  return [0.5 + (c.foco * u * k) / 1280, 0.5 - (c.foco * v * k) / 720];
+  return [0.5 + (c.foco * u * k) / 1280, 0.5 - (c.foco * v * k) / (c.alto ?? 720)];
 }
