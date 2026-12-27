@@ -10,6 +10,10 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 const String textoAvisoNaoEntendido = 'Não entendi quem vem e quando. Tente de novo ou preencha à mão.';
 const String textoSemMicrofone = 'Não consegui usar o microfone. Verifique a permissão nas configurações ou escreva o aviso.';
+const String textoAvisoLongo = 'O aviso ficou longo. Diga só quem vem e quando.';
+
+/// O mesmo limite da API (TAMANHO_MAXIMO_AVISO).
+const int tamanhoMaximoAviso = 400;
 
 /// "Minha irmã Paula chega às 19h": o morador fala ou escreve, a API separa os
 /// dados e a folha devolve o rascunho para o formulário. Aqui nada é
@@ -92,6 +96,10 @@ class _AvisarPorVozSheetState extends State<AvisarPorVozSheet> {
     if (_lendo) return;
     if (frase.length < 3) {
       setState(() => _aviso = 'Diga ou escreva quem vem e quando.');
+      return;
+    }
+    if (frase.length > tamanhoMaximoAviso) {
+      setState(() => _aviso = textoAvisoLongo);
       return;
     }
     setState(() {
