@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
+import { Roupa, lerRoupa } from './roupa';
 import { Alinhador, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, noQuadroDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, PessoaNaCena, corposNaCena } from './corpo';
@@ -32,8 +33,12 @@ const BASE_NOVA_MS = 8_000;
 const SEGUE_MS = 28;
 const LADO_FUNDO = 96;
 const GRAVA_MS = 500;
+const ROUPA_MS = 400;
 /** A procura ampla é mais pesada: de tantas em tantas conferências. */
 const AMPLA_A_CADA = 5;
+
+/** Faixa em volta de cada móvel (na vista da câmera, ~25 pontos do vídeo) em que o fundo não recebe o vídeo. */
+const MARGEM_DO_MOVEL = '0.0110';
 
 const VERTICE = `
 attribute vec4 dono;
@@ -68,13 +73,20 @@ vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D l, int i) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
   // Borda do móvel: média de 5 amostras para a sombra da câmera não sair serrilhada.
   vec2 c = 0.5 + 0.5 * n / ${MEIO_CAMPO.toFixed(5)};
-  float livre = 0.0; float folga = z - 0.03 - 0.02 * z;
+  float livre = 0.0; float folga = z - 0.03 - 0.02 * z - 0.006 * z / max(vira, 0.2);
   for (int k = 0; k < 5; k++) {
     vec2 o = k == 0 ? vec2(0.0) : k == 1 ? vec2(1.0, 0.3) : k == 2 ? vec2(-0.3, 1.0) : k == 3 ? vec2(-1.0, -0.3) : vec2(0.3, -1.0);
-    livre += step(folga, texture2D(p, c + o * 0.0016).r) * 0.2;
+    livre += smoothstep(folga - 0.03 - 0.01 * z, folga, texture2D(p, c + o * 0.0016).r) * 0.2;
+  }
+  // Logo atrás da silhueta de um móvel, um erro de 1 ou 2 cm na câmera pintaria o móvel na parede: ali fica a foto.
+  float perto = 0.0;
+  for (int k = 0; k < 32; k++) {
+    float t = 0.7854 * float(k) + 0.1963 * float(k / 8);
+    float r = 1.0 + float(k / 8);
+    perto = max(perto, step(texture2D(p, c + vec2(cos(t), sin(t)) * ${MARGEM_DO_MOVEL} * r * 0.25).r, z - 0.12 - 0.05 * z) * min(1.0, 1.5 - 0.3 * r));
   }
   vec2 b = min(uv, 1.0 - uv);
-  float peso = smoothstep(0.55, 1.0, livre) * smoothstep(0.2, 0.45, vira) * smoothstep(0.0, 0.16, min(b.x, b.y)) * semGente(g, i, uv);
+  float peso = (1.0 - perto) * smoothstep(0.55, 1.0, livre) * smoothstep(0.2, 0.45, vira) * smoothstep(0.0, 0.16, min(b.x, b.y)) * semGente(g, i, uv);
   // Janela estourada de luz não tem o que mostrar: fica a persiana do molde.
   vec3 viva = texture2D(v, uv).rgb; peso *= 1.0 - smoothstep(0.86, 0.97, min(viva.r, min(viva.g, viva.b)));
   return vec4(viva * texture2D(l, c).rgb * 3.0, peso);
@@ -159,6 +171,7 @@ export class Palco3d {
   /** A folha do molde com a última imagem real de cada ponto, e a hora dela. Só na memória da placa: some ao fechar. */
   private memoria: { cor: THREE.WebGLRenderTarget; quando: THREE.WebGLRenderTarget; folha: THREE.Scene; malha: THREE.Mesh; gravaCor: THREE.ShaderMaterial; gravaHora: THREE.ShaderMaterial } | null = null;
   private gravadaEm = -Infinity;
+  private roupaEm = -Infinity;
   private readonly monitor = new TelaMonitor();
   private texturaDoMonitor: THREE.CanvasTexture | null = null;
 
@@ -235,7 +248,7 @@ export class Palco3d {
       this.halos.push(h);
     });
     this.profundidades = IDS.map(() =>
-      this.guardar(new THREE.WebGLRenderTarget(1024, 1024, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })),
+      this.guardar(new THREE.WebGLRenderTarget(2048, 2048, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })),
     );
     const vetores = () => IDS.map(() => new THREE.Vector3());
     this.uniformes = {
@@ -306,12 +319,13 @@ export class Palco3d {
     const quando = this.guardar(new THREE.WebGLRenderTarget(1024, 512, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }));
     const material = (fragmentShader: string, resto: THREE.ShaderMaterialParameters = {}) =>
       this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE_FOLHA, fragmentShader, side: THREE.DoubleSide, depthTest: false, depthWrite: false, uniforms: { ...this.uniformes, foto: { value: foto } }, ...resto }));
-    const malha = new THREE.Mesh(g, material(COPIA_FOTO));
+    const malha = new THREE.Mesh<THREE.BufferGeometry>(this.guardar(new THREE.PlaneGeometry(2, 2)), material(COPIA_FOTO));
     malha.frustumCulled = false;
     const folha = new THREE.Scene();
     folha.add(malha);
     const m = { cor, quando, folha, malha, gravaCor: material(GRAVA_COR, { transparent: true }), gravaHora: material(GRAVA_HORA) };
-    this.pintarFolha(m, cor, malha.material as THREE.ShaderMaterial, true);
+    this.pintarFolha(m, cor, malha.material as THREE.ShaderMaterial, true); // a foto inteira: peça pequena não cobriria nem um ponto
+    malha.geometry = g;
     this.render.setRenderTarget(quando);
     this.render.setClearColor(0x000000, 0);
     this.render.clear();
@@ -330,18 +344,23 @@ export class Palco3d {
     this.render.autoClear = auto;
   }
 
-  /** Câmera em movimento ou perdida não grava: borraria a lembrança. */
+  /** Câmera em movimento, perdida ou ainda sem o lugar conferido não grava: a mancha ficaria na lembrança. */
   private lembrar(e: EstadoDoPalco, agora: number): void {
     const m = this.memoria;
     if (!m || agora - this.gravadaEm < GRAVA_MS) return;
     this.gravadaEm = agora;
     const ligada = this.uniformes['ligada'];
     const antes = ligada.value;
-    ligada.value = IDS.map((id, i) => (e.noAr[id] && this.rastreio[i].mexeuEm === null && this.rastreio[i].perdidaEm === null ? 1 : 0));
+    ligada.value = IDS.map((id, i) => (e.noAr[id] && this.noLugar(i, agora) ? 1 : 0));
     this.uniformes['tempo'].value = Math.max(1, agora / 1000);
     this.pintarFolha(m, m.cor, m.gravaCor, false);
     this.pintarFolha(m, m.quando, m.gravaHora, false);
     ligada.value = antes;
+  }
+
+  private noLugar(i: number, agora: number): boolean {
+    const k = this.rastreio[i];
+    return k.mexeuEm === null && k.perdidaEm === null && k.baseEm > -Infinity && agora >= k.conferirAte && !this.procurando[i];
   }
 
   /** Nenhuma câmera ligada mostra este ponto com folga (a borda da imagem é por onde as pessoas somem). */
@@ -721,7 +740,8 @@ export class Palco3d {
     });
     if (mudou) {
       const cena = { ...this.cena, cameras: this.cameras };
-      const montar = (p: PessoaNaCena) => montarEsqueleto(p, this.cameras[p.de], this.cena.caixas);
+      const roupas = this.imagemDaRoupa(agora);
+      const montar = (p: PessoaNaCena) => ({ ...montarEsqueleto(p, this.cameras[p.de], this.cena.caixas), roupa: roupas?.(p) });
       const esqueletos = corposNaCena(e.corpos, cena).map((p) => (p.outra ? juntarEsqueletos(montar(p), montar(p.outra)) : montar(p)));
       this.acompanha.ler(esqueletos, agora);
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
@@ -744,6 +764,21 @@ export class Palco3d {
       p.dispose();
       this.pessoas.delete(id);
     }
+  }
+
+  /** De tempos em tempos, quem lê a cor da roupa de cada pessoa na câmera que a vê; null = ainda não é hora. */
+  private imagemDaRoupa(agora: number): ((p: PessoaNaCena) => Partial<Roupa>) | null {
+    if (!this.amostra || agora - this.roupaEm < ROUPA_MS) return null;
+    this.roupaEm = agora;
+    const { width: W, height: H } = this.amostra.canvas;
+    const lidas: Partial<Record<IdCamera, Uint8ClampedArray>> = {};
+    return (p) => {
+      if (!lidas[p.de]) {
+        this.amostra!.drawImage(this.fontes[p.de], 0, 0, W, H);
+        lidas[p.de] = this.amostra!.getImageData(0, 0, W, H).data;
+      }
+      return lerRoupa(lidas[p.de]!, W, H, p.corpo, this.ganhos[IDS.indexOf(p.de)]);
+    };
   }
 
   /** Quem senta perto da mesa está na cadeira: ela vai junto, virada para o mesmo lado. */

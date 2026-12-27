@@ -8,6 +8,9 @@ const MOTIVOS: Record<string, string> = {
   OverconstrainedError: 'A webcam escolhida não está mais conectada. Escolha outra.',
 };
 
+/** Depois disso sem resposta, a tela explica o que está havendo. O pedido continua: se a webcam responder, ela entra. */
+const DEMORA_MS = 10_000;
+
 /** Webcam deste computador, mostrada num <video>. A imagem não sai do navegador. */
 export class FonteWebcam {
   readonly estado = signal<EstadoCamera>('desligada');
@@ -24,6 +27,7 @@ export class FonteWebcam {
     this.parar();
     const minha = this.geracao;
     this.estado.set('conectando');
+    const demora = setTimeout(() => void this.avisarDemora(minha), DEMORA_MS);
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('sem suporte');
       const fluxo = await navigator.mediaDevices.getUserMedia({
@@ -44,6 +48,7 @@ export class FonteWebcam {
       if (minha !== this.geracao) return false;
       this.tamanho.set({ w: video.videoWidth || 1280, h: video.videoHeight || 720 });
       this.escolhido.set(trilha?.getSettings().deviceId ?? id);
+      this.motivo.set('');
       this.estado.set('ao_vivo');
       await this.listar();
       return true;
@@ -51,6 +56,8 @@ export class FonteWebcam {
       if (minha !== this.geracao) return false;
       this.falhar(MOTIVOS[(e as Error)?.name] ?? 'Não consegui abrir a webcam.');
       return false;
+    } finally {
+      clearTimeout(demora);
     }
   }
 
@@ -59,6 +66,17 @@ export class FonteWebcam {
     this.soltar();
     this.estado.set('desligada');
     this.motivo.set('');
+  }
+
+  private async avisarDemora(minha: number): Promise<void> {
+    const permissao = await navigator.permissions?.query({ name: 'camera' as PermissionName }).catch(() => null);
+    if (minha !== this.geracao || this.estado() !== 'conectando') return;
+    this.estado.set('sem_sinal');
+    this.motivo.set(
+      permissao?.state === 'prompt'
+        ? 'O navegador está esperando você permitir a câmera, no aviso perto do endereço.'
+        : 'A webcam não está respondendo. Tire e coloque o cabo USB; ela volta sozinha assim que responder.',
+    );
   }
 
   private falhar(motivo: string): void {

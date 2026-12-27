@@ -144,6 +144,20 @@ describe('Acompanhamento', () => {
     expect(t - 1000 - x * 1000).toBeLessThan(70);
   });
 
+  it('andando no mesmo ritmo, não anda e para a cada leitura', () => {
+    const passo = seguir((t) => t / 1000, 25, 3000).slice(90);
+    const v = passo.slice(1).map((p, i) => (p.x - passo[i].x) * 60);
+    expect(Math.min(...v)).toBeGreaterThan(0.85); // real: 1 m/s
+    expect(Math.max(...v)).toBeLessThan(1.15);
+  });
+
+  it('gesto rápido que para de repente quase não passa do ponto', () => {
+    const suave = (u: number) => u * u * (3 - 2 * u);
+    const passo = seguir((t) => 0.45 * suave(Math.min(1, Math.max(0, (t - 1000) / 350))), 25, 2500);
+    expect(Math.max(...passo.map((p) => p.x))).toBeLessThan(0.51);
+    expect(passo[passo.length - 1].x).toBeCloseTo(0.45, 2);
+  });
+
   it('gesto pequeno (3 cm): chega a 90% em 0,2 s', () => {
     const passo = seguir((t) => (t < 1000 ? 0 : 0.03), 30, 1600);
     expect(passo.find((p) => p.x >= 0.027)!.t - 1000).toBeLessThan(200);
