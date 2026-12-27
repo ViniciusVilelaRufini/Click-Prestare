@@ -180,6 +180,9 @@ export class Palco3d {
   private readonly acompanha = new Acompanhamento();
   private readonly pessoas = new Map<number, Pessoa3d>();
   private readonly quem = new QuemVe();
+  private readonly amostras: Pessoa3d[] = [];
+  /** A placa de vídeo já sabe desenhar gente. */
+  private aquecido = false;
   /** Pessoa sob o cursor. */
   private apontada: number | null = null;
   private readonly lidas: (LeituraCorpos | null)[] = [null, null];
@@ -281,6 +284,8 @@ export class Palco3d {
 
   /** Baixa o molde. Rejeita se a malha não vier: sem ela não há o que mostrar. */
   async carregar(): Promise<void> {
+    const pronto = () => (this.aquecido = true);
+    void Pessoa3d.aquecer(this.render, this.camera, this.mundo, this.amostras).then(pronto, pronto);
     const r = await fetch(this.cena.molde.malha);
     if (!r.ok) throw new Error('molde indisponível');
     const m: Malha = await r.json();
@@ -412,7 +417,7 @@ export class Palco3d {
 
   fechar(): void {
     this.monitor.parar();
-    this.pessoas.forEach((p) => p.dispose());
+    [...this.pessoas.values(), ...this.amostras].forEach((p) => p.dispose());
     this.descartar.forEach((d) => d.dispose());
     this.render.dispose();
     this.render.forceContextLoss();
@@ -807,7 +812,7 @@ export class Palco3d {
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
     this.quem.soVivos(vivos);
     for (const id of vivos) {
-      if (this.pessoas.has(id)) continue;
+      if (!this.aquecido || this.pessoas.has(id)) continue;
       const p = new Pessoa3d();
       this.pessoas.set(id, p);
       this.mundo.add(p.grupo);

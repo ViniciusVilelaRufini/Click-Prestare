@@ -135,15 +135,21 @@ function juntar(vivo: Uint8Array, larg: number, alt: number): Grupo[] {
   return grupos;
 }
 
+/** Onde a mancha pisa e o tamanho dela, em metros. */
+export function medirMancha(m: Mancha, c: CameraCalibrada): { pe: NoChao; altura: number; largura: number } | null {
+  const meio = (m.esq + m.dir) / 2;
+  const pe = chaoNoPonto([meio, m.base], c);
+  const altura = pe && alturaNaPessoa(meio, m.topo, [pe[0], 0, pe[1]], c);
+  if (!pe || altura === null) return null;
+  const longe = Math.hypot(pe[0] - c.posicao[0], c.posicao[1], pe[1] - c.posicao[2]);
+  return { pe, altura, largura: ((m.dir - m.esq) * 1280 * longe) / c.foco };
+}
+
 /** As manchas do tamanho de gente e onde cada uma pisa, dentro do chão que a câmera mostra. Bicho e carro ficam de fora. */
 export function pesNoChao(manchas: Mancha[], c: CameraCalibrada, chao: Retangulo[]): { mancha: Mancha; pe: NoChao }[] {
-  return manchas.flatMap((m) => {
-    const meio = (m.esq + m.dir) / 2;
-    const p = chaoNoPonto([meio, m.base], c);
-    if (!p || !chao.some((r) => p[0] > r.x - 0.5 && p[0] < r.x + r.larg + 0.5 && p[1] > r.z - 0.5 && p[1] < r.z + r.fundo + 0.5)) return [];
-    const altura = alturaNaPessoa(meio, m.topo, [p[0], 0, p[1]], c);
-    const longe = Math.hypot(p[0] - c.posicao[0], c.posicao[1], p[1] - c.posicao[2]);
-    const largura = ((m.dir - m.esq) * 1280 * longe) / c.foco;
-    return altura !== null && altura > 0.8 && altura < 2.6 && largura > 0.12 && largura < 1.7 ? [{ mancha: m, pe: p }] : [];
+  return manchas.flatMap((mancha) => {
+    const t = medirMancha(mancha, c);
+    if (!t || !chao.some((r) => t.pe[0] > r.x - 0.5 && t.pe[0] < r.x + r.larg + 0.5 && t.pe[1] > r.z - 0.5 && t.pe[1] < r.z + r.fundo + 0.5)) return [];
+    return t.altura > 0.8 && t.altura < 2.6 && t.largura > 0.12 && t.largura < 1.7 ? [{ mancha, pe: t.pe }] : [];
   });
 }

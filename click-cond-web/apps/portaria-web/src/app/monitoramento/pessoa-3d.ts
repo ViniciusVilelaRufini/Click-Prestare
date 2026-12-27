@@ -303,6 +303,17 @@ export class Pessoa3d {
     this.sombra.scale.setScalar(1.0 + 0.6 * Math.hypot(pe[0] - qe[0], pe[2] - qe[2]));
   }
 
+  /**
+   * A placa de vídeo leva segundos para montar o desenho do boneco. Feito aqui, em segundo plano, ao abrir o 3D: senão a
+   * tela inteira para quando a primeira pessoa aparece. Quem chama guarda as amostras; sem elas a placa joga tudo fora.
+   */
+  static async aquecer(render: THREE.WebGLRenderer, camera: THREE.Camera, cena: THREE.Scene, amostras: Pessoa3d[]): Promise<void> {
+    const [fora, dentro] = [new Pessoa3d(), new Pessoa3d()];
+    dentro.corpo.material.side = THREE.BackSide;
+    amostras.push(fora, dentro);
+    await Promise.all(amostras.map((p) => render.compileAsync(p.grupo, camera, cena)));
+  }
+
   dispose(): void {
     for (const m of [this.corpo, ...this.maos, this.sombra]) {
       m.geometry.dispose();
