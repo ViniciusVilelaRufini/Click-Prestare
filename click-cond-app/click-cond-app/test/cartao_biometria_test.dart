@@ -55,18 +55,20 @@ void main() {
       t.widget<InkWell>(find.descendant(of: f, matching: find.byType(InkWell))).onTap != null;
 
   group('situação e botões', () {
-    testWidgets('autorizado: Negar ativo, Autorizar marcado', (t) async {
+    testWidgets('autorizado: uma linha, só com Negar', (t) async {
       await montar(t, situacao: autorizado);
       expect(find.text('Autorizado'), findsOneWidget);
       expect(habilitado(t, btnNegar), isTrue);
-      expect(habilitado(t, btnAutorizar), isFalse);
+      expect(btnAutorizar, findsNothing);
+      expect(t.getSize(find.byType(CartaoBiometria)).height, lessThan(80));
     });
 
-    testWidgets('negado: Autorizar ativo, Negar marcado', (t) async {
+    testWidgets('negado: só com Autorizar, e diz que é opcional', (t) async {
       await montar(t, situacao: negado);
       expect(find.text('Não autorizado'), findsOneWidget);
       expect(habilitado(t, btnAutorizar), isTrue);
-      expect(habilitado(t, btnNegar), isFalse);
+      expect(btnNegar, findsNothing);
+      expect(find.textContaining('opcional'), findsOneWidget);
     });
 
     testWidgets('sem resposta: os dois ativos', (t) async {
@@ -91,8 +93,23 @@ void main() {
       await montar(t, situacao: semResposta);
       expect(find.textContaining('opcional'), findsOneWidget);
       expect(find.textContaining('PIN'), findsOneWidget);
-      expect(find.text('Saiba mais'), findsOneWidget);
+      expect(find.byTooltip('Saiba mais'), findsOneWidget);
     });
+  });
+
+  testWidgets('cabe em tela estreita com letra grande', (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    for (final s in [autorizado, negado, semResposta]) {
+      await t.pumpWidget(MaterialApp(
+        key: UniqueKey(),
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(320, 640), textScaler: TextScaler.linear(1.5)),
+          child: Scaffold(body: Padding(padding: const EdgeInsets.all(16), child: CartaoBiometria(carregar: () async => s))),
+        ),
+      ));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }
   });
 
   testWidgets('negar pede confirmação e só chama responder(false) depois do Negar', (t) async {

@@ -1,6 +1,7 @@
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -20,13 +21,13 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final conteudo = Padding(padding: padding, child: child);
-    return Material(
+    return PressScale(ativo: onTap != null, child: Material(
       color: AppColors.surface(context),
       shape: RoundedRectangleBorder(
         side: BorderSide(color: AppColors.border(context)),
       ),
       child: onTap == null ? conteudo : InkWell(onTap: onTap, child: conteudo),
-    );
+    ));
   }
 }
 

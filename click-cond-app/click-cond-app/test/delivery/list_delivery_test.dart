@@ -4,6 +4,7 @@ import 'package:click/pages/shared/delivery/delivery_status_style.dart';
 import 'package:click/pages/shared/delivery/list_delivery.dart';
 import 'package:click/pages/singleton.dart';
 import 'package:click/utils/api_client.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -350,11 +351,20 @@ void main() {
     final gesture =
         await tester.startGesture(tester.getCenter(find.text('Padaria')));
     await tester.pumpAndSettle();
-    final scale = tester.widget<AnimatedScale>(find.ancestor(
-        of: find.text('Padaria'), matching: find.byType(AnimatedScale)));
-    expect(scale.scale, 0.98);
+    // Um PressScale só: dois aninhados encolheriam o card em dobro.
+    final efeito = find.ancestor(
+        of: find.text('Padaria'), matching: find.byType(PressScale));
+    expect(efeito, findsOneWidget);
+    double escala() => tester
+        .widget<Transform>(find
+            .descendant(of: efeito, matching: find.byType(Transform))
+            .first)
+        .transform
+        .storage[0];
+    expect(escala(), closeTo(0.96, 0.0001));
     await gesture.cancel();
     await tester.pumpAndSettle();
+    expect(escala(), closeTo(1, 0.0001));
   });
   testWidgets('card do histórico cabe em tela estreita no tema escuro',
       (tester) async {

@@ -1,6 +1,7 @@
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 
 enum AppButtonVariant { primary, secondary, ghost, danger }
@@ -75,7 +76,11 @@ class AppButton extends StatelessWidget {
     return SizedBox(
       width: fullWidth ? double.infinity : null,
       height: _height,
-      child: Material(
+      child: PressScale(
+        ativo: !disabled,
+        escala: 0.94,
+        corFilete: variant == AppButtonVariant.primary ? AppColors.onBrand : null,
+        child: Material(
         color: colors.bg,
         shape: colors.border != null
             ? RoundedRectangleBorder(side: BorderSide(color: colors.border!))
@@ -89,7 +94,7 @@ class AppButton extends StatelessWidget {
             child: Center(child: child),
           ),
         ),
-      ),
+      )),
     );
   }
 

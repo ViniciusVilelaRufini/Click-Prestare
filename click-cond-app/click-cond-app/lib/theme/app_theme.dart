@@ -1,4 +1,5 @@
 import 'package:click/theme/app_colors.dart';
+import 'package:click/theme/transicao_tela.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -187,6 +188,11 @@ class AppTheme {
       shadowColor: Colors.transparent,
       applyElevationOverlayColor: false,
       splashFactory: InkRipple.splashFactory,
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: TransicaoTela(),
+        TargetPlatform.iOS: TransicaoTelaIphone(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+      }),
       splashColor: t.ghost,
       highlightColor: t.ghost,
       hoverColor: t.ghost,

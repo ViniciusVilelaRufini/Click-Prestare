@@ -49,7 +49,11 @@ import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/permissoes_interfone.dart';
 import 'package:click/services/firebase_service.dart';
 import 'package:click/services/plantao/alarme_plantao.dart';
+import 'package:click/widgets/app/abas_animadas.dart';
+import 'package:click/widgets/app/press_scale.dart';
+import 'package:click/widgets/app/entrada_cascata.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 class MyCondominium extends StatefulWidget {
@@ -502,9 +506,12 @@ class _MyCondominiumState extends State<MyCondominium> {
                   children: [
                     for (var i = 0; i < _menu.length; i++) ...[
                       if (i > 0) const SizedBox(height: AppSpacing.sm),
-                      _MenuRow(
-                        item: _menu[i],
-                        onTap: () => _navigate(_menu[i].page),
+                      EntradaCascata(
+                        ordem: i,
+                        child: _MenuRow(
+                          item: _menu[i],
+                          onTap: () => _navigate(_menu[i].page),
+                        ),
                       ),
                     ],
                   ],
@@ -572,16 +579,7 @@ class _MyCondominiumState extends State<MyCondominium> {
         },
         child: Stack(
           children: [
-            IndexedStack(
-              index: _currentTab,
-              // As abas escondidas continuam montadas; sem o HeroMode, o botão
-              // flutuante delas (ex.: "Registrar encomenda") entrava na
-              // animação de troca de tela e aparecia "voando" por cima.
-              children: [
-                for (var i = 0; i < tabs.length; i++)
-                  HeroMode(enabled: i == _currentTab, child: tabs[i]),
-              ],
-            ),
+            AbasAnimadas(index: _currentTab, children: tabs),
             Positioned(
               left: 0,
               right: 0,
@@ -629,6 +627,7 @@ class _MyCondominiumState extends State<MyCondominium> {
         activeIcon: activeIcon,
         label: label,
         onTap: () {
+          if (index != _currentTab) HapticFeedback.selectionClick();
           setState(() {
             _currentTab = index;
             _isNavBarVisible = true;
@@ -659,7 +658,7 @@ class _MyCondominiumState extends State<MyCondominium> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: EdgeInsets.only(top: _isNavBarVisible ? 6 : 4),
-          child: InkWell(
+          child: PressScale(escala: 0.86, filete: false, child: InkWell(
             onTap: () {
               Navigator.push(
                 context,
@@ -684,7 +683,7 @@ class _MyCondominiumState extends State<MyCondominium> {
               child: Icon(PhosphorIcons.buildings,
                   color: AppColors.onBrand, size: 22),
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -758,7 +757,17 @@ class _MyCondominiumState extends State<MyCondominium> {
             color: AppColors.brand,
           ),
           const SizedBox(height: 10),
-          Icon(isSelected ? activeIcon : icon, color: cor, size: 20),
+          AnimatedSwitcher(
+            duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                ? Duration.zero
+                : const Duration(milliseconds: 320),
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(scale: Tween<double>(begin: 0.5, end: 1)
+                  .animate(CurvedAnimation(parent: a, curve: Curves.easeOutBack)), child: child),
+            ),
+            child: Icon(isSelected ? activeIcon : icon, key: ValueKey(isSelected), color: cor, size: 20),
+          ),
           AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             height: _isNavBarVisible ? 6.0 : 0.0,
@@ -790,7 +799,7 @@ class _MyCondominiumState extends State<MyCondominium> {
 
   /// `.iconbtn`: quadrado de 40px com contorno line-100.
   Widget _iconBtn(BuildContext context, IconData icon, VoidCallback onTap) {
-    return InkWell(
+    return PressScale(escala: 0.86, filete: false, child: InkWell(
       onTap: onTap,
       child: Container(
         width: 40,
@@ -800,7 +809,7 @@ class _MyCondominiumState extends State<MyCondominium> {
         ),
         child: Icon(icon, color: AppColors.textPrimary(context), size: 18),
       ),
-    );
+    ));
   }
 
   Widget _buildHeader(BuildContext context) {
@@ -913,7 +922,7 @@ class _MyCondominiumState extends State<MyCondominium> {
   /// Cartão de solicitações pendentes: contorno `line-200`, ícone quadrado,
   /// tag "Aguardando" com ponto de 6px (sinal) e seta.
   Widget _buildPendentesBanner(BuildContext context) {
-    return Material(
+    return PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.all(color: AppColors.borderStrong(context)),
       child: InkWell(
@@ -1005,7 +1014,7 @@ class _MyCondominiumState extends State<MyCondominium> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildStats(BuildContext context, bool saldoNeg) {
@@ -1338,7 +1347,7 @@ class _MenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     // O Material é o próprio cartão: a tinta do toque é pintada nele, por
     // cima do fundo (um Container opaco acima do InkWell a escondia).
-    return Material(
+    return PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.fromBorderSide(BorderSide(color: AppColors.border(context))),
       clipBehavior: Clip.antiAlias,
@@ -1397,7 +1406,7 @@ class _MenuRow extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

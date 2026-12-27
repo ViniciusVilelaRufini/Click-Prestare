@@ -42,6 +42,8 @@ import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
+import 'package:click/widgets/app/press_scale.dart';
+import 'package:click/widgets/app/entrada_cascata.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -544,14 +546,14 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(
                           AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
-                      sliver: SliverToBoxAdapter(child: _buildCondominioList(context)),
+                      sliver: SliverToBoxAdapter(child: EntradaCascata(ordem: 3, child: _buildCondominioList(context))),
                     ),
                   if (!_isLoading && _errorMessage == null && _eventos.isNotEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(
                             AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
-                        child: _buildMeusEventos(context),
+                        child: EntradaCascata(ordem: 5, child: _buildMeusEventos(context)),
                       ),
                     ),
                   SliverToBoxAdapter(
@@ -690,7 +692,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: InkWell(
+          child: PressScale(escala: 0.86, filete: false, child: InkWell(
             onTap: _abrirAssistente,
             child: Container(
               width: 48,
@@ -699,7 +701,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
               child: Icon(PhosphorIcons.buildings,
                   color: AppColors.onBrand, size: 22),
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -891,9 +893,9 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             ],
           ),
           const SizedBox(height: 12),
-          _buildAtalhos(context),
+          EntradaCascata(ordem: 0, child: _buildAtalhos(context)),
           const SizedBox(height: 24),
-          _buildDashboard(context),
+          EntradaCascata(ordem: 2, child: _buildDashboard(context)),
           SizedBox(height: (_summary == null && _pendentesCount == 0) ? 0 : 24),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -925,7 +927,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     }) {
       final botao = Tooltip(
         message: tooltip,
-        child: InkWell(
+        child: PressScale(escala: 0.86, filete: false, child: InkWell(
           onTap: onPressed,
           child: Container(
             width: lado,
@@ -935,7 +937,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             ),
             child: Icon(icon, color: AppColors.textPrimary(context), size: 18),
           ),
-        ),
+        )),
       );
       if (badge == null) return botao;
       return Stack(clipBehavior: Clip.none, children: [botao, badge]);
@@ -1054,7 +1056,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
           ? AppColors.onBrand.withValues(alpha: 0.65)
           : AppColors.textTertiary(context);
       return Expanded(
-        child: Material(
+        child: PressScale(escala: 0.94, corFilete: destaque ? AppColors.onBrand : null, child: Material(
           color: destaque ? AppColors.brand : AppColors.surface(context),
           shape: destaque
               ? const RoundedRectangleBorder()
@@ -1100,7 +1102,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
               ),
             ),
           ),
-        ),
+        )),
       );
     }
 
@@ -1269,7 +1271,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   /// Aviso de visita na portaria: `.card` com contorno line-200 e ponto de
   /// alerta. Antes era um bloco laranja com gradiente.
   Widget _buildPendentesBanner(BuildContext context) {
-    return Material(
+    return PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.all(color: AppColors.borderStrong(context)),
       child: InkWell(
@@ -1323,7 +1325,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   void _abrirHistoricoAcessos({int? destacarId}) {
@@ -1727,7 +1729,7 @@ class _CondominioCard extends StatelessWidget {
       subtitleText = '$numBlocos $blocoText · $numAptos $aptoText';
     }
 
-    return Material(
+    return PressScale(child: Material(
       type: MaterialType.transparency,
       child: Ink(
         decoration: cartaoDestaque(context),
@@ -1800,7 +1802,7 @@ class _CondominioCard extends StatelessWidget {
         ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildBadges(BuildContext context) {

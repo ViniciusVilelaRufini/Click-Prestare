@@ -10,8 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 /// Cartão "Reconhecimento facial" no Perfil > Editar, ao lado da foto (pedido
-/// do dono, 17/12): o titular autoriza ou nega a biometria ali mesmo, com os
-/// dois botões à vista. A explicação completa continua na tela
+/// do dono, 17/12): o titular autoriza ou nega a biometria ali mesmo, numa
+/// linha só (pedido do dono, 27/12: o cartão estava grande). Quem ainda não
+/// respondeu vê os dois botões. A explicação completa continua na tela
 /// [ReconhecimentoFacialPage] ("Saiba mais").
 ///
 /// Negar tira o rosto dos faciais e apaga a foto do reconhecimento no servidor,
@@ -131,7 +132,7 @@ class _CartaoBiometriaState extends State<CartaoBiometria> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
       decoration: BoxDecoration(
         color: AppColors.surface(context),
         border: Border.all(color: _corDoEstado(context)),
@@ -161,63 +162,71 @@ class _CartaoBiometriaState extends State<CartaoBiometria> {
             ? (PhosphorIcons.prohibit, 'Não autorizado')
             : (PhosphorIcons.question, 'Você ainda não respondeu');
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            Icon(PhosphorIcons.scan, color: AppColors.textPrimary(context), size: 20),
-            AppSpacing.gapMd,
-            Expanded(child: Text('Reconhecimento facial', style: AppTypography.bodyMedium(context))),
-          ],
-        ),
-        AppSpacing.gapSm,
-        Row(
-          children: [
-            Icon(icone, color: _corDoEstado(context), size: 18),
-            AppSpacing.gapSm,
-            Expanded(child: Text(texto, style: AppTypography.body(context))),
-          ],
-        ),
-        AppSpacing.gapSm,
-        Text(
-          'Seu rosto abre a portaria nos faciais do condomínio. É opcional: sem autorizar, você continua '
-          'entrando pelo PIN e pela portaria.',
-          style: AppTypography.bodySecondary(context),
-        ),
-        AppSpacing.gapLg,
-        Row(
-          children: [
-            Expanded(
-              child: AppButton(
-                key: const Key('cb-autorizar'),
-                label: 'Autorizar',
-                variant: AppButtonVariant.primary,
-                icon: _autorizado ? PhosphorIcons.checkCircle : PhosphorIcons.scan,
-                onPressed: _ocupado || _autorizado ? null : _autorizar,
-              ),
-            ),
+            Icon(icone, color: _corDoEstado(context), size: 22),
             AppSpacing.gapMd,
             Expanded(
-              child: AppButton(
-                key: const Key('cb-negar'),
-                label: 'Negar',
-                variant: AppButtonVariant.danger,
-                icon: _negado ? PhosphorIcons.checkCircle : PhosphorIcons.prohibit,
-                onPressed: _ocupado || _negado ? null : _negar,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Reconhecimento facial', style: AppTypography.bodyMedium(context)),
+                  ),
+                  Text(texto, style: AppTypography.tiny(context).copyWith(color: _corDoEstado(context))),
+                ],
               ),
             ),
+            IconButton(
+              tooltip: 'Saiba mais',
+              icon: Icon(PhosphorIcons.info, size: 20, color: AppColors.textSecondary(context)),
+              onPressed: _ocupado ? null : _saibaMais,
+            ),
+            // Respondida: só a ação que muda alguma coisa, na mesma linha.
+            if (_autorizado) SizedBox(width: 84, child: _botaoNegar()),
+            if (_negado) SizedBox(width: 110, child: _botaoAutorizar()),
           ],
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: _ocupado ? null : _saibaMais,
-            child: Text('Saiba mais', style: AppTypography.body(context).copyWith(color: AppColors.accent(context))),
+        // Autorizar é consentimento: quem ainda pode dar lê antes que é opcional.
+        if (!_autorizado) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Seu rosto abre a portaria. É opcional: sem ele, você entra pelo PIN e pela portaria.',
+            style: AppTypography.tiny(context),
           ),
-        ),
+        ],
+        if (!_respondida) ...[
+          AppSpacing.gapSm,
+          Row(
+            children: [
+              Expanded(child: _botaoAutorizar()),
+              AppSpacing.gapSm,
+              Expanded(child: _botaoNegar()),
+            ],
+          ),
+        ],
       ],
     );
   }
+
+  Widget _botaoAutorizar() => AppButton(
+        key: const Key('cb-autorizar'),
+        label: 'Autorizar',
+        size: AppButtonSize.sm,
+        onPressed: _ocupado ? null : _autorizar,
+      );
+
+  Widget _botaoNegar() => AppButton(
+        key: const Key('cb-negar'),
+        label: 'Negar',
+        size: AppButtonSize.sm,
+        variant: AppButtonVariant.danger,
+        onPressed: _ocupado ? null : _negar,
+      );
 
   Widget _semRede(BuildContext context) {
     return Column(
