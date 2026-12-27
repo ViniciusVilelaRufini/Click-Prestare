@@ -39,28 +39,12 @@ void main() {
 
 const CHAO = `
 varying vec3 vPos; varying vec3 vNor;
-uniform float cegos; uniform float limpo;
+uniform float cegos;
 void main() {
   float lista = step(0.5, fract((vPos.x + vPos.z) * 1.2));
-  bool piso = vNor.y > 0.5;
-  vec3 c = piso ? vec3(0.21, 0.215, 0.225) : vec3(0.30, 0.305, 0.32);
-  vec3 claro = piso ? vec3(0.845, 0.852, 0.862) : mix(vec3(0.70, 0.712, 0.728), vec3(0.90, 0.906, 0.915), clamp(vPos.y / ${PAREDE_M.toFixed(2)}, 0.0, 1.0));
-  c = mix(c, claro, limpo);
+  vec3 c = vNor.y > 0.5 ? vec3(0.21, 0.215, 0.225) : vec3(0.30, 0.305, 0.32);
   gl_FragColor = vec4(mix(c, vec3(1.0, 0.55, 0.1) * (0.55 + 0.2 * lista), 0.75 * cegos), 1.0);
 }`;
-
-/** O terreno em volta, que some na névoa. */
-const TERRENO = `
-varying vec3 vPos; varying vec3 vNor;
-uniform vec3 meio; uniform float raio;
-void main() {
-  float d = length(vPos.xz - meio.xz) / raio;
-  gl_FragColor = vec4(mix(vec3(0.80, 0.808, 0.82), vec3(${[0xec, 0xed, 0xef].map((v) => (v / 255).toFixed(4)).join(', ')}), smoothstep(0.35, 1.0, d)), 1.0);
-}`;
-const FUNDO = '#0b0b0c';
-const FUNDO_LIMPO = '#ecedef';
-const AZUL = '#2f6df0';
-const AMARELO = '#ffc83d';
 
 /** Uma pessoa vista por uma câmera agora: o corpo no condomínio e onde ela está na imagem. */
 export interface AchadoNaPlanta {
@@ -95,11 +79,6 @@ export class PalcoPlanta {
   private projecoes: Projecao[] = [];
   private limite: Retangulo = { x: 0, z: 0, larg: 30, fundo: 20 };
   private readonly cegos = { value: 0 };
-  private readonly limpo = { value: 1 };
-  /** A imagem da planta, embaixo de tudo. */
-  private papel: THREE.MeshBasicMaterial | null = null;
-  /** O que só aparece no mapa limpo. */
-  private soNoLimpo: THREE.Object3D[] = [];
   private readonly acompanha = new Acompanhamento();
   private readonly pessoas = new Map<number, Pessoa3d>();
   /** Anel no chão embaixo de cada pessoa: num terreno grande, o boneco sozinho some. */
@@ -121,7 +100,7 @@ export class PalcoPlanta {
 
   constructor(private readonly tela: HTMLCanvasElement) {
     this.render = new THREE.WebGLRenderer({ canvas: tela, antialias: true });
-    this.mundo.background = new THREE.Color(FUNDO_LIMPO);
+    this.mundo.background = new THREE.Color('#0b0b0c');
     this.controles = new OrbitControls(this.olho, tela);
     const pronto = () => (this.aquecido = true);
     const veiculo = () => (this.veiculoPronto = true);
@@ -146,8 +125,7 @@ export class PalcoPlanta {
     const p = d.andares[andar]?.planta;
     if (p && planta) {
       const g = this.guardar(new THREE.PlaneGeometry(p.larg, p.alto).rotateX(-Math.PI / 2).translate(p.larg / 2, -0.03, p.alto / 2));
-      const mat = this.guardar(new THREE.MeshBasicMaterial({ color: '#8a8a8a', transparent: true }));
-      this.papel = mat;
+      const mat = this.guardar(new THREE.MeshBasicMaterial({ color: '#8a8a8a' }));
       this.andar.add(new THREE.Mesh(g, mat));
       void new THREE.TextureLoader().loadAsync(planta).then((t) => {
         if (vez !== this.montagem) return t.dispose();
@@ -159,37 +137,13 @@ export class PalcoPlanta {
     }
     const areas = d.areas.filter((a) => a.andar === andar);
     if (areas.length) {
-      const mat = this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: CHAO, uniforms: { cegos: this.cegos, limpo: this.limpo } }));
+      const mat = this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: CHAO, uniforms: { cegos: this.cegos } }));
       this.andar.add(new THREE.Mesh(this.guardar(sala(areas)), mat));
       for (const a of areas) this.andar.add(this.placa(a.nome, a));
     }
-    this.cercar(areas);
     Object.entries(d.encaixes).filter(([, e]) => e.andar === andar).forEach(([id, e], i) => this.projetar(id, e.camera, chaoDaCamera(d, e), i));
     this.mundo.add(this.andar);
     this.olhar('geral');
-  }
-
-  /** No mapa limpo: o terreno claro em volta e o contorno azul de cada área. */
-  private cercar(areas: Retangulo[]): void {
-    const l = this.limite;
-    const [cx, cz, lado] = [l.x + l.larg / 2, l.z + l.fundo / 2, Math.max(l.larg, l.fundo)];
-    const terreno = new THREE.Mesh(
-      this.guardar(new THREE.CircleGeometry(lado * 2.4, 64).rotateX(-Math.PI / 2).translate(cx, -0.06, cz)),
-      this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: TERRENO, uniforms: { meio: { value: new THREE.Vector3(cx, 0, cz) }, raio: { value: lado * 2 } } })),
-    );
-    const fio = Math.min(0.12, Math.max(0.03, lado * 0.004));
-    const azul = this.guardar(new THREE.MeshBasicMaterial({ color: AZUL }));
-    const linhas = areas.flatMap((a) =>
-      [[a.x + a.larg / 2, a.z, a.larg, fio], [a.x + a.larg / 2, a.z + a.fundo, a.larg, fio], [a.x, a.z + a.fundo / 2, fio, a.fundo], [a.x + a.larg, a.z + a.fundo / 2, fio, a.fundo]].map(([x, z, dx, dz]) => {
-        // Para dentro da parede: a linha fica no chão da área.
-        const p = (v: number, meio: number) => v + Math.sign(meio - v) * fio * 1.5;
-        const m = new THREE.Mesh(this.guardar(new THREE.PlaneGeometry(dx, dz).rotateX(-Math.PI / 2)), azul);
-        m.position.set(dx === fio ? p(x, a.x + a.larg / 2) : x, 0.012, dz === fio ? p(z, a.z + a.fundo / 2) : z);
-        return m;
-      }),
-    );
-    this.soNoLimpo = [terreno, ...linhas];
-    this.andar.add(...this.soNoLimpo);
   }
 
   private projetar(id: string, c: CameraCalibrada, chao: Retangulo[], ordem: number): void {
@@ -229,13 +183,11 @@ export class PalcoPlanta {
     ctx.font = '600 52px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const larg = Math.min(500, ctx.measureText(nome).width + 56);
-    ctx.fillStyle = 'rgba(28,30,34,.88)';
-    ctx.beginPath();
-    ctx.roundRect(256 - larg / 2, 8, larg, 80, 40);
-    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = 'rgba(0,0,0,.75)';
+    ctx.strokeText(nome, 256, 48, 496);
     ctx.fillStyle = '#fff';
-    ctx.fillText(nome, 256, 50, 444);
+    ctx.fillText(nome, 256, 48, 496);
     const t = this.guardar(new THREE.CanvasTexture(c));
     t.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(this.guardar(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false })));
@@ -327,8 +279,7 @@ export class PalcoPlanta {
     return perto && perto.longe < 0.04 ? perto.id : null;
   }
 
-  /** `limpo` = o mapa claro, sem a imagem das câmeras; os pontos cegos só existem com elas. */
-  desenhar(cameras: Record<string, CameraNoPalco>, pontosCegos: boolean, limpo: boolean, agora: number): void {
+  desenhar(cameras: Record<string, CameraNoPalco>, pontosCegos: boolean, agora: number): void {
     const { clientWidth: w, clientHeight: h } = this.tela;
     if (!w || !h) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -339,20 +290,12 @@ export class PalcoPlanta {
       this.olho.updateProjectionMatrix();
     }
     this.cegos.value = pontosCegos ? 1 : 0;
-    limpo &&= !pontosCegos;
-    this.limpo.value = limpo ? 1 : 0;
-    (this.mundo.background as THREE.Color).set(limpo ? FUNDO_LIMPO : FUNDO);
-    for (const o of this.soNoLimpo) o.visible = limpo;
-    // No mapa claro a planta é só um traço leve no terreno.
-    this.papel?.color.set(limpo ? '#ffffff' : '#8a8a8a');
-    if (this.papel) this.papel.opacity = limpo ? 0.35 : 1;
-    const viva = limpo ? AZUL : AMARELO;
     for (const p of this.projecoes) {
       const c = cameras[p.id];
       const fonte = c?.noAr ? c.fonte : null;
-      p.malha.visible = !!fonte && !limpo;
-      p.marca.material.color.set(fonte ? viva : '#8a8a8a');
-      if (fonte && !limpo) this.enviar(p, fonte, c.versao);
+      p.malha.visible = !!fonte;
+      p.marca.material.color.set(fonte ? '#ffc83d' : '#8a8a8a');
+      if (fonte) this.enviar(p, fonte, c.versao);
     }
     this.acompanha.andar(agora);
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
@@ -361,7 +304,7 @@ export class PalcoPlanta {
       if (!this.aquecido || this.pessoas.has(p.id)) continue;
       const nova = new Pessoa3d();
       this.pessoas.set(p.id, nova);
-      const anel = new THREE.Mesh(this.formaDoAnel, new THREE.MeshBasicMaterial({ color: viva, transparent: true, depthTest: false }));
+      const anel = new THREE.Mesh(this.formaDoAnel, new THREE.MeshBasicMaterial({ color: '#ffc83d', transparent: true, depthTest: false }));
       anel.renderOrder = 900;
       this.aneis.set(p.id, anel);
       this.mundo.add(nova.grupo, anel);
@@ -380,15 +323,14 @@ export class PalcoPlanta {
       anel.position.set(x, 0.02, z);
       anel.scale.setScalar(raio);
       anel.material.opacity = 0.9 * p.presenca;
-      anel.material.color.set(viva);
     }
-    this.desenharVeiculos(agora, limpo);
+    this.desenharVeiculos(agora);
     this.olho.updateMatrixWorld();
     for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, [1, 1, 1], p.id === this.apontada, this.olho, h * dpr);
     this.render.render(this.mundo, this.olho);
   }
 
-  private desenharVeiculos(agora: number, limpo: boolean): void {
+  private desenharVeiculos(agora: number): void {
     this.veiculos.andar(agora);
     const vivos = new Set(this.veiculos.lista.map((v) => v.id));
     for (const v of this.veiculos.lista) {
@@ -399,7 +341,7 @@ export class PalcoPlanta {
         this.modelos.set(v.id, m);
         this.mundo.add(m.grupo);
       }
-      m.atualizar(v, this.apontada === VEICULO + v.id, agora, limpo);
+      m.atualizar(v, this.apontada === VEICULO + v.id, agora);
     }
     for (const [id, m] of this.modelos) {
       if (vivos.has(id)) continue;
@@ -441,8 +383,7 @@ export class PalcoPlanta {
     this.mundo.remove(this.andar);
     this.projecoes.forEach((p) => p.textura?.dispose());
     this.descartar.forEach((d) => d.dispose());
-    [this.andar, this.projecoes, this.descartar, this.soNoLimpo] = [new THREE.Group(), [], [], []];
-    this.papel = null;
+    [this.andar, this.projecoes, this.descartar] = [new THREE.Group(), [], []];
     this.acompanha.pessoas.splice(0);
     this.veiculos.limpar();
   }

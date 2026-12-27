@@ -106,12 +106,12 @@ const MODELO: Record<Classe, () => Parte[]> = {
     ...[-2, 2.2].flatMap((x) => [-0.96, 0.96].flatMap((z) => roda(x, z, 0.4, 0.24))),
   ],
 };
-/** Cor, cor no mapa limpo, brilho (0 fosco, 1 vidro) e luz própria de cada material. */
-const MATERIAL: Record<Parte['de'], [string, string, number, number]> = {
-  lataria: ['#888888', '#c3c7cc', 0.55, 0], cabine: ['#888888', '#c3c7cc', 0.55, 0], vidro: ['#11161c', '#5d646d', 1, 0], preto: ['#17181a', '#4a4e54', 0.1, 0],
-  metal: ['#9a9da2', '#a4a9af', 0.5, 0], farol: ['#fff4d8', '#ffffff', 0.6, 0.7], lanterna: ['#b3140f', '#d23a30', 0.5, 0.25], roupa: ['#3a3f47', '#9aa0a7', 0.02, 0],
+/** Cor, brilho (0 fosco, 1 vidro) e luz própria de cada material. */
+const MATERIAL: Record<Parte['de'], [string, number, number]> = {
+  lataria: ['#888888', 0.55, 0], cabine: ['#888888', 0.55, 0], vidro: ['#11161c', 1, 0], preto: ['#17181a', 0.1, 0],
+  metal: ['#9a9da2', 0.5, 0], farol: ['#fff4d8', 0.6, 0.7], lanterna: ['#b3140f', 0.5, 0.25], roupa: ['#3a3f47', 0.02, 0],
 };
-const VIDRO = Object.values(MATERIAL.vidro).slice(0, 2).map((c) => new THREE.Color(c));
+const VIDRO = new THREE.Color(MATERIAL.vidro[0]);
 
 const VERTICE = `
 varying vec3 vPos; varying vec3 vNor; varying vec3 vL; varying vec3 vLn;
@@ -120,7 +120,7 @@ void main() { vL = position; vLn = normal; vec4 w = modelMatrix * vec4(position,
 const FRAGMENTO = `
 varying vec3 vPos; varying vec3 vNor; varying vec3 vL; varying vec3 vLn;
 /** Que pele é esta: 0 lisa, 0,5 carro, 1 van, 2 cabine do carro. */
-uniform float peca; uniform float limpo; uniform vec3 vidro;
+uniform float peca; uniform vec3 vidro;
 float dentro(float a, float b, float v) { float s = fwidth(v) + 0.002; return smoothstep(a - s, a + s, v) * (1.0 - smoothstep(b - s, b + s, v)); }
 uniform vec3 cor; uniform float brilho; uniform float acesa; uniform float presenca; uniform float destaque;
 void main() {
@@ -162,12 +162,10 @@ void main() {
   vec3 c = k * (0.75 * d * vec3(1.0, 0.97, 0.92) + 0.18 * d2 * vec3(0.86, 0.93, 1.0) + mix(0.10, 0.34, 0.5 + 0.5 * n.y));
   // Reflexo do céu no verniz e no vidro: mais forte de raspão.
   vec3 e = reflect(r, n); float f = 0.05 + 0.95 * pow(1.0 - clamp(-dot(n, r), 0.0, 1.0), 5.0);
-  // No mapa limpo a luz vem de todo lado: argila clara, sem canto preto.
-  c = mix(c, k * (0.62 * d + 0.18 * d2 + mix(0.30, 0.62, 0.5 + 0.5 * n.y)), limpo);
-  c += bri * mix(1.0, 0.7, limpo) * f * mix(vec3(0.03), vec3(0.62, 0.68, 0.75), smoothstep(-0.1, 0.6, e.y));
+  c += bri * f * mix(vec3(0.03), vec3(0.62, 0.68, 0.75), smoothstep(-0.1, 0.6, e.y));
   c += bri * 0.55 * pow(max(dot(e, l), 0.0), 60.0) + k * luz;
   float beira = pow(1.0 - clamp(-dot(n, r), 0.0, 1.0), 1.5);
-  c = mix(c, mix(vec3(1.0, 0.56, 0.05), vec3(0.03, 0.22, 0.95), limpo), destaque * clamp(0.18 + 0.8 * beira, 0.0, 0.9));
+  c = mix(c, vec3(1.0, 0.56, 0.05), destaque * clamp(0.18 + 0.8 * beira, 0.0, 0.9));
   gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), presenca);
 }`;
 
@@ -177,18 +175,17 @@ export class Veiculo3d {
   private readonly corpo = new THREE.Group();
   private readonly presenca = { value: 0 };
   private readonly destaque = { value: 0 };
-  private readonly limpo = { value: 0 };
-  private readonly vidro = { value: VIDRO[0].clone() };
+  private readonly vidro = { value: VIDRO };
   private readonly materiais = Object.fromEntries(
-    Object.entries(MATERIAL).map(([k, [cor, , brilho, acesa]]) => [
+    Object.entries(MATERIAL).map(([k, [cor, brilho, acesa]]) => [
       k,
-      new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: FRAGMENTO, transparent: true, uniforms: { cor: { value: new THREE.Color(cor) }, brilho: { value: brilho }, acesa: { value: acesa }, presenca: this.presenca, destaque: this.destaque, limpo: this.limpo, vidro: this.vidro, peca: { value: k === 'cabine' ? 2 : 0 } } }),
+      new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: FRAGMENTO, transparent: true, uniforms: { cor: { value: new THREE.Color(cor) }, brilho: { value: brilho }, acesa: { value: acesa }, presenca: this.presenca, destaque: this.destaque, vidro: this.vidro, peca: { value: k === 'cabine' ? 2 : 0 } } }),
     ]),
   ) as unknown as Record<Parte['de'], THREE.ShaderMaterial>;
   private readonly sombra = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { presenca: this.presenca, limpo: this.limpo },
+    transparent: true, depthWrite: false, uniforms: { presenca: this.presenca },
     vertexShader: 'varying vec2 v; void main() { v = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'varying vec2 v; uniform float presenca; uniform float limpo; void main() { vec2 q = smoothstep(vec2(1.0), vec2(0.45), abs(v)); gl_FragColor = vec4(0.0, 0.0, 0.0, (limpo > 0.5 ? 0.42 : 0.6) * presenca * q.x * q.y); }',
+    fragmentShader: 'varying vec2 v; uniform float presenca; void main() { vec2 q = smoothstep(vec2(1.0), vec2(0.45), abs(v)); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.6 * presenca * q.x * q.y); }',
   }));
   private classe: Classe | null = null;
   private antes = 0;
@@ -199,10 +196,8 @@ export class Veiculo3d {
     this.grupo.add(this.corpo, this.sombra);
   }
 
-  /** `limpo` = mapa claro, com os veículos em cinza; senão, na cor que a câmera viu. */
-  atualizar(v: Veiculo, destacado: boolean, agora: number, limpo: boolean): void {
+  atualizar(v: Veiculo, destacado: boolean, agora: number): void {
     if (v.classe !== this.classe) this.montar(v.classe);
-    if (limpo !== !!this.limpo.value) this.pintar(limpo);
     // Entre uma imagem e outra segue no embalo; a leitura nova corrige sem tranco.
     const idade = v.parado ? 0 : Math.min(0.6, Math.max(0, (agora - v.vistoEm) / 1000));
     const [x, z] = [v.x + v.v[0] * idade, v.z + v.v[1] * idade];
@@ -215,12 +210,10 @@ export class Veiculo3d {
     const falta = -v.giro - g.rotation.y;
     g.rotation.y += Math.atan2(Math.sin(falta), Math.cos(falta)) * chega;
     g.scale.setScalar(v.escala);
-    if (!limpo) {
-      const cor = this.materiais.lataria.uniforms['cor'].value as THREE.Color;
-      const alvo = v.cor ?? COR_NEUTRA;
-      cor.setRGB(cor.r + (alvo[0] - cor.r) * chega, cor.g + (alvo[1] - cor.g) * chega, cor.b + (alvo[2] - cor.b) * chega);
-      this.materiais.cabine.uniforms['cor'].value.copy(cor);
-    }
+    const cor = this.materiais.lataria.uniforms['cor'].value as THREE.Color;
+    const alvo = v.cor ?? COR_NEUTRA;
+    cor.setRGB(cor.r + (alvo[0] - cor.r) * chega, cor.g + (alvo[1] - cor.g) * chega, cor.b + (alvo[2] - cor.b) * chega);
+    this.materiais.cabine.uniforms['cor'].value.copy(cor);
     this.presenca.value = v.presenca;
     this.destaque.value += ((destacado ? 1 : 0) - this.destaque.value) * 0.3;
   }
@@ -230,12 +223,6 @@ export class Veiculo3d {
     const v = new Veiculo3d();
     v.montar('moto');
     return v;
-  }
-
-  private pintar(limpo: boolean): void {
-    this.limpo.value = limpo ? 1 : 0;
-    this.vidro.value.copy(VIDRO[limpo ? 1 : 0]);
-    for (const [k, m] of Object.entries(this.materiais)) m.uniforms['cor'].value.set(MATERIAL[k as Parte['de']][limpo ? 1 : 0]);
   }
 
   private montar(classe: Classe): void {
