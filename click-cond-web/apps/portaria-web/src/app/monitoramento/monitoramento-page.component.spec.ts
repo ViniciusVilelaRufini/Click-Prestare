@@ -4,6 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
 import { DETECTOR_ROSTO } from '../shared/rosto-guia/detector-rosto';
+import { AvisosMonitoramentoService } from './avisos/avisos.service';
 import { LeituraCorpos } from './corpo';
 import { DETECTOR_CORPO } from './detector-corpo';
 import { FonteFacial } from './fonte-facial';
@@ -23,7 +24,14 @@ jest.mock('./visao-3d.component', () => {
   return { Visao3dComponent: Component({ selector: 'app-visao-3d', standalone: true, template: '' })(Visao3dComponent) ?? Visao3dComponent };
 });
 
+jest.mock('./planta/visao-planta.component', () => {
+  const { Component } = jest.requireActual('@angular/core');
+  class VisaoPlantaComponent {}
+  return { VisaoPlantaComponent: Component({ selector: 'app-visao-planta', standalone: true, template: '' })(VisaoPlantaComponent) ?? VisaoPlantaComponent };
+});
+
 describe('MonitoramentoPageComponent', () => {
+  let token: string | null = null;
   let rostos: number;
   let corpos: number | null;
   const fechar = jest.fn();
@@ -37,7 +45,7 @@ describe('MonitoramentoPageComponent', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: RealtimeService, useValue: { on: (_: string, cb: (e: unknown) => void) => { doFacial = cb; return pararDeOuvir; } } },
-        { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1 }) } },
+        { provide: AuthService, useValue: { token, porteiroInfo: () => ({ id_condominio: 1 }) } },
         {
           provide: DETECTOR_CORPO,
           useValue: async () => (corpos === null ? null : { analisar: () => ({ corpos: Array(corpos).fill({}) }) as unknown as LeituraCorpos, fechar }),
@@ -259,6 +267,47 @@ describe('MonitoramentoPageComponent', () => {
       await jest.advanceTimersByTimeAsync(0);
       f.detectChanges();
       expect(texto(f.nativeElement, 'sem-3d')).toContain('Tentar de novo');
+    });
+
+    const area = { id: 'a1', nome: 'Garagem', andar: 0, x: 0, z: 0, larg: 9, fundo: 6 };
+    const desenho = { revisao: 1, andares: [{ nome: 'Térreo', planta: null }], areas: [area], encaixes: {} };
+
+    it('só o síndico vê "Montar o 3D"', async () => {
+      for (const [papel, ve] of [['Sindico', true], ['Funcionario', false]] as const) {
+        token = `x.${btoa(JSON.stringify({ typeAccess: papel }))}.x`;
+        const f = montar();
+        await responder({ contratado: true, versao: null, cena: null, desenho: null });
+        f.detectChanges();
+        expect(!!botao(f.nativeElement, 'montar-3d')).toBe(ve);
+        TestBed.resetTestingModule();
+      }
+      token = null;
+    });
+
+    it('com a planta montada mostra a planta; com os dois, o molde e a escolha', async () => {
+      const f = montar();
+      const c = f.componentInstance;
+      await responder({ contratado: true, versao: null, cena: null, desenho });
+      botao(f.nativeElement, 'ver-3d')?.click();
+      f.detectChanges();
+      c.mostrar('3d');
+      f.detectChanges();
+      expect(c.modelo()).toBe('planta');
+      expect(botao(f.nativeElement, 'planta-3d')).not.toBeNull();
+      expect(botao(f.nativeElement, 'sem-3d')).toBeNull();
+      c.situacao3d.set({ contratado: true, versao: 'v1', cena: cena as never, desenho });
+      expect(c.modelo()).toBe('molde');
+      c.trocarModelo();
+      expect(c.modelo()).toBe('planta');
+    });
+
+    it('as câmeras IP do cadastro aparecem ao lado das outras', () => {
+      const f = montar();
+      TestBed.inject(AvisosMonitoramentoService).cadastro.set({ pode_editar: false, areas: [], faciais: [], cameras: [{ id: 7, tipo: 'ip', nome: 'Garagem' }, { id: 8, tipo: 'facial', nome: 'F' }] as never });
+      f.detectChanges();
+      expect(f.nativeElement.querySelector('[data-camera="7"] canvas')).not.toBeNull();
+      expect(f.nativeElement.querySelector('[data-camera="8"]')).toBeNull();
+      expect(texto(f.nativeElement, 'resumo')).toContain('de 3 ao vivo');
     });
   });
 });

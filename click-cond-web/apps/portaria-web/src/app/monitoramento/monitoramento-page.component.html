@@ -6,7 +6,7 @@
         <h1 class="ps-h1">Monitoramento</h1>
         <span class="ps-tag" data-teste="resumo">
           <span class="ps-dot" [class.ps-dot-ok]="aoVivo() > 0"></span>
-          {{ aoVivo() }} de 2 ao vivo
+          {{ aoVivo() }} de {{ totalCameras() }} ao vivo
         </span>
       </div>
       <p class="text-sm">Quem está em cada câmera, em tempo real. O vídeo não é gravado; cada aviso guarda uma foto por 30 dias.</p>
@@ -15,16 +15,39 @@
       <div class="flex gap-2" role="group" aria-label="Como ver o monitoramento">
         <button type="button" class="ps-btn" data-teste="ver-cameras" [class.ps-btn-sec]="vista() !== 'cameras'" [attr.aria-pressed]="vista() === 'cameras'" (click)="mostrar('cameras')">Câmeras</button>
         <button type="button" class="ps-btn" data-teste="ver-3d" [class.ps-btn-sec]="vista() !== '3d'" [attr.aria-pressed]="vista() === '3d'" (click)="mostrar('3d')">3D</button>
+        @if (souSindico && !montando()) {
+          <button type="button" class="ps-btn ps-btn-sec" data-teste="montar-3d" (click)="montando.set(true)">Montar o 3D</button>
+        }
       </div>
     }
   </div>
 
-  @if (vista() === '3d' && !cena()) {
+  @if (montando()) {
+    @defer {
+      <app-montar-3d [inicial]="situacao3d()?.desenho ?? null" [cameras]="camerasParaMontar()" [fonte]="imagemDe" [plantas]="plantas" [rota]="rota3d!" [nomes]="nomesDeArea()" (salvou)="salvouDesenho($event)" (fechou)="montando.set(false)" />
+    }
+  }
+
+  @if (vista() === '3d' && !montando() && modelo() === 'planta' && desenho(); as d) {
+    <section class="ps-panel" aria-label="3D do condomínio" data-teste="planta-3d">
+      <div class="ps-panel-head">
+        <h2 class="ps-h2">Condomínio em 3D</h2>
+        @if (situacao3d()?.cena) { <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="trocarModelo()">Ver o molde detalhado</button> }
+      </div>
+      @defer {
+        <app-visao-planta #visaoPlanta [desenho]="d" [plantas]="plantas.enderecos()" [cameras]="camerasNoPalco" (camera)="verCamera($event)" />
+      } @placeholder {
+        <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
+      }
+    </section>
+  }
+
+  @if (vista() === '3d' && !montando() && modelo() !== 'planta' && !cena()) {
     <section class="ps-panel" aria-label="Visão 3D" data-teste="sem-3d">
       <div class="px-5 py-8 text-center">
         @if (!situacao3d()?.cena) {
           <p class="text-sm">O 3D deste condomínio ainda não foi montado.</p>
-          <p class="text-sm text-[var(--ink-muted)]">Enquanto isso, use o botão Câmeras.</p>
+          <p class="text-sm text-[var(--ink-muted)]">{{ souSindico ? 'Toque em “Montar o 3D” para começar. Enquanto isso, use o botão Câmeras.' : 'Enquanto isso, use o botão Câmeras.' }}</p>
         } @else if (falhou3d()) {
           <p class="text-sm mb-3" role="status">Não consegui abrir o 3D agora.</p>
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregarCena()">Tentar de novo</button>
@@ -35,11 +58,12 @@
     </section>
   }
 
-  @if (vista() === '3d' && cena(); as c) {
+  @if (vista() === '3d' && !montando() && modelo() === 'molde' && cena(); as c) {
     <section class="ps-panel" aria-label="Visão unida das câmeras">
       <div class="ps-panel-head">
         <h2 class="ps-h2">Visão unida</h2>
         <span class="ps-tag">{{ c.nome }}</span>
+        @if (desenho()) { <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="trocarModelo()">Ver a planta</button> }
       </div>
       @defer {
         <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verRostoEm($event)" (camera)="verCamera($event)" />
@@ -83,7 +107,7 @@
     <div class="grid grid-cols-1 min-[760px]:grid-cols-2 gap-5 items-start">
 
       <!-- Facial -->
-      <section class="ps-panel" aria-label="Câmera do terminal facial">
+      <section class="ps-panel" aria-label="Câmera do terminal facial" data-camera="facial">
         <div class="ps-panel-head">
           <h2 class="ps-h2">Terminal facial</h2>
           <span class="ps-tag" data-teste="estado-facial">
@@ -117,7 +141,7 @@
       </section>
 
       <!-- Webcam -->
-      <section class="ps-panel" aria-label="Webcam deste computador">
+      <section class="ps-panel" aria-label="Webcam deste computador" data-camera="webcam">
         <div class="ps-panel-head">
           <h2 class="ps-h2">Webcam</h2>
           <span class="ps-tag" data-teste="estado-webcam">
@@ -165,6 +189,28 @@
           </div>
         }
       </section>
+
+      <!-- Câmeras IP -->
+      @for (c of fotosIp.cameras(); track c.id) {
+        <section class="ps-panel" [attr.aria-label]="'Câmera ' + c.nome" [attr.data-camera]="c.id">
+          <div class="ps-panel-head">
+            <h2 class="ps-h2">{{ c.nome }}</h2>
+            <span class="ps-tag">
+              <span class="ps-dot" [class.ps-dot-ok]="pontoOk(c.estado)" [class.ps-dot-pulse]="pontoOk(c.estado)" [class.ps-dot-danger]="c.estado === 'sem_sinal'"></span>
+              {{ rotulo[c.estado] }}
+            </span>
+          </div>
+          <div #quadroIp class="relative aspect-video bg-black overflow-hidden">
+            {{ porTela(quadroIp, c) }}
+            @if (!pontoOk(c.estado)) {
+              <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white bg-black/70" role="status">{{ c.motivo || 'Conectando à câmera…' }}</p>
+            }
+          </div>
+          <div class="flex justify-end px-5 py-3">
+            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ampliar(quadroIp)">Tela cheia</button>
+          </div>
+        </section>
+      }
     </div>
 
     <!-- Movimento -->

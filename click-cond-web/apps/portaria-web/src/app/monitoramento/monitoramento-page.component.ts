@@ -1,18 +1,20 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, computed, inject, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, fromEvent, takeUntil } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
+import { ehSindicoDoToken } from '../auth/papel';
 import { API_BASE } from '../shared/api.config';
 import { RealtimeService } from '../shared/realtime.service';
 import { DETECTOR_ROSTO, DetectorRostoNavegador } from '../shared/rosto-guia/detector-rosto';
 import { LIMITES_GUIA, RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Cena, IdCamera, Ponto } from './cena';
-import { LeituraCorpos } from './corpo';
+import { LeituraCorpos, corposNaCena } from './corpo';
 import { DETECTOR_CORPO, DetectorCorpo } from './detector-corpo';
 import { EstadoCamera, ROTULO_ESTADO } from './fonte-camera';
 import { FonteFacial } from './fonte-facial';
 import { FonteWebcam, lerWebcamSalva, salvarWebcam } from './fonte-webcam';
+import { AvisosMonitoramentoService } from './avisos/avisos.service';
 import { CamerasAvisosComponent } from './avisos/cameras-avisos.component';
 import { relogioVigia } from './avisos/relogio-vigia';
 import { VigiaService } from './avisos/vigia.service';
@@ -23,6 +25,12 @@ import { OlhoRapido } from './olho-rapido';
 import { Rastro, Rastros } from './rastros';
 import { FonteDeQuadro, medidasDaFonte, nitidezDoRecorte, notaDoRosto, recortarRosto, serveParaNome } from './recorte-rosto';
 import { Momento, RostoPainelComponent } from './rosto-painel.component';
+import { Desenho, chaoDaCamera } from './planta/desenho';
+import { CameraIpNaTela, FotosIp } from './planta/fotos-ip';
+import { CameraParaMontar, Montar3dComponent } from './planta/montar-3d.component';
+import { LARG_MOV, Movimento as MovimentoNaImagem, guardarSemGente, pesNoChao } from './planta/movimento';
+import { Plantas } from './planta/plantas';
+import { VisaoPlantaComponent } from './planta/visao-planta.component';
 import { Presenca, textoDaMudanca } from './presenca';
 import { Visao3dComponent } from './visao-3d.component';
 
@@ -52,7 +60,7 @@ interface Movimento {
 @Component({
   selector: 'app-monitoramento-page',
   standalone: true,
-  imports: [DatePipe, Visao3dComponent, RostoPainelComponent, CamerasAvisosComponent],
+  imports: [DatePipe, Visao3dComponent, VisaoPlantaComponent, Montar3dComponent, RostoPainelComponent, CamerasAvisosComponent],
   templateUrl: './monitoramento-page.component.html',
   styles: `.fora-da-vista { position: fixed; top: 0; left: -200vw; width: 100vw; }`,
 })
@@ -81,7 +89,10 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   }), { equal: (a, b) => a.facial === b.facial && a.webcam === b.webcam });
   readonly movimentos = signal<Movimento[]>([]);
   readonly analise = signal<'carregando' | 'ligada' | 'indisponivel'>('carregando');
-  readonly aoVivo = computed(() => [this.facial, this.webcam].filter((c) => c.estado() === 'ao_vivo').length);
+  private readonly avisos = inject(AvisosMonitoramentoService);
+  readonly fotosIp = new FotosIp();
+  readonly aoVivo = computed(() => [this.facial.estado(), this.webcam.estado(), ...this.fotosIp.cameras().map((c) => c.estado)].filter((e) => e === 'ao_vivo').length);
+  readonly totalCameras = computed(() => 2 + this.fotosIp.cameras().length);
 
   readonly noAr = computed(() => ({ facial: this.facial.estado() === 'ao_vivo', webcam: this.webcam.estado() === 'ao_vivo' }));
   /** Módulo Monitoramento 3D deste condomínio. null = ainda não se sabe ou não deu para saber: a tela segue com as câmeras. */
@@ -91,6 +102,30 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   readonly vista = computed<Vista>(() => (this.situacao3d()?.contratado ? this.escolha() : 'cameras'));
   readonly cena = signal<Cena | null>(null);
   readonly falhou3d = signal(false);
+  /** O 3D feito aqui no console, da planta. */
+  readonly desenho = computed<Desenho | null>(() => {
+    const d = this.situacao3d()?.desenho;
+    return d && (d.areas.length || Object.keys(d.encaixes).length) ? d : null;
+  });
+  private readonly preferePlanta = signal(false);
+  /** Com os dois montados, abre o molde detalhado e a planta fica a um clique. */
+  readonly modelo = computed<'molde' | 'planta' | null>(() => {
+    const [molde, planta] = [!!this.situacao3d()?.cena, !!this.desenho()];
+    return planta && (!molde || this.preferePlanta()) ? 'planta' : molde ? 'molde' : null;
+  });
+  readonly souSindico = ehSindicoDoToken(this.auth.token);
+  readonly montando = signal(false);
+  readonly plantas = new Plantas(this.http, () => this.rota3d);
+  /** Pelo nome, não pela classe: assim o 3D continua carregando só quando alguém o abre. */
+  private readonly visaoPlanta = viewChild<VisaoPlantaComponent>('visaoPlanta');
+  private readonly movimentoIp = new Map<number, { leitor: MovimentoNaImagem; limpa: HTMLCanvasElement }>();
+  private readonly telaMovimento = document.createElement('canvas');
+  readonly camerasParaMontar = computed<CameraParaMontar[]>(() => [
+    { id: 'facial', nome: NOME_CAMERA.facial },
+    { id: 'webcam', nome: NOME_CAMERA.webcam },
+    ...this.fotosIp.cameras().map((c) => ({ id: String(c.id), nome: c.nome })),
+  ]);
+  readonly nomesDeArea = computed(() => (this.avisos.cadastro()?.areas ?? []).map((a) => a.nome));
   private baixando = false;
   private liberarMolde: (() => void) | null = null;
 
@@ -117,6 +152,24 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private destruida = false;
   private proximoId = 1;
 
+  constructor() {
+    effect(() => {
+      const ip = (this.avisos.cadastro()?.cameras ?? []).filter((c) => c.tipo === 'ip').map(({ id, nome }) => ({ id, nome }));
+      untracked(() => this.fotosIp.atualizar(ip));
+    });
+    effect(() => {
+      const ids = this.vista() === '3d' ? (this.desenho()?.andares.flatMap((a) => a.planta?.id ?? []) ?? []) : [];
+      if (ids.length) untracked(() => void this.plantas.buscar(ids));
+    });
+    // Terminal facial e webcam têm leitura do corpo: a pessoa aparece na planta também de perto, sem os pés à vista.
+    effect(() => {
+      const corpos = this.corpos();
+      const d = this.desenho();
+      if (d && this.visaoPlanta()) untracked(() => this.corposNaPlanta(corpos, d));
+    });
+    this.fotosIp.aoQuadro = (id, canvas) => this.movimentoNaPlanta(id, canvas);
+  }
+
   ngAfterViewInit(): void {
     window.addEventListener('pagehide', this.aoSairDaPagina);
     this.vigia.abrirPagina();
@@ -137,6 +190,8 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     window.removeEventListener('pagehide', this.aoSairDaPagina);
     this.destruida = true;
     this.liberarMolde?.();
+    this.fotosIp.parar();
+    this.plantas.fechar();
     this.facial.aoQuadro = null;
     this.pararDeOuvir?.();
     this.momentos.clear();
@@ -306,7 +361,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.movimentos.update((l) => [novo, ...l].slice(0, MAX_MOVIMENTOS));
   }
 
-  private get rota3d(): string | null {
+  get rota3d(): string | null {
     const id = this.auth.porteiroInfo()?.id_condominio;
     return id ? `${API_BASE}/condominios/${id}/monitoramento/3d` : null;
   }
@@ -325,10 +380,72 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   }
 
   /** Clicaram em uma câmera dentro do 3D: abre a imagem dela. */
-  verCamera(id: IdCamera): void {
+  verCamera(id: string): void {
     this.mostrar('cameras');
-    const painel = (id === 'facial' ? this.telaFacial() : this.telaWebcam()).nativeElement.closest('section');
-    requestAnimationFrame(() => painel?.scrollIntoView?.({ block: 'center' }));
+    requestAnimationFrame(() => document.querySelector(`[data-camera="${id}"]`)?.scrollIntoView?.({ block: 'center' }));
+  }
+
+  trocarModelo(): void {
+    this.preferePlanta.set(this.modelo() === 'molde');
+    void this.carregarCena();
+  }
+
+  /** A imagem de uma câmera agora; null = sem imagem. */
+  readonly imagemDe = (id: string): FonteDeQuadro | null => {
+    if (id === 'facial' || id === 'webcam') return this.noAr()[id] ? this.fonteDe(id) : null;
+    return this.fotosIp.cameras().find((c) => String(c.id) === id && c.estado === 'ao_vivo')?.canvas ?? null;
+  };
+
+  readonly camerasNoPalco = () => {
+    const r: Record<string, { fonte: FonteDeQuadro | null; noAr: boolean; versao?: number }> = {};
+    for (const id of ['facial', 'webcam'] as const) r[id] = { fonte: this.noAr()[id] ? this.fonteDe(id) : null, noAr: this.noAr()[id] };
+    for (const c of this.fotosIp.cameras()) r[c.id] = { fonte: c.estado === 'ao_vivo' ? (this.movimentoIp.get(c.id)?.limpa ?? c.canvas) : null, noAr: c.estado === 'ao_vivo', versao: this.fotosIp.quadros.get(c.id) };
+    return r;
+  };
+
+  salvouDesenho(d: Desenho): void {
+    this.situacao3d.update((s) => (s ? { ...s, desenho: d } : s));
+  }
+
+  /** Põe a tela da câmera IP no quadro dela. */
+  porTela(quadro: HTMLElement, c: CameraIpNaTela): void {
+    if (c.canvas.parentElement === quadro) return;
+    c.canvas.className = 'absolute inset-0 w-full h-full object-contain';
+    quadro.prepend(c.canvas);
+  }
+
+  private movimentoNaPlanta(id: number, canvas: HTMLCanvasElement): void {
+    const e = this.desenho()?.encaixes[id];
+    const visao = this.visaoPlanta();
+    if (!e || !visao) {
+      this.movimentoIp.delete(id); // ao reabrir o 3D, a paisagem antiga não vale mais
+      return;
+    }
+    const alt = Math.max(1, Math.round((LARG_MOV * canvas.height) / canvas.width));
+    const ctx = this.telaMovimento.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    Object.assign(this.telaMovimento, { width: LARG_MOV, height: alt });
+    ctx.drawImage(canvas, 0, 0, LARG_MOV, alt);
+    const m = this.movimentoIp.get(id) ?? { leitor: new MovimentoNaImagem(), limpa: document.createElement('canvas') };
+    this.movimentoIp.set(id, m);
+    const manchas = m.leitor.ler(ctx.getImageData(0, 0, LARG_MOV, alt).data, LARG_MOV, alt, performance.now());
+    guardarSemGente(m.limpa, canvas, manchas);
+    visao.ler(e.andar, pesNoChao(manchas, e.camera, chaoDaCamera(this.desenho() as Desenho, e)));
+  }
+
+  private corposNaPlanta(corpos: Record<IdCamera, LeituraCorpos | null>, d: Desenho): void {
+    for (const id of ['facial', 'webcam'] as const) {
+      const e = d.encaixes[id];
+      if (!e || !corpos[id]?.corpos.length) continue;
+      const chao = chaoDaCamera(d, e);
+      const sala = {
+        min: [Math.min(...chao.map((r) => r.x)), 0, Math.min(...chao.map((r) => r.z))] as Ponto,
+        max: [Math.max(...chao.map((r) => r.x + r.larg)), 2.4, Math.max(...chao.map((r) => r.z + r.fundo))] as Ponto,
+      };
+      const so = { facial: null, webcam: null, [id]: corpos[id] };
+      const achados = corposNaCena(so, { nome: '', sala, caixas: [], cameras: { facial: e.camera, webcam: e.camera }, molde: { malha: '', textura: '' } });
+      this.visaoPlanta()?.ler(e.andar, achados.map((p) => [p.p[0], p.p[2]]));
+    }
   }
 
   /** O molde é pesado: só baixa quando alguém abre o 3D, e uma vez só. */

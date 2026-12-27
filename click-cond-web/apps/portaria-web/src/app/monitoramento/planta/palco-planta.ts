@@ -1,0 +1,309 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { CameraCalibrada, Ponto, baseDaCamera } from '../cena';
+import { Acompanhamento, JUNTA, emPe } from '../esqueleto';
+import { Pessoa3d } from '../pessoa-3d';
+import { FonteDeQuadro } from '../recorte-rosto';
+import { Desenho, NoChao, Retangulo, chaoDaCamera, limites } from './desenho';
+
+/** Parede baixa: dá para ver dentro de todas as áreas ao mesmo tempo. */
+const PAREDE_M = 1.1;
+const ALTURA_PESSOA_M = 1.62;
+
+const VERTICE = `
+varying vec3 vPos; varying vec3 vNor;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xyz; vNor = mat3(modelMatrix) * normal; gl_Position = projectionMatrix * viewMatrix * w; }`;
+
+/** A imagem de uma câmera deitada no chão e nas paredes das áreas dela. Uma passada por câmera: não há limite de quantas. */
+const FRAGMENTO = `
+varying vec3 vPos; varying vec3 vNor;
+uniform sampler2D video; uniform vec3 pos; uniform vec3 frente; uniform vec3 direita; uniform vec3 cima; uniform float foco; uniform float dist; uniform float alto;
+void main() {
+  vec3 d = vPos - pos;
+  float z = dot(d, frente);
+  if (z < 0.05) discard;
+  vec2 n = vec2(dot(d, direita), dot(d, cima)) / z;
+  float r2 = dot(n, n);
+  if (dist < 0.0 && r2 > -1.0 / (3.0 * dist)) discard;
+  vec2 uv = 0.5 + foco * n * (1.0 + dist * r2) / vec2(1280.0, alto);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+  vec2 b = min(uv, 1.0 - uv);
+  // Muito de lado, a imagem vira um risco esticado: ali vale mais o desenho.
+  float peso = smoothstep(0.0, 0.03, min(b.x, b.y)) * smoothstep(0.03, 0.12, -dot(normalize(d), vNor));
+  gl_FragColor = vec4(texture2D(video, uv).rgb, peso);
+}`;
+
+const CHAO = `
+varying vec3 vPos; varying vec3 vNor;
+uniform float cegos;
+void main() {
+  float lista = step(0.5, fract((vPos.x + vPos.z) * 1.2));
+  vec3 c = vNor.y > 0.5 ? vec3(0.21, 0.215, 0.225) : vec3(0.30, 0.305, 0.32);
+  gl_FragColor = vec4(mix(c, vec3(1.0, 0.55, 0.1) * (0.55 + 0.2 * lista), 0.75 * cegos), 1.0);
+}`;
+
+export interface CameraNoPalco {
+  fonte: FonteDeQuadro | null;
+  noAr: boolean;
+  /** Muda a cada imagem nova; sem isto, a imagem é relida a cada quadro. */
+  versao?: number;
+}
+interface Projecao {
+  id: string;
+  malha: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  textura: THREE.Texture | null;
+  de: FonteDeQuadro | null;
+  tamanho: string;
+  versao?: number;
+  marca: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+}
+
+/** O condomínio desenhado pelo implementador, um andar por vez, com a imagem das câmeras no chão e as pessoas andando nele. */
+export class PalcoPlanta {
+  private readonly render: THREE.WebGLRenderer;
+  private readonly mundo = new THREE.Scene();
+  private readonly olho = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 20_000);
+  private readonly controles: OrbitControls;
+  private andar = new THREE.Group();
+  private descartar: { dispose(): void }[] = [];
+  private projecoes: Projecao[] = [];
+  private limite: Retangulo = { x: 0, z: 0, larg: 30, fundo: 20 };
+  private readonly cegos = { value: 0 };
+  private readonly acompanha = new Acompanhamento();
+  private readonly pessoas = new Map<number, Pessoa3d>();
+  /** Anel no chão embaixo de cada pessoa: num terreno grande, o boneco sozinho some. */
+  private readonly aneis = new Map<number, THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
+  private readonly formaDoAnel = new THREE.RingGeometry(0.75, 1, 40).rotateX(-Math.PI / 2);
+  private montagem = 0;
+
+  constructor(private readonly tela: HTMLCanvasElement) {
+    this.render = new THREE.WebGLRenderer({ canvas: tela, antialias: true });
+    this.mundo.background = new THREE.Color('#0b0b0c');
+    this.controles = new OrbitControls(this.olho, tela);
+    this.controles.maxPolarAngle = Math.PI * 0.48; // nunca por baixo do chão
+  }
+
+  mostrar(d: Desenho, andar: number, planta: string | null): void {
+    const vez = ++this.montagem;
+    this.limparAndar();
+    this.limite = limites(d, andar);
+    const p = d.andares[andar]?.planta;
+    if (p && planta) {
+      const g = this.guardar(new THREE.PlaneGeometry(p.larg, p.alto).rotateX(-Math.PI / 2).translate(p.larg / 2, -0.03, p.alto / 2));
+      const mat = this.guardar(new THREE.MeshBasicMaterial({ color: '#8a8a8a' }));
+      this.andar.add(new THREE.Mesh(g, mat));
+      void new THREE.TextureLoader().loadAsync(planta).then((t) => {
+        if (vez !== this.montagem) return t.dispose();
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 8;
+        mat.map = this.guardar(t);
+        mat.needsUpdate = true;
+      }).catch(() => undefined);
+    }
+    const areas = d.areas.filter((a) => a.andar === andar);
+    if (areas.length) {
+      const mat = this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE, fragmentShader: CHAO, uniforms: { cegos: this.cegos } }));
+      this.andar.add(new THREE.Mesh(this.guardar(sala(areas)), mat));
+      for (const a of areas) this.andar.add(this.placa(a.nome, a));
+    }
+    Object.entries(d.encaixes).filter(([, e]) => e.andar === andar).forEach(([id, e], i) => this.projetar(id, e.camera, chaoDaCamera(d, e), i));
+    this.mundo.add(this.andar);
+    this.olhar('geral');
+  }
+
+  private projetar(id: string, c: CameraCalibrada, chao: Retangulo[], ordem: number): void {
+    const b = baseDaCamera(c);
+    const v = (p: Ponto) => ({ value: new THREE.Vector3(...p) });
+    const mat = this.guardar(
+      new THREE.ShaderMaterial({
+        vertexShader: VERTICE,
+        fragmentShader: FRAGMENTO,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1 - ordem * 0.1,
+        polygonOffsetUnits: -2 - ordem,
+        uniforms: { video: { value: null }, pos: v(c.posicao), frente: v(b.frente), direita: v(b.direita), cima: v(b.cima), foco: { value: c.foco }, dist: { value: c.distorcao }, alto: { value: c.alto ?? 720 } },
+      }),
+    );
+    const malha = new THREE.Mesh(this.guardar(sala(chao)), mat);
+    malha.renderOrder = 1 + ordem;
+    malha.visible = false;
+    const raio = this.raioDaMarca();
+    const marca = new THREE.Mesh(this.guardar(new THREE.SphereGeometry(raio, 16, 12)), this.guardar(new THREE.MeshBasicMaterial({ color: '#8a8a8a' })));
+    marca.position.set(...c.posicao);
+    // Haste até o chão: sem ela não se sabe em cima de que ponto a câmera está.
+    const haste = new THREE.Line(this.guardar(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...c.posicao), new THREE.Vector3(c.posicao[0], 0, c.posicao[2])])), this.guardar(new THREE.LineBasicMaterial({ color: '#8a7a45' })));
+    this.andar.add(malha, marca, haste);
+    this.projecoes.push({ id, malha, textura: null, de: null, tamanho: '', marca });
+  }
+
+  private raioDaMarca(): number {
+    return Math.min(0.5, Math.max(0.05, Math.max(this.limite.larg, this.limite.fundo) * 0.008));
+  }
+
+  private placa(nome: string, r: Retangulo): THREE.Sprite {
+    const c = Object.assign(document.createElement('canvas'), { width: 512, height: 96 });
+    const ctx = c.getContext('2d') as CanvasRenderingContext2D;
+    ctx.font = '600 52px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = 'rgba(0,0,0,.75)';
+    ctx.strokeText(nome, 256, 48, 496);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(nome, 256, 48, 496);
+    const t = this.guardar(new THREE.CanvasTexture(c));
+    t.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(this.guardar(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false })));
+    s.scale.set(0.24, 0.045, 1);
+    s.position.set(r.x + r.larg / 2, PAREDE_M + 0.2, r.z);
+    s.renderOrder = 1000;
+    return s;
+  }
+
+  olhar(de: 'geral' | 'alto'): void {
+    const l = this.limite;
+    const alvo = new THREE.Vector3(l.x + l.larg / 2, 0, l.z + l.fundo / 2);
+    const lado = Math.max(l.fundo, l.larg / Math.max(1, this.olho.aspect), 3);
+    if (de === 'alto') this.olho.position.set(alvo.x, lado * 1.35, alvo.z + 0.01);
+    else this.olho.position.set(alvo.x, lado * 0.95, alvo.z + lado * 0.9);
+    this.controles.maxDistance = lado * 4;
+    this.controles.target.copy(alvo);
+    this.controles.update();
+  }
+
+  /** Onde a(s) câmera(s) viram gente agora: o ponto do chão em que cada uma pisa. */
+  ler(pes: NoChao[], agora: number): void {
+    this.acompanha.ler(pes.map(([x, z]) => emPe([x, ALTURA_PESSOA_M, z])), agora);
+  }
+
+  cameraEm(x: number, y: number): string | null {
+    const v = new THREE.Vector3();
+    const perto = this.projecoes
+      .map((p) => {
+        v.copy(p.marca.position).project(this.olho);
+        return { id: p.id, longe: v.z < 1 ? Math.hypot((0.5 + v.x / 2 - x) * this.olho.aspect, 0.5 - v.y / 2 - y) : Infinity };
+      })
+      .sort((a, b) => a.longe - b.longe)[0];
+    return perto && perto.longe < 0.04 ? perto.id : null;
+  }
+
+  desenhar(cameras: Record<string, CameraNoPalco>, pontosCegos: boolean, agora: number): void {
+    const { clientWidth: w, clientHeight: h } = this.tela;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (this.tela.width !== Math.floor(w * dpr) || this.tela.height !== Math.floor(h * dpr)) {
+      this.render.setPixelRatio(dpr);
+      this.render.setSize(w, h, false);
+      this.olho.aspect = w / h;
+      this.olho.updateProjectionMatrix();
+    }
+    this.cegos.value = pontosCegos ? 1 : 0;
+    for (const p of this.projecoes) {
+      const c = cameras[p.id];
+      const fonte = c?.noAr ? c.fonte : null;
+      p.malha.visible = !!fonte;
+      p.marca.material.color.set(fonte ? '#ffc83d' : '#8a8a8a');
+      if (fonte) this.enviar(p, fonte, c.versao);
+    }
+    this.acompanha.andar(agora);
+    const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
+    for (const p of this.acompanha.pessoas) {
+      if (this.pessoas.has(p.id)) continue;
+      const nova = new Pessoa3d();
+      this.pessoas.set(p.id, nova);
+      const anel = new THREE.Mesh(this.formaDoAnel, new THREE.MeshBasicMaterial({ color: '#ffc83d', transparent: true, depthTest: false }));
+      anel.renderOrder = 900;
+      this.aneis.set(p.id, anel);
+      this.mundo.add(nova.grupo, anel);
+    }
+    for (const [id, p] of this.pessoas) {
+      if (vivos.has(id)) continue;
+      this.mundo.remove(p.grupo);
+      p.dispose();
+      this.pessoas.delete(id);
+      this.tirarAnel(id);
+    }
+    const raio = Math.max(0.35, this.raioDaMarca() * 2);
+    for (const p of this.acompanha.pessoas) {
+      const [anel, [x, , z]] = [this.aneis.get(p.id), p.esqueleto.juntas[JUNTA.cabeca]];
+      if (!anel) continue;
+      anel.position.set(x, 0.02, z);
+      anel.scale.setScalar(raio);
+      anel.material.opacity = 0.9 * p.presenca;
+    }
+    this.olho.updateMatrixWorld();
+    for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, [1, 1, 1], false, this.olho, h * dpr);
+    this.render.render(this.mundo, this.olho);
+  }
+
+  /** A placa reserva a textura no tamanho da primeira imagem: se mudou de fonte ou de tamanho, começa outra. */
+  private enviar(p: Projecao, fonte: FonteDeQuadro, versao: number | undefined): void {
+    const video = fonte instanceof HTMLVideoElement;
+    const tamanho = video ? `${fonte.videoWidth}x${fonte.videoHeight}` : `${fonte.width}x${fonte.height}`;
+    if (p.de !== fonte || p.tamanho !== tamanho || !p.textura) {
+      p.textura?.dispose();
+      p.textura = video ? new THREE.VideoTexture(fonte) : new THREE.CanvasTexture(fonte);
+      p.textura.generateMipmaps = false;
+      p.textura.minFilter = THREE.LinearFilter;
+      p.malha.material.uniforms['video'].value = p.textura;
+      [p.de, p.tamanho] = [fonte, tamanho];
+    } else if (!video && (versao === undefined || versao !== p.versao)) p.textura.needsUpdate = true;
+    p.versao = versao;
+  }
+
+  private guardar<T extends { dispose(): void }>(d: T): T {
+    this.descartar.push(d);
+    return d;
+  }
+
+  private tirarAnel(id: number): void {
+    const anel = this.aneis.get(id);
+    if (!anel) return;
+    this.mundo.remove(anel);
+    anel.material.dispose();
+    this.aneis.delete(id);
+  }
+
+  private limparAndar(): void {
+    this.mundo.remove(this.andar);
+    this.projecoes.forEach((p) => p.textura?.dispose());
+    this.descartar.forEach((d) => d.dispose());
+    [this.andar, this.projecoes, this.descartar] = [new THREE.Group(), [], []];
+    this.acompanha.pessoas.splice(0);
+  }
+
+  fechar(): void {
+    this.montagem++;
+    this.limparAndar();
+    this.pessoas.forEach((p) => p.dispose());
+    [...this.aneis.keys()].forEach((id) => this.tirarAnel(id));
+    this.formaDoAnel.dispose();
+    this.controles.dispose();
+    this.render.dispose();
+    this.render.forceContextLoss();
+  }
+}
+
+/** Chão e quatro paredes baixas de cada área, com a face para dentro. */
+function sala(rs: Retangulo[]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const quadro = (a: Ponto, b: Ponto, c: Ponto, d: Ponto, n: Ponto) => {
+    pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let i = 0; i < 6; i++) nor.push(...n);
+  };
+  for (const { x, z, larg, fundo } of rs) {
+    const [X, Z, H] = [x + larg, z + fundo, PAREDE_M];
+    quadro([x, 0, z], [x, 0, Z], [X, 0, Z], [X, 0, z], [0, 1, 0]);
+    quadro([x, 0, z], [X, 0, z], [X, H, z], [x, H, z], [0, 0, 1]);
+    quadro([X, 0, Z], [x, 0, Z], [x, H, Z], [X, H, Z], [0, 0, -1]);
+    quadro([x, 0, Z], [x, 0, z], [x, H, z], [x, H, Z], [1, 0, 0]);
+    quadro([X, 0, z], [X, 0, Z], [X, H, Z], [X, H, z], [-1, 0, 0]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return g;
+}

@@ -42,7 +42,7 @@ const escalar = (a: Ponto, b: Ponto) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** Inclinação do raio (direita, baixo) que passa pelo ponto do quadro, já sem a distorção da lente. */
 export function raioNoQuadro(x: number, y: number, c: CameraCalibrada): [number, number] {
   const a = (x * 1280 - 640) / c.foco;
-  const b = (y * 720 - 360) / c.foco;
+  const b = ((y - 0.5) * (c.alto ?? 720)) / c.foco;
   let [u, v] = [a, b];
   for (let i = 0; i < 8; i++) {
     const k = Math.max(0.3, 1 + c.distorcao * (u * u + v * v));

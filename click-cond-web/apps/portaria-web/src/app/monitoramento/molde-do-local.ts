@@ -1,11 +1,13 @@
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Cena } from './cena';
+import { Desenho } from './planta/desenho';
 
 export interface Situacao3d {
   contratado: boolean;
   versao: string | null;
   cena: Omit<Cena, 'molde'> | null;
+  desenho?: Desenho | null;
 }
 
 export type Vista = 'cameras' | '3d';

@@ -296,3 +296,19 @@ export class Acompanhamento {
     }
   }
 }
+
+/** Só se sabe onde está a cabeça: corpo em pé, ou sentado se ela estiver baixa. */
+export function emPe(cabeca: Ponto): Esqueleto {
+  const sentado = cabeca[1] < 1.4;
+  const y = (v: number) => Math.max(0.03, sentado ? cabeca[1] - v * 1.0 : cabeca[1] * (1 - v / 1.62));
+  const [x, , z] = cabeca;
+  const par = (dy: number, larg: number, dx = 0): Ponto[] => [[x + dx, y(dy), z - larg], [x + dx, y(dy), z + larg]];
+  const pernas = sentado
+    ? [...par(0.74, 0.1), ...par(0.74, 0.12, 0.42), [x + 0.44, 0.08, z - 0.12] as Ponto, [x + 0.44, 0.08, z + 0.12] as Ponto, [x + 0.6, 0.03, z - 0.12] as Ponto, [x + 0.6, 0.03, z + 0.12] as Ponto]
+    : [...par(0.72, 0.1), ...par(1.12, 0.1), ...par(1.54, 0.1), ...par(1.59, 0.1, 0.15)];
+  return {
+    juntas: [cabeca, [x + 0.1, cabeca[1], z], ...par(0.24, 0.18), ...par(0.52, 0.2), ...par(0.76, 0.2, 0.05), ...par(0.85, 0.2, 0.07), ...pernas, ...par(0.81, 0.17, 0.1), [x, cabeca[1] + 0.12, z]],
+    visto: new Array(TOTAL_JUNTAS).fill(0),
+    escala: 1,
+  };
+}
