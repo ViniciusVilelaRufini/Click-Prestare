@@ -51,6 +51,18 @@ export class EncomendasController {
     return this.service.lerEtiqueta(idCondominio, user, body?.imagem ?? '');
   }
 
+  /** Uma foto com vários pacotes: um item por etiqueta, para o porteiro conferir antes de registrar. */
+  @SkipAudit()
+  @Post('ler-pilha')
+  lerPilha(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Body() body: { imagem?: string },
+    @ReqUser() user: JwtPayload,
+  ) {
+    assertOperador(user, 'ler etiquetas de encomendas');
+    return this.service.lerPilha(idCondominio, user, body?.imagem ?? '');
+  }
+
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     assertOperador(user, 'abrir uma encomenda');

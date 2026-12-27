@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { IaClient } from '../chat-ia/ia.client';
-import { casarMorador, extrairLeitura, leituraVazia, LeituraEtiqueta } from './ler-etiqueta';
+import { casarMorador, extrairLeitura, leituraVazia, LeituraEtiqueta, MoradorBasico } from './ler-etiqueta';
+import { extrairPilha, INSTRUCAO_PILHA, PacoteLido, PROMPT_PILHA } from './ler-pilha';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -343,6 +344,26 @@ export class EncomendasService implements OnModuleInit {
     user: JwtPayload,
     imagem: string,
   ): Promise<{ leitura: LeituraEtiqueta; destinatario: { apto: string; bloco: string | null; nome: string } | null }> {
+    const r = await this.lerFotoDeEncomenda(idCondominio, user, imagem, PROMPT_ETIQUETA, INSTRUCAO_ETIQUETA);
+    if (!r) return { leitura: leituraVazia(), destinatario: null };
+    const leitura = extrairLeitura(r.texto);
+    return { leitura, destinatario: casarMorador(leitura, r.moradores) };
+  }
+
+  async lerPilha(idCondominio: number, user: JwtPayload, imagem: string): Promise<{ pacotes: PacoteLido[] }> {
+    const r = await this.lerFotoDeEncomenda(idCondominio, user, imagem, PROMPT_PILHA, INSTRUCAO_PILHA, { semThinking: true, maxTokens: 3000, signal: AbortSignal.timeout(40_000) });
+    return { pacotes: r ? extrairPilha(r.texto, r.moradores) : [] };
+  }
+
+  /** Confere a foto, consome a cota do dia e chama a IA. null = sem IA ou a leitura falhou (o porteiro digita). */
+  private async lerFotoDeEncomenda(
+    idCondominio: number,
+    user: JwtPayload,
+    imagem: string,
+    prompt: string,
+    instrucao: string,
+    opcoes?: Parameters<IaClient['gerarComFerramentas']>[3],
+  ): Promise<{ texto: string; moradores: MoradorBasico[] } | null> {
     await this.tenant.assertCondominio(idCondominio, user);
     const m = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(imagem ?? '');
     if (!m) throw new BadRequestException('Envie a foto como imagem (jpeg, png ou webp).');
@@ -351,7 +372,7 @@ export class EncomendasService implements OnModuleInit {
       throw new BadRequestException('A foto passa de 5 MB.');
     }
     const mimeType = m[1].toLowerCase().replace('image/jpg', 'image/jpeg');
-    if (!this.ia?.isConfigured) return { leitura: leituraVazia(), destinatario: null };
+    if (!this.ia?.isConfigured) return null;
     // Cota só antes de chamar o modelo; fora do try para o 429 não virar leitura vazia.
     await consumirCotaDiaria(this.estado, [
       {
@@ -361,18 +382,18 @@ export class EncomendasService implements OnModuleInit {
     ]);
     try {
       const resp = await this.ia.gerarComFerramentas(
-        [{ role: 'user', parts: [{ text: PROMPT_ETIQUETA }, { inlineData: { mimeType, data: base64 } }] }],
+        [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }] }],
         [],
-        INSTRUCAO_ETIQUETA,
+        instrucao,
+        ...(opcoes ? [opcoes] : []),
       );
-      const leitura = extrairLeitura(resp?.texto ?? '');
       const moradores = await this.prisma.moradores.findMany({
         where: { id_condominio: idCondominio },
         select: { nome: true, apartamento: true, bloco: true },
       });
-      return { leitura, destinatario: casarMorador(leitura, moradores) };
+      return { texto: resp?.texto ?? '', moradores };
     } catch {
-      return { leitura: leituraVazia(), destinatario: null };
+      return null;
     }
   }
 

@@ -3327,7 +3327,7 @@ model Turno_Passagens {
   recado         String?     @db.Text
   resumo         String      @db.Text
   numeros        Json
-  criado_em      DateTime    @db.DateTime(3)
+  criado_em      DateTime    @default(now()) @db.DateTime(3)
   condominio     Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_turnopass_cond")
 
   @@index([id_condominio, criado_em], map: "idx_turnopass_cond")

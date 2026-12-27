@@ -9,7 +9,7 @@ import {
 import { IaClient } from '../chat-ia/ia.client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
-import { AuditoriaService } from '../auditoria/auditoria.service';
+import { type AuditoriaAcao, AuditoriaService } from '../auditoria/auditoria.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { isOperador } from '../auth/tenant.util';
@@ -19,6 +19,7 @@ import { COTA_DOCUMENTO_CONDOMINIO_DIA, consumirCotaDiaria, limiteCota } from '.
 import { normalizarTipoVinculo } from '../common/tipo-vinculo.util';
 import { detectarMime } from '../chat-ia/anexo-ia';
 import { reduzirParaIa } from './reduzir-imagem';
+import { extrairLeituraPrestador, INSTRUCAO_PRESTADOR, prestadorVazio, PROMPT_PRESTADOR, type LeituraPrestador } from './ler-prestador';
 import {
   extrairLeituraDocumento,
   INSTRUCAO_DOCUMENTO,
@@ -106,8 +107,48 @@ export class LeituraDocumentoService {
     // 3. Imagem (bytes conferidos: jpeg, png ou webp).
     const bytes = await this.imagemDoCorpo(idCondominio, body?.imagem, operador);
 
-    // 4. Sem IA ou em contingência fora da AWS: o documento não sai; leitura vazia, sem cota.
-    if (!this.ia?.isConfigured || this.ia.provedorAtual === 'gemini') return respostaDocumentoVazia();
+    const lida = await this.perguntarSobreFoto(idCondominio, bytes, PROMPT_DOCUMENTO, INSTRUCAO_DOCUMENTO);
+    if (lida === null) return respostaDocumentoVazia();
+    const resposta = lida ? extrairLeituraDocumento(lida) : respostaDocumentoVazia();
+
+    // 7. Auditoria sem dados: só o tipo. Falha dela não derruba a resposta.
+    const tipo = resposta.leitura.tipo;
+    await this.auditar(idCondominio, user, operador, 'DOCUMENTO_LIDO', `Leu documento (${tipo ? ROTULO_TIPO[tipo] : 'não legível'})`, { tipo });
+    return resposta;
+  }
+
+  /** Crachá ou ordem de serviço, para preencher o cadastro do prestador. Só a portaria; a foto não é guardada. */
+  async lerPrestador(idCondominio: number, user: JwtPayload, body: { imagem?: unknown }): Promise<LeituraPrestador> {
+    await this.tenant.assertCondominio(idCondominio, user);
+    if (!isOperador(user)) throw new ForbiddenException('Leitura de crachá só na portaria.');
+    if (!this.storage.isDataUrl(String(body?.imagem ?? '').trim())) throw new BadRequestException(MSG_IMAGEM);
+    const bytes = await this.imagemDoCorpo(idCondominio, body.imagem, true);
+    const lida = await this.perguntarSobreFoto(idCondominio, bytes, PROMPT_PRESTADOR, INSTRUCAO_PRESTADOR);
+    if (lida === null) return prestadorVazio();
+    const leitura = extrairLeituraPrestador(lida);
+    const campos = Object.entries(leitura).filter(([, v]) => v).map(([k]) => k);
+    await this.auditar(idCondominio, user, true, 'CRACHA_LIDO', `Leu crachá ou ordem de serviço (${campos.length ? 'legível' : 'não legível'})`, { campos });
+    return leitura;
+  }
+
+  private async auditar(idCondominio: number, user: JwtPayload, operador: boolean, acao: AuditoriaAcao, descricao: string, detalhes: object): Promise<void> {
+    await this.auditoria
+      .registrar({
+        id_condominio: Number(idCondominio),
+        usuario_nome: (user as any)?.nome ?? (user as any)?.user?.nome ?? (operador ? 'Portaria' : 'Morador'),
+        ...autorDoToken(user),
+        acao,
+        modulo: 'leitura_documento',
+        descricao,
+        detalhes,
+      })
+      .catch(() => undefined);
+  }
+
+  /** Texto cru do modelo; '' quando a chamada falhou; null quando não há IA que possa ver a foto. */
+  private async perguntarSobreFoto(idCondominio: number, bytes: Buffer, prompt: string, instrucao: string): Promise<string | null> {
+    // 4. Sem IA ou em contingência fora da AWS: a foto não sai; leitura vazia, sem cota.
+    if (!this.ia?.isConfigured || this.ia.provedorAtual === 'gemini') return null;
     const modelo = modeloDocumento();
     if (!modelo) throw new ServiceUnavailableException(MSG_INDISPONIVEL);
 
@@ -129,38 +170,23 @@ export class LeituraDocumentoService {
     ]);
 
     // 6. IA: qualquer erro vira leitura vazia. O log leva só o nome do erro (a mensagem pode trazer a imagem).
-    let resposta = respostaDocumentoVazia();
     try {
       const r = await this.ia.gerarComFerramentas(
         [
           {
             role: 'user',
-            parts: [{ text: PROMPT_DOCUMENTO }, { inlineData: { mimeType: 'image/jpeg', data: reduzida.toString('base64') } }],
+            parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: reduzida.toString('base64') } }],
           },
         ],
         [],
-        INSTRUCAO_DOCUMENTO,
+        instrucao,
         { modelo, semThinking: true, maxTokens: 500, signal: AbortSignal.timeout(PRAZO_LEITURA_DOCUMENTO_MS) },
       );
-      resposta = extrairLeituraDocumento(r?.texto ?? '');
+      return r?.texto ?? '';
     } catch (e: any) {
       this.logger.warn(`leitura de documento falhou (${e?.name ?? 'erro'})`);
+      return '';
     }
-
-    // 7. Auditoria sem dados: só o tipo. Falha dela não derruba a resposta.
-    const tipo = resposta.leitura.tipo;
-    await this.auditoria
-      .registrar({
-        id_condominio: Number(idCondominio),
-        usuario_nome: (user as any)?.nome ?? (user as any)?.user?.nome ?? (operador ? 'Portaria' : 'Morador'),
-        ...autorDoToken(user),
-        acao: 'DOCUMENTO_LIDO',
-        modulo: 'leitura_documento',
-        descricao: `Leu documento (${tipo ? ROTULO_TIPO[tipo] : 'não legível'})`,
-        detalhes: { tipo },
-      })
-      .catch(() => undefined);
-    return resposta;
   }
 
   /** true se `chave` é o foto_documento de algum cadastro deste condomínio (4 tabelas). */

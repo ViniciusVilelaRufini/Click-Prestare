@@ -24,6 +24,7 @@ export type AuditoriaAcao =
   | 'EXPORT'            // exportação de dados (ex.: CSV do log de auditoria)
   | 'DOCUMENTO_REVELADO' // operador viu o CPF/documento cheio de um morador ou visitante (as listas vêm mascaradas)
   | 'DOCUMENTO_LIDO'    // a IA leu a foto de um documento no cadastro (detalhes: só o tipo; nunca nome, CPF ou imagem)
+  | 'CRACHA_LIDO'       // a IA leu crachá ou ordem de serviço (detalhes: só quais campos; nunca o conteúdo)
   // ---- Sessão do console da portaria ----
   | 'LOGIN'             // sessão do console emitida para um condomínio (detalhes.metodo: senha | mfa | qr | troca_condominio)
   | 'LOGIN_FALHA'       // conta existe, senha ou código de MFA errado (nunca grava a senha/código)

@@ -22,6 +22,7 @@ import { ToastService } from '../shared/toast.service';
 import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { fecharComEsc } from '../shared/fechar-com-esc';
+import { ResumoVisitanteComponent } from '../ajuda-porteiro/resumo-visitante.component';
 import { DetalheVisitanteFocoComponent } from './detalhe-visitante-foco.component';
 import { type DetalheFoco, resumoMetodo } from './detalhe-visitante.util';
 import { facialSincronizado } from './facial-sincronizado.util';
@@ -53,6 +54,8 @@ import {
 import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotulo-status-visita.util';
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
 import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import { LerPrestadorComponent } from '../shared/ler-prestador.component';
+import { aplicarLeituraPrestador, type LeituraPrestador } from '../shared/ler-prestador.util';
 import {
   aplicarLeituraDocumento,
   resumoLeitura,
@@ -67,7 +70,7 @@ import { avisoVisitaDeUmDia, ComDiasSemana, ehVisitaRecorrente } from './recorre
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent, FotoVereditoComponent, LerDocumentoComponent, GuiaRostoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent, ResumoVisitanteComponent, FotoVereditoComponent, LerDocumentoComponent, LerPrestadorComponent, GuiaRostoComponent],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })
@@ -254,7 +257,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   readonly checkingIn = signal(false);
 
   // Câmera ativa para foto de pessoa ou de documento
-  readonly activeCamera = signal<'pessoa' | 'documento' | null>(null);
+  readonly activeCamera = signal<'pessoa' | 'documento' | 'cracha' | null>(null);
   /** Última dica do guia na webcam (só foto de rosto); null = sem detector. */
   dicaWebcam: DicaRosto | null = null;
   private readonly carregarDetector = inject(DETECTOR_ROSTO);
@@ -306,7 +309,29 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.camposDivergentes.update(tirar);
   }
 
+  // Crachá ou ordem de serviço: a foto serve só para a leitura, não vai para o cadastro.
+  readonly fotoCracha = signal<string | null>(null);
+  readonly resumoCracha = signal<string | null>(null);
+
+  /** Preenche só o vazio: nome, serviço, empresa e unidade. */
+  aoLerPrestador(l: LeituraPrestador): void {
+    const r = aplicarLeituraPrestador(
+      { nome: this.novo.nome, categorias: this.categoriasSelecionadas(), ...(!(this.editingId && this.editandoIdentidade()) && { idApartamento: this.novo.id_apartamento || 0 }) },
+      l,
+      this.categoriasPredefinidas,
+      this.apartamentos(),
+    );
+    if (r.nome) this.novo.nome = r.nome;
+    if (r.idApartamento) this.novo.id_apartamento = r.idApartamento;
+    this.categoriasSelecionadas.set(r.categorias);
+    this.resumoCracha.set(r.resumo);
+    this.fotoCracha.set(null);
+    this.cdr.markForCheck();
+  }
+
   private limparLeituraDocumento(): void {
+    this.fotoCracha.set(null);
+    this.resumoCracha.set(null);
     this.camposLidos.set(new Set());
     this.camposBaixa.set(new Set());
     this.camposDivergentes.set(new Set());
@@ -1565,13 +1590,16 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  async iniciarCamera(tipo: 'pessoa' | 'documento') {
+  async iniciarCamera(tipo: 'pessoa' | 'documento' | 'cracha') {
     this.fecharCamera();
     this.activeCamera.set(tipo);
 
     try {
       this.videoStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        // Crachá e ordem de serviço têm letra miúda: pede mais resolução.
+        video: tipo === 'cracha'
+          ? { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+          : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false
       });
 
@@ -1620,6 +1648,9 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       } else if (tipo === 'documento') {
         this.fotoDocumentoBase64.set(dataUrl);
         this.novo.foto_documento = dataUrl;
+      } else if (tipo === 'cracha') {
+        this.resumoCracha.set(null);
+        this.fotoCracha.set(dataUrl);
       }
     }
 

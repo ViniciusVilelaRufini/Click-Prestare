@@ -115,9 +115,9 @@ describe('normalizarPayloadNativo', () => {
 
   describe('aparência do veículo (só para a tela do porteiro)', () => {
     it('Dahua/Intelbras: cor, marca e tipo; sem eles o evento fica como era', () => {
-      const out = normalizarPayloadNativo({ Code: 'TrafficJunction', Data: { TrafficCar: { PlateNumber: 'ABC1D23', VehicleColor: 'White', VehicleSign: 'Fiat' }, Vehicle: { Category: 'Car' } } });
+      const out = normalizarPayloadNativo({ Code: 'TrafficJunction', Data: { PlateNumber: 'ABC1D23', TrafficCar: { PlateNumber: 'ABC1D23', VehicleColor: 'White', VehicleSign: 'Fiat' }, Vehicle: { Category: 'Car' } } });
       expect(out).toMatchObject({ placa: 'ABC1D23', veiculo_cor: 'White', veiculo_marca: 'Fiat', veiculo_tipo: 'Car' });
-      expect(normalizarPayloadNativo({ Code: 'TrafficJunction', Data: { TrafficCar: { PlateNumber: 'ABC1D23' } } })).not.toHaveProperty('veiculo_cor');
+      expect(normalizarPayloadNativo({ Code: 'TrafficJunction', Data: { PlateNumber: 'ABC1D23', TrafficCar: { PlateNumber: 'ABC1D23' } } })).not.toHaveProperty('veiculo_cor');
     });
   });
 

@@ -46,6 +46,8 @@ export interface CreateEncomenda {
 }
 
 const LER_ETIQUETA_TIMEOUT_MS = 20_000;
+/** A API espera a IA por até 40 s na foto da pilha. */
+const LER_PILHA_TIMEOUT_MS = 50_000;
 
 @Injectable({ providedIn: 'root' })
 export class EncomendasApi {
@@ -84,6 +86,13 @@ export class EncomendasApi {
     return this.http
       .post<LeituraEtiqueta>(`${this.base}/ler-etiqueta`, { imagem })
       .pipe(timeout(LER_ETIQUETA_TIMEOUT_MS));
+  }
+
+  /** Lê as etiquetas de uma foto com vários pacotes; nada é registrado aqui. */
+  lerPilha(imagem: string): Observable<{ pacotes: LeituraEtiqueta[] }> {
+    return this.http
+      .post<{ pacotes: LeituraEtiqueta[] }>(`${this.base}/ler-pilha`, { imagem })
+      .pipe(timeout(LER_PILHA_TIMEOUT_MS));
   }
 
   retirar(

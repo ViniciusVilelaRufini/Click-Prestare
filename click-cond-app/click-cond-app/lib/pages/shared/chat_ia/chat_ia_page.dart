@@ -359,16 +359,7 @@ class _ChatIaPageState extends State<ChatIaPage> {
     }
 
     if (!_speechPronto) {
-      _speechPronto = await _speech.initialize(
-        onStatus: (s) {
-          // 'done'/'notListening' chegam também por silêncio ou timeout.
-          if (!mounted) return;
-          if (s == 'done' || s == 'notListening') setState(() => _ouvindo = false);
-        },
-        onError: (_) {
-          if (mounted) setState(() => _ouvindo = false);
-        },
-      );
+      _speechPronto = await _speech.initialize();
     }
     if (!_speechPronto) {
       if (!mounted) return;
@@ -384,6 +375,16 @@ class _ChatIaPageState extends State<ChatIaPage> {
     // A permissão do microfone pode ter ficado aberta enquanto a pessoa saía
     // da tela: sem tela, não liga o reconhecimento.
     if (!mounted) return;
+    // O SpeechToText é um só para o app inteiro (ver services/ditado.dart): os
+    // ouvintes são desta tela a cada ditado, não os da primeira que o iniciou.
+    _speech.statusListener = (s) {
+      // 'done'/'notListening' chegam também por silêncio ou timeout.
+      if (!mounted) return;
+      if (s == 'done' || s == 'notListening') setState(() => _ouvindo = false);
+    };
+    _speech.errorListener = (_) {
+      if (mounted) setState(() => _ouvindo = false);
+    };
     setState(() => _ouvindo = true);
     await _speech.listen(
       localeId: 'pt_BR',

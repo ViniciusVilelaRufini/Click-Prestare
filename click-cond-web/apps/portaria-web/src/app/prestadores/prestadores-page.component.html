@@ -95,6 +95,9 @@
       </div>
       <div class="ps-drawer-body">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        @if (!novo.hasPortariaAccess) {
+          <app-ler-prestador class="block md:col-span-3" [imagem]="fotoCracha()" [resumo]="resumoCracha()" (camera)="iniciarCamera('cracha')" (lido)="aoLerPrestador($event)" />
+        }
         <label class="block">
           <span class="ps-label mb-1.5 block">Nome / Funcionário *</span>
           <input data-guia="funcionario-nome" [(ngModel)]="novo.nome" placeholder="Ex: João Encanador"
@@ -850,7 +853,7 @@
   <div psArrastavel class="ps-modal on !z-[61] !w-[min(560px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden">
       <div class="ps-drawer-head cursor-move select-none" data-arrastar title="Arraste para mover">
         <h3 class="ps-h2">
-          Capturando Foto - {{ activeCamera() === 'pessoa' ? 'Funcionário' : 'Documento (RG)' }}
+          Capturando Foto - {{ activeCamera() === 'pessoa' ? 'Funcionário' : activeCamera() === 'cracha' ? 'Crachá ou ordem de serviço' : 'Documento (RG)' }}
         </h3>
         <button (click)="fecharCamera()" aria-label="Fechar câmera" class="ps-ibtn">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>

@@ -123,6 +123,9 @@
     <!-- Módulo Guarita: portões e alertas (nada aparece sem Guarita) -->
     <app-guarita-portaria data-guia-livre />
 
+    <!-- Quem não saiu, prestador fora do habitual, tentativas negadas (nada aparece sem aviso) -->
+    <app-avisos-porteiro data-guia-livre />
+
     <!-- KPIs -->
     <div class="ps-kpis">
 
@@ -496,6 +499,9 @@
           </div>
         }
 
+        <!-- Carros lidos pela câmera de placa (só aparece quando há câmera) -->
+        <app-placas-painel />
+
         <!-- Na portaria agora -->
         <div class="ps-panel cursor-pointer" (click)="abrirPortaria()" title="Clique para ver todos no local" data-guia="dash-na-portaria">
           <div class="ps-panel-head cursor-pointer transition-colors hover:bg-[var(--bg-300)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] focus-visible:outline-offset-2" data-teste="abrir-portaria"
@@ -535,6 +541,8 @@
           }
         </div>
 
+        <app-turno-card data-guia-livre (abrir)="turnoAberto.set(true)" />
+
         <!-- Totais do condomínio -->
         <div class="ps-panel">
           <div class="ps-mini3">
@@ -557,6 +565,9 @@
   @if (portariaAberta()) {
     <app-na-portaria-expandida [agora]="agora()" (fechar)="portariaAberta.set(false)"
                                (abrirFicha)="abrirFichaDoExpandido($event)" (alterou)="aoAlterarPortaria()" />
+  }
+  @if (turnoAberto()) {
+    <app-passagem-turno (fechar)="turnoAberto.set(false)" (passou)="cartaoTurno()?.ultima.set($event)" />
   }
   @if (dispositivosAberto()) {
     <app-dispositivos-expandido [agora]="agora()" (fechar)="dispositivosAberto.set(false)" (carregou)="aoCarregarDispositivos($event)" />

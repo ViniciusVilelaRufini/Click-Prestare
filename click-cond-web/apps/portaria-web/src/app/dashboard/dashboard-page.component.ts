@@ -1,3 +1,4 @@
+import { PlacasPainelComponent } from '../placas/placas-painel.component';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { ConfirmService } from '../shared/confirm.service';
@@ -38,10 +39,13 @@ import { rotuloUnidade } from '../shared/bloco-label.util';
 import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.component';
 
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
+import { AvisosPorteiroComponent } from '../ajuda-porteiro/avisos-porteiro.component';
+import { PassagemTurnoComponent } from '../ajuda-porteiro/passagem-turno.component';
+import { TurnoCardComponent } from '../ajuda-porteiro/turno-card.component';
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent, FotoVereditoComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, AvisosPorteiroComponent, PassagemTurnoComponent, TurnoCardComponent, FacialCaptureComponent, CadastroChamadaComponent, PlacasPainelComponent, FotoVereditoComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'
@@ -65,6 +69,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly data = signal<DashboardSummary | null>(null);
   /** Bloco do Módulo Guarita (só desenha algo se o condomínio tiver um). */
   private readonly guaritaPortaria = viewChild(GuaritaPortariaComponent);
+  readonly turnoAberto = signal(false);
+  protected readonly cartaoTurno = viewChild(TurnoCardComponent);
   readonly loading = signal(true);
   readonly agora = signal(new Date());
   readonly eventoSelecionado = signal<any | null>(null);
@@ -815,6 +821,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     }
     if (this.dispositivosAberto()) {
       this.dispositivosAberto.set(false);
+      return;
+    }
+    if (this.turnoAberto()) {
+      this.turnoAberto.set(false);
       return;
     }
     if (this.eventosMaximizados()) {

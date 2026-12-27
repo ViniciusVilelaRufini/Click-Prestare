@@ -25,4 +25,16 @@ export class LeituraDocumentoController {
   ) {
     return this.service.ler(idCondominio, user, body ?? {});
   }
+
+  /** Crachá ou ordem de serviço do prestador (só a portaria). */
+  @SkipAudit()
+  @Post('ler-prestador')
+  @HttpCode(200)
+  lerPrestador(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Body() body: { imagem?: string },
+    @ReqUser() user: JwtPayload,
+  ) {
+    return this.service.lerPrestador(idCondominio, user, body ?? {});
+  }
 }

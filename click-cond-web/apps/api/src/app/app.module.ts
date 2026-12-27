@@ -26,6 +26,7 @@ import { DiagnosticoModule } from './diagnostico/diagnostico.module';
 import { ComunicadosModule } from './comunicados/comunicados.module';
 import { EncomendasModule } from './encomendas/encomendas.module';
 import { LeituraDocumentoModule } from './leitura-documento/leitura-documento.module';
+import { AutorizacaoPorVozModule } from './autorizacao-por-voz/autorizacao-por-voz.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AreasSociaisModule } from './areas-sociais/areas-sociais.module';
 import { AssembleiasModule } from './assembleias/assembleias.module';
@@ -59,6 +60,7 @@ import { InterfoneModule } from './interfone/interfone.module';
 import { CentralModule } from './central/central.module';
 
 import { MonitoramentoModule } from './monitoramento/monitoramento.module';
+import { AjudaPorteiroModule } from './ajuda-porteiro/ajuda-porteiro.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { THROTTLERS } from './common/throttle/throttlers';
 
@@ -72,6 +74,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     AuthModule,
     DashboardModule,
     MonitoramentoModule,
+    AjudaPorteiroModule,
     VisitantesModule,
     PessoasModule,
     VisitasModule,
@@ -90,6 +93,7 @@ import { THROTTLERS } from './common/throttle/throttlers';
     ComunicadosModule,
     EncomendasModule,
     LeituraDocumentoModule,
+    AutorizacaoPorVozModule,
     NotificationsModule,
     AreasSociaisModule,
     AssembleiasModule,

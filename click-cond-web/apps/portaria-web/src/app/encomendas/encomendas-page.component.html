@@ -6,6 +6,7 @@
       <h1 class="ps-h1">Encomendas</h1>
       <p class="text-sm">Recebimento, armazenamento e retirada de pacotes</p>
     </div>
+    <button type="button" (click)="abrirPilha()" class="ps-btn ps-btn-sec" data-guia="encomendas-pilha">Várias de uma vez</button>
     <button (click)="showForm = !showForm; formError.set(null)" class="ps-btn" data-guia="encomendas-novo">
       @if (showForm) {
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -157,6 +158,10 @@
       }
     </div>
   </div>
+
+  @if (pilhaAberta()) {
+    <app-pilha-encomendas [apartamentos]="apartamentos()" [existentes]="encomendas()" (fechada)="aoFecharPilha($event)" />
+  }
 
   <!-- Gaveta: Receber encomenda -->
   @if (showForm) {

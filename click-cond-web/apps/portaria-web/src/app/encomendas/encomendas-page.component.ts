@@ -19,6 +19,7 @@ import { Apartamento, ApartamentosApi } from '../apartamentos/apartamentos.servi
 import { ServerClockService } from '../core/server-clock.service';
 import { AuthService } from '../auth/auth.service';
 import { ehSindicoDoToken } from '../auth/papel';
+import { PilhaEncomendasComponent, type ResultadoPilha } from './pilha-encomendas.component';
 
 /**
  * Escapa texto para o HTML das etiquetas: document.write não passa pelo escape
@@ -64,7 +65,7 @@ function mensagemErro(e: any, padrao: string): string {
 @Component({
   selector: 'app-encomendas-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, SlideIndicatorDirective, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, SlideIndicatorDirective, UnidadeLabelPipe, PilhaEncomendasComponent],
   templateUrl: './encomendas-page.component.html',
 })
 export class EncomendasPageComponent implements OnInit {
@@ -324,6 +325,26 @@ export class EncomendasPageComponent implements OnInit {
   readonly fotoVolume = signal<string | null>(null);
   readonly lendoEtiqueta = signal(false);
   readonly avisoEtiqueta = signal(false);
+
+  /** Gaveta "Várias de uma vez" (uma foto da pilha vira lista). */
+  readonly pilhaAberta = signal(false);
+
+  abrirPilha() {
+    this.fecharForm();
+    this.aviso.set(null);
+    this.pilhaAberta.set(true);
+  }
+
+  aoFecharPilha(r: ResultadoPilha) {
+    this.pilhaAberta.set(false);
+    if (!r.registradas) return;
+    const feitas = r.registradas === 1 ? '1 encomenda registrada.' : `${r.registradas} encomendas registradas.`;
+    const semAviso = !r.semAviso
+      ? ''
+      : ` Em ${r.semAviso} ninguém foi avisado: a unidade não tem morador com aviso de encomendas ligado.`;
+    this.aviso.set(feitas + semAviso);
+    this.carregar();
+  }
 
   fecharForm() {
     this.showForm = false;

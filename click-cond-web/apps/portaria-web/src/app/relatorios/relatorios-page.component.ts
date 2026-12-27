@@ -531,6 +531,7 @@ export class RelatoriosPageComponent {
       INTERFONE_TRANSCRICAO_VER: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
       DOCUMENTO_REVELADO: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
       DOCUMENTO_LIDO:   'text-sky-400 bg-sky-400/10 border-sky-400/20',
+      CRACHA_LIDO:      'text-sky-400 bg-sky-400/10 border-sky-400/20',
       INTERFONE_CADASTRO_RECUSADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_PEDIDO_BLOQUEADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_FOTO_RECUSADA: 'text-red-300 bg-red-500/15 border-red-500/30',
@@ -577,6 +578,7 @@ export class RelatoriosPageComponent {
       INTERFONE_TRANSCRICAO_VER: 'Transcrição da portaria virtual vista',
       DOCUMENTO_REVELADO: 'Documento completo visto',
       DOCUMENTO_LIDO:   'Documento lido pela IA',
+      CRACHA_LIDO:      'Crachá lido pela IA',
       INTERFONE_CADASTRO_RECUSADO: 'Cadastro pela portaria virtual recusado',
       INTERFONE_PEDIDO_BLOQUEADO: 'Pessoa bloqueada no portão (portaria virtual)',
       INTERFONE_FOTO_RECUSADA: 'Troca de rosto recusada (interfone)',
@@ -638,6 +640,8 @@ export class RelatoriosPageComponent {
       'portaria-remota': 'Portaria remota',
       'crm-morador':   'CRM do Morador',
       leitura_documento: 'Leitura de documento',
+      placas: 'Placas de veículos',
+      turno: 'Passagem de turno',
     };
     // A API grava alguns módulos em maiúsculas (ex.: AUTH).
     return labels[(modulo ?? '').toLowerCase()] ?? modulo;

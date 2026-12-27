@@ -440,7 +440,7 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     it('Esc com a ligação dentro: devolve (nunca encerra)', () => {
       const { tela } = comFecharReal({
         eventoSelecionado: signal(null), movimentoAberto: signal(false), portariaAberta: signal(false),
-        dispositivosAberto: signal(false), eventosMaximizados: signal(false), showValidationModal: signal(false),
+        dispositivosAberto: signal(false), turnoAberto: signal(false), eventosMaximizados: signal(false), showValidationModal: signal(false),
         showBaixaModal: signal(false),
       });
       tela.interfone.chamadaNoPainelLiberar.set(true);

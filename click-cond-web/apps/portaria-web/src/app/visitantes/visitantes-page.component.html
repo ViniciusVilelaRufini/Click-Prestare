@@ -577,6 +577,11 @@
               </h3>
             </div>
 
+            <!-- Nova visita: os dados são os do cadastro (somente leitura), nada a ler. -->
+            @if (!novaVisitaPara()) {
+              <app-ler-prestador [imagem]="fotoCracha()" [resumo]="resumoCracha()" (camera)="iniciarCamera('cracha')" (lido)="aoLerPrestador($event)" />
+            }
+
             <!-- Categorias -->
             <div data-guia="visita-categorias">
               <span class="ps-label mb-2 block">
@@ -2679,7 +2684,7 @@
         >
           <h3 class="text-sm font-semibold text-white">
             Capturando Foto -
-            {{ activeCamera() === 'pessoa' ? 'Pessoa' : 'Documento (RG)' }}
+            {{ activeCamera() === 'pessoa' ? 'Pessoa' : activeCamera() === 'cracha' ? 'Crachá ou ordem de serviço' : 'Documento (RG)' }}
           </h3>
           <button
             (click)="fecharCamera()"
@@ -3081,6 +3086,9 @@
             @if (detalheFoco(); as f) {
               <app-detalhe-visitante-foco [dados]="d" [foco]="f" [prestador]="isPrestadorModo()" [diasPermitidos]="diasPermitidosTexto(d.visitante)" (voltar)="voltarFoco()" />
             } @else {
+            @if (d.visitante.id_pessoa; as idPessoa) {
+              <app-resumo-visitante [idPessoa]="idPessoa" />
+            }
             <!-- KPIs -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div

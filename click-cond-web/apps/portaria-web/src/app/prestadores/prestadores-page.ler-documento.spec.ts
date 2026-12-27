@@ -13,6 +13,7 @@ import { ConsentimentosApi } from '../core/consentimentos.service';
 import { ConfirmService } from '../shared/confirm.service';
 import { AuthService } from '../auth/auth.service';
 import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import { LerPrestadorComponent } from '../shared/ler-prestador.component';
 import type { RespostaLeituraDocumento } from '../shared/leitura-documento.util';
 
 const FOTO = 'data:image/jpeg;base64,QUFBQQ==';
@@ -105,5 +106,19 @@ describe('PrestadoresPageComponent (Funcionários) — Ler documento', () => {
     await atualizar();
     expect(comp.camposDivergentes().size).toBe(0);
     expect(comp.resumoDocumento()).toBeNull();
+  });
+
+  it('crachá: preenche nome, serviço e empresa; com login de portaria o botão some', async () => {
+    await montar();
+    comp.abrirNovo();
+    await atualizar();
+    const leitor = fixture.debugElement.query(By.directive(LerPrestadorComponent));
+    (leitor.componentInstance as LerPrestadorComponent).lido.emit({ nome: 'Carlos Lima', empresa: 'Acme', servico: 'eletrica', numero_os: null, apto: null, bloco: null });
+    await atualizar();
+    expect(comp.novo.nome).toBe('Carlos Lima');
+    expect([...comp.categoriasSelecionadas()]).toEqual(['Elétrica', 'Empresa: Acme']);
+    comp.novo.hasPortariaAccess = true;
+    await atualizar();
+    expect(fixture.debugElement.query(By.directive(LerPrestadorComponent))).toBeNull();
   });
 });

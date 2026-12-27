@@ -26,6 +26,8 @@ import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 
 import { FotoVereditoComponent } from '../shared/foto-veredito.component';
 import { LerDocumentoComponent } from '../shared/ler-documento.component';
+import { LerPrestadorComponent } from '../shared/ler-prestador.component';
+import { aplicarLeituraPrestador, type LeituraPrestador } from '../shared/ler-prestador.util';
 import {
   aplicarLeituraDocumento,
   resumoLeitura,
@@ -38,7 +40,7 @@ import {
 @Component({
   selector: 'app-prestadores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe, FotoVereditoComponent, LerDocumentoComponent, GuiaRostoComponent],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe, FotoVereditoComponent, LerDocumentoComponent, LerPrestadorComponent, GuiaRostoComponent],
   templateUrl: './prestadores-page.component.html',
 })
 export class PrestadoresPageComponent implements OnInit {
@@ -96,7 +98,7 @@ export class PrestadoresPageComponent implements OnInit {
   readonly detalhesPrestador = signal<Prestador | null>(null);
 
   // Câmera ativa para foto de pessoa ou de documento
-  readonly activeCamera = signal<'pessoa' | 'documento' | null>(null);
+  readonly activeCamera = signal<'pessoa' | 'documento' | 'cracha' | null>(null);
   /** Última dica do guia na webcam (só foto de rosto); null = sem detector. */
   dicaWebcam: DicaRosto | null = null;
   private readonly carregarDetector = inject(DETECTOR_ROSTO);
@@ -141,7 +143,27 @@ export class PrestadoresPageComponent implements OnInit {
     this.camposDivergentes.update(tirar);
   }
 
+  // Crachá ou ordem de serviço: a foto serve só para a leitura, não vai para o cadastro.
+  readonly fotoCracha = signal<string | null>(null);
+  readonly resumoCracha = signal<string | null>(null);
+
+  /** Preenche só o vazio: nome, serviço, empresa. */
+  aoLerPrestador(l: LeituraPrestador): void {
+    const r = aplicarLeituraPrestador(
+      { nome: this.novo.nome, categorias: this.categoriasSelecionadas() },
+      l,
+      this.categoriasPredefinidas,
+    );
+    if (r.nome) this.novo.nome = r.nome;
+    this.categoriasSelecionadas.set(r.categorias);
+    this.resumoCracha.set(r.resumo);
+    this.fotoCracha.set(null);
+    this.cdr.markForCheck();
+  }
+
   private limparLeituraDocumento(): void {
+    this.fotoCracha.set(null);
+    this.resumoCracha.set(null);
     this.camposLidos.set(new Set());
     this.camposBaixa.set(new Set());
     this.camposDivergentes.set(new Set());
@@ -701,13 +723,16 @@ export class PrestadoresPageComponent implements OnInit {
   }
 
   // Métodos da Câmera / Webcam
-  async iniciarCamera(tipo: 'pessoa' | 'documento') {
+  async iniciarCamera(tipo: 'pessoa' | 'documento' | 'cracha') {
     this.fecharCamera();
     this.activeCamera.set(tipo);
 
     try {
       this.videoStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        // Crachá e ordem de serviço têm letra miúda: pede mais resolução.
+        video: tipo === 'cracha'
+          ? { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+          : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false
       });
 
@@ -755,6 +780,9 @@ export class PrestadoresPageComponent implements OnInit {
       } else if (tipo === 'documento') {
         this.fotoDocumentoBase64.set(dataUrl);
         this.novo.foto_documento = dataUrl;
+      } else if (tipo === 'cracha') {
+        this.resumoCracha.set(null);
+        this.fotoCracha.set(dataUrl);
       }
     }
 

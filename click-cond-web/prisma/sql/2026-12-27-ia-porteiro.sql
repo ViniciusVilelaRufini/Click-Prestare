@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS `turno_passagens` (
   `recado`         TEXT         NULL,
   `resumo`         TEXT         NOT NULL,
   `numeros`        JSON         NOT NULL,
-  `criado_em`      DATETIME(3)  NOT NULL,
+  `criado_em`      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
   KEY `idx_turnopass_cond` (`id_condominio`, `criado_em`),
   CONSTRAINT `fk_turnopass_cond` FOREIGN KEY (`id_condominio`) REFERENCES `Condominios` (`id`) ON DELETE CASCADE

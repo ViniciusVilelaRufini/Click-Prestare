@@ -1,7 +1,9 @@
+import 'package:click/pages/shared/visitantes/avisar_por_voz.dart';
 import 'package:click/pages/shared/visitantes/compartilhar_passe.dart';
 import 'dart:convert';
 import 'dart:io' as io;
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:click/controllers/controller_autorizacao_voz.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/controllers/controller_visitantes.dart';
 import 'package:click/theme/app_colors.dart';
@@ -41,12 +43,16 @@ class NewVisitante extends StatefulWidget {
   final Map<String, dynamic>? reUseData;
   final String? defaultType;
 
+  /// "Preencher falando": devolve o rascunho do aviso do morador, ou null se ele desistiu.
+  final Future<RascunhoAutorizacao?> Function(BuildContext) avisarPorVoz;
+
   const NewVisitante(
       {super.key,
       required this.isEdit,
       this.myId,
       this.reUseData,
-      this.defaultType});
+      this.defaultType,
+      this.avisarPorVoz = abrirAvisarPorVoz});
 
   @override
   _NewVisitantePageState createState() => _NewVisitantePageState();
@@ -176,6 +182,79 @@ class _NewVisitantePageState extends State<NewVisitante> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// Só no cadastro novo do morador: no "liberar de novo" o rosto e o documento
+  /// na tela são de outra pessoa, e na portaria a unidade é escolhida na lista.
+  bool get _podeAvisarPorVoz =>
+      !widget.isEdit &&
+      widget.reUseData == null &&
+      getUserType() == 'morador';
+
+  /// Avisos do rascunho por voz; null = o formulário não veio de um.
+  List<String>? _avisosVoz;
+
+  /// Só preenche os campos. Autorizar continua sendo o botão do formulário.
+  Future<void> _preencherPorVoz() async {
+    final r = await widget.avisarPorVoz(context);
+    if (r == null || !mounted) return;
+    setState(() {
+      if (r.nome != null) txtNome.text = r.nome!;
+      if (r.parentesco != null) txtObs.text = 'Parentesco: ${r.parentesco}';
+      // Os dois juntos: um término antigo não vale para a chegada nova.
+      txtDataInicio.text = r.inicio ?? '';
+      txtDataTermino.text = r.termino ?? '';
+      if (r.idApartamento != null) {
+        idMyApartment = r.idApartamento;
+        txtApto.text = r.apto ?? '';
+        txtBloco.text = r.bloco ?? '';
+      } else {
+        idMyApartment = Singleton.instance.id_apartamento;
+        txtApto.text = Singleton.instance.apartamento;
+        txtBloco.text = Singleton.instance.bloco;
+      }
+      currentTipo = r.prestador ? 'prestador' : 'visitante';
+      // Visita avulsa: quem limita é a data, sem dia da semana marcado.
+      diasSemana = [];
+      _erroNome = _erroDataInicio = _erroDataTermino = null;
+      _avisosVoz = r.avisos;
+    });
+  }
+
+  Widget _painelVoz() {
+    final avisos = _avisosVoz;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppButton(
+          key: const Key('btn-avisar-por-voz'),
+          label: avisos == null ? 'Preencher falando' : 'Falar de novo',
+          icon: PhosphorIcons.microphone,
+          variant: AppButtonVariant.secondary,
+          onPressed: _isSaving ? null : _preencherPorVoz,
+        ),
+        if (avisos != null)
+          Container(
+            key: const Key('resumo-voz'),
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: AppSpacing.md),
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.06),
+              border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.2)),
+            ),
+            child: Text(
+              [
+                'Preenchi com o seu aviso. Nada foi autorizado ainda: confira e toque em Confirmar autorização.',
+                ...avisos.map((a) => '• $a'),
+              ].join('\n'),
+              style: AppTypography.caption(context),
+            ),
+          ),
+        const SizedBox(height: AppSpacing.xl),
+      ],
+    );
   }
 
   Future<void> _selectPhoto() async {
@@ -511,6 +590,7 @@ class _NewVisitantePageState extends State<NewVisitante> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (_podeAvisarPorVoz) _painelVoz(),
                   Center(
                     child: GestureDetector(
                       onTap: _selectPhoto,
@@ -760,7 +840,9 @@ class _NewVisitantePageState extends State<NewVisitante> {
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   AppButton(
-                    label: getText('btn_save'),
+                    label: _avisosVoz == null
+                        ? getText('btn_save')
+                        : 'Confirmar autorização',
                     onPressed: _isSaving ? null : save,
                     loading: _isSaving,
                     icon: PhosphorIcons.floppyDisk,

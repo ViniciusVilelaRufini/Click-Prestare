@@ -80,7 +80,7 @@
 	  áudio, e permissão declarada sem uso levanta pergunta na revisão.
 	-->
 		<key>NSMicrophoneUsageDescription</key>
-		<string>O Prestare usa o microfone para você conversar com quem chama no interfone e no assistente por voz.</string>
+		<string>O Prestare usa o microfone para você conversar com quem chama no interfone, falar com o assistente e avisar uma visita por voz.</string>
 		<!-- Interfone pelo app: o push VoIP acorda o app e vira ligação no CallKit
 		     (voip); a conversa segue com a tela bloqueada (audio). -->
 		<key>UIBackgroundModes</key>
@@ -90,7 +90,7 @@
 			<string>remote-notification</string>
 		</array>
 		<key>NSSpeechRecognitionUsageDescription</key>
-		<string>O reconhecimento de fala converte o que você dita em texto no campo de perguntas do assistente PRESTARE IA, no próprio aparelho.</string>
+		<string>O reconhecimento de fala converte em texto o que você dita: a pergunta para o assistente PRESTARE IA ou o aviso de uma visita.</string>
 		<key>NSCameraUsageDescription</key>
 		<string>O Prestare usa a câmera para fotografar moradores, visitantes, prestadores e funcionários no cadastro — essa foto é o que identifica a pessoa no reconhecimento facial da portaria — e para registrar encomendas e comprovantes de despesa.</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
