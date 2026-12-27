@@ -158,7 +158,7 @@ describe('MonitoramentoPageComponent', () => {
   it('API antiga ou busca desligada: nenhum rosto sai do navegador, e o facial ainda dá o nome', async () => {
     const f = montar();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne((r) => r.method === 'GET').flush('', { status: 404, statusText: 'x' });
+    http.expectOne((r) => r.method === 'GET' && r.url.endsWith('/identificar')).flush('', { status: 404, statusText: 'x' });
     rostos = 1;
     await jest.advanceTimersByTimeAsync(3_000);
     http.expectNone((r) => r.method === 'POST');
@@ -175,5 +175,90 @@ describe('MonitoramentoPageComponent', () => {
     montar().destroy();
     expect(facial).toHaveBeenCalled();
     expect(webcam).toHaveBeenCalled();
+  });
+
+  describe('3D como módulo', () => {
+    const cena = { nome: 'Portaria', sala: {}, caixas: [], cameras: {} };
+    const responder = async (corpo: unknown) => {
+      TestBed.inject(HttpTestingController).expectOne((r) => r.url.endsWith('/condominios/1/monitoramento/3d')).flush(corpo as object);
+      await jest.advanceTimersByTimeAsync(0);
+    };
+    const botao = (el: HTMLElement, t: string) => el.querySelector<HTMLButtonElement>(`[data-teste=${t}]`);
+    const liberar = jest.fn();
+    let n = 0;
+    beforeEach(() => {
+      liberar.mockClear();
+      Object.assign(URL, { createObjectURL: () => `blob:${++n}`, revokeObjectURL: liberar });
+    });
+    const baixar = async () => {
+      const http = TestBed.inject(HttpTestingController);
+      for (const q of ['malha', 'textura']) http.expectOne((r) => r.url.endsWith(`/3d/v1/${q}`)).flush(new Blob(['x']));
+      await jest.advanceTimersByTimeAsync(0);
+    };
+
+    it('sem o módulo não há botões, mesmo com o 3D lembrado neste computador', async () => {
+      localStorage.setItem('prestare.monitoramento.vista', '3d');
+      const f = montar();
+      await responder({ contratado: false, versao: null, cena: null });
+      f.detectChanges();
+      expect(botao(f.nativeElement, 'ver-3d')).toBeNull();
+      expect(f.componentInstance.vista()).toBe('cameras');
+    });
+
+    it('API fora do ar: segue com as câmeras', async () => {
+      const f = montar();
+      TestBed.inject(HttpTestingController).expectOne((r) => r.url.endsWith('/monitoramento/3d')).flush(null, { status: 503, statusText: 'x' });
+      await jest.advanceTimersByTimeAsync(0);
+      f.detectChanges();
+      expect(botao(f.nativeElement, 'ver-3d')).toBeNull();
+      expect(botao(f.nativeElement, 'cameras')!.classList).not.toContain('fora-da-vista');
+    });
+
+    it('abre o 3D sem desligar as câmeras, lembra a escolha e volta ao clicar em uma câmera', async () => {
+      const f = montar();
+      const el: HTMLElement = f.nativeElement;
+      await responder({ contratado: true, versao: 'v1', cena });
+      f.detectChanges();
+      TestBed.inject(HttpTestingController).expectNone((r) => r.url.includes('/3d/v1/')); // só baixa quando abre
+      const video = el.querySelector('video');
+      botao(el, 'ver-3d')!.click();
+      await baixar();
+      f.detectChanges();
+      expect(f.componentInstance.cena()!.molde.malha).toMatch(/^blob:/);
+      expect(el.querySelector('video')).toBe(video);
+      expect(botao(el, 'cameras')!.classList).toContain('fora-da-vista');
+      expect(localStorage.getItem('prestare.monitoramento.vista')).toBe('3d');
+      f.componentInstance.verCamera('webcam');
+      f.detectChanges();
+      expect(botao(el, 'cameras')!.classList).not.toContain('fora-da-vista');
+      botao(el, 'ver-3d')!.click();
+      TestBed.inject(HttpTestingController).expectNone((r) => r.url.includes('/3d/v1/')); // não baixa de novo
+      f.destroy();
+      expect(liberar).toHaveBeenCalledTimes(2);
+    });
+
+    it('sair com o molde baixando não deixa nada na memória', async () => {
+      localStorage.setItem('prestare.monitoramento.vista', '3d');
+      const f = montar();
+      await responder({ contratado: true, versao: 'v1', cena });
+      f.destroy();
+      await baixar();
+      expect(liberar).toHaveBeenCalledTimes(2);
+    });
+
+    it('contratado e ainda sem molde: avisa; falha ao baixar: deixa tentar de novo', async () => {
+      const f = montar();
+      await responder({ contratado: true, versao: null, cena: null });
+      f.detectChanges();
+      botao(f.nativeElement, 'ver-3d')!.click();
+      f.detectChanges();
+      expect(texto(f.nativeElement, 'sem-3d')).toContain('ainda não foi montado');
+      f.componentInstance.situacao3d.set({ contratado: true, versao: 'v1', cena: cena as never });
+      void f.componentInstance.carregarCena();
+      for (const r of TestBed.inject(HttpTestingController).match((q) => q.url.includes('/3d/v1/'))) if (!r.cancelled) r.flush(new Blob(), { status: 500, statusText: 'x' });
+      await jest.advanceTimersByTimeAsync(0);
+      f.detectChanges();
+      expect(texto(f.nativeElement, 'sem-3d')).toContain('Tentar de novo');
+    });
   });
 });

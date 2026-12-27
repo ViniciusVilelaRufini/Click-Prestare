@@ -390,6 +390,8 @@ model Condominios {
   /// Monitoramento (22/12): quem a busca de rosto ao vivo pode reconhecer. null = desligada (padrão); 'todos'; ou a
   /// lista do piloto ('morador:12,pessoa:7'). prisma/sql/2026-12-22-monitoramento-identificar.sql
   monitoramento_identificar  String? @db.VarChar(500)
+  /// Módulo "Monitoramento 3D" contratado (27/12). 0 = desligado (padrão). prisma/sql/2026-12-27-monitoramento-3d.sql
+  monitoramento_3d           Int     @default(0) @db.TinyInt
   /// Monitoramento (22/12): câmeras e avisos ao porteiro. prisma/sql/2026-12-22-monitoramento-avisos.sql
   monitoramentoCameras       Monitoramento_Cameras[]
   monitoramentoAvisos        Monitoramento_Avisos[]

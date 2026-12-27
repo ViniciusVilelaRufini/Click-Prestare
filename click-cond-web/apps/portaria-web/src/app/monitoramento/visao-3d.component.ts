@@ -15,7 +15,7 @@ import { RitmoDoDesenho } from './ritmo-desenho';
       @if (estado() === 'carregando') {
         <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Montando o ambiente…</p>
       } @else if (estado() === 'erro') {
-        <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Este navegador não conseguiu abrir a visão 3D. As câmeras continuam funcionando abaixo.</p>
+        <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Este navegador não conseguiu abrir a visão 3D. As câmeras continuam funcionando no botão Câmeras.</p>
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
@@ -45,6 +45,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   /** Clicaram numa pessoa: onde está a cabeça dela na cena. */
   readonly pessoa = output<Ponto>();
+  /** Clicaram na marca de uma câmera. */
+  readonly camera = output<IdCamera>();
   readonly sobrePessoa = signal(false);
   private aperto: { x: number; y: number } | null = null;
 
@@ -58,7 +60,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     const sumiu = s.length ? `${s.length === 1 ? 'Uma pessoa entrou' : `${s.length} pessoas entraram`} num ponto cego, vista por último há ${Math.min(...s)} s. O manequim apagado marca o lugar.` : '';
     if (this.pontosCegos()) return `Sem cor: ao vivo. Azul: ponto cego, com a última imagem que uma câmera viu. Laranja: nenhuma câmera viu ainda, é a foto da montagem. ${sumiu}`;
     if (sumiu) return sumiu;
-    return this.soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele para abrir a câmera que a vê.';
+    return this.soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele, ou no ponto amarelo de uma câmera, para ver a imagem.';
   });
   readonly espelhando = signal(false);
   readonly podeEspelhar = !!navigator.mediaDevices?.getDisplayMedia;
@@ -97,16 +99,23 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.aperto = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
   }
 
-  /** Arrastar gira a vista; só o clique parado escolhe a pessoa. */
+  private cameraEm(e: PointerEvent): IdCamera | null {
+    const r = this.tela().nativeElement.getBoundingClientRect();
+    return this.palco?.cameraEm((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
+  }
+
+  /** Arrastar gira a vista; só o clique parado escolhe a pessoa ou, sem ninguém ali, a câmera. */
   soltou(e: PointerEvent): void {
     const parado = this.aperto && Math.hypot(e.clientX - this.aperto.x, e.clientY - this.aperto.y) < 6;
     this.aperto = null;
     const cabeca = parado ? this.em(e) : null;
-    if (cabeca) this.pessoa.emit(cabeca);
+    if (cabeca) return this.pessoa.emit(cabeca);
+    const camera = parado ? this.cameraEm(e) : null;
+    if (camera) this.camera.emit(camera);
   }
 
   passou(e: PointerEvent): void {
-    if (!e.buttons) this.sobrePessoa.set(!!this.em(e));
+    if (!e.buttons) this.sobrePessoa.set(!!this.em(e) || !!this.cameraEm(e));
   }
 
   saiu(): void {

@@ -45,8 +45,9 @@ describe('CrmCondominiosService.purgar — refusal when Acessos_Facial has histo
       removeUsers: jest.fn(async () => undefined),
     };
 
-    const svc = new CrmCondominiosService(prisma, auditoria, deviceClient);
-    return { svc, prisma, auditoria, deviceClient, cond };
+    const moldes: any = { apagarDoCondominio: jest.fn(async () => true) };
+    const svc = new CrmCondominiosService(prisma, auditoria, deviceClient, undefined, undefined, undefined, moldes);
+    return { svc, prisma, auditoria, deviceClient, cond, moldes };
   }
 
   it('recusa com ConflictException quando há eventos de acesso, e NÃO limpa os terminais', async () => {
@@ -77,6 +78,15 @@ describe('CrmCondominiosService.purgar — refusal when Acessos_Facial has histo
     expect(resultado.success).toBe(true);
     expect(prisma.condominios.delete).toHaveBeenCalledWith({ where: { id: 1 } });
     expect(prisma.moradores.deleteMany).toHaveBeenCalledWith({ where: { id_condominio: 1 } });
+  });
+
+  it('leva o molde 3D junto; purga recusada não mexe nele', async () => {
+    const recusada = build(5);
+    await expect(recusada.svc.purgar(1, 'Condomínio Teste', 'operador@teste')).rejects.toThrow(ConflictException);
+    expect(recusada.moldes.apagarDoCondominio).not.toHaveBeenCalled();
+    const { svc, moldes } = build(0);
+    await svc.purgar(1, 'Condomínio Teste', 'operador@teste');
+    expect(moldes.apagarDoCondominio).toHaveBeenCalledWith(1);
   });
 
   it('com purgarHistoricoAcessos=true, apaga o histórico e o condomínio na mesma transação', async () => {

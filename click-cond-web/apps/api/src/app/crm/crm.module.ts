@@ -26,6 +26,8 @@ import { SuporteConversasModule } from '../suporte-conversas/suporte-conversas.m
 import { DiagnosticoModule } from '../diagnostico/diagnostico.module';
 import { CrmSuporteTelaController } from './crm-suporte-tela.controller';
 import { SuporteTelaModule } from '../suporte-tela/suporte-tela.module';
+import { MonitoramentoModule } from '../monitoramento/monitoramento.module';
+import { CrmMonitoramento3dController } from './crm-monitoramento-3d.controller';
 
 @Module({
   imports: [
@@ -57,8 +59,10 @@ import { SuporteTelaModule } from '../suporte-tela/suporte-tela.module';
     DiagnosticoModule,
     // Sessões de tela (ver/controlar o console do porteiro).
     SuporteTelaModule,
+    // Monitoramento 3D: o CRM liga o módulo e envia o molde de cada condomínio.
+    MonitoramentoModule,
   ],
-  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController, CrmSuporteTelaController],
+  controllers: [CrmController, CrmAuthController, CrmSuperlogicaController, CrmInterfoneController, CrmCentralController, CrmSuporteController, CrmAtendimentoController, CrmSuporteTelaController, CrmMonitoramento3dController],
   providers: [
     CrmService,
     CrmCondominiosService,

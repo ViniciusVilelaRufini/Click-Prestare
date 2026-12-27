@@ -3,7 +3,7 @@ import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, fromEvent, takeUntil } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
-import { API_BASE, isLocalHost } from '../shared/api.config';
+import { API_BASE } from '../shared/api.config';
 import { RealtimeService } from '../shared/realtime.service';
 import { DETECTOR_ROSTO, DetectorRostoNavegador } from '../shared/rosto-guia/detector-rosto';
 import { LIMITES_GUIA, RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
@@ -18,6 +18,7 @@ import { relogioVigia } from './avisos/relogio-vigia';
 import { VigiaService } from './avisos/vigia.service';
 import { MelhorCamera, PessoaNoLocal, agoraNoLocal, rastroNoPonto } from './agora-no-local';
 import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
+import { Situacao3d, Vista, baixarMolde, lerVista, salvarVista } from './molde-do-local';
 import { OlhoRapido } from './olho-rapido';
 import { Rastro, Rastros } from './rastros';
 import { FonteDeQuadro, medidasDaFonte, nitidezDoRecorte, notaDoRosto, recortarRosto, serveParaNome } from './recorte-rosto';
@@ -53,6 +54,7 @@ interface Movimento {
   standalone: true,
   imports: [DatePipe, Visao3dComponent, RostoPainelComponent, CamerasAvisosComponent],
   templateUrl: './monitoramento-page.component.html',
+  styles: `.fora-da-vista { position: fixed; top: 0; left: -200vw; width: 100vw; }`,
 })
 export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private readonly http = inject(HttpClient);
@@ -82,8 +84,15 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   readonly aoVivo = computed(() => [this.facial, this.webcam].filter((c) => c.estado() === 'ao_vivo').length);
 
   readonly noAr = computed(() => ({ facial: this.facial.estado() === 'ao_vivo', webcam: this.webcam.estado() === 'ao_vivo' }));
-  /** Molde 3D do local. Por enquanto só o piloto, servido no console local; sem ele a tela segue só com as câmeras. */
+  /** Módulo Monitoramento 3D deste condomínio. null = ainda não se sabe ou não deu para saber: a tela segue com as câmeras. */
+  readonly situacao3d = signal<Situacao3d | null>(null);
+  private readonly escolha = signal<Vista>(lerVista());
+  /** Sem o módulo só existem as câmeras, mesmo com o 3D lembrado neste computador. */
+  readonly vista = computed<Vista>(() => (this.situacao3d()?.contratado ? this.escolha() : 'cameras'));
   readonly cena = signal<Cena | null>(null);
+  readonly falhou3d = signal(false);
+  private baixando = false;
+  private liberarMolde: (() => void) | null = null;
 
   /** Quem está nas câmeras agora, uma linha por pessoa. */
   readonly noLocal = signal<PessoaNoLocal[]>([]);
@@ -116,7 +125,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     if (salva !== null) void this.ligarWebcam(salva);
     void this.ligarAnalise();
     void this.ligarCorpos();
-    void this.carregarCena();
+    void this.verSeTem3d();
     void this.verSeDizNomes();
     this.pararDeOuvir = this.realtime.on('acesso:reconhecido', (e: ReconhecidoPeloFacial) => this.reconhecido(e));
   }
@@ -127,6 +136,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     window.removeEventListener('pagehide', this.aoSairDaPagina);
     this.destruida = true;
+    this.liberarMolde?.();
     this.facial.aoQuadro = null;
     this.pararDeOuvir?.();
     this.momentos.clear();
@@ -296,13 +306,46 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.movimentos.update((l) => [novo, ...l].slice(0, MAX_MOVIMENTOS));
   }
 
-  private async carregarCena(): Promise<void> {
-    if (!isLocalHost()) return;
+  private get rota3d(): string | null {
+    const id = this.auth.porteiroInfo()?.id_condominio;
+    return id ? `${API_BASE}/condominios/${id}/monitoramento/3d` : null;
+  }
+
+  private async verSeTem3d(): Promise<void> {
+    const s = this.rota3d ? await firstValueFrom(this.http.get<Situacao3d>(this.rota3d)).catch(() => null) : null;
+    if (this.destruida || !s) return;
+    this.situacao3d.set(s);
+    if (this.vista() === '3d') void this.carregarCena();
+  }
+
+  mostrar(v: Vista): void {
+    this.escolha.set(v);
+    salvarVista(v);
+    if (v === '3d') void this.carregarCena();
+  }
+
+  /** Clicaram em uma câmera dentro do 3D: abre a imagem dela. */
+  verCamera(id: IdCamera): void {
+    this.mostrar('cameras');
+    const painel = (id === 'facial' ? this.telaFacial() : this.telaWebcam()).nativeElement.closest('section');
+    requestAnimationFrame(() => painel?.scrollIntoView?.({ block: 'center' }));
+  }
+
+  /** O molde é pesado: só baixa quando alguém abre o 3D, e uma vez só. */
+  async carregarCena(): Promise<void> {
+    const s = this.situacao3d();
+    if (!this.rota3d || !s?.cena || this.cena() || this.baixando) return;
+    this.baixando = true;
+    this.falhou3d.set(false);
     try {
-      const r = await fetch('/monitoramento-piloto.json');
-      if (r.ok && r.headers.get('content-type')?.includes('json')) this.cena.set(await r.json());
+      const m = await baixarMolde(this.http, this.rota3d, s);
+      if (this.destruida) return m.liberar();
+      this.liberarMolde = m.liberar;
+      this.cena.set(m.cena);
     } catch {
-      /* sem molde: só as câmeras */
+      this.falhou3d.set(true);
+    } finally {
+      this.baixando = false;
     }
   }
 

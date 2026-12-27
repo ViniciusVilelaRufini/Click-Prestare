@@ -141,6 +141,12 @@ export class CrmPageComponent implements OnInit, OnDestroy {
         'M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106a1.125 1.125 0 00-1.173.417l-.97 1.293a12.035 12.035 0 01-7.143-7.143l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z',
     },
     {
+      rota: 'monitoramento-3d',
+      label: 'Monitoramento 3D',
+      labelCurto: '3D',
+      icone: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9',
+    },
+    {
       rota: 'qualidade-ia',
       label: 'Qualidade da portaria virtual',
       labelCurto: 'Qualidade IA',

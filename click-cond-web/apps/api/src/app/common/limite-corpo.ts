@@ -60,6 +60,8 @@ const ROTAS_UPLOAD = [
   // REST da portaria-web, por condomínio
   // comunicados: anexos (PDF/imagem, até 10 MB cada) em data URL na publicação.
   /^\/api\/condominios\/[^/]+\/(moradores|visitantes|prestadores|pessoas|encomendas|ocorrencias|documento|comunicados)(\/|$)/,
+  // CRM: molde 3D do condomínio (malha e imagem).
+  /^\/api\/crm\/monitoramento-3d\/clientes\/\d+\/molde$/,
 ];
 
 function bearer(req: any): string | null {

@@ -21,6 +21,7 @@ import { PREFIXOS_VARREDURA_FOTOS, apagarFotosSemReferencia } from '../common/st
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialDeviceClientService } from '../facial/facial-device-client.service';
+import { Molde3dService } from '../monitoramento/molde3d/molde3d.service';
 import { FacialService } from '../facial/facial.service';
 import { EMAIL_RE, proximoVencimento } from './crm-assinatura.util';
 
@@ -138,6 +139,8 @@ export class CrmCondominiosService {
     // Exportado pelo FacialModule (importado pelo CrmModule). Desativar enfileira a remoção de
     // todos os rostos. Opcional para os specs antigos.
     @Optional() private readonly facial?: FacialService,
+    // Molde 3D do Monitoramento. Opcional para os specs antigos.
+    @Optional() private readonly moldes?: Molde3dService,
   ) {}
 
   // ════════════════════════ Criação ════════════════════════
@@ -907,6 +910,7 @@ export class CrmCondominiosService {
     // 4b. Fotos dos cadastros apagados: só as que mais nada no banco referencia. C10 (12/12): antes só
     // as de morador; Pessoas, Visitantes, prestadores e o interfone caíam na cascata e o arquivo ficava.
     await apagarFotosSemReferencia(this.prisma, this.storage, fotosDoCondominio, [...PREFIXOS_VARREDURA_FOTOS, PASTA_FOTO_AVISO], this.logger);
+    await this.moldes?.apagarDoCondominio(id);
 
     // 5. LGPD: audit_logs não tem FK, a cascata não a alcança. Anonimiza o que
     // já existe ANTES de gravar a linha da exclusão, para que essa (operador

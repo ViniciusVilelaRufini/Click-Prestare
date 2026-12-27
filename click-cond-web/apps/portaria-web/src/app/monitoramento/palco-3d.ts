@@ -453,6 +453,16 @@ export class Palco3d {
     return p?.esqueleto.juntas[JUNTA.cabeca] ?? null;
   }
 
+  /** A câmera cuja marca está neste ponto da tela (0 a 1), com folga para acertar com o mouse. */
+  cameraEm(x: number, y: number): IdCamera | null {
+    const v = new THREE.Vector3();
+    const perto = IDS.map((id, i) => {
+      v.copy(this.marcas[i].position).project(this.camera);
+      return { id, longe: v.z < 1 ? Math.hypot((0.5 + v.x / 2 - x) * this.camera.aspect, 0.5 - v.y / 2 - y) : Infinity };
+    }).sort((a, b) => a.longe - b.longe)[0];
+    return perto.longe < 0.03 ? perto.id : null;
+  }
+
   largar(): void {
     this.apontada = null;
   }

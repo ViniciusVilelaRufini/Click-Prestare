@@ -309,6 +309,15 @@ export class StorageService {
   }
 
   /**
+   * Grava um objeto numa chave escolhida pela API (nunca pelo cliente), sempre privado. Para arquivo que só sai por rota
+   * da própria API, como o molde 3D. Lança se o storage estiver desativado: quem chama não pode achar que salvou.
+   */
+  async gravarObjeto(key: string, corpo: Buffer, tipo: string): Promise<void> {
+    if (!this.enabled || !this.client) throw new Error('storage desativado');
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: corpo, ContentType: tipo }));
+  }
+
+  /**
    * Bytes de um arquivo do NOSSO bucket (URL canônica, assinada ou chave
    * crua), até `maxBytes`. null se não for do bucket, não existir, passar do
    * limite ou o storage estiver desativado. Nunca busca URL de outro host.
