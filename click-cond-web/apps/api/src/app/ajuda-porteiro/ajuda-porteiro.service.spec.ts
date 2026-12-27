@@ -52,6 +52,24 @@ describe('AjudaPorteiroService', () => {
     await expect(s.marcarVisto(5, 'x:1')).rejects.toThrow('Aviso inválido');
   });
 
+  it('não saiu: condomínio que não registra saída nenhuma não recebe o aviso', async () => {
+    const aberta = { id: 7, data_entrada: new Date('2026-12-26T12:00:00Z'), data_hora_termino: null, is_prestador: 1, pessoa: { nome: 'Beto' }, apartamento: null };
+    const avisos = async (entradas: number, saidas: number) => {
+      const { s, prisma } = montar({
+        visitas: {
+          findMany: jest.fn(async (q: any) => (q.where.OR ? [aberta] : [])),
+          count: jest.fn(async (q: any) => (q.where.data_saida ? saidas : entradas)),
+        },
+      });
+      const r = await s.avisos(5, AGORA);
+      for (const [q] of prisma.visitas.count.mock.calls) expect(q.where.id_condominio).toBe(5);
+      return r.filter((a) => a.tipo === 'nao_saiu').length;
+    };
+    expect(await avisos(40, 0)).toBe(0); // 40 entradas em 30 dias e nenhuma saída: ninguém dá baixa ali
+    expect(await avisos(40, 1)).toBe(1);
+    expect(await avisos(2, 0)).toBe(1); // pouco movimento não prova nada: na dúvida, avisa
+  });
+
   it('negadas: depois do Visto só contam as novas; LPR fica fora', async () => {
     let linhas = [1, 2, 3, 4, 5].map((m) => ({ id_device: 3, timestamp: new Date(Date.now() - m * 60_000), dispositivo: { nome: 'Portão' } }));
     const { s, prisma } = montar({ acessos_Facial: { findMany: jest.fn(async (q: any) => (q.where.evento === 'negado' ? linhas : [])) } });

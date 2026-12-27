@@ -20,6 +20,9 @@ import { INSTRUCAO_TURNO, NumerosTurno, textoDaIaConferido, textoDoTurno } from 
 const VISTO_TTL_MS = 12 * HORA_MS;
 const MAX_AVISOS = 20;
 const MAX_NOMES = 5;
+const JANELA_SAIDAS_MS = 30 * DIA_MS;
+/** Com menos entradas que isto, a falta de saídas não prova que o condomínio não as registra. */
+const MIN_ENTRADAS_SEM_SAIDA = 5;
 export const MAX_RECADO = 1000;
 /** Resumos de turno por IA, por condomínio e dia. Sobrescreve: TURNO_IA_COTA_CONDOMINIO_DIA. */
 const COTA_TURNO_CONDOMINIO_DIA = 30;
@@ -140,7 +143,7 @@ export class AjudaPorteiroService {
       orderBy: { data_entrada: 'desc' },
       take: 50,
     });
-    if (!visitas.length) return [];
+    if (!visitas.length || !(await this.registraSaidas(idCondominio, agora))) return [];
     // Quem entra de novo pela mesma visita só deixa o evento: "dentro desde" vale a entrada mais nova.
     const ultimas = await this.prisma.acessos_Facial.groupBy({
       by: ['id_visita'],
@@ -161,6 +164,16 @@ export class AjudaPorteiroService {
         );
       })
       .filter((a): a is AvisoPorteiro => !!a);
+  }
+
+  /** Sem leitor de saída nem baixa manual, todo mundo pareceria preso lá dentro: o aviso não diria nada. */
+  private async registraSaidas(idCondominio: number, agora: Date): Promise<boolean> {
+    const janela = { gte: new Date(agora.getTime() - JANELA_SAIDAS_MS), lte: agora };
+    const [entradas, saidas] = await Promise.all([
+      this.prisma.visitas.count({ where: { id_condominio: idCondominio, data_entrada: janela } }),
+      this.prisma.visitas.count({ where: { id_condominio: idCondominio, data_saida: janela } }),
+    ]);
+    return saidas > 0 || entradas < MIN_ENTRADAS_SEM_SAIDA;
   }
 
   /** Prestador da administração (Prestadores_servico) e prestador de unidade (Pessoa com visita). */
