@@ -13,7 +13,7 @@ const RECARGA_MS = 60_000;
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (avisos().length) {
-      <section class="ps-panel" aria-labelledby="titulo-avisos-porteiro" data-teste="avisos-porteiro">
+      <section class="ps-panel mt-5" aria-labelledby="titulo-avisos-porteiro" data-teste="avisos-porteiro">
         <div class="ps-panel-head">
           <h2 id="titulo-avisos-porteiro" class="ps-h2">Vale conferir</h2>
           <span class="ps-tag"><span class="ps-dot ps-dot-warn"></span>{{ avisos().length }} {{ avisos().length === 1 ? 'aviso' : 'avisos' }}</span>

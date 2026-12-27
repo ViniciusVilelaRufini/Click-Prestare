@@ -567,7 +567,7 @@
                                (abrirFicha)="abrirFichaDoExpandido($event)" (alterou)="aoAlterarPortaria()" />
   }
   @if (turnoAberto()) {
-    <app-passagem-turno (fechar)="turnoAberto.set(false)" (passou)="cartaoTurno()?.ultima.set($event)" />
+    <app-passagem-turno (fechar)="turnoAberto.set(false)" (passou)="cartaoTurno()?.ultima?.set($event)" />
   }
   @if (dispositivosAberto()) {
     <app-dispositivos-expandido [agora]="agora()" (fechar)="dispositivosAberto.set(false)" (carregou)="aoCarregarDispositivos($event)" />
