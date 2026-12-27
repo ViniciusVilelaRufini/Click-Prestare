@@ -41,6 +41,25 @@ describe('lerRoupa', () => {
     expect(lerRoupa(px, W, H, corpo, null).calca).toBeUndefined();
   });
 
+  it('contra a janela: a camiseta branca continua clara e de manga curta, mesmo sem ver o punho', () => {
+    // Cores lidas de uma pessoa de verdade contra a luz: rosto, camiseta branca e braço.
+    const { px, corpo } = cena();
+    const pintar = (x0: number, y0: number, x1: number, y1: number, cor: number[]) => {
+      for (let y = Math.floor(y0 * H); y < y1 * H; y++) for (let x = Math.floor(x0 * W); x < x1 * W; x++) cor.forEach((v, k) => (px[(y * W + x) * 4 + k] = v));
+    };
+    pintar(0.4, 0.2, 0.6, 0.55, [101, 71, 57]);
+    pintar(0.45, 0.02, 0.55, 0.18, [48, 19, 17]);
+    for (const x of [0.3, 0.66]) pintar(x, 0.3, x + 0.05, 0.6, [82, 36, 22]);
+    for (const [i, x, y] of [[0, 0.5, 0.1], [2, 0.52, 0.08], [5, 0.48, 0.08], [9, 0.51, 0.13], [10, 0.49, 0.13]]) corpo.pontos[i] = { x, y, m: [0, 0, 0], visivel: 1 };
+    for (const i of [15, 16]) corpo.pontos[i].visivel = 0.2;
+    for (const [i, x] of [[11, 0.66], [12, 0.34]]) corpo.pontos[i].x = x;
+    const r = lerRoupa(px, W, H, corpo, [0.82, 0.8, 0.9]);
+    const [vermelho, verde, azul] = r.camisa!.map(srgb);
+    expect(Math.min(vermelho, verde, azul)).toBeGreaterThan(130);
+    expect(vermelho - azul).toBeLessThan(70);
+    expect(r.manga).toBe(0);
+  });
+
   it('desconta o quanto a câmera clareia a cena', () => {
     const { px, corpo } = cena();
     const normal = lerRoupa(px, W, H, corpo, null).camisa!;
