@@ -62,6 +62,18 @@ No PC da portaria, em Monitoramento > Montar o 3D:
 
 ## O que o porteiro vê
 
+No alto do Monitoramento, dois botões (pedido do dono):
+
+    [ Câmeras ]  [ 3D ]
+
+- **Câmeras:** as imagens normais, lado a lado; clicar em uma aumenta. **3D:** o condomínio em 3D.
+- A tela lembra o último botão usado naquele PC. Os avisos aparecem e tocam nos dois.
+- Clicar em uma câmera no 3D abre a imagem dela; "Ver no 3D" faz o caminho de volta.
+- Sem o módulo, só existe a tela de Câmeras, sem o botão 3D. Com o módulo e o 3D ainda não montado, o botão leva à montagem
+  (síndico) ou avisa que falta montar (porteiro).
+
+No 3D:
+
 - O condomínio em 3D, por andar, com o nome das áreas e a imagem de cada câmera pintada no chão e nas paredes.
 - **Movimento:** a área acende onde algo se mexe. Se for pessoa, entra o boneco no lugar dela.
 - Clicar na área, no boneco ou na câmera abre a imagem da câmera.
