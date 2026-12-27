@@ -52,6 +52,7 @@ import 'package:click/services/plantao/alarme_plantao.dart';
 import 'package:click/widgets/app/abas_animadas.dart';
 import 'package:click/widgets/app/press_scale.dart';
 import 'package:click/widgets/app/entrada_cascata.dart';
+import 'package:click/widgets/app/voo_condominio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -65,8 +66,12 @@ class MyCondominium extends StatefulWidget {
   /// A barra do início usa para abrir já na aba tocada, com a barra embaixo.
   final int initialTab;
 
+  /// Cartão da lista que vira a capa desta tela (ver [LadoCondominio]).
+  final String? etiquetaVoo;
+
   const MyCondominium({
     super.key,
+    this.etiquetaVoo,
     required this.id,
     this.initialCond,
     this.initialSummary,
@@ -584,7 +589,7 @@ class _MyCondominiumState extends State<MyCondominium> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: _buildBottomNavigationBar(context),
+              child: BarraFixaNaTroca(child: _buildBottomNavigationBar(context)),
             ),
           ],
         ),
@@ -1019,43 +1024,15 @@ class _MyCondominiumState extends State<MyCondominium> {
 
   Widget _buildStats(BuildContext context, bool saldoNeg) {
     final type = getUserType();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-      child: Container(
-        clipBehavior: Clip.hardEdge,
-        decoration: cartaoDestaque(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Capa: a foto na largura do cartão, sumindo em degradê até o nome.
-            SizedBox(
-              height: 88,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  SizedBox.expand(
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (r) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black, Colors.black, Colors.transparent],
-                        stops: [0, 0.35, 1],
-                      ).createShader(r),
-                      child: Builder(
-                        builder: (_) {
-                          final photoUrl = (_cond != null && (_cond!['photo'] ?? '').toString().isNotEmpty)
-                              ? _cond!['photo'].toString().trim()
-                              : Singleton.instance.condominio_photo.trim();
-                          return photoUrl.isEmpty ? _capaSemFoto() : _buildCondoPhoto(photoUrl);
-                        },
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 10,
-                    right: 10,
-                    child: type == 'sindico'
+    final nome = (_cond?['nome'] ?? '').toString().isNotEmpty
+        ? _cond!['nome'].toString()
+        : (Singleton.instance.condominio_nome.isNotEmpty ? Singleton.instance.condominio_nome : 'Condomínio');
+    final estiloNome = AppTypography.title(context).copyWith(color: AppColors.textPrimary(context));
+    final photoUrl = (_cond != null && (_cond!['photo'] ?? '').toString().isNotEmpty)
+        ? _cond!['photo'].toString().trim()
+        : Singleton.instance.condominio_photo.trim();
+    final foto = photoUrl.isEmpty ? _capaSemFoto() : _buildCondoPhoto(photoUrl);
+    final Widget acao = type == 'sindico'
                         ? _botaoCapa(
                             context,
                             icone: PhosphorIcons.camera,
@@ -1071,25 +1048,11 @@ class _MyCondominiumState extends State<MyCondominium> {
                                 rotulo: 'Documentos',
                                 onTap: () => _navigate(ListDocs()),
                               )
-                            : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.lg),
-              child: Column(
+                            : const SizedBox.shrink();
+    final detalhe = Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                      (_cond?['nome'] ?? '').toString().isNotEmpty
-                          ? _cond!['nome']
-                          : (Singleton.instance.condominio_nome.isNotEmpty
-                              ? Singleton.instance.condominio_nome
-                              : 'Condomínio'),
-                      style: AppTypography.title(context).copyWith(color: AppColors.textPrimary(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
                   AppSpacing.gapXs,
                   Row(
                     children: [
@@ -1249,11 +1212,48 @@ class _MyCondominiumState extends State<MyCondominium> {
                   ],
                 ],
               ],
-            ),
+            );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+      child: LadoCondominio(
+        etiqueta: widget.etiquetaVoo,
+        capa: true,
+        nome: nome,
+        estiloNome: estiloNome,
+        foto: foto,
+        detalhe: detalhe,
+        acao: acao,
+        child: Container(
+          clipBehavior: Clip.hardEdge,
+          decoration: cartaoDestaque(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Capa: a foto na largura do cartão, sumindo em degradê até o nome.
+              SizedBox(
+                height: MedidasCondominio.alturaCapa,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MascaraCondominio(t: 1, child: foto),
+                    Positioned(top: 10, right: 10, child: acao),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(nome, style: estiloNome, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    detalhe,
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
-    ),
     );
   }
 

@@ -44,6 +44,7 @@ import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
 import 'package:click/widgets/app/press_scale.dart';
 import 'package:click/widgets/app/entrada_cascata.dart';
+import 'package:click/widgets/app/voo_condominio.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -269,7 +270,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     }
   }
 
-  void _goToNext(dynamic item, {Widget? directPage, int aba = 0}) {
+  void _goToNext(dynamic item, {Widget? directPage, int aba = 0, String? etiquetaVoo}) {
     Singleton.instance.id_condominio = item["id"];
     Singleton.instance.apartamento = item["apto"] ?? '';
     Singleton.instance.id_apartamento = item["apto_id"] ?? -1;
@@ -309,20 +310,21 @@ class _ListCondomiumsState extends State<ListCondomiums> {
       );
     }
 
-    _push(condId, initialCond: condMap, initialSummary: _summary, initialTab: aba);
+    _push(condId, initialCond: condMap, initialSummary: _summary, initialTab: aba, etiquetaVoo: etiquetaVoo);
   }
 
-  void _push(int id, {Map<String, dynamic>? initialCond, Map<String, dynamic>? initialSummary, int initialTab = 0}) {
-    Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => MyCondominium(
-            id: id,
-            initialCond: initialCond,
-            initialSummary: initialSummary,
-            initialTab: initialTab,
-          ),
-        )).then((_) {
+  void _push(int id, {Map<String, dynamic>? initialCond, Map<String, dynamic>? initialSummary, int initialTab = 0, String? etiquetaVoo}) {
+    Widget tela(BuildContext _) => MyCondominium(
+          id: id,
+          initialCond: initialCond,
+          initialSummary: initialSummary,
+          initialTab: initialTab,
+          etiquetaVoo: etiquetaVoo,
+        );
+    // Pelo cartão, ele mesmo vira a capa; pelos outros caminhos, a troca comum.
+    final Route<dynamic> rota =
+        etiquetaVoo == null ? MaterialPageRoute(builder: tela) : RotaCondominio(builder: tela);
+    Navigator.push(context, rota).then((_) {
       if (mounted) _loadList().whenComplete(_carregarInterfone);
     });
   }
@@ -567,7 +569,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: _buildFixedBottomNavigationBar(context),
+            child: BarraFixaNaTroca(child: _buildFixedBottomNavigationBar(context)),
           ),
         ],
       ),
@@ -577,13 +579,23 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   /// `.list`: itens colados, separados por 1px de line-100 e com contorno.
   /// Cada condomínio em um cartão de destaque próprio, com respiro entre eles.
   Widget _buildCondominioList(BuildContext context) {
+    // Duas entradas da mesma unidade não podem repetir a etiqueta do voo.
+    final usadas = <String>{};
+    final etiquetas = [
+      for (final c in _list)
+        () {
+          final e = LadoCondominio.etiquetaDe(c['id'], c['apto_id']);
+          return usadas.add(e) ? e : null;
+        }(),
+    ];
     return Column(
         children: [
           for (var i = 0; i < _list.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),
             _CondominioCard(
               item: _list[i],
-              onTap: () => _goToNext(_list[i]),
+              etiqueta: etiquetas[i],
+              onTap: () => _goToNext(_list[i], etiquetaVoo: etiquetas[i]),
               summary: _summary,
               isFirst: i == 0,
             ),
@@ -1701,7 +1713,11 @@ class _CondominioCard extends StatelessWidget {
   final Map<String, dynamic>? summary;
   final bool isFirst;
 
+  /// Liga este cartão à capa da tela do condomínio (ver [LadoCondominio]).
+  final String? etiqueta;
+
   const _CondominioCard({
+    this.etiqueta,
     required this.item,
     required this.onTap,
     this.summary,
@@ -1729,7 +1745,36 @@ class _CondominioCard extends StatelessWidget {
       subtitleText = '$numBlocos $blocoText · $numAptos $aptoText';
     }
 
-    return PressScale(child: Material(
+    final url = (item['photo'] ?? '').toString().trim();
+    final Widget foto = url.isNotEmpty && url != 'null'
+        ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _placeholder(context))
+        : _placeholder(context);
+    final nome = (item['nome'] ?? '').toString();
+    final estiloNome =
+        _bTxt(context, 16, lh: 22, w: FontWeight.w500, color: AppColors.textPrimary(context));
+    final detalhe = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          subtitleText,
+          style: _bTxt(context, 12, lh: 16, color: AppColors.textTertiary(context)),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 8),
+        _buildBadges(context),
+      ],
+    );
+
+    return LadoCondominio(
+      etiqueta: etiqueta,
+      capa: false,
+      nome: nome,
+      estiloNome: estiloNome,
+      foto: foto,
+      detalhe: detalhe,
+      child: PressScale(child: Material(
       type: MaterialType.transparency,
       child: Ink(
         decoration: cartaoDestaque(context),
@@ -1743,23 +1788,8 @@ class _CondominioCard extends StatelessWidget {
               left: 1,
               top: 3,
               bottom: 1,
-              width: 150,
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (r) => const LinearGradient(
-                  colors: [Colors.black, Colors.black, Colors.transparent],
-                  stops: [0, 0.45, 1],
-                ).createShader(r),
-                child: item['photo'] != null &&
-                        item['photo'].toString().trim().isNotEmpty &&
-                        item['photo'].toString() != 'null'
-                    ? Image.network(
-                        item['photo'].toString().trim(),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => _placeholder(context),
-                      )
-                    : _placeholder(context),
-              ),
+              width: MedidasCondominio.larguraFoto,
+              child: MascaraCondominio(t: 0, child: foto),
             ),
             Padding(
           padding: const EdgeInsets.fromLTRB(128, 18, 16, 18),
@@ -1770,22 +1800,8 @@ class _CondominioCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      item['nome'] ?? '',
-                      style: _bTxt(context, 16,
-                          lh: 22, w: FontWeight.w500, color: AppColors.textPrimary(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      subtitleText,
-                      style: _bTxt(context, 12,
-                          lh: 16, color: AppColors.textTertiary(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 8),
-                    _buildBadges(context),
+                    Text(nome, style: estiloNome, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    detalhe,
                   ],
                 ),
               ),
@@ -1802,7 +1818,8 @@ class _CondominioCard extends StatelessWidget {
         ),
         ),
       ),
-    ));
+    )),
+    );
   }
 
   Widget _buildBadges(BuildContext context) {

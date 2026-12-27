@@ -61,24 +61,33 @@ class TransicaoTela extends PageTransitionsBuilder {
     if (_semMovimento(context)) return child;
     // drive, e não CurvedAnimation: aqui roda a cada reconstrução e ninguém
     // descartaria os ouvintes dela.
-    final curva = CurveTween(curve: Curves.easeOutCubic);
-    final entrada = animation.drive(curva);
-    final recuo = secondaryAnimation.drive(curva);
-    return SlideTransition(
-      position: Tween(begin: Offset.zero, end: const Offset(-0.28, 0)).animate(recuo),
-      child: DecoratedBoxTransition(
-        position: DecorationPosition.foreground,
-        decoration: DecorationTween(
-          begin: const BoxDecoration(color: Color(0x00000000)),
-          end: const BoxDecoration(color: Color(0x59000000)),
-        ).animate(recuo),
-        child: SlideTransition(
-          position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(entrada),
-          child: FileteDeMarca(animation: entrada, child: child),
-        ),
+    final entrada = animation.drive(CurveTween(curve: Curves.easeOutCubic));
+    return recuarTela(
+      context,
+      secondaryAnimation,
+      SlideTransition(
+        position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(entrada),
+        child: FileteDeMarca(animation: entrada, child: child),
       ),
     );
   }
+}
+
+/// A tela de baixo recua e escurece enquanto outra entra por cima (Android).
+Widget recuarTela(BuildContext context, Animation<double> secondaryAnimation, Widget child) {
+  if (_semMovimento(context)) return child;
+  final recuo = secondaryAnimation.drive(CurveTween(curve: Curves.easeOutCubic));
+  return SlideTransition(
+    position: Tween(begin: Offset.zero, end: const Offset(-0.28, 0)).animate(recuo),
+    child: DecoratedBoxTransition(
+      position: DecorationPosition.foreground,
+      decoration: DecorationTween(
+        begin: const BoxDecoration(color: Color(0x00000000)),
+        end: const BoxDecoration(color: Color(0x59000000)),
+      ).animate(recuo),
+      child: child,
+    ),
+  );
 }
 
 /// iPhone: a transição nativa (e o gesto de voltar pela borda) com o filete.
