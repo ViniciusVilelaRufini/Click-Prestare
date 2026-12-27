@@ -145,6 +145,12 @@ function tampo(p: Ponto, moveis: Cena['caixas']): number | null {
 const SEGURA_MS = 1200;
 const SOME_MS = 500;
 const RAIO_MESMA_M = 1.2;
+/** Quem some onde nenhuma câmera alcança continua marcado ali, apagado, por este tempo. */
+const CEGO_MS = 120_000;
+const PRESENCA_CEGO = 0.4;
+/** Enquanto ninguém a vê ela pode ter andado: procura cada vez mais longe. */
+const ANDA_M_POR_S = 1;
+const RAIO_CEGO_MAX_M = 4;
 
 export interface PessoaAcompanhada {
   id: number;
@@ -152,6 +158,8 @@ export interface PessoaAcompanhada {
   /** 0 a 1: aparece e some aos poucos. */
   presenca: number;
   vistaEm: number;
+  /** Sumiu num ponto cego: a posição é a última conhecida. */
+  cego: boolean;
 }
 
 /**
@@ -204,26 +212,32 @@ export class Acompanhamento {
     return achados.map((a) => {
       const longe = (p: PessoaAcompanhada) => tam(mais(p.esqueleto.juntas[JUNTA.cabeca], a.juntas[JUNTA.cabeca], -1));
       const perto = [...livres].sort((x, y) => longe(x) - longe(y))[0];
-      let p = perto && longe(perto) < RAIO_MESMA_M ? perto : null;
+      const raio = (q: PessoaAcompanhada) => (q.cego ? Math.min(RAIO_CEGO_MAX_M, RAIO_MESMA_M + ((agora - q.vistaEm) / 1000) * ANDA_M_POR_S) : RAIO_MESMA_M);
+      let p = perto && longe(perto) < raio(perto) ? perto : null;
       if (!p) {
-        p = { id: this.proximo++, esqueleto: { ...a, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora };
+        p = { id: this.proximo++, esqueleto: { ...a, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora, cego: false };
         this.pessoas.push(p);
       }
       livres.delete(p);
       p.vistaEm = agora;
-      const antes = this.alvos.get(p.id);
+      const antes = p.cego ? undefined : this.alvos.get(p.id);
+      p.cego = false;
       this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0] })), em: agora, intervalo: 100 });
       return p.id;
     });
   }
 
-  andar(agora: number): void {
+  /** `semVisao`: nenhuma câmera enxerga este ponto agora. */
+  andar(agora: number, semVisao: (cabeca: Ponto) => boolean = () => false): void {
     const dt = Math.min(0.2, Math.max(0, (agora - this.antes) / 1000));
     this.antes = agora;
     for (const p of [...this.pessoas]) {
-      const some = agora - p.vistaEm > SEGURA_MS;
-      p.presenca = Math.min(1, Math.max(0, p.presenca + ((some ? -1 : 1) * dt * 1000) / SOME_MS));
-      if (some && p.presenca === 0) {
+      const sumiu = agora - p.vistaEm > SEGURA_MS;
+      p.cego = sumiu && agora - p.vistaEm < CEGO_MS && semVisao(p.esqueleto.juntas[JUNTA.cabeca]);
+      const meta = p.cego ? PRESENCA_CEGO : sumiu ? 0 : 1;
+      const muda = (dt * 1000) / SOME_MS;
+      p.presenca += Math.max(-muda, Math.min(muda, meta - p.presenca));
+      if (sumiu && !p.cego && p.presenca === 0) {
         this.pessoas.splice(this.pessoas.indexOf(p), 1);
         this.alvos.delete(p.id);
         continue;

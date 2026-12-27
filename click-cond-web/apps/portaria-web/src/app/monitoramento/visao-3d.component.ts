@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, Signal, input, output, signal, viewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, Signal, computed, input, output, signal, viewChild } from '@angular/core';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Cena, IdCamera, Ponto } from './cena';
 import { LeituraCorpos } from './corpo';
@@ -19,9 +19,10 @@ import { RitmoDoDesenho } from './ritmo-desenho';
       }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele para abrir a câmera que a vê.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ legenda() }}</span>
       <div class="flex items-center gap-2 flex-wrap">
-        <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo())">Só o ao vivo</button>
+        <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAoVivo()" [attr.aria-pressed]="soAoVivo()" (click)="soAoVivo.set(!soAoVivo()); pontosCegos.set(false)">Só o ao vivo</button>
+        <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!pontosCegos()" [attr.aria-pressed]="pontosCegos()" (click)="pontosCegos.set(!pontosCegos()); soAoVivo.set(false)">Pontos cegos</button>
         @if (podeEspelhar) {
           <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!espelhando()" [attr.aria-pressed]="espelhando()" (click)="alternarTela()">Minha tela no monitor</button>
         }
@@ -49,6 +50,16 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
 
   readonly estado = signal<'carregando' | 'pronto' | 'erro'>('carregando');
   readonly soAoVivo = signal(false);
+  readonly pontosCegos = signal(false);
+  /** Segundos desde que cada pessoa sumiu num ponto cego. */
+  readonly escondidas = signal<number[]>([], { equal: (a, b) => a.join() === b.join() });
+  readonly legenda = computed(() => {
+    const s = this.escondidas();
+    const sumiu = s.length ? `${s.length === 1 ? 'Uma pessoa entrou' : `${s.length} pessoas entraram`} num ponto cego, vista por último há ${Math.min(...s)} s. O manequim apagado marca o lugar.` : '';
+    if (this.pontosCegos()) return `Sem cor: ao vivo. Azul: ponto cego, com a última imagem que uma câmera viu. Laranja: nenhuma câmera viu ainda, é a foto da montagem. ${sumiu}`;
+    if (sumiu) return sumiu;
+    return this.soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele para abrir a câmera que a vê.';
+  });
   readonly espelhando = signal(false);
   readonly podeEspelhar = !!navigator.mediaDevices?.getDisplayMedia;
   private readonly tela = viewChild.required<ElementRef<HTMLCanvasElement>>('tela');
@@ -120,6 +131,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.pedido = requestAnimationFrame(this.quadro);
     const corpos = this.corpos()();
     if (!this.ritmo.desenhar(agora, !!(corpos.facial?.corpos.length || corpos.webcam?.corpos.length))) return;
-    this.palco?.desenhar({ noAr: this.noAr(), rostos: this.rostos(), corpos, soAoVivo: this.soAoVivo() }, agora);
+    this.palco?.desenhar({ noAr: this.noAr(), rostos: this.rostos(), corpos, soAoVivo: this.soAoVivo(), pontosCegos: this.pontosCegos() }, agora);
+    this.escondidas.set(this.palco?.escondidas(agora) ?? []);
   };
 }

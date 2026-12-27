@@ -101,6 +101,27 @@ describe('Acompanhamento', () => {
     expect(a.pessoas).toHaveLength(0);
   });
 
+  it('quem some num ponto cego fica marcado, e volta a ser a mesma pessoa quando reaparece', () => {
+    const a = new Acompanhamento();
+    const cego = () => true;
+    a.ler([em(1)], 0);
+    for (let t = 0; t <= 5000; t += 100) a.andar(t, cego);
+    const [p] = a.pessoas;
+    expect(p.cego).toBe(true);
+    expect(p.presenca).toBeCloseTo(0.4);
+    a.ler([em(3.5)], 5100); // 2,5 m adiante, 5 s depois
+    a.andar(5100, cego);
+    expect(a.pessoas).toHaveLength(1);
+    expect(a.pessoas[0]).toMatchObject({ id: p.id, cego: false });
+  });
+
+  it('a marca do ponto cego não fica para sempre', () => {
+    const a = new Acompanhamento();
+    a.ler([em(1)], 0);
+    for (let t = 0; t <= 125_000; t += 200) a.andar(t, () => true);
+    expect(a.pessoas).toHaveLength(0);
+  });
+
   /** Câmera a `fps`, tela a 60: devolve onde o manequim estava em cada quadro da tela. */
   function seguir(onde: (t: number) => number, fps: number, ate: number): { t: number; x: number }[] {
     const a = new Acompanhamento();

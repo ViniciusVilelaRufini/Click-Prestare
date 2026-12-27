@@ -121,7 +121,10 @@ export function medirDesvio(molde: Relevo, meioCampo: number, vivo: Relevo, c: C
 }
 
 /** A câmera calibrada depois de girar `desvio`. */
-export function girar(c: CameraCalibrada, [a, b, t]: Desvio): CameraCalibrada {
+export const girar = (c: CameraCalibrada, desvio: Desvio): CameraCalibrada => mover(c, desvio, [0, 0, 0]);
+
+/** Gira e desloca a câmera. `passo` em metros nos eixos dela: para a direita, para cima e para a frente. */
+export function mover(c: CameraCalibrada, [a, b, t]: Desvio, passo: Ponto): CameraCalibrada {
   const o = baseDaCamera(c);
   const soma = (p: Ponto, q: Ponto, k: number, r: Ponto, l: number) => [0, 1, 2].map((i) => p[i] + q[i] * k + r[i] * l) as Ponto;
   const unidade = (v: Ponto) => v.map((x) => x / Math.hypot(...v)) as Ponto;
@@ -132,7 +135,8 @@ export function girar(c: CameraCalibrada, [a, b, t]: Desvio): CameraCalibrada {
   const plana: Ponto = [-Math.sin(giro), 0, Math.cos(giro)];
   const alto = cruz(plana, frente);
   const em = (p: Ponto) => direita[0] * p[0] + direita[1] * p[1] + direita[2] * p[2];
-  return { ...c, giro, inclinacao: Math.asin(Math.max(-1, Math.min(1, frente[1]))), rolagem: Math.atan2(em(alto), em(plana)) };
+  const posicao = soma(soma(c.posicao, o.direita, passo[0], o.cima, passo[1]), o.frente, passo[2], o.frente, 0);
+  return { ...c, posicao, giro, inclinacao: Math.asin(Math.max(-1, Math.min(1, frente[1]))), rolagem: Math.atan2(em(alto), em(plana)) };
 }
 
 const SEGUIDAS = 3;
