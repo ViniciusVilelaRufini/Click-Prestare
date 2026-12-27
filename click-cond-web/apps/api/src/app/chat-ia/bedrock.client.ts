@@ -57,10 +57,12 @@ const ESFORCO = (process.env['BEDROCK_ESFORCO_IA'] || 'medium') as 'low' | 'medi
  * visitante esperando no portão. Modelo leve, sem thinking, sem nova tentativa e com prazo
  * curto — o chat do app continua no MODELO acima. Padrão: perfil global do Haiku 5.5 (AUTHORIZED
  * em sa-east-1 em 28/11; o papel do EB permite foundation-model/* e inference-profile/*).
- * Contingência sem deploy: IA_PORTARIA_MODELO=global.anthropic.claude-sonnet-4-6 (o do app).
+ * Se a conta não puder usar o modelo (27/12: "not available for this account"), a chamada vai para o
+ * MODELO do app e fica nele por REVER_MODELO_MS.
  */
 export const MODELO_PORTARIA = process.env['IA_PORTARIA_MODELO'] || 'global.anthropic.claude-haiku-5-5';
 const MAX_TOKENS_CURTO = 300;
+const REVER_MODELO_MS = 60 * 60 * 1000;
 /** Prazo de cada chamada do caminho curto (o serviço responde a pergunta inteira em 6 s). */
 export const PRAZO_CHAMADA_CURTA_MS = 5000;
 
@@ -238,6 +240,8 @@ export class BedrockClient {
   private claude?: AnthropicBedrock;
   private runtime?: BedrockRuntimeClient;
   private runtimeCurto?: BedrockRuntimeClient;
+  /** Até quando o caminho curto usa o MODELO do app, porque o leve foi negado à conta. */
+  private curtoNegadoAte = 0;
 
   /** Sem chave a configurar: a permissão vem do role da instância. */
   get isConfigured(): boolean {
@@ -348,9 +352,30 @@ export class BedrockClient {
    * requisição de verdade: depois do prazo ela não segue rodando.
    */
   async gerarCurto(instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa): Promise<string> {
-    const r = await this.cliente().messages.create(
+    let r: Awaited<ReturnType<BedrockClient['chamarCurto']>>;
+    if (Date.now() < this.curtoNegadoAte) {
+      r = await this.chamarCurto(MODELO, instrucaoSistema, texto, opcoes);
+    } else {
+      try {
+        r = await this.chamarCurto(MODELO_PORTARIA, instrucaoSistema, texto, opcoes);
+      } catch (e: any) {
+        // 403/404: a conta não tem o modelo. Outras falhas (429, 5xx, prazo) sobem como antes.
+        if ((e?.status !== 403 && e?.status !== 404) || MODELO_PORTARIA === MODELO) throw e;
+        this.curtoNegadoAte = Date.now() + REVER_MODELO_MS;
+        this.logger.error(`modelo ${MODELO_PORTARIA} negado (${e.status}); respostas curtas pelo ${MODELO}`);
+        r = await this.chamarCurto(MODELO, instrucaoSistema, texto, opcoes);
+      }
+    }
+    // Recusa do modelo: quem chama decide a fala (a portaria virtual manda "fale com a
+    // administração"); o "Não posso ajudar…" do chat do app não serve para o visitante.
+    if (r.stop_reason === 'refusal') throw new RecusaDoModeloError();
+    return daResposta(r.content, r.stop_reason).texto;
+  }
+
+  private chamarCurto(modelo: string, instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa) {
+    return this.cliente().messages.create(
       {
-        model: MODELO_PORTARIA,
+        model: modelo,
         max_tokens: MAX_TOKENS_CURTO,
         // No Haiku 5.5 o thinking vem ligado quando omitido (adaptativo) e comeria os 300 tokens;
         // `disabled` só é aceito com esforço high ou abaixo, por isso o low explícito (o padrão
@@ -363,9 +388,5 @@ export class BedrockClient {
       },
       { signal: opcoes?.signal, timeout: PRAZO_CHAMADA_CURTA_MS, maxRetries: 0 },
     );
-    // Recusa do modelo: quem chama decide a fala (a portaria virtual manda "fale com a
-    // administração"); o "Não posso ajudar…" do chat do app não serve para o visitante.
-    if (r.stop_reason === 'refusal') throw new RecusaDoModeloError();
-    return daResposta(r.content, r.stop_reason).texto;
   }
 }

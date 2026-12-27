@@ -1,3 +1,5 @@
+import { normalizarBloco } from '../common/rotulo-bloco.util';
+
 export interface LeituraEtiqueta {
   nome: string | null;
   apto: string | null;
@@ -93,6 +95,9 @@ function nomeCasa(lido: string, cadastrado: string): boolean {
   );
 }
 
+/** "Bloco A" e "A" são o mesmo bloco: o cadastro tem os dois jeitos. */
+const chaveBloco = (b: string | null | undefined) => norm(normalizarBloco(b));
+
 function aptoIgual(a: string | null, b: string | null): boolean {
   return norm(a) !== '' && norm(a) === norm(b);
 }
@@ -113,18 +118,18 @@ export function casarMorador(
     const f = candidatos.filter((m) => aptoIgual(m.apartamento, leitura.apto));
     if (f.length) candidatos = f;
     if (candidatos.length > 1 && leitura.bloco) {
-      const fb = candidatos.filter((m) => norm(m.bloco) === norm(leitura.bloco));
+      const fb = candidatos.filter((m) => chaveBloco(m.bloco) === chaveBloco(leitura.bloco));
       if (fb.length) candidatos = fb;
     }
   }
   if (candidatos.length > 0) {
     // Mesmo nome em mais de uma unidade e a etiqueta não desempata.
-    const unidades = new Set(candidatos.map((m) => `${norm(m.apartamento)}|${norm(m.bloco)}`));
+    const unidades = new Set(candidatos.map((m) => `${norm(m.apartamento)}|${chaveBloco(m.bloco)}`));
     if (unidades.size > 1) return null;
     const c = candidatos[0];
     // Apto/bloco lidos que contradizem o morador achado pelo nome: não adivinha.
     if (leitura.apto && !aptoIgual(c.apartamento, leitura.apto)) return null;
-    if (leitura.bloco && c.bloco && norm(c.bloco) !== norm(leitura.bloco)) return null;
+    if (leitura.bloco && c.bloco && chaveBloco(c.bloco) !== chaveBloco(leitura.bloco)) return null;
     return resultado(c);
   }
 
@@ -132,11 +137,11 @@ export function casarMorador(
   if (leitura.apto) {
     let doApto = comApto.filter((m) => aptoIgual(m.apartamento, leitura.apto));
     if (leitura.bloco) {
-      const fb = doApto.filter((m) => norm(m.bloco) === norm(leitura.bloco));
+      const fb = doApto.filter((m) => chaveBloco(m.bloco) === chaveBloco(leitura.bloco));
       if (fb.length) doApto = fb;
       else return null;
     }
-    const unidades = new Set(doApto.map((m) => `${norm(m.apartamento)}|${norm(m.bloco)}`));
+    const unidades = new Set(doApto.map((m) => `${norm(m.apartamento)}|${chaveBloco(m.bloco)}`));
     if (unidades.size === 1) return resultado(doApto[0]);
   }
   return null;

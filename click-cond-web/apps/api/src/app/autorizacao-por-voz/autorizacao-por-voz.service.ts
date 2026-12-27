@@ -63,7 +63,7 @@ export class AutorizacaoPorVozService {
       });
     } catch (e: any) {
       // Só o nome do erro: a mensagem pode trazer a frase.
-      this.logger.warn(`aviso de visita: IA falhou (${e?.name ?? 'erro'})`);
+      this.logger.warn(`aviso de visita: IA falhou (${e?.name ?? 'erro'} ${e?.status ?? ''})`);
       return rascunhoVazio();
     }
     return interpretarAviso(

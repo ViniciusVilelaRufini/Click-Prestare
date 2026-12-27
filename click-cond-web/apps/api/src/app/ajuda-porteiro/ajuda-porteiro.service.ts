@@ -331,7 +331,7 @@ export class AjudaPorteiroService {
       if (conferido) return { texto: conferido, ia: true };
       this.logger.warn(`resumo do turno: texto da IA recusado na conferência (cond#${idCondominio})`);
     } catch (e: any) {
-      this.logger.warn(`resumo do turno sem IA (cond#${idCondominio}): ${e?.name ?? 'erro'}`);
+      this.logger.warn(`resumo do turno sem IA (cond#${idCondominio}): ${e?.name ?? 'erro'} ${e?.status ?? ''}`);
     }
     return { texto, ia: false };
   }

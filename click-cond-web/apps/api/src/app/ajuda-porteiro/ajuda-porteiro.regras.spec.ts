@@ -14,7 +14,7 @@ describe('resumirVisitante', () => {
     );
     expect(r.vezes).toBe(4);
     expect(r.texto).toBe(
-      'Veio 4 vezes nos últimos 90 dias, para Apto 302. Sempre às terças. Costuma chegar por volta das 14h. Última entrada em 22/12/2026 22:30. Última autorização: Ana, em 22/12/2026.',
+      'Veio em 4 dias diferentes nos últimos 90, para Apto 302. Sempre às terças. Costuma chegar por volta das 14h. Última entrada em 22/12/2026 22:30. Última autorização: Ana, em 22/12/2026.',
     );
   });
 
@@ -27,7 +27,7 @@ describe('resumirVisitante', () => {
 
   it('várias unidades e nenhuma entrada', () => {
     const r = resumirVisitante([c('2026-12-01T09:00:00'), c('2026-12-02T09:00:00'), c('2026-12-03T09:00:00', 'Apto 10')], null);
-    expect(r.texto).toContain('Veio 3 vezes nos últimos 90 dias, a 2 unidades (mais: Apto 302, 2)');
+    expect(r.texto).toContain('Veio em 3 dias diferentes nos últimos 90, a 2 unidades (mais: Apto 302, 2)');
     expect(resumirVisitante([], null)).toEqual({ vezes: 0, ultimaEm: null, texto: 'Nenhuma entrada registrada nos últimos 90 dias.' });
   });
 });
@@ -73,9 +73,22 @@ describe('texto do turno', () => {
 
   it('regra fixa', () => {
     expect(textoDoTurno(n, ['Portão'])).toBe(
-      'Dentro do condomínio: 3 visitantes e 1 prestador. 2 pessoas com a autorização terminada e sem saída registrada. ' +
-        '5 encomendas aguardando retirada, 2 há mais de 3 dias. 1 ocorrência aberta. 1 aparelho fora do ar: Portão.',
+      'Dentro do condomínio: 3 visitantes e 1 prestador. Dessas pessoas, 2 com a autorização terminada e sem saída registrada. ' +
+        '5 encomendas aguardando retirada, sendo 2 delas há mais de 3 dias. 1 ocorrência aberta. 1 aparelho fora do ar: Portão.',
     );
+  });
+
+  it('o que está parado é parte do total, nunca uma segunda contagem', () => {
+    const t = textoDoTurno({ ...n, encomendas: 1, encomendasParadas: 1, ocorrencias: 4, ocorrenciasVencidas: 4 });
+    expect(t).toContain('1 encomenda aguardando retirada há mais de 3 dias.');
+    expect(t).toContain('4 ocorrências abertas, todas com prazo vencido.');
+  });
+
+  it('IA: texto que soma às escondidas é recusado (resposta real do modelo em 27/12)', () => {
+    const m = { ...n, encomendas: 1, encomendasParadas: 1 };
+    const f = textoDoTurno(m);
+    expect(textoDaIaConferido('Há 1 encomenda aguardando retirada há mais de 3 dias, além de 1 outra encomenda.', f, m)).toBeNull();
+    expect(textoDaIaConferido('1 encomenda aguarda retirada há mais de 3 dias e outra aguarda retirada.', f, m)).toBeNull();
   });
 
   it('IA: aceita só com os mesmos números, no assunto certo e em algarismos', () => {

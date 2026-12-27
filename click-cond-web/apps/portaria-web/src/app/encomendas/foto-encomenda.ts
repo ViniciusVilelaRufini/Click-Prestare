@@ -1,3 +1,4 @@
+import { chaveBloco } from '../shared/bloco-label.util';
 import { CreateEncomenda } from './encomendas.service';
 import { Apartamento } from '../apartamentos/apartamentos.service';
 
@@ -67,7 +68,7 @@ export function aplicarLeitura(
   if (!sel && r.destinatario) {
     const d = r.destinatario;
     const achado = apartamentos.find(
-      (a) => String(a.apto) === String(d.apto) && (a.bloco ?? '') === (d.bloco ?? ''),
+      (a) => String(a.apto) === String(d.apto) && chaveBloco(a.bloco) === chaveBloco(d.bloco),
     );
     if (achado) {
       sel = achado;

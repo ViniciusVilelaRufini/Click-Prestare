@@ -6,6 +6,7 @@
       <h1 class="ps-h1">Encomendas</h1>
       <p class="text-sm">Recebimento, armazenamento e retirada de pacotes</p>
     </div>
+    <div class="flex flex-wrap gap-2">
     <button type="button" (click)="abrirPilha()" class="ps-btn ps-btn-sec" data-guia="encomendas-pilha">Várias de uma vez</button>
     <button (click)="showForm = !showForm; formError.set(null)" class="ps-btn" data-guia="encomendas-novo">
       @if (showForm) {
@@ -16,6 +17,7 @@
         Receber encomenda
       }
     </button>
+    </div>
   </div>
 
   <!-- Stats -->

@@ -24,6 +24,12 @@ describe('aplicarLeituraPrestador', () => {
     expect(r.resumo).toBe('Preenchido pela foto: nome, serviço, empresa, unidade — confira. Ordem de serviço nº 77.');
   });
 
+  it('serviço escrito por extenso cai na categoria que já existe; ambíguo fica como foi lido', () => {
+    const cats = (servico: string) => [...aplicarLeituraPrestador({ nome: '', categorias: new Set() }, l({ servico }), ['Ar Condicionado', 'Pintura', 'Limpeza']).categorias];
+    expect(cats('Manutenção de ar-condicionado')).toEqual(['Ar Condicionado']);
+    expect(cats('pintura e limpeza')).toEqual(['Pintura e limpeza']);
+  });
+
   it('não troca nada do que o porteiro já preencheu e avisa a diferença', () => {
     const atuais = new Set(['Limpeza', 'Empresa: Oi']);
     const r = aplicarLeituraPrestador({ nome: 'Beto', categorias: atuais, idApartamento: 1 }, l({ nome: 'Ana Souza', empresa: 'NET', servico: 'Internet', apto: '202', bloco: 'A' }), PRE, UNIDADES);

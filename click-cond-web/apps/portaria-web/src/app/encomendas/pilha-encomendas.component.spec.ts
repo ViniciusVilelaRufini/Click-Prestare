@@ -68,6 +68,11 @@ describe('PilhaEncomendasComponent', () => {
     expect(api.create).not.toHaveBeenCalled();
   });
 
+  it('bloco escrito de outro jeito no cadastro ainda acha a unidade', async () => {
+    const { c } = await montar([{ ...pacote('BR1', '101'), destinatario: { apto: '101', bloco: 'Bloco A', nome: 'Ana' } }]);
+    expect(c.pacotes()[0].idApartamento).toBe(1);
+  });
+
   it('pacote sem unidade segura o lote inteiro; corrigido, registra todos sem a foto da pilha', async () => {
     const { c, fechadas } = await montar([pacote('BR1', '101'), pacote('BR2', null)]);
     await c.registrar();

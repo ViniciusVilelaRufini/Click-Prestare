@@ -37,7 +37,7 @@ export function resumirVisitante(chegadas: Chegada[], autorizacao: { nome: strin
       porUnidade.set(c.unidade, (porUnidade.get(c.unidade) ?? new Set()).add(dataBrasilia(c.quando)));
     }
     const unidades = [...porUnidade].map(([u, d]) => ({ u, n: d.size })).sort((a, b) => b.n - a.n);
-    let vezes = `Veio ${dias.length} ${dias.length === 1 ? 'vez' : 'vezes'} nos últimos ${DIAS_DE_HISTORICO} dias`;
+    let vezes = dias.length === 1 ? `Veio em 1 dia nos últimos ${DIAS_DE_HISTORICO}` : `Veio em ${dias.length} dias diferentes nos últimos ${DIAS_DE_HISTORICO}`;
     if (unidades.length === 1) vezes += `, para ${unidades[0].u}`;
     else if (unidades.length > 1) vezes += `, a ${unidades.length} unidades (mais: ${unidades[0].u}, ${unidades[0].n})`;
     partes.push(vezes);

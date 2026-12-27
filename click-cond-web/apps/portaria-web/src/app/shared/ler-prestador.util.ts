@@ -36,6 +36,13 @@ export function leituraPrestadorVazia(l: LeituraPrestador): boolean {
 
 const chaveBloco = (b: string | null | undefined) => normalizarBusca(b).replace(/^bloco\s*/, '');
 
+/** "Manutenção de ar-condicionado" é a categoria "Ar Condicionado"; duas possíveis = nenhuma. */
+function categoriaConhecida(servico: string, predefinidas: readonly string[]): string | undefined {
+  const palavras = (v: string) => ` ${normalizarBusca(v).replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const achadas = predefinidas.filter((c) => palavras(servico).includes(palavras(c)));
+  return achadas.length === 1 ? achadas[0] : undefined;
+}
+
 /** Só com UMA unidade possível: apto repetido em outro bloco sem o bloco lido fica para o porteiro. */
 function acharUnidade(l: LeituraPrestador, unidades: readonly Unidade[]): Unidade | null {
   if (!l.apto) return null;
@@ -70,7 +77,7 @@ export function aplicarLeituraPrestador(
   const servico = l.servico?.trim();
   if (servico && ![...categorias].some((c) => !c.startsWith(PREFIXO_EMPRESA))) {
     categorias.add(
-      predefinidas.find((c) => normalizarBusca(c) === normalizarBusca(servico)) ??
+      categoriaConhecida(servico, predefinidas) ??
         servico.charAt(0).toUpperCase() + servico.slice(1),
     );
     feitos.push('serviço');

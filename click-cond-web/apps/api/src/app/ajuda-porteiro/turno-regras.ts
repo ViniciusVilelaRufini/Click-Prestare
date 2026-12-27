@@ -13,6 +13,13 @@ export interface NumerosTurno {
 
 const qtd = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
+/** "1 aguardando, 1 há mais de 3 dias" lia como duas: a parte diz que é das mesmas. */
+function parte(n: number, total: number, como: string): string {
+  if (!n) return '';
+  if (n < total) return `, sendo ${n} delas ${como}`;
+  return total === 1 ? ` ${como}` : `, todas ${como}`;
+}
+
 /** Resumo por regra fixa. É o texto que vale quando a IA falha ou erra um número. */
 export function textoDoTurno(n: NumerosTurno, nomesFora: string[] = []): string {
   const frases: string[] = [];
@@ -21,16 +28,16 @@ export function textoDoTurno(n: NumerosTurno, nomesFora: string[] = []): string 
     n.prestadoresDentro ? qtd(n.prestadoresDentro, 'prestador', 'prestadores') : '',
   ].filter(Boolean);
   frases.push(dentro.length ? `Dentro do condomínio: ${dentro.join(' e ')}.` : 'Nenhum visitante ou prestador dentro.');
-  if (n.semSaida) frases.push(`${qtd(n.semSaida, 'pessoa', 'pessoas')} com a autorização terminada e sem saída registrada.`);
+  if (n.semSaida) frases.push(`Dessas pessoas, ${n.semSaida} com a autorização terminada e sem saída registrada.`);
   if (n.esperados) frases.push(`${qtd(n.esperados, 'pessoa esperada', 'pessoas esperadas')} nas próximas 12 horas.`);
   frases.push(
     n.encomendas
-      ? `${qtd(n.encomendas, 'encomenda aguardando', 'encomendas aguardando')} retirada${n.encomendasParadas ? `, ${n.encomendasParadas} há mais de 3 dias` : ''}.`
+      ? `${qtd(n.encomendas, 'encomenda aguardando', 'encomendas aguardando')} retirada${parte(n.encomendasParadas, n.encomendas, 'há mais de 3 dias')}.`
       : 'Nenhuma encomenda aguardando.',
   );
   frases.push(
     n.ocorrencias
-      ? `${qtd(n.ocorrencias, 'ocorrência aberta', 'ocorrências abertas')}${n.ocorrenciasVencidas ? `, ${n.ocorrenciasVencidas} com prazo vencido` : ''}.`
+      ? `${qtd(n.ocorrencias, 'ocorrência aberta', 'ocorrências abertas')}${parte(n.ocorrenciasVencidas, n.ocorrencias, 'com prazo vencido')}.`
       : 'Nenhuma ocorrência aberta.',
   );
   if (n.aparelhosFora) {
@@ -48,6 +55,9 @@ export const INSTRUCAO_TURNO =
 const POR_EXTENSO =
   /(?<!\p{L})(dois|duas|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|d[úu]zias?|dezenas?|centenas?|cem)(?!\p{L})/iu;
 
+/** "1 encomenda e outra…": conta a mesma coisa duas vezes sem errar nenhum algarismo. */
+const SOMA_ESCONDIDA = /(?<!\p{L})(outr[ao]s?|tamb[ée]m|al[ée]m|adiciona(l|is))(?!\p{L})/iu;
+
 /** O número colado no assunto tem de ser um dos números daquele assunto. */
 const ASSUNTOS: { re: RegExp; campos: (keyof NumerosTurno)[] }[] = [
   { re: /(\d+)\s+visitantes?/gi, campos: ['visitantesDentro'] },
@@ -61,7 +71,7 @@ const ASSUNTOS: { re: RegExp; campos: (keyof NumerosTurno)[] }[] = [
 /** Texto da IA aceito, ou null (vale o da regra fixa). */
 export function textoDaIaConferido(resposta: string | null | undefined, fatos: string, n: NumerosTurno): string | null {
   const texto = String(resposta ?? '').replace(/[*#`]/g, '').replace(/\s+/g, ' ').trim();
-  if (texto.length < 20 || texto.length > 700 || POR_EXTENSO.test(texto)) return null;
+  if (texto.length < 20 || texto.length > 700 || POR_EXTENSO.test(texto) || SOMA_ESCONDIDA.test(texto)) return null;
   const numeros = (s: string) => s.match(/\d+/g) ?? [];
   const permitidos = new Set(numeros(fatos));
   if (numeros(texto).some((x) => !permitidos.has(x))) return null;

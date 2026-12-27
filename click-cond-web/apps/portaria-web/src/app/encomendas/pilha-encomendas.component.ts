@@ -1,3 +1,4 @@
+import { chaveBloco } from '../shared/bloco-label.util';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -36,7 +37,7 @@ const JANELA_REENVIO_MS = 15 * 60_000;
 
 const texto = (v: string | null | undefined) => (v ?? '').trim();
 const rastreio = (v: string | null | undefined) => texto(v).replace(/\W/g, '').toUpperCase();
-const unidade = (apto: string | null | undefined, bloco: string | null | undefined) => `${texto(bloco)}|${texto(apto)}`;
+const unidade = (apto: string | null | undefined, bloco: string | null | undefined) => `${chaveBloco(bloco)}|${texto(apto)}`;
 
 /**
  * Gaveta "Várias de uma vez": uma foto da pilha vira uma lista. O porteiro confere, corrige e só então

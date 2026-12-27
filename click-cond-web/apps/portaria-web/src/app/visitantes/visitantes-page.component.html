@@ -579,7 +579,7 @@
 
             <!-- Nova visita: os dados são os do cadastro (somente leitura), nada a ler. -->
             @if (!novaVisitaPara()) {
-              <app-ler-prestador [imagem]="fotoCracha()" [resumo]="resumoCracha()" (camera)="iniciarCamera('cracha')" (lido)="aoLerPrestador($event)" />
+              <app-ler-prestador class="block" [imagem]="fotoCracha()" [resumo]="resumoCracha()" (camera)="iniciarCamera('cracha')" (lido)="aoLerPrestador($event)" />
             }
 
             <!-- Categorias -->

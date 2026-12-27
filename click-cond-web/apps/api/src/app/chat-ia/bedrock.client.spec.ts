@@ -137,6 +137,24 @@ describe('BedrockClient — caminho curto da portaria virtual', () => {
     expect(opcoes).toEqual({ signal: ac.signal, timeout: 5000, maxRetries: 0 });
   });
 
+  it('gerarCurto: modelo leve não liberado na conta (403/404) responde pelo modelo do app e não insiste no negado', async () => {
+    for (const status of [403, 404]) {
+      const { cliente, create } = montar();
+      create.mockRejectedValueOnce(Object.assign(new Error('not available for this account'), { status }));
+      expect(await cliente.gerarCurto('instrução', 'pergunta')).toBe('Mudanças das 8h às 18h.');
+      expect(await cliente.gerarCurto('instrução', 'outra')).toBe('Mudanças das 8h às 18h.');
+      const modelos = (create.mock.calls as unknown as any[][]).map(([c]) => c.model);
+      expect(modelos).toEqual([MODELO_PORTARIA, 'global.anthropic.claude-sonnet-4-6', 'global.anthropic.claude-sonnet-4-6']);
+    }
+  });
+
+  it('gerarCurto: outra falha (429, 5xx, prazo) não troca de modelo nem repete', async () => {
+    const { cliente, create } = montar();
+    create.mockRejectedValueOnce(Object.assign(new Error('lento'), { status: 429 }));
+    await expect(cliente.gerarCurto('instrução', 'pergunta')).rejects.toThrow('lento');
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it('gerarCurto com stop_reason refusal lança RecusaDoModeloError (o chamador decide a fala)', async () => {
     const { cliente, create } = montar();
     create.mockResolvedValueOnce({ content: [{ type: 'text', text: 'texto parcial' }], stop_reason: 'refusal' } as any);

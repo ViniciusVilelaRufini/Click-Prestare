@@ -110,6 +110,15 @@ describe('EncomendasService.lerEtiqueta', () => {
 });
 
 describe('casarMorador - correcoes', () => {
+  it('"Bloco A" no cadastro e "A" na etiqueta são o mesmo bloco', () => {
+    const ms = [
+      { nome: 'Maria Silva', apartamento: '106', bloco: 'Bloco A' },
+      { nome: 'Beto Lima', apartamento: '106', bloco: 'Bloco B' },
+    ];
+    expect(casarMorador(leitura({ nome: 'Fulano', apto: '106', bloco: 'A' }), ms)?.bloco).toBe('Bloco A');
+    expect(casarMorador(leitura({ nome: 'Beto Lima', apto: '106', bloco: 'b' }), ms)?.bloco).toBe('Bloco B');
+    expect(casarMorador(leitura({ nome: 'Beto Lima', apto: '106', bloco: 'A' }), ms)).toBeNull();
+  });
   it('mesmo apto em dois blocos sem bloco lido -> null; com bloco -> o do bloco', () => {
     const ms = [
       { nome: 'Ana', apartamento: '106', bloco: 'A' },
