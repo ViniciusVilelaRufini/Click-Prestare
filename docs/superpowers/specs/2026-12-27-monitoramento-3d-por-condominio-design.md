@@ -1,6 +1,6 @@
 # Monitoramento: 3D por condomínio, fácil de instalar
 
-**Estado:** aguardando a aprovação do dono (27/12/2026). Nada programado.
+**Estado:** aprovado pelo dono em 27/12/2026.
 
 ## Para quê
 
@@ -21,8 +21,7 @@ se um condomínio enxergar o 3D de outro.
    do piloto saíram com deriva e mesa duplicada, e área aberta tende a ser pior. Não pode ser a única forma de instalar.
 3. **IA monta a partir das câmeras**: quase sem trabalho, mas inventa o que não vê e erra distância.
 
-O dono descreveu o resultado que quer e não escolheu a técnica. O caminho 1 foi recomendado a ele e é o que este projeto
-detalha; a aprovação deste documento é que o confirma.
+O dono descreveu o resultado que quer; o caminho 1 foi recomendado a ele e confirmado na aprovação deste projeto.
 
 ## Módulo opcional
 
@@ -91,6 +90,9 @@ No 3D:
 - **3D:** `IdCamera` deixa de ser fixo e passa a ser o id do cadastro. As paredes sobem a partir das áreas desenhadas.
 - **Movimento, duas fontes:** o evento da própria câmera (24 h) acende a área; a análise da imagem no console dá o ponto
   exato, enquanto a tela está aberta.
+- **Preparado para sensores (ESP32, futuro, lembrado pelo dono):** ele quer usar ESP32 com Wi-Fi para perceber movimento onde
+  a câmera não pega. Por isso o movimento chega ao 3D como "área X, desde quando, vindo de qual fonte", e não como "câmera
+  X". Sensor acende a área; não dá posição exata nem diz quem é. O sensor em si não faz parte destas entregas.
 - **Peso no PC:** até 8 câmeras ao vivo ao mesmo tempo, com prioridade para as que têm movimento; as outras atualizam mais
   devagar. O número final sai da medição.
 - **O quarto do dono:** é o primeiro molde, no condomínio Boa Vista, com o visual detalhado que já tem. Usa o mesmo caminho
@@ -106,7 +108,7 @@ No 3D:
 
 ## Fora desta entrega
 
-Vídeo fora do PC da portaria, gravação, nome da pessoa na câmera IP, conserto automático de escaneamento ruim, câmeras
+Sensor ESP32 (só o 3D fica pronto para ele), vídeo fora do PC da portaria, gravação, nome da pessoa na câmera IP, conserto automático de escaneamento ruim, câmeras
 de marcas além de Intelbras/Dahua e Hikvision, montagem pelo celular.
 
 ## Entregas
