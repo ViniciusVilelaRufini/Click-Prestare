@@ -1,3 +1,5 @@
+import 'package:click/widgets/app/foto_perfil_voo.dart';
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/widgets/app/app_card.dart';
 import 'package:click/widgets/app/app_dialog.dart';
 import 'package:click/pages/shared/areas%20sociais/list_areas_sociais.dart';
@@ -42,6 +44,9 @@ import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
+import 'package:click/widgets/app/press_scale.dart';
+import 'package:click/widgets/app/entrada_cascata.dart';
+import 'package:click/widgets/app/voo_condominio.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -267,7 +272,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     }
   }
 
-  void _goToNext(dynamic item, {Widget? directPage, int aba = 0}) {
+  void _goToNext(dynamic item, {Widget? directPage, int aba = 0, String? etiquetaVoo, OrigemToque? origem}) {
     Singleton.instance.id_condominio = item["id"];
     Singleton.instance.apartamento = item["apto"] ?? '';
     Singleton.instance.id_apartamento = item["apto_id"] ?? -1;
@@ -282,7 +287,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     Singleton.instance.condominio_photo = (item["photo"] ?? '').toString();
 
     if (directPage != null) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => directPage))
+      Navigator.push(context, rotaDoToque(origem, (_) => directPage))
           .then((_) {
         if (mounted) _loadList().whenComplete(_carregarInterfone);
       });
@@ -307,20 +312,21 @@ class _ListCondomiumsState extends State<ListCondomiums> {
       );
     }
 
-    _push(condId, initialCond: condMap, initialSummary: _summary, initialTab: aba);
+    _push(condId, initialCond: condMap, initialSummary: _summary, initialTab: aba, etiquetaVoo: etiquetaVoo);
   }
 
-  void _push(int id, {Map<String, dynamic>? initialCond, Map<String, dynamic>? initialSummary, int initialTab = 0}) {
-    Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => MyCondominium(
-            id: id,
-            initialCond: initialCond,
-            initialSummary: initialSummary,
-            initialTab: initialTab,
-          ),
-        )).then((_) {
+  void _push(int id, {Map<String, dynamic>? initialCond, Map<String, dynamic>? initialSummary, int initialTab = 0, String? etiquetaVoo}) {
+    Widget tela(BuildContext _) => MyCondominium(
+          id: id,
+          initialCond: initialCond,
+          initialSummary: initialSummary,
+          initialTab: initialTab,
+          etiquetaVoo: etiquetaVoo,
+        );
+    // Pelo cartão, ele mesmo vira a capa; pelos outros caminhos, a troca comum.
+    final Route<dynamic> rota =
+        etiquetaVoo == null ? MaterialPageRoute(builder: tela) : RotaCondominio(builder: tela);
+    Navigator.push(context, rota).then((_) {
       if (mounted) _loadList().whenComplete(_carregarInterfone);
     });
   }
@@ -332,7 +338,9 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     return double.tryParse(value.toString().replaceAll(',', '.')) ?? 0;
   }
 
-  void _onDashboardTap(String module) {
+  /// [origem]: o atalho ou indicador tocado, que vira a tela. Com escolha de
+  /// condomínio no meio não vale: a tela não sai mais dele.
+  void _onDashboardTap(String module, [OrigemToque? origem]) {
     final type = getUserType();
 
     Widget? page;
@@ -343,7 +351,11 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     } else if (module == 'occurrences') {
       page = const ListOcorrencias();
     } else if (module == 'novo_visitante') {
-      page = ListVisitantes(allCondos: _list.isEmpty, abrirCadastro: true);
+      // Só o morador vai direto ao cadastro; os outros escolhem o tipo antes.
+      final direto = type == 'morador' && _list.length <= 1 ? origem : null;
+      if (direto != null) origem = direto.ocultaNaIda();
+      page = ListVisitantes(
+          allCondos: _list.isEmpty, abrirCadastro: true, origemCadastro: direto);
     } else if (module == 'visits' || module == 'inside_condo') {
       page = ListVisitantes(allCondos: _list.isEmpty);
     } else if (module == 'packages') {
@@ -355,7 +367,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
       if (cond == null) return;
       // Síndico: a unidade dele (não está na lista de condomínios) — abre a área direto.
       if (cond is Map && cond['sintetico'] == true) {
-        Navigator.push(context, MaterialPageRoute(builder: (_) => _paginaDoInterfone(cond)));
+        Navigator.push(context, rotaDoToque(origem, (_) => _paginaDoInterfone(cond)));
         return;
       }
       // Uma unidade só: direto. Várias: escolhe o condomínio e abre a dele.
@@ -366,21 +378,21 @@ class _ListCondomiumsState extends State<ListCondomiums> {
         });
         return;
       }
-      _goToNext(cond, directPage: _paginaDoInterfone(cond));
+      _goToNext(cond, directPage: _paginaDoInterfone(cond), origem: origem);
       return;
     }
 
     if (page == null) return;
 
     if (_list.isEmpty) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => page!)).then((_) {
+      Navigator.push(context, rotaDoToque(origem, (_) => page!)).then((_) {
         if (mounted) _loadList();
       });
       return;
     }
 
     if (_list.length == 1) {
-      _goToNext(_list.first, directPage: page);
+      _goToNext(_list.first, directPage: page, origem: origem);
     } else {
       _showCondominiumSelectionSheet(context, page);
     }
@@ -544,14 +556,14 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(
                           AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
-                      sliver: SliverToBoxAdapter(child: _buildCondominioList(context)),
+                      sliver: SliverToBoxAdapter(child: EntradaCascata(ordem: 3, child: _buildCondominioList(context))),
                     ),
                   if (!_isLoading && _errorMessage == null && _eventos.isNotEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(
                             AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
-                        child: _buildMeusEventos(context),
+                        child: EntradaCascata(ordem: 5, child: _buildMeusEventos(context)),
                       ),
                     ),
                   SliverToBoxAdapter(
@@ -565,7 +577,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: _buildFixedBottomNavigationBar(context),
+            child: BarraFixaNaTroca(child: _buildFixedBottomNavigationBar(context)),
           ),
         ],
       ),
@@ -575,13 +587,23 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   /// `.list`: itens colados, separados por 1px de line-100 e com contorno.
   /// Cada condomínio em um cartão de destaque próprio, com respiro entre eles.
   Widget _buildCondominioList(BuildContext context) {
+    // Duas entradas da mesma unidade não podem repetir a etiqueta do voo.
+    final usadas = <String>{};
+    final etiquetas = [
+      for (final c in _list)
+        () {
+          final e = LadoCondominio.etiquetaDe(c['id'], c['apto_id']);
+          return usadas.add(e) ? e : null;
+        }(),
+    ];
     return Column(
         children: [
           for (var i = 0; i < _list.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),
             _CondominioCard(
               item: _list[i],
-              onTap: () => _goToNext(_list[i]),
+              etiqueta: etiquetas[i],
+              onTap: () => _goToNext(_list[i], etiquetaVoo: etiquetas[i]),
               summary: _summary,
               isFirst: i == 0,
             ),
@@ -664,7 +686,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   /// preenchido ao entrar num condomínio. Aberto direto daqui, o chat
   /// respondia "id_condominio é obrigatório" a qualquer pergunta. Com um
   /// condomínio só, escolher por ele é óbvio; com vários, é preciso dizer qual.
-  void _abrirAssistente() {
+  void _abrirAssistente([OrigemToque? origem]) {
     if (Singleton.instance.id_condominio == null && _list.length == 1) {
       Singleton.instance.id_condominio = _list.first["id"];
     }
@@ -678,7 +700,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     }
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ChatIaPage()),
+      rotaDoToque(origem, (_) => const ChatIaPage()),
     ).then((_) => _loadList());
   }
 
@@ -690,8 +712,12 @@ class _ListCondomiumsState extends State<ListCondomiums> {
         alignment: Alignment.topCenter,
         child: Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: InkWell(
-            onTap: _abrirAssistente,
+          child: PontoDeAbertura(
+            cor: AppColors.brand,
+            icone: const Icon(PhosphorIcons.buildings),
+            corIcone: AppColors.onBrand,
+            builder: (_, origem) => PressScale(escala: 0.86, filete: false, child: InkWell(
+            onTap: () => _abrirAssistente(origem()),
             child: Container(
               width: 48,
               height: 48,
@@ -699,7 +725,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
               child: Icon(PhosphorIcons.buildings,
                   color: AppColors.onBrand, size: 22),
             ),
-          ),
+          ))),
         ),
       ),
     );
@@ -859,7 +885,14 @@ class _ListCondomiumsState extends State<ListCondomiums> {
         children: [
           Row(
             children: [
-              _buildAvatar(context, sw < 360 ? 40 : 44),
+              Semantics(
+                button: true,
+                label: getText('editar_infos'),
+                child: GestureDetector(
+                  onTap: _editProfile,
+                  child: FotoPerfilVoo(child: _buildAvatar(context, sw < 360 ? 40 : 44)),
+                ),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -891,9 +924,9 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             ],
           ),
           const SizedBox(height: 12),
-          _buildAtalhos(context),
+          EntradaCascata(ordem: 0, child: _buildAtalhos(context)),
           const SizedBox(height: 24),
-          _buildDashboard(context),
+          EntradaCascata(ordem: 2, child: _buildDashboard(context)),
           SizedBox(height: (_summary == null && _pendentesCount == 0) ? 0 : 24),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -919,14 +952,16 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   Widget _buildHeaderActions(BuildContext context, double lado) {
     Widget acao({
       required IconData icon,
-      required VoidCallback onPressed,
+      required void Function(OrigemToque? origem) onPressed,
       required String tooltip,
       Widget? badge,
     }) {
       final botao = Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: onPressed,
+        child: PontoDeAbertura(
+          icone: Icon(icon),
+          builder: (_, origem) => PressScale(escala: 0.86, filete: false, child: InkWell(
+          onTap: () => onPressed(origem()),
           child: Container(
             width: lado,
             height: lado,
@@ -935,7 +970,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             ),
             child: Icon(icon, color: AppColors.textPrimary(context), size: 18),
           ),
-        ),
+        ))),
       );
       if (badge == null) return botao;
       return Stack(clipBehavior: Clip.none, children: [botao, badge]);
@@ -946,17 +981,17 @@ class _ListCondomiumsState extends State<ListCondomiums> {
       children: [
         acao(
           icon: PhosphorIcons.pencilSimple,
-          onPressed: _editProfile,
+          onPressed: (_) => _editProfile(),
           tooltip: getText('editar_infos'),
         ),
         const SizedBox(width: 6),
         acao(
           icon: PhosphorIcons.bell,
           tooltip: 'Notificações',
-          onPressed: () {
+          onPressed: (origem) {
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const NotificacoesPage()),
+              rotaDoToque(origem, (_) => const NotificacoesPage()),
             ).then((_) {
               if (mounted) _carregarNaoLidas();
             });
@@ -988,7 +1023,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
         acao(
           icon: PhosphorIcons.signOut,
           tooltip: getText('lb_logout'),
-          onPressed: () async {
+          onPressed: (_) async {
             final ok = await showAppConfirmDialog(
               context,
               title: 'Sair da conta',
@@ -1054,13 +1089,18 @@ class _ListCondomiumsState extends State<ListCondomiums> {
           ? AppColors.onBrand.withValues(alpha: 0.65)
           : AppColors.textTertiary(context);
       return Expanded(
-        child: Material(
+        child: PontoDeAbertura(
+          cor: destaque ? AppColors.brand : null,
+          icone: Icon(icone),
+          corIcone: destaque ? AppColors.onBrand : AppColors.brandInk,
+          centroIcone: (t) => Offset(14 + 19, t.height / 2),
+          builder: (_, origem) => PressScale(escala: 0.94, corFilete: destaque ? AppColors.onBrand : null, child: Material(
           color: destaque ? AppColors.brand : AppColors.surface(context),
           shape: destaque
               ? const RoundedRectangleBorder()
               : RoundedRectangleBorder(side: BorderSide(color: AppColors.border(context))),
           child: InkWell(
-            onTap: () => _onDashboardTap(modulo),
+            onTap: () => _onDashboardTap(modulo, origem()),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
               child: Row(
@@ -1100,7 +1140,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
               ),
             ),
           ),
-        ),
+        ))),
       );
     }
 
@@ -1196,7 +1236,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Aguardando retirada',
                 icon: PhosphorIcons.package,
                 color: AppColors.warning,
-                onTap: () => _onDashboardTap('packages'),
+                onTap: (o) => _onDashboardTap('packages', o),
               ),
               _DashboardCard(
                 title: 'Visitantes Hoje',
@@ -1204,7 +1244,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Liberados hoje',
                 icon: PhosphorIcons.userList,
                 color: AppColors.primary,
-                onTap: () => _onDashboardTap('visits'),
+                onTap: (o) => _onDashboardTap('visits', o),
               ),
               _DashboardCard(
                 title: 'No Condomínio',
@@ -1212,7 +1252,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Presentes agora',
                 icon: PhosphorIcons.door,
                 color: AppColors.success,
-                onTap: () => _onDashboardTap('inside_condo'),
+                onTap: (o) => _onDashboardTap('inside_condo', o),
               ),
               _DashboardCard(
                 title: 'Ocorrências',
@@ -1220,7 +1260,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Abertas / Ativas',
                 icon: PhosphorIcons.warningCircle,
                 color: _sinalOuOk(_summary?['occurrences'], AppColors.error),
-                onTap: () => _onDashboardTap('occurrences'),
+                onTap: (o) => _onDashboardTap('occurrences', o),
               ),
             ])
           else if (type == 'sindico')
@@ -1231,7 +1271,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: '${_summary?['debts']?['count'] ?? 0} pendências',
                 icon: PhosphorIcons.money,
                 color: _sinalOuOk(_summary?['debts']?['count'], AppColors.error),
-                onTap: () => _onDashboardTap('debts'),
+                onTap: (o) => _onDashboardTap('debts', o),
               ),
               _DashboardCard(
                 title: 'Ocorrências',
@@ -1239,7 +1279,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Em aberto',
                 icon: PhosphorIcons.warningCircle,
                 color: _sinalOuOk(_summary?['occurrences'], AppColors.warning),
-                onTap: () => _onDashboardTap('occurrences'),
+                onTap: (o) => _onDashboardTap('occurrences', o),
               ),
             ])
           else if (type == 'morador')
@@ -1250,7 +1290,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Agendadas para hoje',
                 icon: PhosphorIcons.userList,
                 color: AppColors.primary,
-                onTap: () => _onDashboardTap('visits'),
+                onTap: (o) => _onDashboardTap('visits', o),
               ),
               _DashboardCard(
                 title: 'Encomendas',
@@ -1258,7 +1298,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                 subtitle: 'Aguardando retirada',
                 icon: PhosphorIcons.package,
                 color: AppColors.primary,
-                onTap: () => _onDashboardTap('packages'),
+                onTap: (o) => _onDashboardTap('packages', o),
               ),
             ]),
         ],
@@ -1269,14 +1309,16 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   /// Aviso de visita na portaria: `.card` com contorno line-200 e ponto de
   /// alerta. Antes era um bloco laranja com gradiente.
   Widget _buildPendentesBanner(BuildContext context) {
-    return Material(
+    return PontoDeAbertura(
+      estilo: EstiloAbertura.faixa,
+      builder: (_, origem) => PressScale(child: Material(
       color: AppColors.surface(context),
       shape: Border.all(color: AppColors.borderStrong(context)),
       child: InkWell(
         onTap: () {
           Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const PendentesVisitantePage()),
+            rotaDoToque(origem(), (_) => const PendentesVisitantePage()),
           ).then((_) {
             if (mounted) _carregarPendentes();
           });
@@ -1323,15 +1365,13 @@ class _ListCondomiumsState extends State<ListCondomiums> {
           ),
         ),
       ),
-    );
+    )));
   }
 
-  void _abrirHistoricoAcessos({int? destacarId}) {
+  void _abrirHistoricoAcessos({int? destacarId, OrigemToque? origem}) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => HistoricoAcessosPage(destacarId: destacarId),
-      ),
+      rotaDoToque(origem, (_) => HistoricoAcessosPage(destacarId: destacarId)),
     ).then((_) => _loadList());
   }
 
@@ -1483,14 +1523,16 @@ class _ListCondomiumsState extends State<ListCondomiums> {
 
     final foto = (e['foto'] ?? '').toString().trim();
     // Mesmo desenho das linhas de evento da portaria web.
-    return EventoLinha(
+    return PontoDeAbertura(
+      estilo: EstiloAbertura.faixa,
+      builder: (_, origem) => EventoLinha(
       nome: displayName,
       entrada: isEntrada,
       tipo: tag,
       hora: horaStr,
       foto: foto.isEmpty ? null : foto,
-      onTap: () => _abrirHistoricoAcessos(destacarId: id),
-    );
+      onTap: () => _abrirHistoricoAcessos(destacarId: id, origem: origem()),
+    ));
   }
 
   /// Formata a hora como "HH:mm" no fuso local do aparelho.
@@ -1619,7 +1661,7 @@ class _DashboardCard extends StatelessWidget {
   final String subtitle;
   final IconData icon;
   final Color color;
-  final VoidCallback onTap;
+  final void Function(OrigemToque? origem) onTap;
 
   const _DashboardCard({
     required this.title,
@@ -1634,10 +1676,14 @@ class _DashboardCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Cor só sinaliza: o primário (preto/branco) não ganha ponto.
     final sinal = color == AppColors.primary ? null : color;
-    return Material(
+    return PontoDeAbertura(
+      icone: Icon(icon),
+      corIcone: AppColors.brandInk,
+      centroIcone: (t) => Offset(t.width - 24, 24),
+      builder: (_, origem) => Material(
       color: AppColors.surface(context),
       child: InkWell(
-        onTap: onTap,
+        onTap: () => onTap(origem()),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -1688,7 +1734,7 @@ class _DashboardCard extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -1699,7 +1745,11 @@ class _CondominioCard extends StatelessWidget {
   final Map<String, dynamic>? summary;
   final bool isFirst;
 
+  /// Liga este cartão à capa da tela do condomínio (ver [LadoCondominio]).
+  final String? etiqueta;
+
   const _CondominioCard({
+    this.etiqueta,
     required this.item,
     required this.onTap,
     this.summary,
@@ -1727,7 +1777,36 @@ class _CondominioCard extends StatelessWidget {
       subtitleText = '$numBlocos $blocoText · $numAptos $aptoText';
     }
 
-    return Material(
+    final url = (item['photo'] ?? '').toString().trim();
+    final Widget foto = url.isNotEmpty && url != 'null'
+        ? Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _placeholder(context))
+        : _placeholder(context);
+    final nome = (item['nome'] ?? '').toString();
+    final estiloNome =
+        _bTxt(context, 16, lh: 22, w: FontWeight.w500, color: AppColors.textPrimary(context));
+    final detalhe = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          subtitleText,
+          style: _bTxt(context, 12, lh: 16, color: AppColors.textTertiary(context)),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 8),
+        _buildBadges(context),
+      ],
+    );
+
+    return LadoCondominio(
+      etiqueta: etiqueta,
+      capa: false,
+      nome: nome,
+      estiloNome: estiloNome,
+      foto: foto,
+      detalhe: detalhe,
+      child: PressScale(child: Material(
       type: MaterialType.transparency,
       child: Ink(
         decoration: cartaoDestaque(context),
@@ -1741,23 +1820,8 @@ class _CondominioCard extends StatelessWidget {
               left: 1,
               top: 3,
               bottom: 1,
-              width: 150,
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (r) => const LinearGradient(
-                  colors: [Colors.black, Colors.black, Colors.transparent],
-                  stops: [0, 0.45, 1],
-                ).createShader(r),
-                child: item['photo'] != null &&
-                        item['photo'].toString().trim().isNotEmpty &&
-                        item['photo'].toString() != 'null'
-                    ? Image.network(
-                        item['photo'].toString().trim(),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => _placeholder(context),
-                      )
-                    : _placeholder(context),
-              ),
+              width: MedidasCondominio.larguraFoto,
+              child: MascaraCondominio(t: 0, child: foto),
             ),
             Padding(
           padding: const EdgeInsets.fromLTRB(128, 18, 16, 18),
@@ -1768,22 +1832,8 @@ class _CondominioCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      item['nome'] ?? '',
-                      style: _bTxt(context, 16,
-                          lh: 22, w: FontWeight.w500, color: AppColors.textPrimary(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      subtitleText,
-                      style: _bTxt(context, 12,
-                          lh: 16, color: AppColors.textTertiary(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 8),
-                    _buildBadges(context),
+                    Text(nome, style: estiloNome, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    detalhe,
                   ],
                 ),
               ),
@@ -1800,6 +1850,7 @@ class _CondominioCard extends StatelessWidget {
         ),
         ),
       ),
+    )),
     );
   }
 

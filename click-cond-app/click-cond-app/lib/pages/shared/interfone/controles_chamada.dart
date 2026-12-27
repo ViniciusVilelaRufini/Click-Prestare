@@ -3,6 +3,7 @@ import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -65,7 +66,12 @@ class BotaoRedondoChamada extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
+                  PressScale(
+                    ativo: habilitado,
+                    escala: 0.88,
+                    filete: false,
+                    child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
                     key: idChave == null ? null : Key('$idChave-circulo'),
                     width: diametro,
                     height: diametro,
@@ -75,7 +81,7 @@ class BotaoRedondoChamada extends StatelessWidget {
                       border: Border.all(color: borda),
                     ),
                     child: Icon(icone, size: 28, color: AppColors.on(fundo)),
-                  ),
+                  )),
                   AppSpacing.gapSm,
                   Text(
                     rotulo,
@@ -246,6 +252,15 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
                 animation: _pos,
                 builder: (context, _) => Stack(
                   children: [
+                    // Rastro: a faixa se enche conforme o polegar anda.
+                    Positioned(
+                      key: const Key('deslizar-rastro'),
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: _pos.value * _curso,
+                      child: ColoredBox(color: destaque.withValues(alpha: 0.35)),
+                    ),
                     Positioned.fill(
                       child: Center(
                         child: Padding(

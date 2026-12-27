@@ -67,7 +67,7 @@ void main() {
           ligado: ligado,
           aoTocar: () {},
         )));
-        final d = tester.widget<Container>(find.byKey(const Key('b-circulo'))).decoration as BoxDecoration;
+        final d = tester.widget<AnimatedContainer>(find.byKey(const Key('b-circulo'))).decoration as BoxDecoration;
         return d.color;
       }
 
@@ -85,7 +85,7 @@ void main() {
         perigo: true,
         aoTocar: () {},
       )));
-      final d = tester.widget<Container>(find.byKey(const Key('b-circulo'))).decoration as BoxDecoration;
+      final d = tester.widget<AnimatedContainer>(find.byKey(const Key('b-circulo'))).decoration as BoxDecoration;
       expect(d.color, const Color(0xFFFF6B6B));
     });
 

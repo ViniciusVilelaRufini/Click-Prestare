@@ -158,6 +158,19 @@ void main() {
       expect(saidas, isEmpty);
     });
 
+    testWidgets('fala longa demais avisa sem enviar', (tester) async {
+      var enviadas = 0;
+      await abrir(tester, _DitadoFalso(), (_) async {
+        enviadas++;
+        return (rascunho: null, aviso: null, erro: null);
+      });
+      await tester.enterText(find.byType(TextFormField), 'a' * (tamanhoMaximoAviso + 1));
+      await tester.tap(find.byKey(const Key('btn-continuar-aviso')));
+      await tester.pumpAndSettle();
+      expect(find.text(textoAvisoLongo), findsOneWidget);
+      expect(enviadas, 0);
+    });
+
     testWidgets('fechar a folha para de ouvir', (tester) async {
       final ditado = _DitadoFalso();
       await abrir(tester, ditado, (_) async => (rascunho: null, aviso: null, erro: null));
@@ -224,6 +237,31 @@ void main() {
       expect(v['is_visitante'], isTrue);
       expect(v['dias_semana'], isNull);
       expect(v['data_inicio'], startsWith('2026-12-27 19:00'));
+    });
+
+    testWidgets('falar de novo sem o nome não deixa a pessoa anterior; o digitado fica', (tester) async {
+      const semNome = RascunhoAutorizacao(inicio: '27/12/2026 20:00', avisos: ['Não ouvi o nome.']);
+      final falas = [_paula, semNome, semNome];
+      await abrir(tester, null);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(MaterialApp(
+        home: NewVisitante(isEdit: false, avisarPorVoz: (_) async => falas.removeAt(0)),
+      ));
+      await tester.pumpAndSettle();
+      Future<void> falar() async {
+        await tester.tap(find.byKey(const Key('btn-avisar-por-voz')));
+        await tester.pumpAndSettle();
+      }
+
+      await falar();
+      expect(find.text('Paula'), findsOneWidget);
+      await falar();
+      expect(find.text('Paula'), findsNothing);
+      expect(find.text('Parentesco: irmã'), findsNothing);
+
+      await tester.enterText(find.byType(TextFormField).first, 'Carlos');
+      await falar();
+      expect(find.text('Carlos'), findsOneWidget);
     });
 
     testWidgets('outra unidade do morador; rascunho incompleto não deixa confirmar', (tester) async {

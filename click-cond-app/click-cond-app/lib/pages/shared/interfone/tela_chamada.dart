@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
@@ -14,6 +15,8 @@ import 'package:click/utils/log.dart';
 import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -119,6 +122,18 @@ Future<SessaoVoz> _conectarPadrao(DadosEntrada d, RTCVideoRenderer? video) => Si
 /// Compartilhamento do sistema (WhatsApp, SMS…) com o texto do PIN.
 Future<void> _compartilharPadrao(String texto) async {
   await SharePlus.instance.share(ShareParams(text: texto));
+}
+
+/// Nome do facial para o morador. Cadastrado só com o modelo ou o IP do aparelho
+/// ("INTELBRAS SS 3530 MF FACE W (.175)"), vira "Portão"; um nome de gente
+/// ("Entrada social") fica como está.
+String nomeDoPortao(String nome) {
+  final n = nome.trim();
+  final tecnico = RegExp(
+    r'intelbras|hikvision|dahua|control ?id|\bmf face\b|\(\.?\d{1,3}\)|\b\d{1,3}(\.\d{1,3}){3}\b',
+    caseSensitive: false,
+  );
+  return n.isEmpty || tecnico.hasMatch(n) ? 'Portão' : n;
 }
 
 String _nomeDoCondominioPadrao() => Singleton.instance.condominio_nome;
@@ -791,7 +806,7 @@ class TelaChamadaState extends State<TelaChamada> {
     final portao = _estado?.portao ?? widget.tituloInicial ?? '';
     if (_ligandoParaPortaria) return 'Portaria';
     if (_tipo == 'portaria_unidade') return 'Portaria';
-    return portao.isEmpty ? 'Interfone' : portao;
+    return portao.isEmpty ? 'Interfone' : nomeDoPortao(portao);
   }
 
   String get _rotuloFase {
@@ -831,7 +846,11 @@ class TelaChamadaState extends State<TelaChamada> {
     // claro — o vídeo é o centro e nada de fundo branco em volta.
     return Theme(
       data: AppTheme.dark(),
-      child: Builder(builder: _construir),
+      // Hora e bateria claras: o topo da tela é o vídeo ou o fundo escuro.
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Builder(builder: _construir),
+      ),
     );
   }
 
@@ -854,29 +873,26 @@ class TelaChamadaState extends State<TelaChamada> {
         backgroundColor: AppColors.bg(context),
         body: LayoutBuilder(
           builder: (context, limites) => SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: _VideoEControles(
+              alturaTela: limites.maxHeight,
+              minimoVideo: (limites.maxHeight * (sugestao == null ? 0.6 : 0.4)).clamp(160.0, 900.0),
               children: [
-                // Vídeo na largura toda, ~60% da altura (~40% com o visitante
+                // Vídeo na largura toda e em todo o espaço que os botões deixam
+                // livre, no mínimo ~60% da altura (~40% com o visitante
                 // ouvido pela IA, para o bloco caber). Altura própria: em tela
                 // baixa (ou fonte grande) o resto rola e o Encerrar nunca fica
                 // fora do alcance.
                 SizedBox(
                   key: const Key('interfone-video'),
-                  height: (limites.maxHeight * (sugestao == null ? 0.6 : 0.4)).clamp(160.0, 900.0),
-                  child: _areaDoVideo(context),
+                  child: _areaDoVideo(context, escuta: escuta),
                 ),
                 SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, AppSpacing.xl),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (escuta != null) ...[
-                          Align(alignment: Alignment.centerLeft, child: SeloEscuta(estado: escuta)),
-                          AppSpacing.gapMd,
-                        ],
                         if (sugestao == null && visitante != null) ...[
                           FaixaVisitante(nome: _visitanteNome!, motivo: _visitanteMotivo),
                           AppSpacing.gapXl,
@@ -1195,7 +1211,7 @@ class TelaChamadaState extends State<TelaChamada> {
     );
   }
 
-  Widget _areaDoVideo(BuildContext context) {
+  Widget _areaDoVideo(BuildContext context, {String? escuta}) {
     final v = _video;
     final comVideo = v != null && (_sessao?.temVideo.value ?? false);
     final foto = _estado?.fotoUrl;
@@ -1218,21 +1234,44 @@ class TelaChamadaState extends State<TelaChamada> {
         fit: StackFit.expand,
         children: [
           ClipRect(child: conteudo),
-          // Rodapé: degradê escuro com o portão e a unidade.
+          // Escurece de leve o alto, para o selo e a barra de status se lerem.
+          const Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              height: 120,
+              width: double.infinity,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x80000000), Color(0x00000000)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Rodapé: a imagem se dissolve no fundo da tela (sem corte seco), com
+          // o portão, a unidade e a escuta da IA.
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: DecoratedBox(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0x00000000), Color(0xCC000000)],
+                  stops: const [0, 0.55, 1],
+                  colors: [
+                    AppColors.bg(context).withValues(alpha: 0),
+                    AppColors.bg(context).withValues(alpha: 0.72),
+                    AppColors.bg(context),
+                  ],
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.huge, AppSpacing.xl, AppSpacing.lg),
+                padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 72, AppSpacing.xl, AppSpacing.sm),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -1243,11 +1282,21 @@ class TelaChamadaState extends State<TelaChamada> {
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.title(context).copyWith(color: Colors.white),
                     ),
-                    if (unidade.isNotEmpty) ...[
+                    if (unidade.isNotEmpty || escuta != null) ...[
                       AppSpacing.gapXs,
-                      Text(
-                        unidade,
-                        style: AppTypography.bodySecondary(context).copyWith(color: const Color(0xFFE0E0E0)),
+                      // Wrap: com fonte grande a escuta desce para a linha de baixo.
+                      Wrap(
+                        spacing: AppSpacing.md,
+                        runSpacing: AppSpacing.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (unidade.isNotEmpty)
+                            Text(
+                              unidade,
+                              style: AppTypography.bodySecondary(context).copyWith(color: const Color(0xFFE0E0E0)),
+                            ),
+                          if (escuta != null) SeloEscuta(estado: escuta),
+                        ],
                       ),
                     ],
                   ],
@@ -1360,6 +1409,60 @@ class TelaChamadaState extends State<TelaChamada> {
       ),
     );
   }
+}
+
+/// O vídeo em cima e os controles embaixo: o vídeo ocupa o que os controles
+/// deixam livre na tela, e nunca menos que [minimoVideo] (aí a tela rola).
+///
+/// Calculado num passo só: quando um aviso aparece, o vídeo cede na mesma hora
+/// e nenhum botão sai do alcance no meio do caminho.
+class _VideoEControles extends MultiChildRenderObjectWidget {
+  const _VideoEControles({required this.alturaTela, required this.minimoVideo, required super.children});
+  final double alturaTela;
+  final double minimoVideo;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _CaixaVideoEControles(alturaTela, minimoVideo);
+
+  @override
+  void updateRenderObject(BuildContext context, _CaixaVideoEControles caixa) => caixa
+    ..alturaTela = alturaTela
+    ..minimoVideo = minimoVideo
+    ..markNeedsLayout();
+}
+
+class _PosicaoVideoEControles extends ContainerBoxParentData<RenderBox> {}
+
+class _CaixaVideoEControles extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _PosicaoVideoEControles>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _PosicaoVideoEControles> {
+  _CaixaVideoEControles(this.alturaTela, this.minimoVideo);
+  double alturaTela;
+  double minimoVideo;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _PosicaoVideoEControles) child.parentData = _PosicaoVideoEControles();
+  }
+
+  @override
+  void performLayout() {
+    final largura = constraints.maxWidth;
+    final video = firstChild!, controles = lastChild!;
+    controles.layout(BoxConstraints.tightFor(width: largura), parentUsesSize: true);
+    final alturaVideo = math.max(minimoVideo, alturaTela - controles.size.height);
+    video.layout(BoxConstraints.tightFor(width: largura, height: alturaVideo));
+    (controles.parentData! as _PosicaoVideoEControles).offset = Offset(0, alturaVideo);
+    size = constraints.constrain(Size(largura, alturaVideo + controles.size.height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 /// Como o vídeo do facial ocupa a área: preencher (sem faixas pretas, corta
@@ -1629,7 +1732,7 @@ Future<void> ligarParaPortao(
       avisar(r.motivo == null ? 'Não foi possível ligar para o portão' : mensagemDaRecusa(r.motivo));
       return;
     }
-    final titulo = nomeFacial ?? 'Portão';
+    final titulo = nomeDoPortao(nomeFacial ?? '');
     try {
       await FlutterCallkitIncoming.startCall(CallKitParams(
         id: uuidDaChamada(dados.id),

@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/docs/new_contato.dart';
 import 'package:click/theme/app_colors.dart';
@@ -96,13 +97,17 @@ class _ListContatosPageState extends State<ListContatos> {
     return AppScaffold(
       title: getText('contatos_nav'),
       floatingActionButton: isSindico
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const NewContato()))
+                      rotaDoToque(origem(), (_) => const NewContato()))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

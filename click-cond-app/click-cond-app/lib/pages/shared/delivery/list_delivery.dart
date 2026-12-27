@@ -16,6 +16,7 @@ import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_scaffold.dart';
 import 'package:click/widgets/app/app_segmented_control.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -314,39 +315,6 @@ class _SummaryStrip extends StatelessWidget {
       );
 }
 
-/// Encolhe levemente (0.98) enquanto o dedo está sobre o card.
-class _PressScale extends StatefulWidget {
-  final Widget child;
-  const _PressScale({required this.child});
-
-  @override
-  State<_PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<_PressScale> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed != value) setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: AnimatedScale(
-        scale: _pressed ? 0.98 : 1,
-        duration: reduce ? Duration.zero : const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        child: widget.child,
-      ),
-    );
-  }
-}
-
 String _deliveryTitle(DeliveryModel delivery) => deliveryTitle(delivery);
 
 /// "Carlos · iFood · Portão social" (o que o entregador informou no portão).
@@ -540,7 +508,7 @@ class _DeliveryCard extends StatelessWidget {
       // excludeSemantics descarta o toque do InkWell: repete aqui.
       onTap: onTap,
       excludeSemantics: true,
-      child: _PressScale(
+      child: PressScale(
         child: Container(
           // Profundidade suave: sombra leve no claro, borda no escuro.
           decoration: BoxDecoration(
@@ -627,7 +595,7 @@ class _HistoryCard extends StatelessWidget {
       label: 'Entrega $title, $outcome, $meta',
       onTap: onTap,
       excludeSemantics: true,
-      child: _PressScale(
+      child: PressScale(
         child: Container(
           decoration: BoxDecoration(
             color: AppColors.surface(context),

@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/pages/shared/prestador%20de%20servico/new_prestador.dart';
 import 'package:click/pages/shared/visitantes/new_visitante.dart';
 import 'package:click/theme/app_colors.dart';
@@ -10,15 +11,19 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 /// Fluxo de "novo visitante" compartilhado pela aba Visitantes, pelo atalho
 /// LIBERAR da home e pelo botão flutuante. Síndico e funcionário escolhem entre
 /// visitante e prestador; morador vai direto para o formulário de visitante.
-Future<void> abrirCadastroVisitante(BuildContext context, {VoidCallback? onDone}) async {
+Future<void> abrirCadastroVisitante(BuildContext context, {VoidCallback? onDone, OrigemToque? origem}) async {
   final tipo = getUserType();
   if (tipo == 'funcionario' || tipo == 'sindico') {
+    await telaAssentada(context);
+    if (!context.mounted) return;
     showCadastrarVisitanteOuPrestadorSheet(context, onDone: onDone);
     return;
   }
   await Navigator.push(
     context,
-    MaterialPageRoute(builder: (_) => const NewVisitante(isEdit: false)),
+    origem == null
+        ? MaterialPageRoute(builder: (_) => const NewVisitante(isEdit: false))
+        : RotaAbertura(origem: origem, porCima: true, builder: (_) => const NewVisitante(isEdit: false)),
   );
   onDone?.call();
 }

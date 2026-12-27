@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/foto_perfil_voo.dart';
 import 'dart:io' as io;
 
 import 'package:click/controllers/controller_condominio.dart';
@@ -59,6 +60,7 @@ class _EditMoradorPageState extends State<EditMorador> {
   final txtExtra4 = TextEditingController();
 
   dynamic imageFile;
+  final _chaveFoto = GlobalKey();
   var changed = false;
 
   /// Resultado da prova de vida da última foto escolhida nesta tela.
@@ -236,7 +238,7 @@ class _EditMoradorPageState extends State<EditMorador> {
     return AppScaffold(
       title: getText('morador_nav_edit'),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? PerfilCarregando(chave: _chaveFoto, fundo: AppColors.surfaceElevated(context))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
@@ -245,7 +247,7 @@ class _EditMoradorPageState extends State<EditMorador> {
                   Center(
                     child: GestureDetector(
                       onTap: _selectPhoto,
-                      child: Stack(
+                      child: FotoPerfilVoo(key: _chaveFoto, child: Stack(
                         children: [
                           CircleAvatar(
                             radius: 52,
@@ -271,7 +273,7 @@ class _EditMoradorPageState extends State<EditMorador> {
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),

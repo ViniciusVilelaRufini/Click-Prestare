@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/assembleias/assembleia_helpers.dart';
 import 'package:click/pages/shared/assembleias/detail_assembleia.dart';
@@ -50,9 +51,9 @@ class _ListAssembleiasPageState extends State<ListAssembleias> {
     final grupos = separarAssembleias(list);
     final itens = <Widget>[
       if (grupos.abertas.isEmpty) _EstadoVazio(isSindico: isSindico),
-      for (final a in grupos.abertas) AssembleiaCard(item: a, onTap: () => _abrir(a)),
+      for (final a in grupos.abertas) _cartao(a),
       if (grupos.finalizadas.isNotEmpty) const _TituloSecao(texto: 'Finalizadas'),
-      for (final a in grupos.finalizadas) AssembleiaCard(item: a, onTap: () => _abrir(a)),
+      for (final a in grupos.finalizadas) _cartao(a),
     ];
     return ListView.separated(
       // Rolável para o "puxar para atualizar" funcionar no vazio.
@@ -64,8 +65,13 @@ class _ListAssembleiasPageState extends State<ListAssembleias> {
     );
   }
 
-  void _abrir(dynamic item) {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => DetailAssembleia(id: item['id'])))
+  Widget _cartao(dynamic a) => PontoDeAbertura(
+        estilo: EstiloAbertura.faixa,
+        builder: (_, origem) => AssembleiaCard(item: a, onTap: () => _abrir(a, origem())),
+      );
+
+  void _abrir(dynamic item, OrigemToque? origem) {
+    Navigator.push(context, rotaDoToque(origem, (_) => DetailAssembleia(id: item['id'])))
         .then((_) => loadList());
   }
 
@@ -79,14 +85,18 @@ class _ListAssembleiasPageState extends State<ListAssembleias> {
     return AppScaffold(
       title: getText('lb_assembleias'),
       floatingActionButton: isSindico
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewAssembleia(isEdit: false)))
+                      rotaDoToque(origem(), (_) => NewAssembleia(isEdit: false)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               tooltip: 'Nova assembleia',
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

@@ -8,6 +8,7 @@ import 'package:click/pages/singleton.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/local_storage.dart';
+import 'package:click/widgets/app/abas_animadas.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -136,8 +137,8 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const MaterialApp(home: MyCondominium(id: 22, initialTab: 1)));
     await tester.pumpAndSettle();
-    final abas = tester.widgetList<IndexedStack>(find.byType(IndexedStack))
-        .firstWhere((s) => s.children.length == 4);
+    final abas = tester.widget<AbasAnimadas>(find.byType(AbasAnimadas));
+    expect(abas.children, hasLength(4));
     expect(abas.index, 1);
     expect(find.byKey(const ValueKey('nav_home')), findsOneWidget);
   });

@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'dart:ui';
 import 'dart:async';
 import 'dart:convert';
@@ -40,6 +41,9 @@ class ListVisitantes extends StatefulWidget {
   /// Abre o fluxo de novo visitante assim que a tela aparece (atalho LIBERAR
   /// da home).
   final bool abrirCadastro;
+
+  /// Botão LIBERAR do início: ele vira direto o cadastro.
+  final OrigemToque? origemCadastro;
   /// Abre o detalhe deste visitante assim que a lista carrega (toque no card
   /// ao vivo depois da resposta). Fora da lista, fica só a lista.
   final int? abrirDetalhesId;
@@ -50,6 +54,7 @@ class ListVisitantes extends StatefulWidget {
     this.showFab = true,
     this.fabBottomInset = 0,
     this.abrirCadastro = false,
+    this.origemCadastro,
     this.abrirDetalhesId,
   });
   @override
@@ -95,7 +100,7 @@ class ListVisitantesPageState extends State<ListVisitantes> {
             getUserPermission('cadastrar_visitante') == 1;
         if (podeCadastrar) {
           abrirCadastroVisitante(context,
-              onDone: () => loadList(avisarErro: false));
+              origem: widget.origemCadastro, onDone: () => loadList(avisarErro: false));
         }
       });
     }

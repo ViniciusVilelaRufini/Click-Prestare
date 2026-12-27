@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/foto_perfil_voo.dart';
 import 'dart:io' as io;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -33,6 +34,7 @@ class EditSindico extends StatefulWidget {
 
 class _EditSindicoPageState extends State<EditSindico> {
   dynamic imageFile;
+  final _chaveFoto = GlobalKey();
   var _isLoading = false;
   var _isSaving = false;
   var changed = false;
@@ -209,7 +211,7 @@ class _EditSindicoPageState extends State<EditSindico> {
     return AppScaffold(
       title: getText('sindico_nav_edit'),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? PerfilCarregando(chave: _chaveFoto, fundo: AppColors.surfaceElevated(context))
           : SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
@@ -218,7 +220,7 @@ class _EditSindicoPageState extends State<EditSindico> {
                   Center(
                     child: GestureDetector(
                       onTap: _selectPhoto,
-                      child: Stack(
+                      child: FotoPerfilVoo(key: _chaveFoto, child: Stack(
                         children: [
                           CircleAvatar(
                             radius: 52,
@@ -250,7 +252,7 @@ class _EditSindicoPageState extends State<EditSindico> {
                             ),
                           ),
                         ],
-                      ),
+                      )),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xl),

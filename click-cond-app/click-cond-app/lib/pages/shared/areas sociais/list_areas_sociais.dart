@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'dart:async';
 
 import 'package:click/controllers/controller_generic.dart';
@@ -120,13 +121,17 @@ class _ListAreasSociaisPageState extends State<ListAreasSociais> {
     return AppScaffold(
         title: getText('lb_areas_sociais'),
         floatingActionButton: canAddArea
-            ? FloatingActionButton(
+            ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
                 onPressed: () => Navigator.push(context,
-                        MaterialPageRoute(builder: (_) => NewAreaSocial(isEdit: false)))
+                        rotaDoToque(origem(), (_) => NewAreaSocial(isEdit: false)))
                     .then((_) => loadAll(recarga: true)),
                 backgroundColor: AppColors.brand,
                 child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-              )
+              ))
             : null,
         body: Column(
           children: [

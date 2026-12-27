@@ -194,13 +194,29 @@ class _NewVisitantePageState extends State<NewVisitante> {
   /// Avisos do rascunho por voz; null = o formulário não veio de um.
   List<String>? _avisosVoz;
 
+  /// O que a última fala escreveu no formulário (ver [_trocarFalado]).
+  String? _nomeFalado, _obsFalada;
+
+  /// Falar de novo sem repetir o nome não pode deixar o da pessoa anterior no
+  /// formulário. O que o morador digitou à mão fica.
+  void _trocarFalado(TextEditingController campo, String? novo, String? anterior) {
+    if (novo != null) {
+      campo.text = novo;
+    } else if (anterior != null && campo.text == anterior) {
+      campo.text = '';
+    }
+  }
+
   /// Só preenche os campos. Autorizar continua sendo o botão do formulário.
   Future<void> _preencherPorVoz() async {
     final r = await widget.avisarPorVoz(context);
     if (r == null || !mounted) return;
     setState(() {
-      if (r.nome != null) txtNome.text = r.nome!;
-      if (r.parentesco != null) txtObs.text = 'Parentesco: ${r.parentesco}';
+      final obs = r.parentesco == null ? null : 'Parentesco: ${r.parentesco}';
+      _trocarFalado(txtNome, r.nome, _nomeFalado);
+      _trocarFalado(txtObs, obs, _obsFalada);
+      _nomeFalado = r.nome;
+      _obsFalada = obs;
       // Os dois juntos: um término antigo não vale para a chegada nova.
       txtDataInicio.text = r.inicio ?? '';
       txtDataTermino.text = r.termino ?? '';

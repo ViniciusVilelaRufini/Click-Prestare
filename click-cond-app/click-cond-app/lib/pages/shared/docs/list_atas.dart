@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/docs/new_document.dart';
 import 'package:click/theme/app_colors.dart';
@@ -82,13 +83,17 @@ class _ListAtasPageState extends State<ListAtas> {
     return AppScaffold(
       title: getText('docs_nav_atas'),
       floatingActionButton: isSindico
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewDocument(is_ata: true)))
+                      rotaDoToque(origem(), (_) => NewDocument(is_ata: true)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

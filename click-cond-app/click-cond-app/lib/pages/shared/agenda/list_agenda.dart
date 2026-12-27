@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/pages/shared/agenda/detail_agenda.dart';
 import 'package:click/pages/shared/agenda/new_agenda.dart';
@@ -45,13 +46,17 @@ class _ListAgendaPageState extends State<ListAgenda> {
     return AppScaffold(
       title: getText('lb_manut_programadas'),
       floatingActionButton: canAdd
-          ? FloatingActionButton(
+          ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
               onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => NewAgenda(isEdit: false)))
+                      rotaDoToque(origem(), (_) => NewAgenda(isEdit: false)))
                   .then((_) => loadList()),
               backgroundColor: AppColors.brand,
               child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-            )
+            ))
           : null,
       body: _isLoading
           ? ListView.separated(

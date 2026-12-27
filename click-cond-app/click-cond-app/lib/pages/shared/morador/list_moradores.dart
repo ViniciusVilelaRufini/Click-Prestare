@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/utils/rotulo_bloco.dart';
 import 'package:click/controllers/controller_generic.dart';
 import 'package:click/theme/app_colors.dart';
@@ -70,13 +71,17 @@ class _ListMoradoresPageState extends State<ListMoradores> {
             ? () => Navigator.pop(context)
             : () => setState(() => selectedBlock = null),
         floatingActionButton: canAdd
-            ? FloatingActionButton(
+            ? PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
                 onPressed: () => Navigator.push(context,
-                        MaterialPageRoute(builder: (_) => NewApto(isEdit: false)))
+                        rotaDoToque(origem(), (_) => NewApto(isEdit: false)))
                     .then((_) => loadList()),
                 backgroundColor: AppColors.brand,
                 child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-              )
+              ))
             : null,
         body: _isLoading
             ? ListView.separated(

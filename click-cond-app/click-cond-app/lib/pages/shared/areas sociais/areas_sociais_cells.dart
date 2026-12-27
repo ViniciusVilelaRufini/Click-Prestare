@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/pages/shared/areas%20sociais/area_social_detail.dart';
 import 'package:click/utils/localizable/localizable.dart';
 import 'package:click/widgets/cells/cell_area_social.dart';
@@ -29,14 +30,16 @@ class AreasSociaisCells extends StatelessWidget {
               ],
             ),
         for(var item in list) 
-          GestureDetector(
+          PontoDeAbertura(
+            estilo: EstiloAbertura.faixa,
+            builder: (_, origem) => GestureDetector(
               onTap: (){
-                Navigator.push(context,MaterialPageRoute(builder: (context) => AreaSocialDetail(myId: item['id'])),).then((_) {
+                Navigator.push(context,rotaDoToque(origem(), (context) => AreaSocialDetail(myId: item['id']))).then((_) {
                     reload();
                   })
                 ;},
               child: CellAreaSocial(item: item, hasArrow: true),
-            )
+            ))
         ]
       ),
     );

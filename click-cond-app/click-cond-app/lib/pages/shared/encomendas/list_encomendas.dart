@@ -19,6 +19,7 @@ import 'package:click/widgets/app/app_card.dart';
 import 'package:click/widgets/app/app_scaffold.dart';
 import 'package:click/widgets/app/app_segmented_control.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
+import 'package:click/widgets/app/press_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:intl/intl.dart';
@@ -1098,7 +1099,7 @@ class _EncomendaCard extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.zero,
-      child: _PressScale(
+      child: PressScale(
         child: Container(
           decoration: BoxDecoration(
             color: AppColors.surface(context),
@@ -1534,37 +1535,4 @@ class _UnitBadge extends StatelessWidget {
           ],
         ),
       );
-}
-
-/// Encolhe levemente (0.98) enquanto o dedo está sobre o card.
-class _PressScale extends StatefulWidget {
-  final Widget child;
-  const _PressScale({required this.child});
-
-  @override
-  State<_PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<_PressScale> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed != value) setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: AnimatedScale(
-        scale: _pressed ? 0.98 : 1,
-        duration: reduce ? Duration.zero : const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        child: widget.child,
-      ),
-    );
-  }
 }

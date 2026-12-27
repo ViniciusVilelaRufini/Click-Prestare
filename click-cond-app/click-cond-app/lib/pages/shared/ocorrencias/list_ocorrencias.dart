@@ -1,3 +1,4 @@
+import 'package:click/widgets/app/abertura_toque.dart';
 import 'package:click/pages/shared/ocorrencias/list_categorias_ocorrencia.dart';
 import 'package:click/pages/shared/ocorrencias/list_ocorrencias_todos.dart';
 import 'package:click/pages/shared/ocorrencias/new_ocorrencia.dart';
@@ -40,13 +41,17 @@ class _ListOcorrenciasPageState extends State<ListOcorrencias> {
                 ),
               ]
             : null,
-        floatingActionButton: FloatingActionButton(
+        floatingActionButton: PontoDeAbertura(
+              cor: AppColors.brand,
+              icone: const Icon(PhosphorIcons.plus),
+              corIcone: AppColors.onBrand,
+              builder: (_, origem) => FloatingActionButton(
           onPressed: () => Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const NewOcorrencia(isEdit: false)))
+                  rotaDoToque(origem(), (_) => const NewOcorrencia(isEdit: false)))
               .then((_) => setState(() => _versao++)),
           backgroundColor: AppColors.brand,
           child: Icon(PhosphorIcons.plus, color: AppColors.onBrand),
-        ),
+        )),
         body: Column(
           children: [
             Container(
