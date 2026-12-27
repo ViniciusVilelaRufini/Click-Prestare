@@ -6,7 +6,7 @@
 
 Nas palavras do dono: cada condomínio tem o seu modelo 3D; "algo plug and play"; quem monta é o implementador e "tem que
 ser fácil"; é para funcionar com câmera IP; com o 3D aberto, o porteiro consegue "visualizar a área onde estão as câmeras
-e detectar movimentos".
+e detectar movimentos". O 3D não pode ser descartado e "vai ser um módulo, se a pessoa vai querer ou não".
 
 **Dá certo se** um implementador que nunca viu a tela monta o 3D no dia da instalação, sem chamar ninguém, e o porteiro
 bate o olho e sabe em que lugar há movimento.
@@ -17,12 +17,20 @@ se um condomínio enxergar o 3D de outro.
 
 1. **Planta + câmeras** (seguido): o implementador envia a planta ou desenha as áreas e encaixa cada câmera tocando em 4
    pontos. Fácil de repetir. Onde nenhuma câmera vê, o 3D fica liso.
-2. **Escanear com o celular**: visual de foto, mas os escaneamentos do piloto saíram com deriva e mesa duplicada, e área
-   aberta tende a ser pior.
+2. **Escanear com o celular** (mantido, como visual detalhado por cima do caminho 1): cara de foto, mas os escaneamentos
+   do piloto saíram com deriva e mesa duplicada, e área aberta tende a ser pior. Não pode ser a única forma de instalar.
 3. **IA monta a partir das câmeras**: quase sem trabalho, mas inventa o que não vê e erra distância.
 
 O dono descreveu o resultado que quer e não escolheu a técnica. O caminho 1 foi recomendado a ele e é o que este projeto
 detalha; a aprovação deste documento é que o confirma.
+
+## Módulo opcional
+
+- "Monitoramento 3D" é contratado ou não por condomínio, ligado pela Prestare no CRM, como já é o Interfone. Nasce desligado.
+- **Sem o módulo:** câmeras, vídeo e avisos continuam como hoje, sem o 3D e sem a tela de montagem.
+- **Com o módulo:** todo condomínio monta o 3D por planta + câmeras. Quem quiser cara de foto acrescenta o escaneamento, que
+  se encaixa na mesma planta e nas mesmas câmeras. Sem ele, ou se ele sair ruim, o 3D da planta continua valendo.
+- Desligar o módulo esconde o 3D e guarda o que foi montado; religar traz de volta. A API também confere o módulo.
 
 ## O que existe hoje
 
@@ -48,6 +56,9 @@ No PC da portaria, em Monitoramento > Montar o 3D:
 - Trocou ou mexeu uma câmera: refaz só o passo 2 dela.
 - Pontos ruins (em linha, muito juntos, fora do chão) são recusados na hora, com o motivo em linguagem simples.
 - Câmera ainda não encaixada aparece na lista, com vídeo, mas fora do 3D. Um 3D incompleto já funciona.
+
+- **Escaneamento (opcional):** enviar o arquivo do celular e tocar nos mesmos pontos da planta para encaixar. A tela mostra
+  antes e depois, e ele escolhe se usa.
 
 ## O que o porteiro vê
 
@@ -83,20 +94,22 @@ No PC da portaria, em Monitoramento > Montar o 3D:
 
 ## Fora desta entrega
 
-Vídeo fora do PC da portaria, gravação, nome da pessoa na câmera IP, molde com cara de foto para todo condomínio, câmeras
+Vídeo fora do PC da portaria, gravação, nome da pessoa na câmera IP, conserto automático de escaneamento ruim, câmeras
 de marcas além de Intelbras/Dahua e Hikvision, montagem pelo celular.
 
 ## Entregas
 
-1. **3D por condomínio, protegido**, com o quarto no Boa Vista.
+1. **3D por condomínio, protegido e como módulo**, com o quarto no Boa Vista.
 2. **Montar o 3D:** desenho das áreas e encaixe das câmeras.
 3. **Movimento das câmeras IP no 3D.**
-4. **Prova em campo** com câmera IP de verdade. Antes dela, não prometer a clientes velocidade nem número de câmeras.
+4. **Escaneamento opcional.**
+5. **Prova em campo** com câmera IP de verdade. Antes dela, não prometer a clientes velocidade nem número de câmeras.
 
 ## Como sabemos que está pronto
 
 - Sem login, ou com login de outro condomínio, desenho, planta e molde são negados (teste automático e conferência no ar).
 - Com câmeras simuladas em posições conhecidas, o boneco cai a até 0,5 m do lugar certo no chão, até 10 m da câmera.
+- Sem o módulo, a API nega o 3D e o resto do Monitoramento funciona igual.
 - Trocar uma câmera não mexe no encaixe das outras.
 - Em campo: alguém que nunca viu a tela encaixa cada câmera em até 5 minutos.
 - 8 câmeras simuladas por 10 minutos sem travar o console.
