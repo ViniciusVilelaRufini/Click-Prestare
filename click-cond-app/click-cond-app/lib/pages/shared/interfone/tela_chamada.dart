@@ -16,6 +16,7 @@ import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -845,7 +846,11 @@ class TelaChamadaState extends State<TelaChamada> {
     // claro — o vídeo é o centro e nada de fundo branco em volta.
     return Theme(
       data: AppTheme.dark(),
-      child: Builder(builder: _construir),
+      // Hora e bateria claras: o topo da tela é o vídeo ou o fundo escuro.
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Builder(builder: _construir),
+      ),
     );
   }
 
