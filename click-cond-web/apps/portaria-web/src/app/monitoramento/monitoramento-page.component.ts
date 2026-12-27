@@ -12,18 +12,21 @@ import { Cena, IdCamera, Ponto } from './cena';
 import { LeituraCorpos, corposNaCena } from './corpo';
 import { DETECTOR_CORPO, DetectorCorpo } from './detector-corpo';
 import { EstadoCamera, ROTULO_ESTADO } from './fonte-camera';
+import { emPe, montarEsqueleto } from './esqueleto';
 import { FonteFacial } from './fonte-facial';
 import { FonteWebcam, lerWebcamSalva, salvarWebcam } from './fonte-webcam';
 import { AvisosMonitoramentoService } from './avisos/avisos.service';
 import { CamerasAvisosComponent } from './avisos/cameras-avisos.component';
 import { relogioVigia } from './avisos/relogio-vigia';
 import { VigiaService } from './avisos/vigia.service';
-import { MelhorCamera, PessoaNoLocal, agoraNoLocal, rastroNoPonto } from './agora-no-local';
+import { CameraDaPessoa, CameraPainelComponent } from './camera-painel.component';
+import { MelhorCamera, PessoaNoLocal, agoraNoLocal, pessoaNaCaixa } from './agora-no-local';
 import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
 import { Situacao3d, Vista, baixarMolde, lerVista, salvarVista } from './molde-do-local';
 import { OlhoRapido } from './olho-rapido';
 import { Rastro, Rastros } from './rastros';
 import { FonteDeQuadro, medidasDaFonte, nitidezDoRecorte, notaDoRosto, recortarRosto, serveParaNome } from './recorte-rosto';
+import { lerRoupa, lerRoupaDeLonge } from './roupa';
 import { Momento, RostoPainelComponent } from './rosto-painel.component';
 import { Desenho, chaoDaCamera } from './planta/desenho';
 import { CameraIpNaTela, FotosIp } from './planta/fotos-ip';
@@ -41,6 +44,8 @@ const SEM_AVISO_MS = 400;
 const MAX_MOVIMENTOS = 200;
 /** O melhor rosto de quem saiu some da memória da tela depois disto. */
 const GUARDA_ROSTO_MS = 60_000;
+const ROUPA_MS = 400;
+const ALTURA_PESSOA_M = 1.62;
 const NOME_CAMERA: Record<IdCamera, string> = { facial: 'Terminal facial', webcam: 'Webcam' };
 
 interface Movimento {
@@ -60,7 +65,7 @@ interface Movimento {
 @Component({
   selector: 'app-monitoramento-page',
   standalone: true,
-  imports: [DatePipe, Visao3dComponent, VisaoPlantaComponent, Montar3dComponent, RostoPainelComponent, CamerasAvisosComponent],
+  imports: [DatePipe, Visao3dComponent, VisaoPlantaComponent, Montar3dComponent, RostoPainelComponent, CameraPainelComponent, CamerasAvisosComponent],
   templateUrl: './monitoramento-page.component.html',
   styles: `.fora-da-vista { position: fixed; top: 0; left: -200vw; width: 100vw; }`,
 })
@@ -118,6 +123,11 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   readonly plantas = new Plantas(this.http, () => this.rota3d);
   /** Pelo nome, não pela classe: assim o 3D continua carregando só quando alguém o abre. */
   private readonly visaoPlanta = viewChild<VisaoPlantaComponent>('visaoPlanta');
+  private readonly visaoMolde = viewChild<Visao3dComponent>('visaoMolde');
+  /** O boneco clicado no 3D e a câmera aberta dele. */
+  readonly bonecoAberto = signal<{ id: number; camera?: string; titulo: string } | null>(null);
+  private readonly roupaLida = { facial: -Infinity, webcam: -Infinity };
+  private readonly telaRoupa = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
   private readonly movimentoIp = new Map<number, { leitor: MovimentoNaImagem; limpa: HTMLCanvasElement }>();
   private readonly telaMovimento = document.createElement('canvas');
   readonly camerasParaMontar = computed<CameraParaMontar[]>(() => [
@@ -245,11 +255,28 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.atualizarDestaque();
   }
 
-  /** Clique na visão unida. */
-  verRostoEm(cabeca: Ponto): void {
-    const cena = this.cena();
-    const r = cena && rastroNoPonto(cabeca, this.rastros.lista, cena);
-    const p = r && this.noLocal().find((x) => x.rastros.some((y) => y.id === r.id));
+  /** Clicaram num boneco do 3D: abre a câmera que está vendo a pessoa. */
+  verPessoa(id: number): void {
+    this.bonecoAberto.set({ id, titulo: 'Pessoa' });
+  }
+
+  private donoDoBoneco: PessoaNoLocal | null = null;
+  /** Lido a cada imagem pelo painel. A pessoa saiu: fica a última câmera que a viu. */
+  readonly cameraDoBoneco = (): CameraDaPessoa | null => {
+    const b = this.bonecoAberto();
+    if (!b) return null;
+    const onde = (this.visaoPlanta() ?? this.visaoMolde())?.quemVe(b.id, b.camera) ?? (b.camera ? { camera: b.camera, caixa: null } : null);
+    if (!onde) return null;
+    const { camera, caixa } = onde;
+    this.donoDoBoneco = caixa ? pessoaNaCaixa(this.noLocal(), camera, caixa) : null;
+    const nome = this.donoDoBoneco?.identidade ? this.donoDoBoneco.titulo : b.titulo;
+    if (camera !== b.camera || nome !== b.titulo) this.bonecoAberto.set({ ...b, camera, titulo: nome });
+    return { titulo: nome, camera: this.camerasParaMontar().find((c) => c.id === camera)?.nome ?? 'Câmera', fonte: this.imagemDe(camera), caixa, temRosto: !!this.donoDoBoneco };
+  };
+
+  verRostoDoBoneco(): void {
+    const p = this.donoDoBoneco;
+    this.bonecoAberto.set(null);
     if (p) this.verRosto(p);
   }
 
@@ -428,9 +455,11 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     ctx.drawImage(canvas, 0, 0, LARG_MOV, alt);
     const m = this.movimentoIp.get(id) ?? { leitor: new MovimentoNaImagem(), limpa: document.createElement('canvas') };
     this.movimentoIp.set(id, m);
-    const manchas = m.leitor.ler(ctx.getImageData(0, 0, LARG_MOV, alt).data, LARG_MOV, alt, performance.now());
+    const px = ctx.getImageData(0, 0, LARG_MOV, alt).data;
+    const manchas = m.leitor.ler(px, LARG_MOV, alt, performance.now());
     guardarSemGente(m.limpa, canvas, manchas);
-    visao.ler(e.andar, pesNoChao(manchas, e.camera, chaoDaCamera(this.desenho() as Desenho, e)));
+    const achados = pesNoChao(manchas, e.camera, chaoDaCamera(this.desenho() as Desenho, e));
+    visao.ler(e.andar, String(id), achados.map(({ mancha, pe: [x, z] }) => ({ esqueleto: { ...emPe([x, ALTURA_PESSOA_M, z]), roupa: lerRoupaDeLonge(px, LARG_MOV, alt, mancha) }, caixa: mancha })));
   }
 
   private corposNaPlanta(corpos: Record<IdCamera, LeituraCorpos | null>, d: Desenho): void {
@@ -444,8 +473,20 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
       };
       const so = { facial: null, webcam: null, [id]: corpos[id] };
       const achados = corposNaCena(so, { nome: '', sala, caixas: [], cameras: { facial: e.camera, webcam: e.camera }, molde: { malha: '', textura: '' } });
-      this.visaoPlanta()?.ler(e.andar, achados.map((p) => [p.p[0], p.p[2]]));
+      const px = achados.length ? this.imagemDaRoupa(id) : null;
+      const { width, height } = this.telaRoupa;
+      this.visaoPlanta()?.ler(e.andar, id, achados.map((p) => ({ esqueleto: { ...montarEsqueleto(p, e.camera), ...(px && { roupa: lerRoupa(px, width, height, p.corpo, null) }) }, caixa: p.corpo.caixa })));
     }
+  }
+
+  /** De tempos em tempos, a imagem da câmera para ler as cores da pessoa; null = ainda não é hora. */
+  private imagemDaRoupa(id: IdCamera): Uint8ClampedArray | null {
+    const agora = performance.now();
+    const ctx = agora - this.roupaLida[id] < ROUPA_MS ? null : this.telaRoupa.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    this.roupaLida[id] = agora;
+    ctx.drawImage(this.fonteDe(id), 0, 0, this.telaRoupa.width, this.telaRoupa.height);
+    return ctx.getImageData(0, 0, this.telaRoupa.width, this.telaRoupa.height).data;
   }
 
   /** O molde é pesado: só baixa quando alguém abre o 3D, e uma vez só. */

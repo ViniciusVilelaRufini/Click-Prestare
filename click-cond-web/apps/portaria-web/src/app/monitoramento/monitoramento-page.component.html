@@ -35,7 +35,7 @@
         @if (situacao3d()?.cena) { <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="trocarModelo()">Ver o molde detalhado</button> }
       </div>
       @defer {
-        <app-visao-planta #visaoPlanta [desenho]="d" [plantas]="plantas.enderecos()" [cameras]="camerasNoPalco" (camera)="verCamera($event)" />
+        <app-visao-planta #visaoPlanta [desenho]="d" [plantas]="plantas.enderecos()" [cameras]="camerasNoPalco" (camera)="verCamera($event)" (pessoa)="verPessoa($event)" />
       } @placeholder {
         <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
       }
@@ -66,7 +66,7 @@
         @if (desenho()) { <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="trocarModelo()">Ver a planta</button> }
       </div>
       @defer {
-        <app-visao-3d [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verRostoEm($event)" (camera)="verCamera($event)" />
+        <app-visao-3d #visaoMolde [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verPessoa($event)" (camera)="verCamera($event)" />
       } @placeholder {
         <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
       }
@@ -100,6 +100,10 @@
 
   @if (destaque(); as d) {
     <app-rosto-painel [titulo]="d.titulo" [camera]="d.camera" [rastro]="d.rastro" [fonte]="d.fonte" [momento]="d.momento" (fechar)="fecharRosto()" />
+  }
+
+  @if (bonecoAberto()) {
+    <app-camera-painel [ver]="cameraDoBoneco" (rosto)="verRostoDoBoneco()" (fechar)="bonecoAberto.set(null)" />
   }
 
   <!-- No 3D as câmeras continuam aqui, fora da vista: é a imagem delas que pinta o ambiente. -->

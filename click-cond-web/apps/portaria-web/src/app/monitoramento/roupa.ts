@@ -1,21 +1,27 @@
 import type { Corpo, PontoCorpo } from './corpo';
 import type { Cor3 } from './luz';
 
-/** Cores da roupa em luz neutra (linear, 0 a 1). Só a cor média de cada peça: nenhuma imagem da pessoa sai daqui. */
+/** Cores da pessoa em luz neutra (linear, 0 a 1). Só a cor média de cada parte: nenhuma imagem dela sai daqui. */
 export interface Roupa {
+  pele: Cor3;
+  cabelo: Cor3;
   camisa: Cor3;
   calca: Cor3;
   /** 0 = manga curta, 1 = comprida. */
   manga: number;
+  /** 0 = bermuda, 1 = calça comprida. */
+  perna: number;
 }
 
 const VISTO = 0.6;
 const PONTOS_MIN = 12;
 /** Peso de cada leitura nova: sombra passageira não troca a cor. */
 const PESO = 0.15;
+/** Enquanto a câmera não viu a pessoa: nem clara nem escura. */
+export const ROUPA_NEUTRA: Roupa = { pele: [0.56, 0.43, 0.345], cabelo: [0.03, 0.024, 0.02], camisa: [0.3, 0.32, 0.35], calca: [0.05, 0.055, 0.07], manga: 0, perna: 1 };
 const CALCA_PADRAO: Cor3 = [0.05, 0.055, 0.07];
-/** Pontos do detector: ombros, quadris, joelhos, cotovelos e punhos. */
-const [OMBRO, COTOVELO, PUNHO, QUADRIL, JOELHO] = [11, 13, 15, 23, 25];
+/** Pontos do detector: ombros, quadris, joelhos, tornozelos, cotovelos e punhos. */
+const [OMBRO, COTOVELO, PUNHO, QUADRIL, JOELHO, TORNOZELO] = [11, 13, 15, 23, 25, 27];
 
 /** Um rosto em luz normal, bem no meio dos tons de pele, e até quantas vezes mais escuro ele pode ser sem que falte luz. */
 const ROSTO: Cor3 = [0.4, 0.22, 0.16];
@@ -65,7 +71,8 @@ export function lerRoupa(px: Uint8ClampedArray, larg: number, alt: number, { pon
   const meio = (a: number, b: number) => entre(em(a), em(b), 0.5);
   const [NARIZ, OLHO_E, OLHO_D, BOCA_E, BOCA_D] = [0, 2, 5, 9, 10];
   const face = [NARIZ, OLHO_E, OLHO_D, BOCA_E, BOCA_D];
-  const { luz, forca } = luzNaPessoa(face.every(v) ? cor(face.flatMap((a) => face.map((b) => meio(a, b)))) : null);
+  const rosto = face.every(v) ? cor(face.flatMap((a) => face.map((b) => meio(a, b)))) : null;
+  const { luz, forca } = luzNaPessoa(rosto);
   // No escuro a câmera exagera a cor: parte dela volta para o cinza.
   const pronta = (c: Cor3) => {
     const clara = c.map((x, k) => x * luz[k]) as Cor3;
@@ -74,6 +81,17 @@ export function lerRoupa(px: Uint8ClampedArray, larg: number, alt: number, { pon
   };
 
   const r: Partial<Roupa> = {};
+  if (rosto) {
+    // Com pouca luz a cor lida não é a da pessoa: vale mais a neutra do que uma errada.
+    const certa = (c: Cor3, neutra: Cor3) => pronta(c).map((x, k) => x + (neutra[k] - x) * Math.min(1, forca / 0.4)) as Cor3;
+    r.pele = certa(rosto, ROUPA_NEUTRA.pele);
+    // Logo acima da testa, na direção em que a cabeça está. Careca ou de boné: a cor é a de lá.
+    const [olhos, boca] = [meio(OLHO_E, OLHO_D), meio(BOCA_E, BOCA_D)];
+    const [sx, sy] = [olhos[0] - boca[0], olhos[1] - boca[1]];
+    const lado = [em(OLHO_E)[0] - em(OLHO_D)[0], em(OLHO_E)[1] - em(OLHO_D)[1]];
+    const alto = cor([1.15, 1.3, 1.45].flatMap((k) => [-0.4, -0.2, 0, 0.2, 0.4].map((l): Lugar => [olhos[0] + sx * k + lado[0] * l, olhos[1] + sy * k + lado[1] * l])));
+    if (alto) r.cabelo = certa(alto, ROUPA_NEUTRA.cabelo);
+  }
   let camisa: Cor3 | null = null;
   if (v(OMBRO) && v(OMBRO + 1)) {
     const peito: Lugar[] = [];
@@ -87,6 +105,10 @@ export function lerRoupa(px: Uint8ClampedArray, larg: number, alt: number, { pon
   const pernas = [0, 1].filter((s) => v(QUADRIL + s) && v(JOELHO + s));
   const calca = cor(pernas.flatMap((s) => faixa(QUADRIL + s, JOELHO + s, 0.35, 0.85)));
   if (calca) r.calca = pronta(calca);
+  const canelas = pernas.filter((s) => v(TORNOZELO + s));
+  const canela = cor(canelas.flatMap((s) => faixa(JOELHO + s, TORNOZELO + s, 0.3, 0.7)));
+  // Bota ou meia também muda a cor da canela: bermuda, só se ela lembra mais a pele que a calça.
+  if (canela && calca) r.perna = longe(canela, calca) > 0.22 && (!rosto || longe(canela, rosto) < longe(canela, calca)) ? 0 : 1;
   const bracos = [0, 1].filter((s) => v(COTOVELO + s));
   // Punho fora do quadro (sentado à mesa): o cotovelo já diz se a manga é curta.
   const braco = cor(bracos.flatMap((s) => (v(PUNHO + s) ? faixa(COTOVELO + s, PUNHO + s, 0.2, 0.65) : faixa(OMBRO + s, COTOVELO + s, 0.85, 1))));
@@ -102,8 +124,34 @@ function longe(a: Cor3, b: Cor3): number {
 
 /** Junta a leitura nova ao que já se sabia. Sem camisa vista ainda, continua sem roupa conhecida. */
 export function juntarRoupa(antes: Roupa | undefined, nova: Partial<Roupa> | undefined): Roupa | undefined {
-  if (!nova?.camisa) return antes;
-  if (!antes) return { camisa: nova.camisa, calca: nova.calca ?? CALCA_PADRAO, manga: nova.manga ?? 0 };
+  if (!nova || (!antes && !nova.camisa)) return antes;
+  if (!antes) return { ...ROUPA_NEUTRA, calca: CALCA_PADRAO, ...nova };
+  // Visto pela primeira vez, vai aos poucos do neutro para a cor certa.
   const rumo = (a: Cor3, b?: Cor3) => (b ? (a.map((v, i) => v + (b[i] - v) * PESO) as Cor3) : a);
-  return { camisa: rumo(antes.camisa, nova.camisa), calca: rumo(antes.calca, nova.calca), manga: antes.manga + ((nova.manga ?? antes.manga) - antes.manga) * PESO };
+  const numero = (a: number, b?: number) => a + ((b ?? a) - a) * PESO;
+  return {
+    pele: rumo(antes.pele, nova.pele),
+    cabelo: rumo(antes.cabelo, nova.cabelo),
+    camisa: rumo(antes.camisa, nova.camisa),
+    calca: rumo(antes.calca, nova.calca),
+    manga: numero(antes.manga, nova.manga),
+    perna: numero(antes.perna, nova.perna),
+  };
+}
+
+/** De longe, só o movimento: a cor do alto do corpo é a camisa; a do meio para baixo, a calça. `m` vai de 0 a 1 no quadro. */
+export function lerRoupaDeLonge(px: Uint8ClampedArray, larg: number, alt: number, m: { esq: number; topo: number; dir: number; base: number }): Partial<Roupa> {
+  const cor = (de: number, ate: number): Cor3 | undefined => {
+    const canais: number[][] = [[], [], []];
+    const faixa = (a: number, b: number, k: number) => a + (b - a) * k;
+    for (let y = Math.floor(faixa(m.topo, m.base, de) * alt); y < faixa(m.topo, m.base, ate) * alt; y++)
+      for (let x = Math.floor(faixa(m.esq, m.dir, 0.35) * larg); x < faixa(m.esq, m.dir, 0.65) * larg; x++) {
+        const i = (y * larg + x) * 4;
+        if (x >= 0 && y >= 0 && x < larg && y < alt) canais.forEach((c, k) => c.push(px[i + k]));
+      }
+    if (canais[0].length < 4) return undefined;
+    return canais.map((c) => Math.min(0.8, Math.max(0.02, (c.sort((a, b) => a - b)[c.length >> 1] / 255) ** 2.2))) as Cor3;
+  };
+  const [camisa, calca] = [cor(0.22, 0.42), cor(0.55, 0.78)];
+  return { ...(camisa && { camisa }), ...(calca && { calca }) };
 }

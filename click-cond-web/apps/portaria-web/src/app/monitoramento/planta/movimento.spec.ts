@@ -21,7 +21,7 @@ function quadro(coisas: { x: number; z: number; alt?: number; larg?: number }[],
 describe('movimento na câmera IP', () => {
   let m: Movimento;
   let t: number;
-  const ler = (...a: Parameters<typeof quadro>) => pesNoChao(m.ler(quadro(...a), W, H, (t += 350)), camera, chao);
+  const ler = (...a: Parameters<typeof quadro>) => pesNoChao(m.ler(quadro(...a), W, H, (t += 350)), camera, chao).map((a) => a.pe);
   beforeEach(() => {
     m = new Movimento();
     t = 0;

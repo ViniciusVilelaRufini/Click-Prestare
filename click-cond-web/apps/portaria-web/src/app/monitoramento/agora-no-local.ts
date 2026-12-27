@@ -1,5 +1,6 @@
-import { Cena, IdCamera, Ponto, noQuadroDaCamera, posicaoDoRosto } from './cena';
+import { Cena, IdCamera, posicaoDoRosto } from './cena';
 import { Identidade, Identidades, textoDaIdentidade } from './identidades';
+import { Caixa } from './quem-ve';
 import { Rastro } from './rastros';
 import { deFrente } from './recorte-rosto';
 
@@ -69,13 +70,11 @@ export class MelhorCamera {
   }
 }
 
-/** Quem foi clicado na visão unida: o rastro cuja cabeça está onde a câmera dele vê aquele ponto. */
-export function rastroNoPonto(cabeca: Ponto, rastros: Rastro[], cena: Cena): Rastro | null {
-  const perto = rastros
-    .flatMap((r) => {
-      const q = noQuadroDaCamera(cabeca, cena.cameras[r.camera]);
-      return q ? [{ r, d: Math.hypot(q[0] - r.cabeca.x, ((q[1] - r.cabeca.y) * 9) / 16) / Math.max(0.05, r.cabeca.larg) }] : [];
-    })
-    .sort((a, b) => a.d - b.d)[0];
-  return perto && perto.d < 2.5 ? perto.r : null;
+/** De quem é a pessoa que esta câmera vê dentro de `caixa`: a linha da lista cuja cabeça está ali. */
+export function pessoaNaCaixa(lista: PessoaNoLocal[], camera: string, caixa: Caixa): PessoaNoLocal | null {
+  const meio = (caixa.esq + caixa.dir) / 2;
+  const longe = (p: PessoaNoLocal) =>
+    Math.min(...p.rastros.filter((r) => r.camera === camera && r.cabeca.x > caixa.esq - 0.02 && r.cabeca.x < caixa.dir + 0.02 && r.cabeca.y > caixa.topo - 0.05 && r.cabeca.y < caixa.base).map((r) => Math.abs(r.cabeca.x - meio)), Infinity);
+  const p = [...lista].sort((a, b) => longe(a) - longe(b))[0];
+  return p && longe(p) < Infinity ? p : null;
 }

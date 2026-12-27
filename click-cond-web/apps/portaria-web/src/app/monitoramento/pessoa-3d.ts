@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { JUNTA, PessoaAcompanhada, TOTAL_JUNTAS } from './esqueleto';
 import { Cor3 } from './luz';
 import { escalaDoManequim, posar } from './manequim';
-import type { Roupa } from './roupa';
+import { Passada } from './passada';
+import { ROUPA_NEUTRA } from './roupa';
 
 const VERTICE = `
 varying vec3 vPos;
@@ -26,7 +27,7 @@ float ovo(vec3 q, vec3 c, vec3 r) { q -= c; float a = length(q / r); return a * 
 
 /** Luz de estúdio: tecido fosco, pele com um leve brilho. `so` é a distância até a superfície. */
 const ACABAMENTO = `
-const vec3 PELE = vec3(0.560, 0.430, 0.345);
+uniform vec3 corDaPele;
 float escondido(vec3 p, vec3 n) {
   float s = 0.0; float k = 1.0;
   for (int i = 1; i <= 4; i++) { float h = 0.016 * float(i) * e; s += (h - so(p + n * h)) * k; k *= 0.72; }
@@ -58,11 +59,11 @@ void pintar(vec3 c, float borda, vec3 p) {
 }`;
 
 /**
- * Pessoa vestida (campo de distância): pele neutra, camiseta, calça e tênis, nas cores que a câmera viu. Os volumes se
+ * Pessoa vestida (campo de distância): pele, cabelo, camiseta, calça e tênis, nas cores que a câmera viu. Os volumes se
  * fundem nas juntas, então dobrar o braço ou sentar não abre vão. Rosto sem traço de ninguém.
  */
 const FRAGMENTO = `${FORMAS}
-uniform float dentro; uniform vec3 j[${TOTAL_JUNTAS}]; uniform vec3 camisa; uniform vec3 calca; uniform float manga;
+uniform float dentro; uniform vec3 j[${TOTAL_JUNTAS}]; uniform vec3 camisa; uniform vec3 calca; uniform float manga; uniform float perna; uniform vec3 corDoCabelo;
 vec3 L, U, F, H, hL, hU, hF, om, ba;
 void eixos() {
   om = 0.5 * (j[2] + j[3]); ba = 0.5 * (j[10] + j[11]);
@@ -119,9 +120,14 @@ vec4 corpo(vec3 p) {
     mg = min(mg, membro(p, o - U * 0.004 * e, k, 0.0545, 0.0520, 0.0040, manga > 0.5 ? 1.0 : 0.66));
     if (manga > 0.5) mg = uni(mg, membro(p, k, m, 0.0490, 0.0360, 0.0040, 0.95), 0.024 * e);
     vec3 a = s == 0 ? j[10] : j[11]; vec3 c = s == 0 ? j[12] : j[13]; vec3 z0 = s == 0 ? j[14] : j[15]; vec3 d = s == 0 ? j[16] : j[17];
-    float perna = uni(membro(p, a, c, 0.0800, 0.0630, 0.0075, 1.0), membro(p, c, z0, 0.0620, 0.0520, 0.0035, 0.97), 0.030 * e);
+    float tecido;
+    if (perna > 0.5) tecido = uni(membro(p, a, c, 0.0800, 0.0630, 0.0075, 1.0), membro(p, c, z0, 0.0620, 0.0520, 0.0035, 0.97), 0.030 * e);
+    else {
+      tecido = membro(p, a, c, 0.0800, 0.0730, 0.0075, 0.93); // bermuda, até acima do joelho
+      pele = min(pele, uni(membro(p, mix(a, c, 0.6), c, 0.0600, 0.0520, 0.0, 1.0), membro(p, c, z0, 0.0520, 0.0340, 0.0140, 1.0), 0.024 * e));
+    }
     // As coxas se encostam sem virar uma só: junta forte com o quadril, fraca entre si.
-    pano = uni(pano, perna, s == 0 ? 0.040 * e : 0.030 * e);
+    pano = uni(pano, tecido, s == 0 ? 0.040 * e : 0.030 * e);
     // Tênis: calcanhar, peito do pé e ponta, com a sola reta.
     vec3 cn = normalize(z0 - c); vec3 fr = d - z0; fr.y = min(fr.y, 0.0); vec3 z = normalize(fr); vec3 lz = normalize(cross(cn, z) + vec3(1e-4)); vec3 up = cross(z, lz); if (dot(up, cn) > 0.0) up = -up;
     vec3 so0 = z0 - up * 0.040 * e;
@@ -167,7 +173,7 @@ void main() {
   roupa = mix(roupa, vec3(0.62, 0.62, 0.60), smoothstep(-suave, suave, pano - d.w));
   float pele = smoothstep(-suave, suave, min(pano, d.w) - d.x);
   float fio = smoothstep(-suave, suave, min(min(pano, d.w), d.x) - cabelo(p));
-  pintar(acabar(p, n, r, mix(mix(roupa, PELE, pele), vec3(0.030, 0.024, 0.020), fio), pele * (1.0 - fio)), borda, p);
+  pintar(acabar(p, n, r, mix(mix(roupa, corDaPele, pele), corDoCabelo, fio), pele * (1.0 - fio)), borda, p);
 }`;
 
 /** A mão fica num objeto só dela: dentro do corpo, os dedos deixariam o programa da placa de vídeo pesado demais. */
@@ -209,19 +215,16 @@ void main() {
   if (borda < 0.02) discard;
   vec3 p = cameraPosition + r * tm; vec2 h = vec2(1.0, -1.0) * 0.0010;
   vec3 n = normalize(h.xyy * so(p + h.xyy) + h.yyx * so(p + h.yyx) + h.yxy * so(p + h.yxy) + h.xxx * so(p + h.xxx));
-  pintar(acabar(p, n, r, PELE, 1.0), borda, p);
+  pintar(acabar(p, n, r, corDaPele, 1.0), borda, p);
 }`;
 
 const SOMBRA = `
 varying vec2 vUv; uniform float presenca;
 void main() { float d = length(vUv - 0.5) * 2.0; gl_FragColor = vec4(0.0, 0.0, 0.0, 0.42 * presenca * smoothstep(1.0, 0.1, d)); }`;
 
-/** Enquanto a câmera não viu a roupa. */
-const ROUPA_NEUTRA: Roupa = { camisa: [0.3, 0.32, 0.35], calca: [0.05, 0.055, 0.07], manga: 0 };
-
 type Volume = THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>;
 
-/** Uma pessoa na cena, que repete os movimentos dela. Da câmera vem só a cor da roupa: nenhuma imagem da pessoa é usada. */
+/** Uma pessoa na cena, que repete os movimentos dela. Da câmera vêm só as cores dela: nenhuma imagem da pessoa é usada. */
 export class Pessoa3d {
   readonly grupo = new THREE.Group();
   /** Juntas do manequim desenhado, em metros na cena. */
@@ -233,7 +236,9 @@ export class Pessoa3d {
     e: { value: 1 },
     luz: { value: new THREE.Vector3(1, 1, 1) },
     destaque: { value: 0 },
+    corDaPele: { value: new THREE.Vector3() },
   };
+  private readonly passada = new Passada();
   private readonly corpo: Volume;
   private readonly maos: Volume[];
   private readonly sombra: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -245,7 +250,7 @@ export class Pessoa3d {
       return m;
     };
     const v = () => ({ value: new THREE.Vector3() });
-    this.corpo = volume(FRAGMENTO, { dentro: { value: 0 }, camisa: v(), calca: v(), manga: { value: 0 }, j: { value: Array.from({ length: TOTAL_JUNTAS }, () => new THREE.Vector3()) } }, 2, THREE.FrontSide);
+    this.corpo = volume(FRAGMENTO, { dentro: { value: 0 }, camisa: v(), calca: v(), corDoCabelo: v(), manga: { value: 0 }, perna: { value: 1 }, j: { value: Array.from({ length: TOTAL_JUNTAS }, () => new THREE.Vector3()) } }, 2, THREE.FrontSide);
     this.maos = [-1, 1].map((dir) => volume(FRAGMENTO_MAO, { dir: { value: dir }, punho: v(), base: v(), polegar: v() }, 3, THREE.BackSide));
     this.sombra = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
@@ -258,7 +263,7 @@ export class Pessoa3d {
   }
 
   atualizar(p: PessoaAcompanhada, luz: Cor3, destacada: boolean, camera: THREE.PerspectiveCamera, alturaPx: number): void {
-    const juntas = (this.juntas = posar(p.esqueleto));
+    const juntas = (this.juntas = posar(this.passada.mexer(p.esqueleto, performance.now())));
     const escala = escalaDoManequim(p.esqueleto);
     const c = this.comuns;
     c.projecao.value.copy(camera.projectionMatrix);
@@ -273,6 +278,9 @@ export class Pessoa3d {
     u['camisa'].value.set(...roupa.camisa);
     u['calca'].value.set(...roupa.calca);
     u['manga'].value = roupa.manga;
+    u['perna'].value = roupa.perna;
+    u['corDoCabelo'].value.set(...roupa.cabelo);
+    c.corDaPele.value.set(...roupa.pele);
     const vetores = u['j'].value as THREE.Vector3[];
     juntas.forEach((j, i) => vetores[i].set(...j));
     this.maos.forEach((m, s) => {

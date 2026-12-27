@@ -20,7 +20,7 @@ jest.mock('./recorte-rosto', () => ({
 // O three só existe como módulo ES e pede WebGL: a visão 3D é conferida no navegador.
 jest.mock('./visao-3d.component', () => {
   const { Component } = jest.requireActual('@angular/core');
-  class Visao3dComponent {}
+  class Visao3dComponent { quemVe() { return null; } }
   return { Visao3dComponent: Component({ selector: 'app-visao-3d', standalone: true, template: '' })(Visao3dComponent) ?? Visao3dComponent };
 });
 
@@ -282,6 +282,25 @@ describe('MonitoramentoPageComponent', () => {
         TestBed.resetTestingModule();
       }
       token = null;
+    });
+
+    it('clicar no boneco abre a câmera que vê a pessoa, com o nome dela, e o Esc fecha', async () => {
+      const f = montar();
+      const c = f.componentInstance;
+      jest.spyOn(c as never as { visaoPlanta: () => unknown }, 'visaoPlanta').mockReturnValue({ quemVe: () => ({ camera: 'facial', caixa: { esq: 0.1, dir: 0.3, topo: 0.1, base: 0.9 } }) });
+      c.noLocal.set([{ id: 1, desde: 0, titulo: 'Ana', identidade: { nivel: 'certo' }, rastros: [{ id: 1, camera: 'facial', cabeca: { x: 0.2, y: 0.2, larg: 0.1 } }] }] as never);
+      c.verPessoa(7);
+      f.detectChanges();
+      jest.advanceTimersByTime(100);
+      f.detectChanges();
+      const el = f.nativeElement as HTMLElement;
+      expect(texto(el, 'camera-titulo')).toBe('Terminal facial');
+      expect(el.querySelector('app-camera-painel')?.textContent).toContain('Ana');
+      expect(texto(el, 'camera-situacao')).toContain('Ao vivo');
+      expect(el.querySelector('app-camera-painel')?.textContent).toContain('Ver rosto');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      f.detectChanges();
+      expect(el.querySelector('app-camera-painel')).toBeNull();
     });
 
     it('com a planta montada mostra a planta; com os dois, o molde e a escolha', async () => {

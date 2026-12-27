@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CameraCalibrada, Ponto, baseDaCamera } from '../cena';
-import { Acompanhamento, JUNTA, emPe } from '../esqueleto';
+import { Acompanhamento, Esqueleto, JUNTA } from '../esqueleto';
 import { Pessoa3d } from '../pessoa-3d';
+import { Caixa, PessoaNaCamera, QuemVe } from '../quem-ve';
 import { FonteDeQuadro } from '../recorte-rosto';
-import { Desenho, NoChao, Retangulo, chaoDaCamera, limites } from './desenho';
+import { Desenho, Retangulo, chaoDaCamera, limites } from './desenho';
 
 /** Parede baixa: dá para ver dentro de todas as áreas ao mesmo tempo. */
 const PAREDE_M = 1.1;
-const ALTURA_PESSOA_M = 1.62;
 
 const VERTICE = `
 varying vec3 vPos; varying vec3 vNor;
@@ -41,6 +41,12 @@ void main() {
   vec3 c = vNor.y > 0.5 ? vec3(0.21, 0.215, 0.225) : vec3(0.30, 0.305, 0.32);
   gl_FragColor = vec4(mix(c, vec3(1.0, 0.55, 0.1) * (0.55 + 0.2 * lista), 0.75 * cegos), 1.0);
 }`;
+
+/** Uma pessoa vista por uma câmera agora: o corpo no condomínio e onde ela está na imagem. */
+export interface AchadoNaPlanta {
+  esqueleto: Esqueleto;
+  caixa: Caixa;
+}
 
 export interface CameraNoPalco {
   fonte: FonteDeQuadro | null;
@@ -75,6 +81,9 @@ export class PalcoPlanta {
   private readonly aneis = new Map<number, THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
   private readonly formaDoAnel = new THREE.RingGeometry(0.75, 1, 40).rotateX(-Math.PI / 2);
   private montagem = 0;
+  private readonly quem = new QuemVe();
+  /** Pessoa sob o cursor. */
+  private apontada: number | null = null;
 
   constructor(private readonly tela: HTMLCanvasElement) {
     this.render = new THREE.WebGLRenderer({ canvas: tela, antialias: true });
@@ -173,9 +182,40 @@ export class PalcoPlanta {
     this.controles.update();
   }
 
-  /** Onde a(s) câmera(s) viram gente agora: o ponto do chão em que cada uma pisa. */
-  ler(pes: NoChao[], agora: number): void {
-    this.acompanha.ler(pes.map(([x, z]) => emPe([x, ALTURA_PESSOA_M, z])), agora);
+  /** Quem uma câmera vê agora. */
+  ler(camera: string, achados: AchadoNaPlanta[], agora: number): void {
+    const lugar = (e: Esqueleto): [number, number] => [e.juntas[JUNTA.cabeca][0], e.juntas[JUNTA.cabeca][2]];
+    const lidos = achados.map((a) => ({ ...a, lugar: lugar(a.esqueleto), detalhe: a.esqueleto.visto.some((v) => v > 0) ? 1 : 0 }));
+    const dela = this.quem.soDela(camera, lidos, this.acompanha.pessoas.map((p) => ({ id: p.id, lugar: lugar(p.esqueleto) })), agora);
+    this.acompanha.ler(dela.map((a) => a.esqueleto), agora).forEach((id, i) => this.quem.viu(id, camera, dela[i].caixa, agora, dela[i].detalhe));
+  }
+
+  get temGente(): boolean {
+    return this.acompanha.pessoas.length > 0;
+  }
+
+  /** A câmera que está vendo a pessoa, de preferência a `atual`. */
+  pessoa(id: number, atual?: string): PessoaNaCamera | null {
+    return this.quem.de(id, performance.now(), atual);
+  }
+
+  /** Pessoa neste ponto da tela (0 a 1), com folga: num terreno grande o boneco é pequeno. Fica destacada até a próxima chamada. */
+  apontar(x: number, y: number): number | null {
+    const v = new THREE.Vector3();
+    const ha = this.acompanha.pessoas.flatMap((p) => {
+      const naTela = (this.pessoas.get(p.id)?.juntas ?? []).map((q) => v.set(...q).project(this.olho).toArray()).filter((q) => q[2] < 1);
+      if (naTela.length < 2 || p.presenca < 0.2) return [];
+      const [xs, ys] = [naTela.map((q) => 0.5 + q[0] / 2), naTela.map((q) => 0.5 - q[1] / 2)];
+      const fora = (k: number, vs: number[]) => Math.max(0, Math.min(...vs) - k, k - Math.max(...vs));
+      const longe = Math.hypot(fora(x, xs) * this.olho.aspect, fora(y, ys));
+      return longe < 0.025 ? [{ id: p.id, longe, funda: this.olho.position.distanceTo(v.set(...p.esqueleto.juntas[JUNTA.cabeca])) }] : [];
+    });
+    this.apontada = ha.sort((a, b) => a.longe - b.longe || a.funda - b.funda)[0]?.id ?? null;
+    return this.apontada;
+  }
+
+  largar(): void {
+    this.apontada = null;
   }
 
   cameraEm(x: number, y: number): string | null {
@@ -209,6 +249,7 @@ export class PalcoPlanta {
     }
     this.acompanha.andar(agora);
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
+    this.quem.soVivos(vivos);
     for (const p of this.acompanha.pessoas) {
       if (this.pessoas.has(p.id)) continue;
       const nova = new Pessoa3d();
@@ -234,7 +275,7 @@ export class PalcoPlanta {
       anel.material.opacity = 0.9 * p.presenca;
     }
     this.olho.updateMatrixWorld();
-    for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, [1, 1, 1], false, this.olho, h * dpr);
+    for (const p of this.acompanha.pessoas) this.pessoas.get(p.id)?.atualizar(p, [1, 1, 1], p.id === this.apontada, this.olho, h * dpr);
     this.render.render(this.mundo, this.olho);
   }
 

@@ -1,8 +1,9 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, Signal, computed, input, output, signal, viewChild } from '@angular/core';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
-import { Cena, IdCamera, Ponto } from './cena';
+import { Cena, IdCamera } from './cena';
 import { LeituraCorpos } from './corpo';
 import { Palco3d } from './palco-3d';
+import { PessoaNaCamera } from './quem-ve';
 import { RitmoDoDesenho } from './ritmo-desenho';
 
 /** Molde 3D do local com o vídeo das câmeras projetado nas superfícies e um manequim no lugar de cada pessoa. */
@@ -43,8 +44,8 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   /** O signal inteiro, lido a cada quadro: muda 30 vezes por segundo e não precisa redesenhar a página. */
   readonly corpos = input.required<Signal<Record<IdCamera, LeituraCorpos | null>>>();
 
-  /** Clicaram numa pessoa: onde está a cabeça dela na cena. */
-  readonly pessoa = output<Ponto>();
+  /** Clicaram numa pessoa. */
+  readonly pessoa = output<number>();
   /** Clicaram na marca de uma câmera. */
   readonly camera = output<IdCamera>();
   readonly sobrePessoa = signal(false);
@@ -60,7 +61,7 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     const sumiu = s.length ? `${s.length === 1 ? 'Uma pessoa entrou' : `${s.length} pessoas entraram`} num ponto cego, vista por último há ${Math.min(...s)} s. O manequim apagado marca o lugar.` : '';
     if (this.pontosCegos()) return `Sem cor: ao vivo. Azul: ponto cego, com a última imagem que uma câmera viu. Laranja: nenhuma câmera viu ainda, é a foto da montagem. ${sumiu}`;
     if (sumiu) return sumiu;
-    return this.soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele, ou no ponto amarelo de uma câmera, para ver a imagem.';
+    return this.soAoVivo() ? 'Em cinza: nenhuma câmera enxerga agora.' : 'Cada manequim repete os movimentos de uma pessoa. Clique nele para abrir a câmera que está vendo a pessoa, ou no ponto amarelo de uma câmera.';
   });
   readonly espelhando = signal(false);
   readonly podeEspelhar = !!navigator.mediaDevices?.getDisplayMedia;
@@ -90,7 +91,12 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
     this.palco?.fechar();
   }
 
-  private em(e: PointerEvent): Ponto | null {
+  /** A câmera que está vendo a pessoa agora. */
+  quemVe(id: number, atual?: string): PessoaNaCamera | null {
+    return this.palco?.pessoa(id, atual) ?? null;
+  }
+
+  private em(e: PointerEvent): number | null {
     const r = this.tela().nativeElement.getBoundingClientRect();
     return this.palco?.apontar((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
   }
@@ -108,14 +114,14 @@ export class Visao3dComponent implements AfterViewInit, OnDestroy {
   soltou(e: PointerEvent): void {
     const parado = this.aperto && Math.hypot(e.clientX - this.aperto.x, e.clientY - this.aperto.y) < 6;
     this.aperto = null;
-    const cabeca = parado ? this.em(e) : null;
-    if (cabeca) return this.pessoa.emit(cabeca);
+    const pessoa = parado ? this.em(e) : null;
+    if (pessoa !== null) return this.pessoa.emit(pessoa);
     const camera = parado ? this.cameraEm(e) : null;
     if (camera) this.camera.emit(camera);
   }
 
   passou(e: PointerEvent): void {
-    if (!e.buttons) this.sobrePessoa.set(!!this.em(e) || !!this.cameraEm(e));
+    if (!e.buttons) this.sobrePessoa.set(this.em(e) !== null || !!this.cameraEm(e));
   }
 
   saiu(): void {

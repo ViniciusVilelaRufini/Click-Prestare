@@ -1,5 +1,5 @@
 import type { PontoCorpo } from './corpo';
-import { juntarRoupa, lerRoupa } from './roupa';
+import { ROUPA_NEUTRA, juntarRoupa, lerRoupa, lerRoupaDeLonge } from './roupa';
 
 const [W, H] = [160, 90];
 const srgb = (v: number) => v ** (1 / 2.2) * 255;
@@ -60,6 +60,43 @@ describe('lerRoupa', () => {
     expect(r.manga).toBe(0);
   });
 
+  /** Põe um rosto e as canelas na cena: a pessoa inteira, de frente. */
+  function inteira({ cabelo = [60, 35, 20], canela = [190, 140, 110], rosto = [190, 140, 110] } = {}) {
+    const { px, corpo } = cena();
+    const pintar = (x0: number, y0: number, x1: number, y1: number, cor: number[]) => {
+      for (let y = Math.floor(y0 * H); y < y1 * H; y++) for (let x = Math.floor(x0 * W); x < x1 * W; x++) cor.forEach((v, k) => (px[(y * W + x) * 4 + k] = v));
+    };
+    pintar(0.45, 0.02, 0.55, 0.1, cabelo);
+    pintar(0.45, 0.1, 0.55, 0.18, rosto);
+    pintar(0.4, 0.76, 0.6, 1, canela);
+    for (const [i, x, y] of [[0, 0.5, 0.135], [2, 0.515, 0.12], [5, 0.485, 0.12], [9, 0.51, 0.16], [10, 0.49, 0.16], [27, 0.56, 0.97], [28, 0.44, 0.97]]) corpo.pontos[i] = { x, y, m: [0, 0, 0], visivel: 1 };
+    return lerRoupa(px, W, H, corpo, null);
+  }
+
+  it('lê a cor da pele, do cabelo e vê a bermuda', () => {
+    const r = inteira();
+    expect(r.pele?.map((v) => Math.round(srgb(v)))).toEqual([190, 140, 110]);
+    expect(srgb(r.cabelo![0])).toBeCloseTo(60, 0);
+    expect(r.perna).toBe(0);
+    expect(inteira({ canela: [20, 20, 24] }).perna).toBe(1);
+    expect(inteira({ canela: [240, 240, 240] }).perna).toBe(0); // meia clara com bermuda
+    expect(inteira({ canela: [110, 20, 20] }).perna).toBe(1); // bota escura não é bermuda
+  });
+
+  it('pele negra em luz normal continua como é; no escuro, a cor lida não vale', () => {
+    expect(inteira({ rosto: [105, 70, 52] }).pele?.map((v) => Math.round(srgb(v)))).toEqual([105, 70, 52]);
+    const escuro = inteira({ rosto: [30, 14, 12] }).pele!;
+    escuro.forEach((v, k) => expect(Math.abs(v - ROUPA_NEUTRA.pele[k])).toBeLessThan(0.2));
+  });
+
+  it('de longe, a camisa vem do alto e a calça de baixo', () => {
+    const { px } = cena();
+    const r = lerRoupaDeLonge(px, W, H, { esq: 0.4, dir: 0.6, topo: 0.02, base: 0.95 });
+    expect(srgb(r.camisa![2])).toBeCloseTo(180, 0);
+    expect(Math.max(...r.calca!)).toBeLessThan(0.05);
+    expect(lerRoupaDeLonge(px, W, H, { esq: 0.4, dir: 0.405, topo: 0.5, base: 0.51 })).toEqual({});
+  });
+
   it('desconta o quanto a câmera clareia a cena', () => {
     const { px, corpo } = cena();
     const normal = lerRoupa(px, W, H, corpo, null).camisa!;
@@ -70,7 +107,7 @@ describe('lerRoupa', () => {
   it('uma leitura estranha quase não muda a cor; sem ver a camisa, nada muda', () => {
     const azul = juntarRoupa(undefined, { camisa: [0.1, 0.1, 0.6] })!;
     expect(juntarRoupa(azul, { camisa: [0.8, 0.8, 0.8] })!.camisa[0]).toBeLessThan(0.25);
-    expect(juntarRoupa(azul, {})).toBe(azul);
+    expect(juntarRoupa(azul, {})).toEqual(azul);
     expect(juntarRoupa(undefined, { calca: [0.1, 0.1, 0.1] })).toBeUndefined();
   });
 });

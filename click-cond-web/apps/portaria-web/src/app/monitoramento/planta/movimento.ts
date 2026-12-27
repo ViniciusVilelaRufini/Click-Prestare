@@ -135,8 +135,8 @@ function juntar(vivo: Uint8Array, larg: number, alt: number): Grupo[] {
   return grupos;
 }
 
-/** Onde pisa cada mancha do tamanho de gente, dentro do chão que a câmera mostra. Bicho e carro ficam de fora. */
-export function pesNoChao(manchas: Mancha[], c: CameraCalibrada, chao: Retangulo[]): NoChao[] {
+/** As manchas do tamanho de gente e onde cada uma pisa, dentro do chão que a câmera mostra. Bicho e carro ficam de fora. */
+export function pesNoChao(manchas: Mancha[], c: CameraCalibrada, chao: Retangulo[]): { mancha: Mancha; pe: NoChao }[] {
   return manchas.flatMap((m) => {
     const meio = (m.esq + m.dir) / 2;
     const p = chaoNoPonto([meio, m.base], c);
@@ -144,6 +144,6 @@ export function pesNoChao(manchas: Mancha[], c: CameraCalibrada, chao: Retangulo
     const altura = alturaNaPessoa(meio, m.topo, [p[0], 0, p[1]], c);
     const longe = Math.hypot(p[0] - c.posicao[0], c.posicao[1], p[1] - c.posicao[2]);
     const largura = ((m.dir - m.esq) * 1280 * longe) / c.foco;
-    return altura !== null && altura > 0.8 && altura < 2.6 && largura > 0.12 && largura < 1.7 ? [p] : [];
+    return altura !== null && altura > 0.8 && altura < 2.6 && largura > 0.12 && largura < 1.7 ? [{ mancha: m, pe: p }] : [];
   });
 }

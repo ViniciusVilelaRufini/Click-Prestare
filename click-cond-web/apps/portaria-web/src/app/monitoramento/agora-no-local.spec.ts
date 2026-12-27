@@ -1,6 +1,6 @@
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
-import { MelhorCamera, agoraNoLocal, rastroNoPonto } from './agora-no-local';
-import { CameraCalibrada, Cena, IdCamera, noQuadroDaCamera, posicaoDoRosto } from './cena';
+import { MelhorCamera, agoraNoLocal, pessoaNaCaixa } from './agora-no-local';
+import { CameraCalibrada, Cena, IdCamera, noQuadroDaCamera } from './cena';
 import { Identidades } from './identidades';
 import { Rastro } from './rastros';
 import { serveParaNome } from './recorte-rosto';
@@ -34,10 +34,13 @@ describe('agora no local', () => {
     expect(agoraNoLocal([a, b], j, cena)).toHaveLength(2);
   });
 
-  it('o clique na visão unida acha a pessoa certa, e longe de todos não acha ninguém', () => {
+  it('o clique no boneco acha de quem ele é, e longe de todos não acha ninguém', () => {
     const [a, b] = [rastro(1, 'webcam', rosto(0.3, NO_MEIO)), rastro(2, 'webcam', rosto(0.7, NO_MEIO))];
-    expect(rastroNoPonto(posicaoDoRosto(b.rosto!, cena.cameras.webcam), [a, b], cena)?.id).toBe(2);
-    expect(rastroNoPonto([2, 1.5, 3], [a, b], cena)).toBeNull();
+    const lista = agoraNoLocal([a, b], new Identidades(), cena);
+    const caixa = { esq: 0.6, dir: 0.8, topo: 0.4, base: 1 };
+    expect(pessoaNaCaixa(lista, 'webcam', caixa)?.id).toBe(2);
+    expect(pessoaNaCaixa(lista, 'facial', caixa)).toBeNull();
+    expect(pessoaNaCaixa(lista, 'webcam', { ...caixa, esq: 0.85, dir: 0.95 })).toBeNull();
   });
 
   it('noQuadroDaCamera recusa ponto atrás da câmera', () => {

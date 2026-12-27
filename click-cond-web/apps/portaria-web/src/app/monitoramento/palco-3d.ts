@@ -8,6 +8,7 @@ import { LeituraCorpos, PessoaNaCena, corposNaCena } from './corpo';
 import { Acompanhamento, Esqueleto, JUNTA, emPe, juntarEsqueletos, montarEsqueleto } from './esqueleto';
 import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, ganhoDaCamera, ganhoPorRegiao, luzDaCena } from './luz';
 import { Pessoa3d } from './pessoa-3d';
+import { Caixa, PessoaNaCamera, QuemVe } from './quem-ve';
 import { ALT_SEGUE, LARG_SEGUE, SeguidorDeCamera } from './seguidor';
 import { TelaMonitor } from './tela-monitor';
 
@@ -178,6 +179,7 @@ export class Palco3d {
 
   private readonly acompanha = new Acompanhamento();
   private readonly pessoas = new Map<number, Pessoa3d>();
+  private readonly quem = new QuemVe();
   /** Pessoa sob o cursor. */
   private apontada: number | null = null;
   private readonly lidas: (LeituraCorpos | null)[] = [null, null];
@@ -434,9 +436,9 @@ export class Palco3d {
 
   /**
    * Pessoa cujo manequim está sob o ponto da tela (0 a 1); com duas, a mais próxima de quem olha. Ela fica destacada até
-   * a próxima chamada. Devolve onde a câmera viu a cabeça dela.
+   * a próxima chamada.
    */
-  apontar(x: number, y: number): Ponto | null {
+  apontar(x: number, y: number): number | null {
     const v = new THREE.Vector3();
     const ha = this.acompanha.pessoas.flatMap((p) => {
       const j = this.pessoas.get(p.id)?.juntas ?? [];
@@ -450,7 +452,12 @@ export class Palco3d {
     });
     const p = ha.sort((a, b) => a.longe - b.longe)[0]?.p;
     this.apontada = p?.id ?? null;
-    return p?.esqueleto.juntas[JUNTA.cabeca] ?? null;
+    return this.apontada;
+  }
+
+  /** A câmera que está vendo a pessoa, de preferência a `atual`. */
+  pessoa(id: number, atual?: string): PessoaNaCamera | null {
+    return this.quem.de(id, performance.now(), atual);
   }
 
   /** A câmera cuja marca está neste ponto da tela (0 a 1), com folga para acertar com o mouse. */
@@ -781,16 +788,24 @@ export class Palco3d {
       const cena = { ...this.cena, cameras: this.cameras };
       const roupas = this.imagemDaRoupa(agora);
       const montar = (p: PessoaNaCena) => ({ ...montarEsqueleto(p, this.cameras[p.de], this.cena.caixas), roupa: roupas?.(p) });
-      const esqueletos = corposNaCena(e.corpos, cena).map((p) => (p.outra ? juntarEsqueletos(montar(p), montar(p.outra)) : montar(p)));
-      this.acompanha.ler(esqueletos, agora);
+      const achados = corposNaCena(e.corpos, cena);
+      const ids = this.acompanha.ler(achados.map((p) => (p.outra ? juntarEsqueletos(montar(p), montar(p.outra)) : montar(p))), agora);
+      achados.forEach((p, i) => [p, p.outra].forEach((o) => o && this.quem.viu(ids[i], o.de, o.corpo.caixa, performance.now())));
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
       const soRosto = (id: IdCamera) => (e.corpos[id]?.corpos.length ? [] : e.rostos[id]);
       const rostos = pessoasNaCena({ facial: soRosto('facial'), webcam: soRosto('webcam') }, cena);
-      this.acompanha.ler(rostos.filter((r) => !this.acompanha.pessoas.some((p) => p.vistaEm === agora && perto(p.esqueleto, r))).map((r) => emPe(r)), agora);
+      const novos = rostos.filter((r) => !this.acompanha.pessoas.some((p) => p.vistaEm === agora && perto(p.esqueleto, r)));
+      this.acompanha.ler(novos.map((r) => emPe(r)), agora).forEach((pessoa, i) => {
+        for (const id of IDS) {
+          const caixa = rostoEm(novos[i], soRosto(id), this.cameras[id]);
+          if (caixa) this.quem.viu(pessoa, id, caixa, performance.now());
+        }
+      });
     }
     this.acompanha.andar(agora, (p) => this.semVisao(p, e.noAr));
     this.puxarCadeira();
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
+    this.quem.soVivos(vivos);
     for (const id of vivos) {
       if (this.pessoas.has(id)) continue;
       const p = new Pessoa3d();
@@ -886,6 +901,15 @@ function igual(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
 }
 
 const misturar = (a: Cor3, b: Cor3, k: number) => a.map((v, i) => v + (b[i] - v) * k) as Cor3;
+/** O rosto que esta câmera vê no lugar daquela cabeça. */
+function rostoEm(cabeca: Ponto, rostos: RostoNoQuadro[], c: CameraCalibrada): Caixa | null {
+  const q = noQuadroDaCamera(cabeca, c);
+  if (!q) return null;
+  const longe = (r: RostoNoQuadro) => Math.hypot(r.esq + r.larg / 2 - q[0], r.topo + r.alt / 2 - q[1]) / Math.max(0.05, r.larg);
+  const r = [...rostos].sort((a, b) => longe(a) - longe(b))[0];
+  return r && longe(r) < 2.5 ? { esq: r.esq, topo: r.topo, dir: r.esq + r.larg, base: r.topo + r.alt } : null;
+}
+
 const perto = (e: Esqueleto, r: Ponto) => Math.hypot(e.juntas[JUNTA.cabeca][0] - r[0], e.juntas[JUNTA.cabeca][2] - r[2]) < 1;
 
 /** Onde fica a cadeira de quem está sentado nela; null para quem está em pé ou no colchão. */

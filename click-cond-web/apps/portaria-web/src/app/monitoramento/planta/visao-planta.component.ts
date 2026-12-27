@@ -1,7 +1,8 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, effect, input, output, signal, untracked, viewChild } from '@angular/core';
 import { RitmoDoDesenho } from '../ritmo-desenho';
-import { Desenho, NoChao } from './desenho';
-import { CameraNoPalco, PalcoPlanta } from './palco-planta';
+import { PessoaNaCamera } from '../quem-ve';
+import { Desenho } from './desenho';
+import { AchadoNaPlanta, CameraNoPalco, PalcoPlanta } from './palco-planta';
 
 /** O condomínio em 3D, montado a partir da planta. */
 @Component({
@@ -9,11 +10,11 @@ import { CameraNoPalco, PalcoPlanta } from './palco-planta';
   standalone: true,
   template: `
     <div class="relative aspect-[4/3] min-[760px]:aspect-[21/9] bg-black overflow-hidden">
-      <canvas #tela class="absolute inset-0 w-full h-full touch-none" [class.cursor-pointer]="sobre()" aria-label="Visão 3D do condomínio com as câmeras na planta" (pointerdown)="aperto = { x: $event.clientX, y: $event.clientY }" (pointerup)="soltou($event)" (pointermove)="passou($event)"></canvas>
+      <canvas #tela class="absolute inset-0 w-full h-full touch-none" [class.cursor-pointer]="sobre()" aria-label="Visão 3D do condomínio com as câmeras na planta" (pointerdown)="aperto = { x: $event.clientX, y: $event.clientY }" (pointerup)="soltou($event)" (pointermove)="passou($event)" (pointerleave)="saiu()"></canvas>
       @if (erro()) { <p class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-white" role="status">Este navegador não conseguiu abrir a visão 3D. As câmeras continuam funcionando no botão Câmeras.</p> }
     </div>
     <div class="flex items-center justify-between gap-3 px-5 py-3 flex-wrap">
-      <span class="text-sm text-[var(--ink-muted)]">{{ pontosCegos() ? 'Laranja: nenhuma câmera ligada mostra este lugar.' : 'Clique no ponto amarelo de uma câmera para ver a imagem dela. Ponto cinza: câmera sem imagem.' }}</span>
+      <span class="text-sm text-[var(--ink-muted)]">{{ pontosCegos() ? 'Laranja: nenhuma câmera ligada mostra este lugar.' : 'Clique em uma pessoa para abrir a câmera que está vendo ela, ou no ponto amarelo de uma câmera. Ponto cinza: câmera sem imagem.' }}</span>
       <div class="flex items-center gap-2 flex-wrap">
         @if (desenho().andares.length > 1) {
           @for (a of desenho().andares; track $index) {
@@ -34,6 +35,8 @@ export class VisaoPlantaComponent implements AfterViewInit, OnDestroy {
   /** Lido a cada quadro: a imagem de cada câmera agora. */
   readonly cameras = input.required<() => Record<string, CameraNoPalco>>();
   readonly camera = output<string>();
+  /** Clicaram numa pessoa. */
+  readonly pessoa = output<number>();
 
   readonly andar = signal(0);
   readonly pontosCegos = signal(false);
@@ -73,28 +76,44 @@ export class VisaoPlantaComponent implements AfterViewInit, OnDestroy {
     this.palco?.fechar();
   }
 
-  ler(andar: number, pes: NoChao[]): void {
-    if (andar === this.andar()) this.palco?.ler(pes, performance.now());
+  ler(andar: number, camera: string, achados: AchadoNaPlanta[]): void {
+    if (andar === this.andar()) this.palco?.ler(camera, achados, performance.now());
   }
 
-  private em(e: PointerEvent): string | null {
+  /** A câmera que está vendo a pessoa agora. */
+  quemVe(id: number, atual?: string): PessoaNaCamera | null {
+    return this.palco?.pessoa(id, atual) ?? null;
+  }
+
+  /** A pessoa vem antes: ela passa na frente da marca da câmera. */
+  private em(e: PointerEvent): { pessoa: number | null; camera: string | null } {
     const r = this.tela().nativeElement.getBoundingClientRect();
-    return this.palco?.cameraEm((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) ?? null;
+    const [x, y] = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    return { pessoa: this.palco?.apontar(x, y) ?? null, camera: this.palco?.cameraEm(x, y) ?? null };
   }
 
   soltou(e: PointerEvent): void {
     const parado = this.aperto && Math.hypot(e.clientX - this.aperto.x, e.clientY - this.aperto.y) < 6;
     this.aperto = null;
-    const id = parado ? this.em(e) : null;
-    if (id) this.camera.emit(id);
+    if (!parado) return;
+    const { pessoa, camera } = this.em(e);
+    if (pessoa !== null) this.pessoa.emit(pessoa);
+    else if (camera) this.camera.emit(camera);
   }
 
   passou(e: PointerEvent): void {
-    if (!e.buttons) this.sobre.set(!!this.em(e));
+    if (e.buttons) return;
+    const { pessoa, camera } = this.em(e);
+    this.sobre.set(pessoa !== null || !!camera);
+  }
+
+  saiu(): void {
+    this.sobre.set(false);
+    this.palco?.largar();
   }
 
   private readonly quadro = (agora: number): void => {
     this.pedido = requestAnimationFrame(this.quadro);
-    if (this.ritmo.desenhar(agora, false)) this.palco?.desenhar(this.cameras()(), this.pontosCegos(), agora);
+    if (this.ritmo.desenhar(agora, !!this.palco?.temGente)) this.palco?.desenhar(this.cameras()(), this.pontosCegos(), agora);
   };
 }
