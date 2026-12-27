@@ -1,6 +1,7 @@
 import { CameraCalibrada, Cena, Ponto, baseDaCamera, cruz } from './cena';
 import { encaixarCabeca } from './cabeca';
 import { PessoaNaCena, VISIVEL_MIN, direcaoNoMundo } from './corpo';
+import { Roupa, juntarRoupa } from './roupa';
 
 /** Juntas do corpo na cena, em metros. Pares: esquerda da pessoa, depois direita. */
 export const JUNTA = {
@@ -13,6 +14,8 @@ export interface Esqueleto {
   /** 0 a 1 por junta: vista pela câmera ou completada. */
   visto: number[];
   escala: number;
+  /** O que se viu da roupa nesta leitura. */
+  roupa?: Partial<Roupa>;
 }
 
 /** Ponto equivalente no detector (MediaPipe Pose, 33 pontos). A cabeça sai das orelhas. */
@@ -145,6 +148,12 @@ function tampo(p: Ponto, moveis: Cena['caixas']): number | null {
 const SEGURA_MS = 1200;
 const SOME_MS = 500;
 const RAIO_MESMA_M = 1.2;
+/** Quem some onde nenhuma câmera alcança continua marcado ali, apagado, por este tempo. */
+const CEGO_MS = 120_000;
+const PRESENCA_CEGO = 0.4;
+/** Enquanto ninguém a vê ela pode ter andado: procura cada vez mais longe. */
+const ANDA_M_POR_S = 1;
+const RAIO_CEGO_MAX_M = 4;
 
 export interface PessoaAcompanhada {
   id: number;
@@ -152,6 +161,9 @@ export interface PessoaAcompanhada {
   /** 0 a 1: aparece e some aos poucos. */
   presenca: number;
   vistaEm: number;
+  /** Sumiu num ponto cego: a posição é a última conhecida. */
+  cego: boolean;
+  roupa?: Roupa;
 }
 
 /**
@@ -163,33 +175,56 @@ const POR_VELOCIDADE = 16;
 /** Até esta velocidade (m/s) é tremida, não movimento. */
 const TREMIDA = 0.2;
 const VELOCIDADE_HZ = 2.5;
+const EMBALO_HZ = 4;
 const alfa = (hz: number, dt: number) => 1 - Math.exp(-2 * Math.PI * hz * dt);
 
 interface Junta {
   q: Ponto;
+  /** Velocidade que abre o filtro: conta também o atraso dele. */
   v: Ponto;
+  /** A última leitura crua e a velocidade entre leituras: o embalo do desenho. */
+  lida: Ponto;
+  embalo: Ponto;
 }
 
-/** O desenho chega à leitura nova nesta fração do intervalo entre leituras: câmera rápida, quase na hora. */
-const CHEGA = 0.3;
-const CHEGA_MAX_MS = 110;
+/**
+ * O desenho anda com inércia, como um corpo: entre duas leituras segue no embalo (a velocidade medida, que vai
+ * morrendo) e corrige a diferença sem tranco. MOLA_S é o tempo dessa correção: cresce com o intervalo da câmera.
+ */
+const EMBALO_S = 0.22;
+/** O que a câmera e o detector demoram para entregar a leitura: o desenho sai adiantado neste tanto. */
+const ADIANTA_S = 0.02;
+const EMBALO_MAX_S = 0.35;
+const MOLA_S = { fracao: 0.35, min: 0.035, max: 0.09 };
 
 interface Alvo {
   esqueleto: Esqueleto;
   juntas: Junta[];
+  /** Velocidade de cada junta desenhada. */
+  anda: Ponto[];
+  /** Uma diferença só ainda não é velocidade: pode ser salto do detector. */
+  leituras: number;
   em: number;
   intervalo: number;
+}
+
+/** Ganha velocidade aos poucos, mas freia na hora: senão o braço passaria do ponto em que parou. */
+function frear(media: Ponto, agora: Ponto): Ponto {
+  const t2 = media[0] ** 2 + media[1] ** 2 + media[2] ** 2;
+  const k = t2 > 1e-6 ? (media[0] * agora[0] + media[1] * agora[1] + media[2] * agora[2]) / t2 : 0;
+  return media.map((x) => x * Math.min(1, Math.max(0, k))) as Ponto;
 }
 
 function filtrar(antes: Alvo, novo: Esqueleto, agora: number): Alvo {
   const dt = Math.max(0.001, (agora - antes.em) / 1000);
   const juntas = novo.juntas.map((n, i) => {
-    const { q, v } = antes.juntas[i];
+    const { q, v, lida, embalo } = antes.juntas[i];
+    const crua = n.map((x, k) => (x - lida[k]) / dt) as Ponto;
     const veloz = entre(v, n.map((x, k) => (x - q[k]) / dt) as Ponto, alfa(VELOCIDADE_HZ, dt));
-    return { q: entre(q, n, alfa(PARADO_HZ + POR_VELOCIDADE * Math.max(0, tam(veloz) - TREMIDA), dt)), v: veloz };
+    return { q: entre(q, n, alfa(PARADO_HZ + POR_VELOCIDADE * Math.max(0, tam(veloz) - TREMIDA), dt)), v: veloz, lida: n, embalo: antes.leituras < 2 ? embalo : frear(entre(embalo, crua, alfa(EMBALO_HZ, dt)), crua) };
   });
   const intervalo = Math.min(1000, dt * 1000);
-  return { esqueleto: novo, juntas, em: agora, intervalo: antes.intervalo + (intervalo - antes.intervalo) * 0.3 };
+  return { esqueleto: novo, juntas, anda: antes.anda, leituras: antes.leituras + 1, em: agora, intervalo: antes.intervalo + (intervalo - antes.intervalo) * 0.3 };
 }
 
 /** Cada pessoa continua a mesma de uma leitura para a outra: anda em vez de saltar e não pisca se o detector falha. */
@@ -204,26 +239,33 @@ export class Acompanhamento {
     return achados.map((a) => {
       const longe = (p: PessoaAcompanhada) => tam(mais(p.esqueleto.juntas[JUNTA.cabeca], a.juntas[JUNTA.cabeca], -1));
       const perto = [...livres].sort((x, y) => longe(x) - longe(y))[0];
-      let p = perto && longe(perto) < RAIO_MESMA_M ? perto : null;
+      const raio = (q: PessoaAcompanhada) => (q.cego ? Math.min(RAIO_CEGO_MAX_M, RAIO_MESMA_M + ((agora - q.vistaEm) / 1000) * ANDA_M_POR_S) : RAIO_MESMA_M);
+      let p = perto && longe(perto) < raio(perto) ? perto : null;
       if (!p) {
-        p = { id: this.proximo++, esqueleto: { ...a, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora };
+        p = { id: this.proximo++, esqueleto: { ...a, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora, cego: false };
         this.pessoas.push(p);
       }
       livres.delete(p);
       p.vistaEm = agora;
-      const antes = this.alvos.get(p.id);
-      this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0] })), em: agora, intervalo: 100 });
+      p.roupa = juntarRoupa(p.roupa, a.roupa);
+      const antes = p.cego ? undefined : this.alvos.get(p.id);
+      p.cego = false;
+      this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0], lida: q, embalo: [0, 0, 0] })), anda: a.juntas.map(() => [0, 0, 0]), leituras: 1, em: agora, intervalo: 100 });
       return p.id;
     });
   }
 
-  andar(agora: number): void {
+  /** `semVisao`: nenhuma câmera enxerga este ponto agora. */
+  andar(agora: number, semVisao: (cabeca: Ponto) => boolean = () => false): void {
     const dt = Math.min(0.2, Math.max(0, (agora - this.antes) / 1000));
     this.antes = agora;
     for (const p of [...this.pessoas]) {
-      const some = agora - p.vistaEm > SEGURA_MS;
-      p.presenca = Math.min(1, Math.max(0, p.presenca + ((some ? -1 : 1) * dt * 1000) / SOME_MS));
-      if (some && p.presenca === 0) {
+      const sumiu = agora - p.vistaEm > SEGURA_MS;
+      p.cego = sumiu && agora - p.vistaEm < CEGO_MS && semVisao(p.esqueleto.juntas[JUNTA.cabeca]);
+      const meta = p.cego ? PRESENCA_CEGO : sumiu ? 0 : 1;
+      const muda = (dt * 1000) / SOME_MS;
+      p.presenca += Math.max(-muda, Math.min(muda, meta - p.presenca));
+      if (sumiu && !p.cego && p.presenca === 0) {
         this.pessoas.splice(this.pessoas.indexOf(p), 1);
         this.alvos.delete(p.id);
         continue;
@@ -232,8 +274,25 @@ export class Acompanhamento {
       if (!alvo) continue;
       p.esqueleto.escala += (alvo.esqueleto.escala - p.esqueleto.escala) * Math.min(1, dt * 3);
       p.esqueleto.visto = alvo.esqueleto.visto;
-      const k = 1 - Math.exp((-dt * 1000) / Math.min(CHEGA_MAX_MS, CHEGA * alvo.intervalo));
-      p.esqueleto.juntas = p.esqueleto.juntas.map((j, i) => entre(j, alvo.juntas[i].q, k));
+      const idade = ADIANTA_S + Math.max(0, (agora - alvo.em) / 1000);
+      const embalo = EMBALO_S * (1 - Math.exp(-Math.min(idade, EMBALO_MAX_S) / EMBALO_S));
+      const w = 1 / Math.min(MOLA_S.max, Math.max(MOLA_S.min, (MOLA_S.fracao * alvo.intervalo) / 1000));
+      const some = Math.exp(-w * dt);
+      p.esqueleto.juntas = p.esqueleto.juntas.map((j, i) => {
+        const { q, embalo: v } = alvo.juntas[i];
+        const certeza = suave(tam(v), TREMIDA, 3 * TREMIDA); // parado, a velocidade medida é só tremida
+        const segue = certeza * Math.exp(-Math.min(idade, EMBALO_MAX_S) / EMBALO_S);
+        return [0, 1, 2].map((e) => {
+          // Mola sem balanço (amortecimento crítico), com solução exata: não depende da taxa de quadros.
+          const alvoV = v[e] * segue;
+          const la = q[e] + v[e] * certeza * embalo;
+          const x = j[e] - (la - alvoV * dt); // de onde o alvo estava no quadro anterior
+          const dv = alvo.anda[i][e] - alvoV;
+          const t = (dv + w * x) * dt;
+          alvo.anda[i][e] = alvoV + (dv - w * t) * some;
+          return la + (x + t) * some;
+        }) as Ponto;
+      });
     }
   }
 }

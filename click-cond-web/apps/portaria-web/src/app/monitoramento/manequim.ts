@@ -3,7 +3,7 @@ import { Esqueleto, JUNTA } from './esqueleto';
 
 /** Comprimento de cada osso do manequim, em metros, para um adulto de 1,74 m. */
 export const OSSOS = {
-  tronco: 0.49, ombros: 0.35, quadris: 0.19, pescoco: 0.235, braco: 0.275, antebraco: 0.245, mao: 0.09, polegar: 0.062, coxa: 0.42, canela: 0.4, pe: 0.16,
+  tronco: 0.49, ombros: 0.35, quadris: 0.19, pescoco: 0.215, braco: 0.275, antebraco: 0.245, mao: 0.09, polegar: 0.062, coxa: 0.42, canela: 0.4, pe: 0.16,
 } as const;
 /** Do tornozelo ao chão. */
 const SOLA_M = 0.075;

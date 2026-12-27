@@ -1,4 +1,4 @@
-import { Alinhador, Desvio, girar, medirDesvio, relevo } from './alinhamento';
+import { Alinhador, Confianca, Desvio, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Ponto, baseDaCamera } from './cena';
 
 const camera: CameraCalibrada = { foco: 980, distorcao: -0.28, posicao: [0, 1, 0], giro: 0.4, inclinacao: 0.1, rolagem: 0.02 };
@@ -55,6 +55,19 @@ describe('alinhamento da câmera', () => {
     expect(a.conferir(m)).toBeNull();
     expect(a.conferir({ ...m, desvio: [0.2, 0, 0] })).toBeNull();
     expect(a.conferir(m)).toBeNull();
+  });
+
+  it('câmera perdida: só desconfia depois de várias conferências ruins e volta para casa se ela explicar melhor', () => {
+    const c = new Confianca();
+    c.ler(0.1), c.ler(0.1), c.ler(0.7), c.ler(0.1), c.ler(0.1);
+    expect(c.perdida).toBe(false);
+    c.ler(0.1);
+    expect(c.perdida).toBe(true);
+    expect(c.volta(0.25, 0.3)).toBe(false);
+    expect(c.perdida).toBe(true);
+    expect(c.volta(0.7, 0.72)).toBe(false);
+    expect(c.volta(0.1, 0.5)).toBe(true);
+    expect(c.perdida).toBe(false);
   });
 
   it('imagem que não casa com o molde não tira a câmera do lugar', () => {

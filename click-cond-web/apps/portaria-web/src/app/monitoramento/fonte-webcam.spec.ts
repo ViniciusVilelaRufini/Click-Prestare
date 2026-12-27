@@ -36,6 +36,43 @@ describe('FonteWebcam', () => {
     expect(w.estado()).toBe('desligada');
   });
 
+  it('webcam que não responde é explicada na tela e entra sozinha quando responder', async () => {
+    jest.useFakeTimers();
+    let responder!: (f: unknown) => void;
+    getUserMedia.mockReturnValue(new Promise((r) => (responder = r)));
+    const w = new FonteWebcam();
+    const p = w.iniciar(video());
+    await jest.advanceTimersByTimeAsync(9_000);
+    expect(w.estado()).toBe('conectando');
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect([w.estado(), w.motivo()]).toEqual(['sem_sinal', expect.stringContaining('não está respondendo')]);
+    responder(fluxo);
+    expect(await p).toBe(true);
+    expect([w.estado(), w.motivo()]).toEqual(['ao_vivo', '']);
+    jest.useRealTimers();
+  });
+
+  it('webcam ocupada ou presa: tenta de novo sozinha e na hora em que o cabo é religado; desligada, não insiste', async () => {
+    jest.useFakeTimers();
+    let trocou: () => void = () => undefined;
+    Object.assign(navigator.mediaDevices, { addEventListener: (_: string, f: () => void) => (trocou = f), removeEventListener: () => (trocou = () => undefined) });
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error(), { name: 'NotReadableError' }));
+    getUserMedia.mockReturnValueOnce(new Promise(() => undefined));
+    getUserMedia.mockResolvedValue(fluxo);
+    const w = new FonteWebcam();
+    expect(await w.iniciar(video())).toBe(false);
+    await jest.advanceTimersByTimeAsync(5_100);
+    expect([getUserMedia.mock.calls.length, w.estado()]).toEqual([2, 'sem_sinal']); // a 2ª ficou presa
+    trocou();
+    await jest.advanceTimersByTimeAsync(0);
+    expect([getUserMedia.mock.calls.length, w.estado()]).toEqual([3, 'ao_vivo']);
+    w.parar();
+    trocou();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    jest.useRealTimers();
+  });
+
   it('permissão negada explica o que fazer', async () => {
     getUserMedia.mockRejectedValue(Object.assign(new Error(), { name: 'NotAllowedError' }));
     const w = new FonteWebcam();

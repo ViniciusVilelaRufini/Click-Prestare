@@ -101,6 +101,27 @@ describe('Acompanhamento', () => {
     expect(a.pessoas).toHaveLength(0);
   });
 
+  it('quem some num ponto cego fica marcado, e volta a ser a mesma pessoa quando reaparece', () => {
+    const a = new Acompanhamento();
+    const cego = () => true;
+    a.ler([em(1)], 0);
+    for (let t = 0; t <= 5000; t += 100) a.andar(t, cego);
+    const [p] = a.pessoas;
+    expect(p.cego).toBe(true);
+    expect(p.presenca).toBeCloseTo(0.4);
+    a.ler([em(3.5)], 5100); // 2,5 m adiante, 5 s depois
+    a.andar(5100, cego);
+    expect(a.pessoas).toHaveLength(1);
+    expect(a.pessoas[0]).toMatchObject({ id: p.id, cego: false });
+  });
+
+  it('a marca do ponto cego não fica para sempre', () => {
+    const a = new Acompanhamento();
+    a.ler([em(1)], 0);
+    for (let t = 0; t <= 125_000; t += 200) a.andar(t, () => true);
+    expect(a.pessoas).toHaveLength(0);
+  });
+
   /** Câmera a `fps`, tela a 60: devolve onde o manequim estava em cada quadro da tela. */
   function seguir(onde: (t: number) => number, fps: number, ate: number): { t: number; x: number }[] {
     const a = new Acompanhamento();
@@ -121,6 +142,20 @@ describe('Acompanhamento', () => {
     const passo = seguir((t) => Math.max(0, (t - 1000) / 1000), 30, 1600); // 1 m/s a partir de 1 s
     const { t, x } = passo[passo.length - 1];
     expect(t - 1000 - x * 1000).toBeLessThan(70);
+  });
+
+  it('andando no mesmo ritmo, não anda e para a cada leitura', () => {
+    const passo = seguir((t) => t / 1000, 25, 3000).slice(90);
+    const v = passo.slice(1).map((p, i) => (p.x - passo[i].x) * 60);
+    expect(Math.min(...v)).toBeGreaterThan(0.85); // real: 1 m/s
+    expect(Math.max(...v)).toBeLessThan(1.15);
+  });
+
+  it('gesto rápido que para de repente quase não passa do ponto', () => {
+    const suave = (u: number) => u * u * (3 - 2 * u);
+    const passo = seguir((t) => 0.45 * suave(Math.min(1, Math.max(0, (t - 1000) / 350))), 25, 2500);
+    expect(Math.max(...passo.map((p) => p.x))).toBeLessThan(0.51);
+    expect(passo[passo.length - 1].x).toBeCloseTo(0.45, 2);
   });
 
   it('gesto pequeno (3 cm): chega a 90% em 0,2 s', () => {

@@ -32,9 +32,24 @@ export function ganhoDaCamera(vista: Uint8Array, molde: Uint8Array, pixels?: num
 export function ganhoPorRegiao(vista: Uint8Array, molde: Uint8Array, geral: Cor3): Cor3[] {
   const lado = Math.sqrt(molde.length / 4);
   const passo = lado / REGIOES;
+  // Beira de móvel não mede luz: com 1 cm de erro a câmera vê o móvel onde o molde tem parede.
+  const claro = (j: number) => molde[j * 4] + molde[j * 4 + 1] + molde[j * 4 + 2];
+  const beira = (x: number, y: number) => {
+    const aqui = claro(y * lado + x);
+    return [[-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => {
+      const [u, v] = [x + dx, y + dy];
+      return u >= 0 && v >= 0 && u < lado && v < lado && Math.abs(claro(v * lado + u) - aqui) > 120;
+    });
+  };
   const bruto = Array.from({ length: REGIOES * REGIOES }, (_, c) => {
     const pixels: number[] = [];
-    for (let y = 0; y < passo; y++) for (let x = 0; x < passo; x++) pixels.push((Math.floor(c / REGIOES) * passo + y) * lado + (c % REGIOES) * passo + x);
+    for (let y = 0; y < passo; y++) {
+      for (let x = 0; x < passo; x++) {
+        const [px, py] = [(c % REGIOES) * passo + x, Math.floor(c / REGIOES) * passo + y];
+        if (!beira(px, py)) pixels.push(py * lado + px);
+      }
+    }
+    if (!pixels.length) return null;
     const g = ganhoDaCamera(vista, molde, pixels);
     return g && (g.map((v, k) => Math.min(geral[k] * 2, Math.max(geral[k] * 0.5, v))) as Cor3);
   });
@@ -45,19 +60,19 @@ export function ganhoPorRegiao(vista: Uint8Array, molde: Uint8Array, geral: Cor3
   const medidas = bruto.flatMap((g, j) => (g ? [{ x: j % REGIOES, y: Math.floor(j / REGIOES), claro: cinza(g), g }] : []));
   return bruto.map((_, c) => {
     const [cx, cy] = [c % REGIOES, Math.floor(c / REGIOES)];
-    let [claro, peso, pesoCor] = [base * 0.02, 0.02, 1];
+    let [claridade, peso, pesoCor] = [base * 0.02, 0.02, 1];
     const tom = geral.map((v) => Math.log(v) - base);
     for (const m of medidas) {
       const d2 = (cx - m.x) ** 2 + (cy - m.y) ** 2;
       if (d2 > 100) continue;
       const w = Math.exp(-d2 / 2);
       peso += w;
-      claro += m.claro * w;
+      claridade += m.claro * w;
       const wc = Math.exp(-d2 / 40);
       pesoCor += wc;
       for (let k = 0; k < 3; k++) tom[k] += (Math.log(m.g[k]) - m.claro) * wc;
     }
-    return tom.map((t) => Math.exp(claro / peso + t / pesoCor)) as Cor3;
+    return tom.map((t) => Math.exp(claridade / peso + t / pesoCor)) as Cor3;
   });
 }
 

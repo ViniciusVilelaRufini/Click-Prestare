@@ -109,6 +109,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private proximoId = 1;
 
   ngAfterViewInit(): void {
+    window.addEventListener('pagehide', this.aoSairDaPagina);
     this.vigia.abrirPagina();
     this.ligarFacial();
     const salva = lerWebcamSalva();
@@ -120,7 +121,11 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.pararDeOuvir = this.realtime.on('acesso:reconhecido', (e: ReconhecidoPeloFacial) => this.reconhecido(e));
   }
 
+  /** Recarregar a página não destrói a tela; webcam largada aberta pode demorar minutos para abrir de novo. */
+  private readonly aoSairDaPagina = () => this.webcam.parar();
+
   ngOnDestroy(): void {
+    window.removeEventListener('pagehide', this.aoSairDaPagina);
     this.destruida = true;
     this.facial.aoQuadro = null;
     this.pararDeOuvir?.();

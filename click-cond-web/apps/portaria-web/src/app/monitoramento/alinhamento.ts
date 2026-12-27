@@ -121,7 +121,10 @@ export function medirDesvio(molde: Relevo, meioCampo: number, vivo: Relevo, c: C
 }
 
 /** A câmera calibrada depois de girar `desvio`. */
-export function girar(c: CameraCalibrada, [a, b, t]: Desvio): CameraCalibrada {
+export const girar = (c: CameraCalibrada, desvio: Desvio): CameraCalibrada => mover(c, desvio, [0, 0, 0]);
+
+/** Gira e desloca a câmera. `passo` em metros nos eixos dela: para a direita, para cima e para a frente. */
+export function mover(c: CameraCalibrada, [a, b, t]: Desvio, passo: Ponto): CameraCalibrada {
   const o = baseDaCamera(c);
   const soma = (p: Ponto, q: Ponto, k: number, r: Ponto, l: number) => [0, 1, 2].map((i) => p[i] + q[i] * k + r[i] * l) as Ponto;
   const unidade = (v: Ponto) => v.map((x) => x / Math.hypot(...v)) as Ponto;
@@ -132,7 +135,38 @@ export function girar(c: CameraCalibrada, [a, b, t]: Desvio): CameraCalibrada {
   const plana: Ponto = [-Math.sin(giro), 0, Math.cos(giro)];
   const alto = cruz(plana, frente);
   const em = (p: Ponto) => direita[0] * p[0] + direita[1] * p[1] + direita[2] * p[2];
-  return { ...c, giro, inclinacao: Math.asin(Math.max(-1, Math.min(1, frente[1]))), rolagem: Math.atan2(em(alto), em(plana)) };
+  const posicao = soma(soma(c.posicao, o.direita, passo[0], o.cima, passo[1]), o.frente, passo[2], o.frente, 0);
+  return { ...c, posicao, giro, inclinacao: Math.asin(Math.max(-1, Math.min(1, frente[1]))), rolagem: Math.atan2(em(alto), em(plana)) };
+}
+
+/** Nota de quem não vê nada do que o molde diz. Entre ela e a NOTA_BOA, a dúvida é do cenário mudado, não da câmera. */
+const NOTA_RUIM = 0.3;
+const DUVIDAS = 3;
+const MELHOR_QUE_AQUI = 0.12;
+/** Quando o lugar da calibração casa bem, basta ganhar por pouco. */
+const MELHOR_CASANDO_BEM = 0.04;
+
+/**
+ * Sabe se dá para acreditar no lugar da câmera. Quem segue a câmera imagem a imagem pode se perder (alguém a leva na
+ * mão, tapa a lente): sem casar com o molde por várias conferências, a imagem dela não é projetada.
+ */
+export class Confianca {
+  private ruins = 0;
+
+  get perdida(): boolean {
+    return this.ruins >= DUVIDAS;
+  }
+
+  ler(nota: number): void {
+    this.ruins = nota < NOTA_RUIM ? this.ruins + 1 : 0;
+  }
+
+  /** O lugar em que ela foi calibrada explica a imagem bem melhor do que o de agora? */
+  volta(daqui: number, daCasa: number): boolean {
+    const sim = daCasa >= NOTA_RUIM && daCasa >= daqui + (daCasa >= NOTA_BOA ? MELHOR_CASANDO_BEM : MELHOR_QUE_AQUI);
+    if (sim) this.ruins = 0;
+    return sim;
+  }
 }
 
 const SEGUIDAS = 3;
