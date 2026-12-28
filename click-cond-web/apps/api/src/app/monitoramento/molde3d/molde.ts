@@ -14,6 +14,8 @@ export interface MoldeLido {
 }
 
 const MAX_VERTICES = 400_000;
+const MAX_PORTAS = 40;
+const MAX_PARTES_DA_PORTA = 5_000;
 export const MAX_IMAGEM = 12 * 1024 * 1024;
 
 const numero = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -42,6 +44,18 @@ function lerCena(v: any): CenaDoMolde {
   };
 }
 
+/** Peças que giram (`abre`) ou correm (`corre`, quantos metros a folha anda): cada triângulo é de uma porta só, e nenhum é da cadeira (que começa no triângulo `ate`). */
+function lerPortas(v: any, ate: number) {
+  const usados = new Set<number>();
+  const livre = (t: unknown) => Number.isInteger(t) && (t as number) >= 0 && (t as number) < ate && !usados.has(t as number) && !!usados.add(t as number);
+  const corre = (v: any) => lista(v) && v.length === 2 && Math.hypot(v[0], v[1]) >= 0.1 && Math.hypot(v[0], v[1]) <= 12;
+  const certa = (p: any) =>
+    !!texto(p?.nome) && Array.isArray(p.partes) && p.partes.length > 0 && p.partes.length <= MAX_PARTES_DA_PORTA && p.partes.every(livre) &&
+    lista(p.dobradica) && p.dobradica.length === 2 && numero(p.abre) && (p.corre === undefined ? p.abre !== 0 && Math.abs(p.abre) <= Math.PI : p.abre === 0 && corre(p.corre));
+  if (!Array.isArray(v) || v.length > MAX_PORTAS || !v.every(certa)) recusar('as portas estão erradas');
+  return v.map((p: any) => ({ nome: texto(p.nome), partes: p.partes, dobradica: p.dobradica, abre: p.abre, ...(p.corre && { corre: p.corre }) }));
+}
+
 function lerMalha(m: any): Buffer {
   if (![m?.pos, m?.nor, m?.uv, m?.dono, m?.idx].every(lista)) recusar('a malha está incompleta');
   const n = m.pos.length / 3;
@@ -59,6 +73,7 @@ function lerMalha(m: any): Buffer {
     if (!Number.isInteger(c?.de) || c.de < 0 || c.de > idx.length || !lista(c.centro) || c.centro.length !== 2 || !numero(c.giro)) recusar('a cadeira está errada');
     limpa['cadeira'] = { de: c.de, centro: c.centro, giro: c.giro };
   }
+  if (m.portas !== undefined) limpa['portas'] = lerPortas(m.portas, Math.min(idx.length, m.cadeira?.de ?? idx.length) / 3);
   return Buffer.from(JSON.stringify(limpa));
 }
 

@@ -126,6 +126,72 @@ describe('Molde 3D por condomínio', () => {
     expect(bucket.size).toBe(0);
   });
 
+  describe('portas que abrem', () => {
+    const porta = (m: object = {}) => ({ nome: 'Entrada', partes: [0], dobradica: [1, 2], abre: -1.5, ...m });
+    /** Quatro triângulos; o último é da cadeira. */
+    const com = (portas: unknown) => {
+      const m: any = corpo();
+      Object.assign(m.malha, { idx: Array(4).fill([0, 1, 2]).flat(), cadeira: { de: 9, centro: [0, 0], giro: 0 }, portas });
+      return m;
+    };
+    const ler = (portas: unknown) => JSON.parse(lerMolde(com(portas)).malha.toString());
+
+    it('guarda e entrega as portas, só com os campos conferidos', async () => {
+      const portas = [porta({ nome: ' Entrada ', extra: 1 }), porta({ nome: 'Portão', partes: [1, 2], abre: Math.PI })];
+      await s.salvar(5, com(portas), ator);
+      const { versao } = await s.abrir(5);
+      expect(JSON.parse((await s.arquivo(5, versao!, 'malha')).toString()).portas).toEqual([porta(), porta({ nome: 'Portão', partes: [1, 2], abre: Math.PI })]);
+    });
+
+    it('sem portas, a malha sai como antes', () => {
+      expect(lerMolde(corpo()).malha.toString()).toBe(JSON.stringify(corpo().malha));
+      expect(ler(undefined)).not.toHaveProperty('portas');
+    });
+
+    it('janela de correr: aceita quanto a folha anda; parada, longe demais ou que também gira, não', () => {
+      expect(ler([porta({ abre: 0, corre: [0.8, 0] })]).portas).toEqual([porta({ abre: 0, corre: [0.8, 0] })]);
+      for (const ruim of [{ abre: 0 }, { abre: 0, corre: [0, 0] }, { abre: 0, corre: [50, 0] }, { abre: 0, corre: [1] }, { abre: 0, corre: ['1', 0] }, { abre: 1, corre: [1, 0] }])
+        expect(() => ler([porta(ruim)])).toThrow('as portas estão erradas');
+    });
+
+    it('sem cadeira, a porta pode usar o último triângulo; o seguinte não existe', () => {
+      const m = (parte: number) => { const c = com([porta({ partes: [parte] })]); delete c.malha.cadeira; return c; };
+      expect(() => lerMolde(m(3))).not.toThrow();
+      expect(() => lerMolde(m(4))).toThrow('as portas estão erradas');
+    });
+
+    it('aceita 40 portas e 5000 triângulos por porta, não mais', () => {
+      const grande = (portas: number, cada: number) => {
+        const m: any = corpo();
+        m.malha.idx = Array(portas * cada).fill([0, 1, 2]).flat();
+        m.malha.portas = Array.from({ length: portas }, (_, p) => porta({ partes: Array.from({ length: cada }, (_x, i) => p * cada + i) }));
+        return m;
+      };
+      expect(() => lerMolde(grande(40, 1))).not.toThrow();
+      expect(() => lerMolde(grande(41, 1))).toThrow('as portas estão erradas');
+      expect(() => lerMolde(grande(1, 5000))).not.toThrow();
+      expect(() => lerMolde(grande(1, 5001))).toThrow('as portas estão erradas');
+    });
+
+    it.each([
+      ['que não é lista', {}],
+      ['nula', [null]],
+      ['sem nome', [porta({ nome: ' ' })]],
+      ['sem triângulos', [porta({ partes: [] })]],
+      ['com triângulo quebrado', [porta({ partes: [0.5] })]],
+      ['com triângulo negativo', [porta({ partes: [-1] })]],
+      ['com triângulo da cadeira', [porta({ partes: [3] })]],
+      ['com triângulo repetido', [porta({ partes: [0, 0] })]],
+      ['com triângulo de outra porta', [porta(), porta({ nome: 'Portão' })]],
+      ['com dobradiça incompleta', [porta({ dobradica: [1] })]],
+      ['que não abre', [porta({ abre: 0 })]],
+      ['que gira demais', [porta({ abre: 3.2 })]],
+      ['com giro que não é número', [porta({ abre: '1' })]],
+    ])('recusa porta %s', (_, portas) => {
+      expect(() => ler(portas)).toThrow('não é um molde válido: as portas estão erradas');
+    });
+  });
+
   describe('desenho feito no console', () => {
     const sindico = { sub: 3, nome: 'Rita', id_condominio: 5, typeAccess: 'sindico' } as any;
     const encaixe = { andar: 0, pontos: Array(4).fill({ naImagem: [0.1, 0.2], noChao: [1, 2] }), camera: { ...camera, posicao: [1, 3, 1], alto: 720 } };

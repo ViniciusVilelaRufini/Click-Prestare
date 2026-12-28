@@ -84,6 +84,7 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
         findFirst: jest.fn(async () => device),
         findUnique: jest.fn(async () => device),
         findMany: jest.fn(async () => [PORTAO]),
+        count: jest.fn(async () => 1),
       },
       moradores: tabela(opts.moradores),
       prestadores_servico: tabela(opts.prestadores),
@@ -114,18 +115,20 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
       hasPresenca: jest.fn(() => false),
       setPresenca: jest.fn(),
     };
+    const realtime = { emitirPortaria: jest.fn() };
     const svc = new FacialService(
       prisma, client, { sendPushNotification: jest.fn() } as any,
       { consumeForDevice: jest.fn(() => null) } as any, { registrar: jest.fn() } as any,
       accessState, { isOnline: jest.fn(() => true) } as any, { assertCondominio: jest.fn() } as any,
       { autorizouBiometria: jest.fn(async () => true) } as any,
       { autorizouBiometria: jest.fn(async () => true) } as any,
+      undefined, undefined, undefined, undefined, realtime as any,
     );
     jest.spyOn(svc as any, 'toConfig').mockImplementation((d: any) => d);
     jest.spyOn(svc as any, 'fetchPhotoAsBase64').mockResolvedValue('BASE64');
     jest.spyOn(svc as any, 'syncPessoa').mockResolvedValue(undefined);
     jest.spyOn(svc as any, 'syncVisitante').mockResolvedValue(undefined);
-    return { svc, prisma, client };
+    return { svc, prisma, client, realtime };
   }
 
   const gravado = (prisma: any, i = 0) => prisma.acessos_Facial.create.mock.calls[i][0].data;
@@ -430,6 +433,105 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
       expect(gravado(prisma)).toEqual(expect.objectContaining({
         origem: 'morador_interfone', id_chamada: 9, id_pessoa_ref: 2000100, face_id: 'interfone:morador:9',
       }));
+    });
+  });
+
+  // ------------------------------------------ aviso ao Monitoramento
+  describe('acesso:liberado (de onde a pessoa veio)', () => {
+    const BOTOEIRA = { ...PORTAO, id_area_social: null };
+    const assentar = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+    const liberados = async (realtime: any) => {
+      await assentar();
+      return realtime.emitirPortaria.mock.calls.filter((c: any[]) => c[1] === 'acesso:liberado').map(([cond, , d]: any[]) => ({ cond, ...d }));
+    };
+    const ANA = { id: 12, id_condominio: 1, nome: 'Ana', tipo: 'morador', face_id: null, apartamento: '12' };
+
+    it('rosto no terminal: avisa pela porta dele e o acesso:reconhecido continua saindo', async () => {
+      const { svc, realtime } = build({ moradores: [ANA] });
+      await svc.processWebhook('tok', ler({ external_id: 'morador_12' }));
+      expect(await liberados(realtime)).toEqual([expect.objectContaining({
+        cond: 1, id_device: 1, sentido: 'entrada', origem: 'rosto',
+        pessoa: { chave: 'morador:12', tipo: 'morador', nome: 'Ana', unidade: { bloco: null, apto: '12' } },
+      })]);
+      expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'acesso:reconhecido', expect.objectContaining({ id_device: 1 }));
+    });
+
+    it('PIN no leitor: um aviso só, pelo portão que abriu, sem o PIN', async () => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      const { svc, realtime } = build({ device: QR, pessoas: [PESSOA], visitas: [visitaLiberada()] });
+      await svc.processWebhook('tok', ler({ external_id: '654321' }));
+      const r = await liberados(realtime);
+      expect(r).toEqual([expect.objectContaining({
+        id_device: 20, sentido: 'entrada', origem: 'pin', pessoa: expect.objectContaining({ chave: 'pessoa:2000100', nome: 'Vera Visita' }),
+      })]);
+      expect(JSON.stringify(r)).not.toContain('654321');
+    });
+
+    it('QR do morador com o portão falhando: nada abriu, nada avisa', async () => {
+      const { svc, client, realtime } = build({ device: QR, moradores: [{ ...ANA, qrcode_acesso: 'QR-ANA-FORTE-0001' }] });
+      client.triggerRelay.mockResolvedValue({ ok: false, error: 'sem resposta' });
+      await svc.processWebhook('tok', ler({ qrcode: 'QR-ANA-FORTE-0001' }));
+      expect(await liberados(realtime)).toEqual([]);
+    });
+
+    it('porteiro: abriu avisa sem nome; falhou não avisa', async () => {
+      const { svc, client, realtime } = build({ device: BOTOEIRA });
+      await svc.triggerDevice(20, { sub: 7, nome: 'Carlos', tipo_sub: 'funcionario_portaria' });
+      expect(await liberados(realtime)).toEqual([expect.objectContaining({ id_device: 20, origem: 'porteiro', sentido: null, pessoa: null })]);
+      realtime.emitirPortaria.mockClear();
+      client.triggerRelay.mockResolvedValue({ ok: false, error: 'sem resposta' });
+      await expect(svc.triggerDevice(20, { sub: 7, nome: 'Carlos' })).rejects.toThrow(/Falha ao acionar/);
+      expect(await liberados(realtime)).toEqual([]);
+    });
+
+    it('interfone liberou pelo terminal, que manda também o "porta aberta" sem pessoa e o rosto dela: um aviso só', async () => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      const { svc, prisma, realtime } = build({ pessoas: [PESSOA], visitas: [visitaLiberada({ data_entrada: new Date() })] });
+      await svc.abrirDispositivoInterno(1, {
+        origem: 'interfone', tipoPessoa: 'visitante', idPessoa: 2000100, nomePessoa: 'Vera Visita',
+        credencial: 'interfone:pedido:5', refs: { id_visita: 1000100, id_pessoa_ref: 2000100 },
+      });
+      await svc.processWebhook('tok', ler({ event: 'door_open' }));
+      await expect(svc.processWebhook('tok', ler({ external_id: 'pessoa_2000100' }))).resolves.toMatchObject({ mesmaPassagem: true });
+      expect(prisma.acessos_Facial.create).toHaveBeenCalledTimes(1);
+      expect(await liberados(realtime)).toEqual([expect.objectContaining({ origem: 'portaria_virtual' })]);
+    });
+
+    it('entrada já marcada pela portaria e o terminal abre pelo rosto: avisa, mesmo sem gravar outro acesso', async () => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      const { svc, prisma, realtime } = build({ pessoas: [PESSOA], visitas: [visitaLiberada({ data_entrada: new Date(Date.now() - 40_000) })] });
+      await svc.processWebhook('tok', ler({ external_id: 'pessoa_2000100' }));
+      expect(prisma.acessos_Facial.create).not.toHaveBeenCalled();
+      expect(await liberados(realtime)).toEqual([expect.objectContaining({ origem: 'rosto', sentido: 'entrada' })]);
+    });
+
+    it('reenvio do agente de um acesso antigo: grava e não avisa', async () => {
+      const { svc, prisma, realtime } = build({ moradores: [ANA] });
+      await svc.processWebhook('tok', ler({ external_id: 'morador_12', backlog: true, timestamp: new Date(Date.now() - 60_000).toISOString() }));
+      expect(prisma.acessos_Facial.create).toHaveBeenCalledTimes(1);
+      expect(await liberados(realtime)).toEqual([]);
+    });
+
+    it('cadastro apagado no meio do caminho: avisa que abriu, sem dizer quem', async () => {
+      const create = jest.fn()
+        .mockRejectedValueOnce(Object.assign(new Error('fk'), { code: 'P2003' }))
+        .mockImplementation(async ({ data }: any) => ({ id: 2, ...data }));
+      const { svc, realtime } = build({ create, moradores: [ANA] });
+      await svc.processWebhook('tok', ler({ external_id: 'morador_12' }));
+      expect(await liberados(realtime)).toEqual([expect.objectContaining({ origem: 'rosto', pessoa: null })]);
+    });
+
+    it('tempo real fora do ar ou unidade que não responde: a porta abre e o acesso é gravado sem esperar', async () => {
+      const { svc, prisma, realtime } = build({ device: { ...FACIAL }, moradores: [ANA] });
+      realtime.emitirPortaria.mockImplementation(() => { throw new Error('caiu'); });
+      await expect(svc.processWebhook('tok', ler({ external_id: 'morador_12' }))).resolves.toMatchObject({ ok: true });
+      const outro = build({ device: BOTOEIRA });
+      outro.prisma.interfone_Pedidos = { findFirst: jest.fn(() => new Promise(() => undefined)) };
+      await expect(outro.svc.abrirDispositivoInterno(20, {
+        origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Fulano', credencial: 'interfone:pedido:5',
+      })).resolves.toEqual({ ok: true });
+      expect(outro.prisma.interfone_Pedidos.findFirst).toHaveBeenCalled();
+      expect(prisma.acessos_Facial.create).toHaveBeenCalledTimes(1);
     });
   });
 

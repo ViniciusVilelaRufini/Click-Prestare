@@ -14,7 +14,7 @@ interface Evento {
   refs?: RefsEvento | null;
 }
 
-function quem(r: RefsEvento | null | undefined): { tipo: TipoPessoaColecao; id: number } | null {
+export function quem(r: RefsEvento | null | undefined): { tipo: TipoPessoaColecao; id: number } | null {
   if (r?.id_morador) return { tipo: 'morador', id: r.id_morador };
   if (r?.id_pessoa_ref) return { tipo: 'pessoa', id: r.id_pessoa_ref };
   if (r?.id_prestador) return { tipo: 'prestador', id: r.id_prestador };

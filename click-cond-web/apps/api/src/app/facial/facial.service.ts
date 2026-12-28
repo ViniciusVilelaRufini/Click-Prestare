@@ -65,6 +65,7 @@ import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AccessStateService } from './access-state.service';
 import { avisarReconhecido } from './aviso-reconhecido';
+import { avisarLiberado } from './aviso-liberado';
 import { AgentBridgeService, type ResultadoAtrasado } from './agent-bridge.service';
 import {
   bloqueadoPorRegrasAcesso,
@@ -3305,6 +3306,8 @@ export class FacialService {
        * legado (`face_id`/`tipo_pessoa`/`id_pessoa` continuam iguais). Inválidas são descartadas.
        */
       refs?: RefsEvento | null;
+      /** Sentido da leitura que acionou esta porta. Só para o aviso ao Monitoramento: não é gravado. */
+      sentido?: string;
     },
   ) {
     const legado = {
@@ -3326,6 +3329,7 @@ export class FacialService {
     try {
       const gravado = await this.prisma.acessos_Facial.create({ data: { ...legado, ...refs } });
       void avisarReconhecido(this.prisma, this.realtimeGw, dispositivo, { ...legado, refs });
+      void avisarLiberado(this.prisma, this.realtimeGw, this.estado, dispositivo, { ...legado, refs, sentido: dados.sentido });
       return gravado;
     } catch (err: any) {
       // FK das colunas tipadas (SET NULL no DELETE, mas o INSERT confere): o cadastro foi apagado
@@ -3335,7 +3339,9 @@ export class FacialService {
       this.logger.warn(
         `Evento de acesso do dispositivo ${dispositivo.id}: referência apagada no meio do caminho (${err?.meta?.field_name ?? 'FK'}) — regravado sem os ids tipados`,
       );
-      return this.prisma.acessos_Facial.create({ data: { ...legado, ...soOrigem(refs) } });
+      const gravado = await this.prisma.acessos_Facial.create({ data: { ...legado, ...soOrigem(refs) } });
+      void avisarLiberado(this.prisma, this.realtimeGw, this.estado, dispositivo, { ...legado, refs: soOrigem(refs), sentido: dados.sentido });
+      return gravado;
     }
   }
 
@@ -9422,6 +9428,10 @@ export class FacialService {
             (instante - entradaAberta.getTime()) / 1000,
           )}s depois da entrada registrada pela portaria no device ${device.id} — mesma passagem, registro ignorado`,
         );
+        // Nada a gravar, mas o terminal abriu: a câmera da porta vai ver esta pessoa.
+        void avisarLiberado(this.prisma, this.realtimeGw, this.estado, device, {
+          evento: 'entrada', tipo_pessoa: tipoPessoa, nome_pessoa: nomePessoa, timestamp, refs: refsDaLeitura(),
+        });
         return { ok: true, deduped: true, mesmaPassagem: true };
       }
     }
@@ -10515,6 +10525,7 @@ export class FacialService {
               ? `${nomePessoa} (acionado por ${device.nome})`
               : `${nomePessoa} (FALHA ao acionar ${abertura.nome})`,
             evento: result.ok ? 'acionado_auto' : 'falha_acionamento',
+            sentido: evento,
             refs: {
               ...refsDaLeitura(),
               ...(visitaAtivaMigrada ? { id_visita: visitaAtivaMigrada.id } : {}),

@@ -210,6 +210,18 @@ describe('FacialService — evento de senha/cartão/QR do facial resolve a visit
     expect(unsyncPessoa).not.toHaveBeenCalled();
   });
 
+  it.each([['senha', 'pin'], ['qr', 'qr'], ['cartao', 'qr'], [undefined, 'rosto']])('metodo %s no terminal: a portaria recebe acesso:liberado por %s, sem o PIN', async (metodo, origem) => {
+    const v = visita();
+    const { svc, realtime } = montar(v);
+    await svc.processWebhook('tok-f', evento({ metodo }));
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    const avisos = realtime.emitirPortaria.mock.calls.filter((c: any[]) => c[1] === 'acesso:liberado');
+    expect(avisos).toEqual([[FACIAL.id_condominio, 'acesso:liberado', expect.objectContaining({
+      id_device: FACIAL.id, sentido: 'entrada', origem, pessoa: expect.objectContaining({ chave: `pessoa:${v.id_pessoa}`, nome: 'Vera Visitante' }),
+    })]]);
+    expect(JSON.stringify(avisos)).not.toContain(PIN);
+  });
+
   it('rosto do visitante gravado com ID = PIN (sem metodo) resolve a visita com origem facial', async () => {
     const v = visita();
     const { svc, prisma } = montar(v);
