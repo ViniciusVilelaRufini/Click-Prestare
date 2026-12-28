@@ -42,6 +42,8 @@ const MINIMO_RAD = 0.0012;
 const MINIMO_M = 0.004;
 /** O quanto a câmera pode se afastar da imagem de base antes de pedir outra. */
 const LONGE = { rad: 0.1, m: 0.05, visivel: 0.75 };
+/** Com poucos pontos na linha, não dá para saber se é faixa. */
+const FAIXA_POUCOS = 4;
 const PROCURA = { direita: 0.36, cima: 0.21, passo: 0.03 };
 
 /**
@@ -238,13 +240,39 @@ function maioria(antes: Float32Array, depois: Float32Array, exige: number): bool
   return melhor > exige * pior;
 }
 
+/** Faixas claras e escuras da lâmpada, que rolam na imagem: diferença que a linha inteira tem em comum não é o cenário andando. */
+function semFaixas(r: Float64Array, linha: Int32Array, n: number, alt: number, sigma: number): void {
+  const vizinhas = Math.max(1, Math.round(alt / 48));
+  const faixa = new Float64Array(alt);
+  // Começa tolerante: a faixa pode ser bem mais forte que o cenário de uma parede lisa.
+  for (const folga of [8, 3, 1]) {
+    const [soma, peso] = [new Float64Array(alt), new Float64Array(alt)];
+    for (let k = 0; k < n; k++) {
+      const q = (r[k] - faixa[linha[k]]) / (sigma * folga);
+      const w = 1 / (1 + q * q) ** 2;
+      soma[linha[k]] += w * r[k];
+      peso[linha[k]] += w;
+    }
+    for (let y = 0; y < alt; y++) {
+      let [s, p] = [0, FAIXA_POUCOS];
+      for (let v = Math.max(0, y - vizinhas); v <= Math.min(alt - 1, y + vizinhas); v++) (s += soma[v]), (p += peso[v]);
+      faixa[y] = s / p;
+    }
+  }
+  for (let k = 0; k < n; k++) r[k] -= faixa[linha[k]];
+}
+
 type Visita = (r: number, x: number, y: number, z: number, gu: number, gv: number, l: number, qual: number) => void;
 
-function percorrer({ p }: Pontos, n: Nivel, c: CameraCalibrada, visitar: Visita): void {
+function percorrer({ p, sigma }: Pontos, n: Nivel, c: CameraCalibrada, visitar: Visita): void {
   const { frente: f, direita: d, cima: u } = baseDaCamera(c);
   const [px, py, pz] = c.posicao;
   const [fx, fy] = [(c.foco / 1280) * n.larg, (c.foco / 720) * n.alt];
   const limite = c.distorcao < 0 ? -1 / (3 * c.distorcao) : Infinity;
+  const total = p.length / 4;
+  const [resto, linha] = [new Float64Array(total), new Int32Array(total)];
+  const vista = new Float64Array(total * 7);
+  let vistos = 0;
   for (let k = 0; k < p.length; k += 4) {
     const [a, b, e] = [p[k] - px, p[k + 1] - py, p[k + 2] - pz];
     const z = a * f[0] + b * f[1] + e * f[2];
@@ -262,8 +290,12 @@ function percorrer({ p }: Pontos, n: Nivel, c: CameraCalibrada, visitar: Visita)
     if (!n.vale[i]) continue;
     const [s, t] = [qx - ix, qy - iy];
     const em = (m: Float32Array) => (m[i] * (1 - s) + m[i + 1] * s) * (1 - t) + (m[i + n.larg] * (1 - s) + m[i + n.larg + 1] * s) * t;
-    visitar(em(n.v) - p[k + 3], x, y, z, em(n.gx) * fx, -em(n.gy) * fy, l, k / 4);
+    resto[vistos] = em(n.v) - p[k + 3];
+    linha[vistos] = iy;
+    vista.set([x, y, z, em(n.gx) * fx, -em(n.gy) * fy, l, k / 4], vistos++ * 7);
   }
+  semFaixas(resto, linha, vistos, n.alt, sigma);
+  for (let k = 0, o = 0; k < vistos; k++, o += 7) visitar(resto[k], vista[o], vista[o + 1], vista[o + 2], vista[o + 3], vista[o + 4], vista[o + 5], vista[o + 6]);
 }
 
 /** Gauss-Newton com voto: quem não combina com a maioria pesa pouco. Deslocar só vence se girar não explicar. */

@@ -15,28 +15,18 @@ const NO_MEIO = (0.16 * 950) / 1280 / 2; // rosto a 2 m
 const dizer = (i: Identidades, id: number, n: number) => { i.consultando(id, 1, 0); i.respondeu(id, { estado: 'certo', pessoa: pessoa(n) }); };
 
 describe('agora no local', () => {
-  it('com o molde, a mesma pessoa vista pelas duas câmeras é uma linha só', () => {
-    const l = agoraNoLocal([rastro(2, 'webcam', rosto(0.5, NO_MEIO)), rastro(1, 'facial', rosto(0.5, NO_MEIO))], new Identidades(), cena);
-    expect(l).toHaveLength(1);
-    expect(l[0]).toMatchObject({ id: 1, desde: 100, titulo: 'Pessoa' });
-  });
-
-  it('sem molde só o nome certo junta; nomes diferentes nunca se juntam', () => {
-    const [a, b] = [rastro(1, 'facial', rosto(0.5, NO_MEIO)), rastro(2, 'webcam', rosto(0.5, NO_MEIO))];
+  it('rastros da mesma pessoa viram uma linha, com o nome mais certo e o número mais antigo', () => {
     const i = new Identidades();
-    expect(agoraNoLocal([a, b], i, null)).toHaveLength(2);
-    dizer(i, 1, 1);
     dizer(i, 2, 1);
-    expect(agoraNoLocal([a, b], i, null).map((p) => p.titulo)).toEqual(['P1']);
-    const j = new Identidades();
-    dizer(j, 1, 1);
-    dizer(j, 2, 2);
-    expect(agoraNoLocal([a, b], j, cena)).toHaveLength(2);
+    const l = agoraNoLocal([rastro(2, 'webcam', rosto(0.5, NO_MEIO)), rastro(1, 'facial', rosto(0.5, NO_MEIO))], i, () => 'sim');
+    expect(l).toHaveLength(1);
+    expect(l[0]).toMatchObject({ id: 1, desde: 100, titulo: 'P1', talvez: [] });
+    expect(agoraNoLocal(l[0].rastros, i, () => null)).toHaveLength(2);
   });
 
   it('o clique no boneco acha de quem ele é, e longe de todos não acha ninguém', () => {
     const [a, b] = [rastro(1, 'webcam', rosto(0.3, NO_MEIO)), rastro(2, 'webcam', rosto(0.7, NO_MEIO))];
-    const lista = agoraNoLocal([a, b], new Identidades(), cena);
+    const lista = agoraNoLocal([a, b], new Identidades(), () => null);
     const caixa = { esq: 0.6, dir: 0.8, topo: 0.4, base: 1 };
     expect(pessoaNaCaixa(lista, 'webcam', caixa)?.id).toBe(2);
     expect(pessoaNaCaixa(lista, 'facial', caixa)).toBeNull();

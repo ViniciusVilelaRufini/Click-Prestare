@@ -33,10 +33,13 @@ jest.mock('./planta/visao-planta.component', () => {
 describe('MonitoramentoPageComponent', () => {
   let token: string | null = null;
   let rostos: number;
+  /** Quantos rostos a webcam vê, quando não são os mesmos do terminal. */
+  let naWebcam: number | null;
   let corpos: number | null;
   const fechar = jest.fn();
   const pararDeOuvir = jest.fn();
   let doFacial: (e: unknown) => void;
+  let liberou: (e: unknown) => void;
 
   const montar = () => {
     TestBed.configureTestingModule({
@@ -44,7 +47,7 @@ describe('MonitoramentoPageComponent', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: RealtimeService, useValue: { on: (_: string, cb: (e: unknown) => void) => { doFacial = cb; return pararDeOuvir; } } },
+        { provide: RealtimeService, useValue: { on: (nome: string, cb: (e: unknown) => void) => { if (nome === 'acesso:liberado') liberou = cb; else doFacial = cb; return pararDeOuvir; } } },
         { provide: AuthService, useValue: { token, porteiroInfo: () => ({ id_condominio: 1 }) } },
         {
           provide: DETECTOR_CORPO,
@@ -53,8 +56,8 @@ describe('MonitoramentoPageComponent', () => {
         {
           provide: DETECTOR_ROSTO,
           useValue: async () => ({
-            analisarVideo: () => ({
-              rostos: Array.from({ length: rostos }, () => ({ esq: 0.1, topo: 0.1, larg: 0.2, alt: 0.2, confianca: 0.9, giro: 0 })),
+            analisarVideo: (fonte: HTMLElement) => ({
+              rostos: Array.from({ length: fonte.tagName === 'VIDEO' ? (naWebcam ?? rostos) : rostos }, (_, k) => ({ esq: 0.1 + 0.4 * k, topo: 0.1, larg: 0.2, alt: 0.2, confianca: 0.9, giro: 0 })),
               brilho: null,
               nitidez: null,
             }),
@@ -71,6 +74,7 @@ describe('MonitoramentoPageComponent', () => {
     jest.useFakeTimers();
     localStorage.clear();
     rostos = 0;
+    naWebcam = null;
     corpos = null;
     fechar.mockClear();
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); // o jsdom não desenha
@@ -163,6 +167,25 @@ describe('MonitoramentoPageComponent', () => {
     http.expectNone((r) => r.method === 'POST');
   });
 
+  it.each([
+    [1, true, true], // sozinha na porta: é ela
+    [2, true, false], // duas pessoas possíveis: nenhuma recebe
+    [1, false, false], // a porta não é o terminal desta tela
+  ])('acesso por PIN com %d pessoa(s) no terminal, terminal único %s: rótulo %s', async (quantas, unico, rotulo) => {
+    const f = montar();
+    rostos = quantas;
+    await jest.advanceTimersByTimeAsync(900);
+    const ana = { chave: 'pessoa:7', tipo: 'visitante', nome: 'Ana', unidade: { bloco: null, apto: '31' } };
+    liberou({ id_device: 9, unico, em: new Date().toISOString(), sentido: 'entrada', origem: 'pin', pessoa: ana });
+    await jest.advanceTimersByTimeAsync(5_000);
+    f.detectChanges();
+    expect(f.nativeElement.querySelector('[data-teste=acesso]')).toBeNull(); // ainda pode aparecer outra pessoa
+    await jest.advanceTimersByTimeAsync(6_000);
+    f.detectChanges();
+    if (rotulo) expect(texto(f.nativeElement, 'acesso')).toMatch(/^Visitante Ana, Apto 31 · entrou com PIN às \d\d:\d\d$/);
+    else expect(f.nativeElement.querySelector('[data-teste=acesso]')).toBeNull();
+  });
+
   it('API antiga ou busca desligada: nenhum rosto sai do navegador, e o facial ainda dá o nome', async () => {
     const f = montar();
     const http = TestBed.inject(HttpTestingController);
@@ -175,6 +198,120 @@ describe('MonitoramentoPageComponent', () => {
     expect(texto(f.nativeElement, 'no-local')).toContain('João Silva · Apto 12');
     f.destroy();
     expect(pararDeOuvir).toHaveBeenCalled();
+  });
+
+  describe('a mesma pessoa em duas câmeras', () => {
+    const camera = (x: number) => ({ foco: 950, distorcao: 0, posicao: [x, 1.5, 1], giro: 0, inclinacao: 0, rolagem: 0 });
+    const sala = { min: [0, 0, 0], max: [4, 3, 4] };
+    /** Uma pessoa parada em frente a cada câmera. `xWebcam` além de 4 = a webcam fica em outro cômodo; null = sem molde. */
+    const umaEmCada = async (xWebcam: number | null) => {
+      const f = montar();
+      const http = TestBed.inject(HttpTestingController);
+      http.expectOne((r) => r.url.endsWith('/monitoramento/identificar')).flush({ ligado: true });
+      http.expectOne((r) => r.url.endsWith('/monitoramento/3d')).flush({ contratado: true, versao: 'v1', cena: xWebcam === null ? null : { nome: 'Portaria', sala, caixas: [], cameras: { facial: camera(1), webcam: camera(xWebcam) } } });
+      Object.defineProperties((f.nativeElement as HTMLElement).querySelector('video')!, { videoWidth: { value: 640 }, videoHeight: { value: 360 } });
+      f.componentInstance.webcam.estado.set('ao_vivo');
+      rostos = 1;
+      await jest.advanceTimersByTimeAsync(1_500);
+      f.detectChanges();
+      return { f, el: f.nativeElement as HTMLElement };
+    };
+    const responder = async (f: Awaited<ReturnType<typeof umaEmCada>>['f'], pessoas: object[]) => {
+      const pedidos = TestBed.inject(HttpTestingController).match((r) => r.method === 'POST' && r.url.endsWith('/identificar'));
+      expect(pedidos).toHaveLength(2);
+      pedidos.forEach((p, k) => p.flush({ estado: 'certo', pessoa: pessoas[k] }));
+      await jest.advanceTimersByTimeAsync(900);
+      f.detectChanges();
+    };
+    const linhas = (el: HTMLElement) => el.querySelectorAll('[data-teste=no-local] li').length;
+
+    it('sem prova, diz "1 a 2 pessoas" e "talvez"; quando o nome prova, vira uma só', async () => {
+      const { f, el } = await umaEmCada(3);
+      expect(texto(el, 'total-no-local')).toBe('1 a 2 pessoas');
+      expect(linhas(el)).toBe(1);
+      expect(texto(el, 'no-local')).toMatch(/Terminal facial, talvez também em Webcam|Webcam, talvez também em Terminal facial/);
+      await responder(f, [joao, joao]);
+      expect(texto(el, 'total-no-local')).toBe('1 pessoa');
+      expect(linhas(el)).toBe(1);
+      expect(texto(el, 'no-local')).toContain('Terminal facial e Webcam');
+      expect(texto(el, 'no-local')).not.toContain('talvez');
+    });
+
+    it('sem molde não se sabe se é a mesma sala: 1 a 2 pessoas', async () => {
+      const { el } = await umaEmCada(null);
+      expect(texto(el, 'total-no-local')).toBe('1 a 2 pessoas');
+    });
+
+    it('uma no terminal e duas na webcam, sem prova: 2 a 3 pessoas', async () => {
+      naWebcam = 2;
+      const { el } = await umaEmCada(3);
+      expect(texto(el, 'total-no-local')).toBe('2 a 3 pessoas');
+      expect(linhas(el)).toBe(2);
+    });
+
+    it('no "talvez", o nome e o rosto são só da câmera em que a pessoa foi reconhecida', async () => {
+      const { f, el } = await umaEmCada(3);
+      const c = f.componentInstance;
+      // As perguntas saem na ordem em que as câmeras são lidas: terminal, webcam.
+      const [doTerminal, daWebcam] = TestBed.inject(HttpTestingController).match((r) => r.method === 'POST' && r.url.endsWith('/identificar'));
+      doTerminal.flush({ estado: 'nao_identificado' });
+      daWebcam.flush({ estado: 'certo', pessoa: joao });
+      await jest.advanceTimersByTimeAsync(900);
+      f.detectChanges();
+      expect(texto(el, 'total-no-local')).toBe('1 a 2 pessoas');
+      expect(texto(el, 'no-local')).toContain('João Silva · Apto 12');
+      expect(texto(el, 'no-local')).toContain('Webcam, talvez também em Terminal facial');
+      el.querySelector<HTMLButtonElement>('[data-teste=no-local] button')!.click();
+      expect(c.destaque()).toMatchObject({ titulo: 'João Silva · Apto 12', camera: 'Webcam' });
+      c.fecharRosto();
+
+      const caixa = { esq: 0.05, dir: 0.35, topo: 0.05, base: 0.9 };
+      let onde = 'webcam';
+      jest.spyOn(c as never as { visaoPlanta: () => unknown }, 'visaoPlanta').mockReturnValue({ quemVe: () => ({ camera: onde, caixa }) });
+      c.verPessoa(7);
+      expect(c.cameraDoBoneco()?.titulo).toBe('João Silva · Apto 12');
+      onde = 'facial';
+      expect(c.cameraDoBoneco()?.titulo).not.toContain('João');
+      expect(c.cameraDoBoneco()?.temRosto).toBe(true);
+    });
+
+    it('o rosto em destaque não passa para quem só talvez seja a mesma pessoa', async () => {
+      const { f, el } = await umaEmCada(3);
+      const c = f.componentInstance;
+      el.querySelector<HTMLButtonElement>('[data-teste=no-local] button')!.click();
+      const escolhida = c.destaque()!.camera;
+      expect(escolhida).toBe('Terminal facial');
+      rostos = 0;
+      naWebcam = 1;
+      jest.advanceTimersByTime(4_500);
+      f.detectChanges();
+      expect(c.destaque()).toMatchObject({ camera: 'Terminal facial', rastro: null });
+      expect(texto(el, 'total-no-local')).toBe('1 pessoa');
+    });
+
+    it('nomes diferentes: são duas, sem "talvez"', async () => {
+      const { f, el } = await umaEmCada(3);
+      await responder(f, [joao, { ...joao, chave: 'morador:2', nome: 'Ana Lima' }]);
+      expect(texto(el, 'total-no-local')).toBe('2 pessoas');
+      expect(linhas(el)).toBe(2);
+      expect(texto(el, 'no-local')).not.toContain('talvez');
+    });
+
+    it('câmeras em cômodos diferentes: são duas, sem "talvez"', async () => {
+      const { el } = await umaEmCada(9);
+      expect(texto(el, 'total-no-local')).toBe('2 pessoas');
+      expect(texto(el, 'no-local')).not.toContain('talvez');
+    });
+
+    it('a webcam caiu: quem sobra é uma pessoa, sem dúvida', async () => {
+      const { f, el } = await umaEmCada(3);
+      f.componentInstance.webcam.estado.set('sem_sinal');
+      await jest.advanceTimersByTimeAsync(900);
+      f.detectChanges();
+      expect(texto(el, 'total-no-local')).toBe('1 pessoa');
+      expect(texto(el, 'no-local')).toContain('Terminal facial');
+      expect(texto(el, 'no-local')).not.toContain('talvez');
+    });
   });
 
   it('sair da tela para as duas câmeras', () => {
@@ -288,7 +425,7 @@ describe('MonitoramentoPageComponent', () => {
       const f = montar();
       const c = f.componentInstance;
       jest.spyOn(c as never as { visaoPlanta: () => unknown }, 'visaoPlanta').mockReturnValue({ quemVe: () => ({ camera: 'facial', caixa: { esq: 0.1, dir: 0.3, topo: 0.1, base: 0.9 } }) });
-      c.noLocal.set([{ id: 1, desde: 0, titulo: 'Ana', identidade: { nivel: 'certo' }, rastros: [{ id: 1, camera: 'facial', cabeca: { x: 0.2, y: 0.2, larg: 0.1 } }] }] as never);
+      c.noLocal.set([{ id: 1, desde: 0, titulo: 'Ana', identidade: { nivel: 'certo' }, talvez: [], rastros: [{ id: 1, camera: 'facial', cabeca: { x: 0.2, y: 0.2, larg: 0.1 } }] }] as never);
       c.verPessoa(7);
       f.detectChanges();
       jest.advanceTimersByTime(100);

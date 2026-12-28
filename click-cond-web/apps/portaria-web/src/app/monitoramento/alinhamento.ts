@@ -139,35 +139,15 @@ export function mover(c: CameraCalibrada, [a, b, t]: Desvio, passo: Ponto): Came
   return { ...c, posicao, giro, inclinacao: Math.asin(Math.max(-1, Math.min(1, frente[1]))), rolagem: Math.atan2(em(alto), em(plana)) };
 }
 
-/** Nota de quem não vê nada do que o molde diz. Entre ela e a NOTA_BOA, a dúvida é do cenário mudado, não da câmera. */
+/** Entre isto e a NOTA_BOA, a dúvida é do cenário mudado, não da câmera. */
 const NOTA_RUIM = 0.3;
-const DUVIDAS = 3;
 const MELHOR_QUE_AQUI = 0.12;
 /** Quando o lugar da calibração casa bem, basta ganhar por pouco. */
 const MELHOR_CASANDO_BEM = 0.04;
 
-/**
- * Sabe se dá para acreditar no lugar da câmera. Quem segue a câmera imagem a imagem pode se perder (alguém a leva na
- * mão, tapa a lente): sem casar com o molde por várias conferências, a imagem dela não é projetada.
- */
-export class Confianca {
-  private ruins = 0;
-
-  get perdida(): boolean {
-    return this.ruins >= DUVIDAS;
-  }
-
-  ler(nota: number): void {
-    this.ruins = nota < NOTA_RUIM ? this.ruins + 1 : 0;
-  }
-
-  /** O lugar em que ela foi calibrada explica a imagem bem melhor do que o de agora? */
-  volta(daqui: number, daCasa: number): boolean {
-    const sim = daCasa >= NOTA_RUIM && daCasa >= daqui + (daCasa >= NOTA_BOA ? MELHOR_CASANDO_BEM : MELHOR_QUE_AQUI);
-    if (sim) this.ruins = 0;
-    return sim;
-  }
-}
+/** O lugar em que a câmera foi calibrada explica a imagem bem melhor do que o de agora? A sobra de um tranco some assim. */
+export const casaExplicaMelhor = (daqui: number, daCasa: number): boolean =>
+  daCasa >= NOTA_RUIM && daCasa >= daqui + (daCasa >= NOTA_BOA ? MELHOR_CASANDO_BEM : MELHOR_QUE_AQUI);
 
 const SEGUIDAS = 3;
 const PARECIDO_RAD = 0.006;

@@ -20,8 +20,10 @@ import { CamerasAvisosComponent } from './avisos/cameras-avisos.component';
 import { relogioVigia } from './avisos/relogio-vigia';
 import { VigiaService } from './avisos/vigia.service';
 import { CameraDaPessoa, CameraPainelComponent } from './camera-painel.component';
-import { MelhorCamera, PessoaNoLocal, agoraNoLocal, pessoaNaCaixa } from './agora-no-local';
+import { MelhorCamera, PessoaNoLocal, agoraNoLocal, cadaUm, pessoaNaCaixa, quantasPessoas } from './agora-no-local';
 import { Identidades, ReconhecidoPeloFacial, RespostaIdentificar, textoDaIdentidade } from './identidades';
+import { AcessoLiberado, DeOndeVeio, textoDoAcesso } from './de-onde-veio';
+import { Contexto, MesmaPessoa } from './mesma-pessoa';
 import { Situacao3d, Vista, baixarMolde, lerVista, salvarVista } from './molde-do-local';
 import { OlhoRapido } from './olho-rapido';
 import { Rastro, Rastros } from './rastros';
@@ -62,6 +64,9 @@ interface Movimento {
  * uma busca na nuvem com o recorte do rosto. Só o aviso ao porteiro guarda imagem (uma foto, 30 dias); o movimento vive só
  * enquanto a tela está aberta.
  */
+/** O terminal desta tela, para ligar o acesso a quem ele vê. */
+const TERMINAL = 0;
+
 @Component({
   selector: 'app-monitoramento-page',
   standalone: true,
@@ -105,6 +110,7 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private readonly escolha = signal<Vista>(lerVista());
   /** Sem o módulo só existem as câmeras, mesmo com o 3D lembrado neste computador. */
   readonly vista = computed<Vista>(() => (this.situacao3d()?.contratado ? this.escolha() : 'cameras'));
+  readonly condominio = computed(() => this.auth.porteiroInfo()?.id_condominio ?? null);
   readonly cena = signal<Cena | null>(null);
   readonly falhou3d = signal(false);
   /** O 3D feito aqui no console, da planta. */
@@ -150,6 +156,10 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
 
   private readonly rastros = new Rastros();
   private readonly identidades = new Identidades();
+  private readonly mesmaPessoa = new MesmaPessoa();
+  private readonly deOnde = new DeOndeVeio();
+  /** O acesso de cada rastro. Passa para a outra câmera quando é a mesma pessoa com certeza. */
+  private acessos = new Map<number, AcessoLiberado>();
   private melhorCamera = new MelhorCamera();
   private readonly momentos = new Map<number, Momento & { saiuEm: number | null }>();
   private pararDeOuvir: (() => void) | null = null;
@@ -190,7 +200,12 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     void this.ligarCorpos();
     void this.verSeTem3d();
     void this.verSeDizNomes();
-    this.pararDeOuvir = this.realtime.on('acesso:reconhecido', (e: ReconhecidoPeloFacial) => this.reconhecido(e));
+    const paradas = [
+      this.realtime.on('acesso:reconhecido', (e: ReconhecidoPeloFacial) => this.reconhecido(e)),
+      // Com mais de um terminal, a tela não sabe se a porta que abriu é a que ela mostra.
+      this.realtime.on('acesso:liberado', (e: AcessoLiberado) => e.unico && this.deOnde.liberado({ ...e, id_device: TERMINAL })),
+    ];
+    this.pararDeOuvir = () => paradas.forEach((p) => p?.());
   }
 
   /** Recarregar a página não destrói a tela; webcam largada aberta pode demorar minutos para abrir de novo. */
@@ -246,7 +261,8 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   }
 
   camerasDe(p: PessoaNoLocal): string {
-    return p.rastros.map((r) => NOME_CAMERA[r.camera]).join(' e ');
+    const nomes = (l: PessoaNoLocal[]) => l.flatMap((x) => x.rastros).map((r) => NOME_CAMERA[r.camera]).join(' e ');
+    return p.talvez.length ? `${nomes([p])}, talvez também em ${nomes(p.talvez)}` : nomes([p]);
   }
 
   verRosto(p: PessoaNoLocal): void {
@@ -269,7 +285,8 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     if (!onde) return null;
     const { camera, caixa } = onde;
     this.donoDoBoneco = caixa ? pessoaNaCaixa(this.noLocal(), camera, caixa) : null;
-    const nome = this.donoDoBoneco?.identidade ? this.donoDoBoneco.titulo : b.titulo;
+    // Mudou de câmera sem prova de que é a mesma pessoa: o nome da outra câmera não vem junto.
+    const nome = this.donoDoBoneco?.titulo ?? b.titulo;
     if (camera !== b.camera || nome !== b.titulo) this.bonecoAberto.set({ ...b, camera, titulo: nome });
     return { titulo: nome, camera: this.camerasParaMontar().find((c) => c.id === camera)?.nome ?? 'Câmera', fonte: this.imagemDe(camera), caixa, temRosto: !!this.donoDoBoneco };
   };
@@ -285,6 +302,16 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
     this.destaque.set(null);
   }
 
+  readonly quantas = quantasPessoas;
+
+  /** O que se sabe do lugar das câmeras. Com o 3D fechado ninguém confere, então posição não serve de prova. */
+  private contexto(): Contexto {
+    const c = this.situacao3d()?.cena;
+    const dentro = (id: IdCamera) => !!c && c.cameras[id].posicao.every((v, i) => v >= c.sala.min[i] && v <= c.sala.max[i]);
+    const mesmaSala = c?.cameras?.facial && c.cameras.webcam ? dentro('facial') && dentro('webcam') : null;
+    return { noLugar: this.visaoMolde()?.noLugar() ?? {}, mesmaSala, no3d: (a, b) => this.visaoMolde()?.mesmoCorpo?.(a.cabeca, b.cabeca) ?? null };
+  }
+
   private fonteDe(id: IdCamera): FonteDeQuadro {
     return id === 'facial' ? this.telaFacial().nativeElement : this.telaWebcam().nativeElement;
   }
@@ -293,16 +320,40 @@ export class MonitoramentoPageComponent implements AfterViewInit, OnDestroy {
   private atualizarLocal(): void {
     const agora = Date.now();
     this.relogio.set(agora);
-    this.noLocal.set(agoraNoLocal(this.rastros.lista.map((r) => ({ ...r })), this.identidades, this.cena()));
+    const rastros = this.rastros.lista.map((r) => ({ ...r }));
+    this.mesmaPessoa.ler(rastros, this.identidades, this.contexto());
+    this.noLocal.set(agoraNoLocal(rastros, this.identidades, this.mesmaPessoa.junta));
+    this.lerAcessos(rastros);
     for (const [id, m] of this.momentos) if (m.saiuEm !== null && agora - m.saiuEm > GUARDA_ROSTO_MS) this.momentos.delete(id);
     this.atualizarDestaque();
+  }
+
+  private lerAcessos(rastros: Rastro[]): void {
+    this.deOnde.ver(TERMINAL, rastros.filter((r) => r.camera === 'facial'));
+    const novos = new Map<number, AcessoLiberado>();
+    for (const p of cadaUm(this.noLocal())) {
+      const dela = p.rastros.map((r) => (r.camera === 'facial' ? this.deOnde.de(r.id) : (this.acessos.get(r.id) ?? null))).filter((a) => !!a);
+      if (new Set(dela.map((a) => a.pessoa?.chave ?? a.em)).size === 1) p.rastros.forEach((r) => novos.set(r.id, dela[0]));
+    }
+    this.acessos = novos;
+  }
+
+  /** De onde a pessoa veio, se um acesso foi ligado a ela. */
+  acessoDe(p: PessoaNoLocal): string | null {
+    const a = p.rastros.map((r) => this.acessos.get(r.id)).find((x) => !!x);
+    return a ? textoDoAcesso(a) : null;
   }
 
   private atualizarDestaque(): void {
     const ids = this.escolhida();
     if (!ids) return;
-    const p = this.noLocal().find((x) => x.rastros.some((r) => ids.includes(r.id)));
-    if (p?.rastros.some((r) => !ids.includes(r.id))) this.escolhida.set([...new Set([...ids, ...p.rastros.map((r) => r.id)])]);
+    const todos = cadaUm(this.noLocal());
+    const p = ids.map((id) => todos.find((x) => x.rastros.some((r) => r.id === id))).find((x) => !!x);
+    if (p) {
+      // Quem se separou dela leva o próprio rosto embora; quem já saiu das câmeras continua sendo ela.
+      const deOutro = new Set(todos.filter((x) => x !== p).flatMap((x) => x.rastros.map((r) => r.id)));
+      this.escolhida.set([...new Set([...ids, ...p.rastros.map((r) => r.id)])].filter((id) => !deOutro.has(id)));
+    }
     const momento = (this.escolhida() ?? []).map((id) => this.momentos.get(id)).reduce<Momento | null>((a, b) => (b && (!a || b.nota > a.nota) ? b : a), null);
     if (!p) {
       const antes = this.destaque();

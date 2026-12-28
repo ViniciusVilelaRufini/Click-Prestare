@@ -82,6 +82,15 @@ describe('juntarEsqueletos', () => {
 describe('Acompanhamento', () => {
   const em = (x: number): Esqueleto => ({ juntas: Array.from({ length: TOTAL_JUNTAS }, () => [x, 1, 0] as Ponto), visto: [], escala: 1 });
 
+  it('esquecida, a pessoa some na hora e não fica como ponto cego', () => {
+    const a = new Acompanhamento();
+    const ids = a.ler([em(0), em(3)], 0);
+    a.ler([em(0), em(3)], 700);
+    a.esquecer([ids[0]]);
+    a.andar(5_000, () => true);
+    expect(a.pessoas.map((p) => p.id)).toEqual([ids[1]]);
+  });
+
   it('a mesma pessoa mantém o número e anda sem saltar', () => {
     const a = new Acompanhamento();
     a.andar(0);
@@ -94,18 +103,18 @@ describe('Acompanhamento', () => {
 
   it('não pisca numa falha curta e some quando a pessoa sai', () => {
     const a = new Acompanhamento();
-    a.ler([em(1)], 0);
-    for (let t = 0; t <= 1000; t += 100) a.andar(t);
+    for (const t of [0, 300, 700]) a.ler([em(1)], t);
+    for (let t = 700; t <= 1700; t += 100) a.andar(t);
     expect(a.pessoas[0].presenca).toBe(1);
-    for (let t = 1100; t <= 2500; t += 100) a.andar(t);
+    for (let t = 1800; t <= 3200; t += 100) a.andar(t);
     expect(a.pessoas).toHaveLength(0);
   });
 
   it('quem some num ponto cego fica marcado, e volta a ser a mesma pessoa quando reaparece', () => {
     const a = new Acompanhamento();
     const cego = () => true;
-    a.ler([em(1)], 0);
-    for (let t = 0; t <= 5000; t += 100) a.andar(t, cego);
+    for (const t of [0, 300, 700]) a.ler([em(1)], t);
+    for (let t = 700; t <= 5000; t += 100) a.andar(t, cego);
     const [p] = a.pessoas;
     expect(p.cego).toBe(true);
     expect(p.presenca).toBeCloseTo(0.4);
@@ -115,9 +124,21 @@ describe('Acompanhamento', () => {
     expect(a.pessoas[0]).toMatchObject({ id: p.id, cego: false });
   });
 
-  it('a marca do ponto cego não fica para sempre', () => {
+  it('vista por um instante só, é engano do detector: não aparece nem vira ponto cego', () => {
     const a = new Acompanhamento();
     a.ler([em(1)], 0);
+    a.ler([em(1)], 250);
+    for (let t = 250; t <= 1_400; t += 50) {
+      a.andar(t, () => true);
+      for (const p of a.pessoas) expect(p).toMatchObject({ presenca: 0, cego: false });
+    }
+    a.andar(1_600, () => true);
+    expect(a.pessoas).toHaveLength(0);
+  });
+
+  it('a marca do ponto cego não fica para sempre', () => {
+    const a = new Acompanhamento();
+    for (const t of [0, 700]) a.ler([em(1)], t);
     for (let t = 0; t <= 125_000; t += 200) a.andar(t, () => true);
     expect(a.pessoas).toHaveLength(0);
   });

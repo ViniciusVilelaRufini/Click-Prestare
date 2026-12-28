@@ -1,10 +1,13 @@
 import { Ponto, cruz } from './cena';
 import { Esqueleto, JUNTA } from './esqueleto';
+import { dobrar } from './limites';
 import { OSSOS } from './manequim';
+import { entre, escalar, limitar, mais, rumoA, suave } from './vetor';
 
 /** Parte do passo em que o pé fica plantado no chão. */
 const APOIO = 0.58;
 const TORNOZELO_M = 0.075;
+const GIRO_DO_PE = 0.7;
 /** Quadril abaixo disto: sentado, não anda. */
 const SENTADO_M = 0.74;
 /** Mais rápido que isto de um quadro para o outro não é andar: a pessoa foi reposicionada. */
@@ -12,25 +15,32 @@ const SALTO_M = 1;
 /** Abaixo da primeira é tremida da leitura; da segunda em diante, passo inteiro. */
 const ANDA_MS = [0.15, 0.45];
 const VIRA_MS = 0.3;
+/** Meia-volta em pouco mais de meio segundo. */
+const VIRA_MAX = 5.5;
 
-const mais = (a: Ponto, b: Ponto, k = 1): Ponto => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-const entre = (a: Ponto, b: Ponto, k: number): Ponto => mais(a, mais(b, a, -1), k);
-const escalar = (a: Ponto, b: Ponto) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const suave = (x: number, a = 0, b = 1) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-const rumoA = (dt: number, tempo: number) => 1 - Math.exp(-dt / tempo);
+/** Do tornozelo ao ponto em que o pé se dobra, e a ponta do pé quando a sola está no chão. */
+const PEITO_DO_PE_M = 0.13;
+const PONTA_BAIXA = 0.3;
 
-/** Onde está o pé (à frente do quadril e acima do chão, em metros) em cada ponto do passo, de 0 a 1. */
-function pe(fase: number, alcance: number): { frente: number; sobe: number; ponta: number } {
+/**
+ * O pé em cada ponto do passo, de 0 a 1: à frente do quadril, acima do chão (metros) e quanto a ponta aponta para baixo
+ * (radianos). Pousa de calcanhar, assenta, e no fim do apoio gira sobre os dedos até sair do chão.
+ */
+function pe(fase: number, passo: number): { frente: number; sobe: number; ponta: number } {
+  const [chega, sai] = [0.5 * passo, 0.5 * passo - 2 * passo * APOIO];
+  const gira = (t: number) => ({ sobe: PEITO_DO_PE_M * Math.sin(t) + TORNOZELO_M * (Math.cos(t) - 1), avanca: PEITO_DO_PE_M * (1 - Math.cos(t)) + TORNOZELO_M * Math.sin(t) });
   if (fase < APOIO) {
     const k = fase / APOIO;
-    const sobe = 0.06 * suave(k, 0.65, 1); // o calcanhar sai antes da ponta
-    return { frente: alcance * (1 - 2 * k), sobe, ponta: -sobe };
+    const [calcanhar, dedos] = [-0.25 * (1 - suave(k, 0, 0.16)), GIRO_DO_PE * suave(k, 0.55, 1.1)];
+    const g = gira(dedos);
+    return { frente: chega + (sai - chega) * k + g.avanca, sobe: g.sobe - 0.05 * Math.sin(calcanhar), ponta: PONTA_BAIXA + dedos + calcanhar };
   }
   const u = (fase - APOIO) / (1 - APOIO);
-  return { frente: alcance * (2 * suave(u) - 1), sobe: 0.06 * (1 - u) + 0.08 * Math.sin(Math.PI * u), ponta: 0.03 * u - 0.06 * (1 - u) };
+  const g = gira(GIRO_DO_PE * suave(1, 0.55, 1.1));
+  // Enquanto o pé vai, o corpo anda também: contado no chão, ele sai parado e chega parado.
+  const corpo = 2 * passo * (1 - APOIO);
+  const [de, k] = [sai + g.avanca, suave(u, 0, 0.88)];
+  return { frente: de + (chega - de + corpo) * k - corpo * u, sobe: g.sobe * (1 - k) + 0.012 * k + 0.055 * Math.sin(Math.PI * u ** 1.25), ponta: PONTA_BAIXA + GIRO_DO_PE * (1 - suave(u, 0, 0.6)) - 0.25 * suave(u, 0.3, 1) };
 }
 
 /**
@@ -41,9 +51,13 @@ function pe(fase: number, alcance: number): { frente: number; sobe: number; pont
 export class Passada {
   private antes: { x: number; z: number; em: number } | null = null;
   private v = [0, 0];
+  /** Para que lado o passo vai. */
+  private vai = [0, 0];
   private fase = 0;
   private peso = 0;
   private rumo: number | null = null;
+  private alvo = 0;
+  private vira = 0;
   /** 1 = só se sabe onde ela pisa: o corpo inteiro vira para onde anda. */
   private semCorpo = 0;
 
@@ -69,24 +83,45 @@ export class Passada {
 
     if (veloz > VIRA_MS && emPe) {
       const alvo = Math.atan2(this.v[1], this.v[0]);
-      const falta = this.rumo === null ? alvo : alvo - this.rumo;
-      this.rumo = (this.rumo ?? 0) + Math.atan2(Math.sin(falta), Math.cos(falta)) * (this.rumo === null ? 1 : rumoA(dt, 0.2));
+      this.rumo ??= alvo;
+      this.alvo = alvo;
+    }
+    if (this.rumo !== null) {
+      // Vira com embalo, como um corpo: começa e termina devagar, e nunca gira mais rápido que uma pessoa.
+      const falta = Math.atan2(Math.sin(this.alvo - this.rumo), Math.cos(this.alvo - this.rumo));
+      const puxa = 1 - Math.exp(-dt * 14);
+      this.vira += (limitar(falta * 6, -VIRA_MAX, VIRA_MAX) - this.vira) * puxa;
+      this.rumo += this.vira * dt;
     }
     if (this.rumo !== null && this.semCorpo > 0.01) girar(q, this.rumo * this.semCorpo);
     if (!emPe) return { ...e, juntas: q };
 
     const escala = e.escala;
-    const passo = Math.min(0.72, Math.max(0.35, 0.32 + 0.26 * veloz)) * escala;
-    this.fase = (this.fase + (veloz * dt) / (2 * passo)) % 1;
+    const passo = Math.min(0.74, Math.max(0.32, 0.3 + 0.25 * veloz));
+    this.fase = (this.fase + (veloz * dt) / (2 * passo * escala)) % 1;
     const lado = horizontal(mais(q[J.quadril + 1], q[J.quadril], -1), [0, 0, 1]);
     const frente = cruz([0, 1, 0], lado);
-    const vai = veloz > 0.05 ? ([this.v[0] / veloz, 0, this.v[1] / veloz] as Ponto) : frente;
+    // Quase parada, o passo encolhe: na meia-volta ele passa por zero em vez de trocar de lado de uma vez.
+    const troca = rumoA(dt, 0.12);
+    this.vai = this.vai.map((x, i) => x + (this.v[i] / Math.max(0.35, veloz) - x) * troca);
+    const vai: Ponto = [this.vai[0], 0, this.vai[1]];
     const vez = [0, 1].map((s) => (this.fase + s / 2) % 1);
-    const pes = vez.map((f) => pe(f, passo * APOIO));
-    const perna = 0.985 * (OSSOS.coxa + OSSOS.canela) * escala;
+    const pes = vez.map((f) => pe(f, passo));
+    const perna = 0.995 * (OSSOS.coxa + OSSOS.canela);
     // Mais baixo com os dois pés no chão, mais alto no meio do passo: é o sobe e desce de quem anda.
-    const [baixo, alto] = [Math.sqrt(perna ** 2 - (passo * APOIO) ** 2), perna - 0.012 * escala];
-    const altura = TORNOZELO_M * escala + (baixo + alto) / 2 - ((alto - baixo) / 2) * Math.cos(4 * Math.PI * (this.fase - (APOIO - 0.5) / 2));
+    const baixo = Math.sqrt(perna ** 2 - (0.5 * passo) ** 2);
+    const alto = Math.min(perna - 0.004, baixo + 0.05);
+    const altura = (TORNOZELO_M + (baixo + alto) / 2 - ((alto - baixo) / 2) * Math.cos(4 * Math.PI * (this.fase - (APOIO - 0.5) / 2))) * escala;
+    // A bacia gira com a perna da frente e pende para a de apoio; os ombros fazem o contrário.
+    const ginga = Math.cos(2 * Math.PI * vez[0]) * this.peso;
+    const apoio = Math.sin(2 * Math.PI * (this.fase + 0.02)) * this.peso;
+    for (const s of [0, 1]) {
+      const [k, solta] = [s ? -1 : 1, 1 - (e.visto[J.quadril + s] ?? 0)];
+      const quadril = q[J.quadril + s];
+      const novo = mais(mais(quadril, frente, 0.016 * k * ginga * escala * solta), lado, -0.014 * apoio * escala * solta);
+      novo[1] += 0.007 * k * apoio * escala * solta;
+      q[J.quadril + s] = novo;
+    }
 
     for (const s of [0, 1]) {
       const falta = (j: number) => 1 - (e.visto[j + s] ?? 0);
@@ -95,9 +130,11 @@ export class Passada {
       if (pernas > 0.001) {
         const p = pes[s];
         const de: Ponto = [quadril[0], altura, quadril[2]];
-        const tornozelo = mais([de[0], (TORNOZELO_M + p.sobe) * escala, de[2]], vai, p.frente);
-        const joelho = dobrar(de, tornozelo, OSSOS.coxa * escala, OSSOS.canela * escala, frente);
-        const ponta = mais([tornozelo[0], Math.max(0.02, tornozelo[1] - 0.05 * escala + p.ponta * escala), tornozelo[2]], frente, 0.17 * escala);
+        // Os pés pisam quase na mesma linha, mais juntos que os quadris.
+        const junta = mais([de[0], (TORNOZELO_M + p.sobe) * escala, de[2]], lado, (s ? -1 : 1) * 0.045 * escala);
+        const tornozelo = mais(junta, vai, p.frente * escala);
+        const joelho = dobrar(de, tornozelo, OSSOS.coxa * escala, OSSOS.canela * escala, frente).meio;
+        const ponta = mais(mais(tornozelo, frente, OSSOS.pe * Math.cos(p.ponta) * escala), [0, -1, 0], OSSOS.pe * Math.sin(p.ponta) * escala);
         // Tudo a partir do mesmo quadril: misturar com a pose parada não muda o tamanho da perna.
         quadril[1] += (altura - quadril[1]) * this.peso * falta(J.quadril);
         const desce = quadril[1] - altura;
@@ -140,16 +177,6 @@ function girar(q: Ponto[], angulo: number): void {
     j[0] = cx + x * c - z * s;
     j[2] = cz + x * s + z * c;
   }
-}
-
-/** Onde fica o joelho entre o quadril e o tornozelo, com ossos deste tamanho, dobrando para `para`. */
-function dobrar(de: Ponto, ate: Ponto, coxa: number, canela: number, para: Ponto): Ponto {
-  const d = mais(ate, de, -1);
-  const t = Math.min(coxa + canela - 0.001, Math.max(0.05, Math.hypot(...d)));
-  const eixo = d.map((v) => v / t) as Ponto;
-  const anda = (coxa ** 2 - canela ** 2 + t ** 2) / (2 * t);
-  const fora = mais(para, eixo, -escalar(para, eixo));
-  return mais(mais(de, eixo, anda), fora, Math.sqrt(Math.max(0, coxa ** 2 - anda ** 2)) / Math.max(0.05, Math.hypot(...fora)));
 }
 
 /** Joelho não dobra para trás: quando a leitura diz isso, a câmera errou a profundidade. */

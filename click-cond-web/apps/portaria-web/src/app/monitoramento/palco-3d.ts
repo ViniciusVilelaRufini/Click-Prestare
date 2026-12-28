@@ -2,13 +2,23 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 import { Roupa, lerRoupa } from './roupa';
-import { Alinhador, Confianca, NOTA_BOA, Relevo, girar, medirDesvio, relevo } from './alinhamento';
+import { Alinhador, NOTA_BOA, Relevo, casaExplicaMelhor, girar, medirDesvio, relevo } from './alinhamento';
 import { CameraCalibrada, Cena, IdCamera, Malha, Ponto, baseDaCamera, noQuadroDaCamera, pessoasNaCena } from './cena';
 import { LeituraCorpos, PessoaNaCena, corposNaCena } from './corpo';
 import { Acompanhamento, Esqueleto, JUNTA, emPe, juntarEsqueletos, montarEsqueleto } from './esqueleto';
+import { CASA, EstadoDoLugar, GANHO_DO_LUGAR, LugarDaCamera, NormalDaCamera, mudouDeLugar } from './lugar-da-camera';
 import { CAMPO_VISTA, Cor3, MEIO_CAMPO, REGIOES, ganhoDaCamera, ganhoPorRegiao, luzDaCena } from './luz';
+import { Desenrolador } from './rosto-vivo';
+import { Firmeza } from './firmeza';
 import { Pessoa3d } from './pessoa-3d';
 import { Caixa, PessoaNaCamera, QuemVe } from './quem-ve';
+import { ABERTURAS, AberturaDaPorta, separarPortas } from './portas';
+import { MemoriaDoLocal, guardarMemoria, lerMemoria, versaoDaMalha } from './memoria-do-local';
+import { Mudanca, Mudancas } from './mudancas';
+import { Novidade, Novidades } from './novidades';
+import { FINA_PERTO, Hipotese, procurarLugar, refinarLugar, serve } from './procurar-lugar';
+import { ProvaDaPessoa } from './prova-da-pessoa';
+import { ImagemDaCamera, VerMolde, compararComMolde, compararDePerto } from './semelhanca';
 import { ALT_SEGUE, LARG_SEGUE, SeguidorDeCamera } from './seguidor';
 import { TelaMonitor } from './tela-monitor';
 
@@ -35,7 +45,34 @@ const BASE_NOVA_MS = 8_000;
 const SEGUE_MS = 28;
 const LADO_FUNDO = 96;
 const GRAVA_MS = 500;
+/** De quanto em quanto tempo cada câmera é conferida: virada para outro lado, sai do 3D em cerca de 2 s. */
+const CONFERE_LUGAR_MS = 700;
+/** Câmera fora do lugar: quanto tempo de cada quadro vai para procurá-la, sem travar a tela. */
+const PROCURA_MS = 7;
+/** Não achou: espera antes de procurar de novo. */
+const DESCANSO_MS = 4_000;
+/** Correção maior que isto pode ter casado com a ripa errada. */
+const GIRO_A_CONFERIR_RAD = 0.01;
+/** Quem está onde estava passa com um pouco menos do que um lugar recém-achado. */
+const FINA_FOLGA = 0.04;
+const CORPOS_VALEM_MS = 1_500;
+/** Do nariz do corpo ao centro da cabeça na lista, em parte da imagem. */
+const MESMA_CABECA = 0.15;
+const SEPARADOS_M = 1.5;
+/** Conferência mais velha que isto (aba escondida) não prova nada. */
+const LUGAR_VALE_MS = 3_000;
 const ROUPA_MS = 400;
+/** De quanto em quanto se guarda o que o local ensinou. */
+const LEMBRA_MS = 60_000;
+/** A imagem some e volta aos poucos, em partes por segundo. Some mais depressa: errada, ela estraga a cena. */
+const SOME_POR_S = 4;
+const VOLTA_POR_S = 1.6;
+/** Conferências seguidas sem prova antes de procurar a câmera em outro lugar. */
+const SEM_PROVA = 3;
+/** No lugar há este tempo, procura um encaixe melhor por perto. Enquanto melhorar, procura de novo. */
+const REFINA_DEPOIS_MS = 4_000;
+const GANHO_AO_REFINAR = 0.02;
+const PERTO_DO_MOVEL_M = 0.4;
 /** A procura ampla é mais pesada: de tantas em tantas conferências. */
 const AMPLA_A_CADA = 5;
 
@@ -67,7 +104,7 @@ vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D l, int i) {
   vec3 d = vPos - pos[i];
   float z = dot(d, frente[i]);
   float vira = -dot(normalize(d), normalize(vNor));
-  if (ligada[i] < 0.5 || z < 0.08 || vira < 0.03) return vec4(0.0);
+  if (ligada[i] < 0.01 || z < 0.08 || vira < 0.03) return vec4(0.0);
   vec2 n = vec2(dot(d, direita[i]), dot(d, cima[i])) / z;
   float r2 = dot(n, n);
   if (dist[i] < 0.0 && r2 > -1.0 / (3.0 * dist[i])) return vec4(0.0);
@@ -91,7 +128,7 @@ vec4 ver(sampler2D v, sampler2D p, sampler2D g, sampler2D l, int i) {
   float peso = (1.0 - perto) * smoothstep(0.55, 1.0, livre) * smoothstep(0.2, 0.45, vira) * smoothstep(0.0, 0.16, min(b.x, b.y)) * semGente(g, i, uv);
   // Janela estourada de luz não tem o que mostrar: fica a persiana do molde.
   vec3 viva = texture2D(v, uv).rgb; peso *= 1.0 - smoothstep(0.86, 0.97, min(viva.r, min(viva.g, viva.b)));
-  return vec4(viva * texture2D(l, c).rgb * 3.0, peso);
+  return vec4(viva * texture2D(l, c).rgb * 3.0, peso * ligada[i]);
 }`;
 
 /** O molde aberto como uma folha: cada ponto da folha é um ponto do local. */
@@ -163,7 +200,20 @@ export class Palco3d {
   private readonly uniformes: Record<string, THREE.IUniform>;
   private molde: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private cadeira: { malha: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; casa: NonNullable<Malha['cadeira']>; x: number; z: number; giro: number } | null = null;
+  private portas: { malha: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; dobradica: [number, number]; abre: number; corre?: [number, number]; nome: string; leitura: AberturaDaPorta }[] = [];
+  private readonly firmeza = new Firmeza();
+  private desenrolador: Desenrolador | null = null;
   private sombraDaCadeira = [0, 0, 0];
+  /** Último lugar de cada câmera confirmado por uma imagem, e quanto da imagem dela aparece no 3D. */
+  private readonly provadas: (CameraCalibrada | null)[] = IDS.map(() => null);
+  private readonly semProva = IDS.map(() => 0);
+  private readonly lidasNaImagem: (THREE.Texture | null)[] = IDS.map(() => null);
+  /** Quando refinar cada câmera. Infinity = já está no melhor encaixe. */
+  private readonly refinarEm = IDS.map(() => Infinity);
+  private readonly refinando = IDS.map(() => false);
+  private forca = IDS.map(() => 0);
+  private rostosNovos: { id: number; p: PessoaNaCena }[] = [];
+  private desenhadoEm = 0;
   /** A cadeira está onde o molde diz? Se alguém a levou, ela não tampa mais a vista das câmeras. */
   private cadeiraNoLugar = true;
   private foraDoLugar = 0;
@@ -203,7 +253,30 @@ export class Palco3d {
   /** Onde cada câmera está agora: parte da calibração e acompanha se alguém esbarrar nela. */
   private readonly cameras: Record<IdCamera, CameraCalibrada>;
   private readonly alinhadores = IDS.map(() => new Alinhador());
-  private readonly confianca = IDS.map(() => new Confianca());
+  private readonly lugares = IDS.map(() => new LugarDaCamera());
+  private readonly conferidoEm = IDS.map((_, i) => (i * CONFERE_LUGAR_MS) / IDS.length - CONFERE_LUGAR_MS);
+  private readonly procuras = IDS.map(() => null as Generator<void, Hipotese, void> | null);
+  private readonly candidatas = IDS.map(() => null as Hipotese | null);
+  private readonly prova = new ProvaDaPessoa();
+  /** A procura em curso já conta com a prova da pessoa. */
+  private readonly comProva = [false, false];
+  private readonly normais = IDS.map(() => new NormalDaCamera());
+  /** A imagem deixou de combinar como combinava: não pinta até saber se a câmera saiu do lugar. */
+  private readonly suspeitas = [false, false];
+  private readonly procuraDepois = [0, 0];
+  private vezDaPorta = 0;
+  private vezDoLugar = 0;
+  private corposVistos: { em: number; achados: PessoaNaCena[] } = { em: -Infinity, achados: [] };
+  /** O que mudou no local desde que se aprendeu como ele é. */
+  private mudancas = new Mudancas('');
+  private versaoDoMolde = '';
+  private readonly novas = new Novidades();
+  /** De onde cada câmera aprendeu o normal: vista de outro lugar, não serve. */
+  private readonly aprendeuDe: (CameraCalibrada | null)[] = [null, null];
+  private lembradaEm = 0;
+  /** Reaproveitados: a procura desenha o molde centenas de vezes. */
+  private readonly telas = new Map<number, THREE.WebGLRenderTarget>();
+  private readonly tintas = new Map<string, THREE.ShaderMaterial>();
   /** O que cada câmera veria do lugar em que foi calibrada. */
   private readonly relevosDaCasa: (Relevo | null)[] = [null, null];
   /** Acompanha cada câmera imagem a imagem; o molde tira o erro que sobrar. */
@@ -235,6 +308,7 @@ export class Palco3d {
     private readonly tela: HTMLCanvasElement,
     private readonly cena: Cena,
     private readonly fontes: Record<IdCamera, HTMLCanvasElement | HTMLVideoElement>,
+    private readonly condominio: number | string | null = null,
   ) {
     this.cameras = { ...cena.cameras };
     this.render = new THREE.WebGLRenderer({ canvas: tela, antialias: true });
@@ -294,7 +368,8 @@ export class Palco3d {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(m.nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
     g.setAttribute('dono', new THREE.Float32BufferAttribute(m.dono, 4));
-    g.setIndex(m.idx);
+    const { idx, cadeiraDe, pecas } = separarPortas(m);
+    g.setIndex(idx);
     const foto = this.guardar(await new THREE.TextureLoader().loadAsync(this.cena.molde.textura));
     foto.anisotropy = 8;
     const memoria = (this.memoria = this.abrirFolha(g, foto));
@@ -309,8 +384,8 @@ export class Palco3d {
     this.molde.frustumCulled = false;
     if (m.cadeira) {
       const c = this.guardar(g.clone());
-      c.setDrawRange(m.cadeira.de, Infinity);
-      g.setDrawRange(0, m.cadeira.de);
+      c.setDrawRange(cadeiraDe!, Infinity);
+      g.setDrawRange(0, cadeiraDe!);
       const malha = new THREE.Mesh(c, this.guardar(mat.clone()));
       malha.material.uniforms = { ...mat.uniforms, comVivo: { value: 1 }, comMemoria: { value: 0 } }; // ela anda: não tem lugar fixo na folha
       malha.frustumCulled = false;
@@ -319,12 +394,23 @@ export class Palco3d {
       this.sombraDaCadeira = [x, z, m.cadeira.giro];
       this.mundo.add(malha);
     }
+    for (const p of pecas) {
+      const folha = this.guardar(new THREE.BufferGeometry());
+      for (const [nome, v, n] of [['position', p.pos, 3], ['normal', p.nor, 3], ['uv', p.uv, 2], ['dono', p.dono, 4]] as const) folha.setAttribute(nome, new THREE.Float32BufferAttribute(v, n));
+      const malha = new THREE.Mesh(folha, this.guardar(mat.clone()));
+      malha.material.uniforms = { ...mat.uniforms, comVivo: { value: 1 }, comMemoria: { value: 0 } };
+      malha.frustumCulled = malha.matrixAutoUpdate = false;
+      this.portas.push({ malha, dobradica: p.porta.dobradica, abre: p.porta.abre, corre: p.porta.corre, nome: p.porta.nome, leitura: new AberturaDaPorta() });
+      this.girarPorta(this.portas.length - 1, 0);
+      this.mundo.add(malha);
+    }
     if (m.tela) this.ligarMonitor(m.tela);
     this.temFoto = true;
     IDS.forEach((id, i) => {
       this.posicionar(i, this.cameras[id]);
       this.relevosDaCasa[i] = this.relevos[i];
     });
+    this.lembrarDoLocal(m);
     this.mundo.add(this.molde);
   }
 
@@ -378,9 +464,30 @@ export class Palco3d {
     ligada.value = antes;
   }
 
+  /** Só pinta de onde uma imagem já provou que ela está: mexida, espera a conferência, senão pintaria torto. */
+  private podePintar(i: number): boolean {
+    const provada = this.provadas[i];
+    return this.lugares[i].estado === 'no_lugar' && !this.suspeitas[i] && !!provada && !mudouDeLugar(provada, this.cameras[IDS[i]]);
+  }
+
+  /** Mudou de lugar desde a última prova? Pede a nota fina. Verdadeiro quando as provas falham seguidas. */
+  private semProvaDoLugar(i: number, imagem: ImagemDaCamera): boolean {
+    const c = this.cameras[IDS[i]];
+    const provada = this.provadas[i];
+    if (provada && !mudouDeLugar(provada, c)) return false;
+    if (this.rastreio[i].mexeuEm !== null) return false; // ainda se mexendo
+    if ((this.combina(imagem, c, undefined, compararDePerto) ?? 0) >= FINA_PERTO - FINA_FOLGA) {
+      this.provadas[i] = c;
+      this.semProva[i] = 0;
+      this.refinarEm[i] = performance.now() + REFINA_DEPOIS_MS;
+      return false;
+    }
+    return ++this.semProva[i] >= SEM_PROVA;
+  }
+
   private noLugar(i: number, agora: number): boolean {
     const k = this.rastreio[i];
-    return k.mexeuEm === null && k.perdidaEm === null && k.baseEm > -Infinity && agora >= k.conferirAte && !this.procurando[i] && !this.confianca[i].perdida;
+    return k.mexeuEm === null && k.perdidaEm === null && k.baseEm > -Infinity && agora >= k.conferirAte && !this.procurando[i] && this.podePintar(i);
   }
 
   /** Nenhuma câmera ligada mostra este ponto com folga (a borda da imagem é por onde as pessoas somem). */
@@ -416,6 +523,7 @@ export class Palco3d {
   }
 
   fechar(): void {
+    this.guardarDoLocal();
     this.monitor.parar();
     [...this.pessoas.values(), ...this.amostras].forEach((p) => p.dispose());
     this.descartar.forEach((d) => d.dispose());
@@ -489,7 +597,9 @@ export class Palco3d {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
-    this.uniformes['ligada'].value = IDS.map((id, i) => (e.noAr[id] && !this.confianca[i].perdida ? 1 : 0));
+    const passou = Math.min(0.1, Math.max(0, agora - this.desenhadoEm) / 1000);
+    this.desenhadoEm = agora;
+    this.uniformes['ligada'].value = this.forca = this.forca.map((f, i) => (!e.noAr[IDS[i]] ? 0 : this.podePintar(i) ? Math.min(1, f + VOLTA_POR_S * passou) : Math.max(0, f - SOME_POR_S * passou)));
     this.uniformes['soAoVivo'].value = e.soAoVivo ? 1 : 0;
     this.uniformes['pontosCegos'].value = e.pontosCegos ? 1 : 0;
     this.videos.forEach((t, i) => {
@@ -508,9 +618,17 @@ export class Palco3d {
       if (urgentes.length && !urgentes.includes(this.vezDeAlinhar)) this.vezDeAlinhar = urgentes[0];
       this.alinhar(this.vezDeAlinhar, e, agora);
     }
+    // Uma câmera que procura por muito tempo não pode tomar a vez da outra.
+    const daVez = IDS.map((_, k) => (this.vezDoLugar + 1 + k) % IDS.length).find((i) => this.procuras[i] || agora - this.conferidoEm[i] >= CONFERE_LUGAR_MS);
+    IDS.forEach((id, i) => !e.noAr[id] && this.lugarNovo(i));
+    if (daVez !== undefined) this.conferirLugar((this.vezDoLugar = daVez), e, agora); // uma por quadro: cada conferência lê da placa
     this.lerPessoas(e, agora);
     IDS.forEach((_, i) => this.seguirCamera(i, e, agora));
     this.lembrar(e, agora);
+    if (agora - this.lembradaEm > LEMBRA_MS) {
+      this.lembradaEm = agora;
+      this.guardarDoLocal();
+    }
     const quadros = IDS.map((id) => ({ nome: id === 'facial' ? 'Terminal facial' : 'Webcam', fonte: this.fontes[id], noAr: e.noAr[id] }));
     if (this.texturaDoMonitor && this.monitor.desenhar(quadros, agora)) this.texturaDoMonitor.needsUpdate = true;
     this.camera.updateMatrixWorld();
@@ -559,6 +677,7 @@ export class Palco3d {
       k.ultima = null;
       return;
     }
+    if (this.lugares[i].estado === 'fora') return; // seguir a partir do lugar errado só aumentaria o erro
     if (k.mexeuEm !== null && agora - k.mexeuEm > SOSSEGO_MS) {
       k.mexeuEm = null;
       k.conferirAte = agora + CONFERIR_JA_MS;
@@ -650,57 +769,300 @@ export class Palco3d {
   }
 
   private moldeDaqui(olho: THREE.Camera, lado: number, borra: number, comCadeira: boolean): Uint8Array {
-    const alvo = new THREE.WebGLRenderTarget(lado, lado);
+    const alvo = this.telas.get(lado) ?? this.guardar(new THREE.WebGLRenderTarget(lado, lado));
+    this.telas.set(lado, alvo);
     this.vista(olho, alvo, `varying vec2 vUv; uniform sampler2D foto; void main() { gl_FragColor = vec4(texture2D(foto, vUv, ${borra.toFixed(1)}).rgb, 1.0); }`, THREE.FrontSide, 0, comCadeira);
     const px = new Uint8Array(lado * lado * 4);
     this.render.readRenderTargetPixels(alvo, 0, 0, lado, lado, px);
-    alvo.dispose();
     return px;
+  }
+
+  /** A imagem da câmera agora, com quem está na frente apagado. */
+  private semGenteNaFrente(i: number, e: EstadoDoPalco): ImagemDaCamera | null {
+    if (!this.amostraFina) return null;
+    const { width: larg, height: alt } = this.amostraFina.canvas;
+    this.amostraFina.drawImage(this.fontes[IDS[i]], 0, 0, larg, alt);
+    const { data: px } = this.amostraFina.getImageData(0, 0, larg, alt);
+    const apagar = (x: number, y: number) => (px[(y * larg + x) * 4 + 3] = 0);
+    const l = e.corpos[IDS[i]];
+    if (l?.corpos.length) {
+      const [halo, L, A] = [emTorno(l), ...HALO];
+      for (let y = 0; y < alt; y++) for (let x = 0; x < larg; x++) if (halo[Math.floor((y * A) / alt) * L + Math.floor((x * L) / larg)] > 20) apagar(x, y);
+    } else
+      // Só o rosto foi achado: tira a cabeça e o que está embaixo dela.
+      for (const r of e.rostos[IDS[i]]) for (let y = Math.max(0, Math.floor((r.topo - 0.5 * r.alt) * alt)); y < alt; y++) for (let x = Math.max(0, Math.floor((r.esq - 0.6 * r.larg) * larg)); x < Math.min(larg, (r.esq + 1.6 * r.larg) * larg); x++) apagar(x, y);
+    return { px, larg, alt };
+  }
+
+  private lugarNovo(i: number): void {
+    this.lugares[i].recomecar();
+    this.refinando[i] = false;
+    this.refinarEm[i] = Infinity;
+    this.provadas[i] = null;
+    this.semProva[i] = 0;
+    this.procuras[i] = this.candidatas[i] = null;
+    this.suspeitas[i] = false;
+    this.procuraDepois[i] = 0;
+    this.normais[i].aprender(null);
+  }
+
+  /** A câmera ainda vê o que o 3D acha que ela vê? Fora do lugar, procura para onde ela foi virada. */
+  private conferirLugar(i: number, e: EstadoDoPalco, agora: number): void {
+    const [id, lugar] = [IDS[i], this.lugares[i]];
+    this.conferidoEm[i] = agora;
+    if (!this.molde || !e.noAr[id]) return;
+    if (this.procuras[i] && !this.comProva[i] && this.prova.de(id, performance.now())) this.procuras[i] = null; // agora há prova: recomeça, bem mais curta
+    if (this.procuras[i]) return this.procurar(i, agora);
+    const imagem = this.semGenteNaFrente(i, e);
+    if (!imagem) return;
+    const candidata = this.candidatas[i];
+    let nota = this.combina(imagem, this.cameras[id]);
+    if (nota === null) return;
+    // Para passar a valer, a nota rápida não basta: um lugar errado já tirou 0,54.
+    if (lugar.estado !== 'no_lugar' && nota >= CASA && (this.combina(imagem, this.cameras[id], undefined, compararDePerto) ?? 0) < FINA_PERTO - FINA_FOLGA) nota = 0;
+    if (candidata) {
+      this.candidatas[i] = null;
+      const fina = (c: CameraCalibrada, portas?: number[]) => this.combina(imagem, c, portas, compararDePerto) ?? -1;
+      const nova = fina(candidata.camera, candidata.portas);
+      if (this.refinando[i]) {
+        this.refinando[i] = false;
+        const melhorou = nova >= fina(this.cameras[id]) + GANHO_AO_REFINAR;
+        this.refinarEm[i] = melhorou ? agora + REFINA_DEPOIS_MS : Infinity;
+        if (melhorou) {
+          this.recolocar(i, candidata.camera);
+          this.provadas[i] = candidata.camera;
+          this.normais[i].aprender(this.combina(imagem, candidata.camera));
+        }
+        return;
+      }
+      if (nova >= candidata.exige && nova >= fina(this.cameras[id]) + (lugar.estado === 'no_lugar' ? GANHO_DO_LUGAR : 0)) return this.mudarPara(i, candidata, this.combina(imagem, candidata.camera, candidata.portas));
+    }
+    if (lugar.estado === 'fora') {
+      if (lugar.ler(nota) === 'no_lugar') this.normais[i].aprender(nota);
+      else if (nota < CASA && agora >= this.procuraDepois[i]) this.comecarProcura(i, imagem);
+      return;
+    }
+    if (this.suspeitas[i]) {
+      // Procurou e não há lugar melhor: foi a luz ou alguma coisa do local que mudou.
+      this.suspeitas[i] = false;
+      this.normais[i].aprender(nota);
+    }
+    const depois = lugar.ler(nota);
+    if (depois === 'fora') return this.acompanha.esquecer(this.quem.soPor(id, performance.now())); // enquanto ela virava, foram postos no lugar errado
+    if (depois !== 'no_lugar') return;
+    const semProva = this.semProvaDoLugar(i, imagem) && agora >= this.procuraDepois[i];
+    if (this.normais[i].caiu(nota) || semProva) {
+      this.semProva[i] = 0;
+      this.refinando[i] = false;
+      this.suspeitas[i] = true;
+      this.comecarProcura(i, imagem);
+    } else if (performance.now() >= this.refinarEm[i] && this.rastreio[i].mexeuEm === null) this.refinar(i, imagem);
+    else this.conferirPorta(i, imagem);
+  }
+
+  private refinar(i: number, imagem: ImagemDaCamera): void {
+    this.refinarEm[i] = Infinity;
+    this.refinando[i] = true;
+    this.comProva[i] = true;
+    const notaDe = (c: CameraCalibrada, portas: number[]) => this.combina(imagem, c, portas) ?? -1;
+    const finaDe = (c: CameraCalibrada, portas: number[]) => this.combina(imagem, c, portas, compararDePerto) ?? -1;
+    this.procuras[i] = refinarLugar(notaDe, finaDe, this.cameras[IDS[i]], this.portas.map((p) => p.leitura.aberta), this.cena.sala, this.prova.de(IDS[i], performance.now()));
+  }
+
+  private comecarProcura(i: number, imagem: ImagemDaCamera): void {
+    const prova = this.prova.de(IDS[i], performance.now());
+    this.comProva[i] = !!prova;
+    const notaDe = (c: CameraCalibrada, portas: number[]) => this.combina(imagem, c, portas) ?? -1;
+    const finaDe = (c: CameraCalibrada, portas: number[]) => this.combina(imagem, c, portas, compararDePerto) ?? -1;
+    this.procuras[i] = procurarLugar(notaDe, finaDe, this.cameras[IDS[i]], this.cena.cameras[IDS[i]], this.portas.map((p) => p.leitura.aberta), this.cena.sala, prova);
+  }
+
+  private mudarPara(i: number, h: Hipotese, nota: number | null): void {
+    this.acompanha.esquecer(this.quem.soPor(IDS[i], performance.now()));
+    this.novas.camera(IDS[i] === 'facial' ? 'Terminal facial' : 'Webcam', Date.now());
+    h.portas.forEach((aberta, k) => {
+      this.novas.porta(this.portas[k].nome, this.portas[k].leitura.aberta, aberta, Date.now());
+      this.portas[k].leitura.aberta = aberta;
+      this.girarPorta(k, aberta);
+    });
+    this.recolocar(i, h.camera);
+    this.prova.esquecer(IDS[i]);
+    this.lugares[i].achado();
+    this.refinando[i] = false;
+    this.refinarEm[i] = performance.now() + REFINA_DEPOIS_MS;
+    this.provadas[i] = h.camera;
+    this.semProva[i] = 0;
+    this.normais[i].aprender(nota);
+    this.suspeitas[i] = false;
+  }
+
+  /** Quanto a imagem combina com o molde visto dali, com as portas assim (sem dizer: como estão). */
+  private combina(imagem: ImagemDaCamera, c: CameraCalibrada, portas?: number[], comparar: (i: ImagemDaCamera, c: CameraCalibrada, ver: VerMolde) => number | null = (im, onde, ver) => compararComMolde(im, onde, ver)?.nota ?? null): number | null {
+    portas?.forEach((a, k) => this.girarPorta(k, a));
+    const ver: VerMolde = (camera, lado) => this.moldeDaqui(this.olhoDaCamera(camera), lado, 1, this.cadeiraNoLugar);
+    const nota = comparar(imagem, c, ver);
+    if (portas) this.portas.forEach((p, k) => this.girarPorta(k, p.leitura.aberta));
+    return nota;
+  }
+
+  /** Um pouco por quadro, para a tela não travar. O que achar ainda é conferido com imagens novas. */
+  private procurar(i: number, agora: number): void {
+    const fim = performance.now() + PROCURA_MS;
+    while (performance.now() < fim) {
+      const p = this.procuras[i]!.next();
+      if (!p.done) continue;
+      this.procuras[i] = null;
+      if (this.refinando[i] || serve(p.value)) this.candidatas[i] = p.value;
+      else this.procuraDepois[i] = agora + DESCANSO_MS;
+      return;
+    }
+  }
+
+  /** Alguém abriu ou fechou uma porta? Uma porta por vez, comparando a imagem com cada abertura. */
+  private conferirPorta(i: number, imagem: ImagemDaCamera): void {
+    if (!this.portas.length) return;
+    const k = this.vezDaPorta++ % this.portas.length;
+    const { leitura, nome } = this.portas[k];
+    const antes = leitura.aberta;
+    const com = (a: number) => this.portas.map((p, j) => (j === k ? a : p.leitura.aberta));
+    const notas = [...new Set([leitura.aberta, ...ABERTURAS])].map((aberta) => ({ aberta, nota: this.combina(imagem, this.cameras[IDS[i]], com(aberta)) ?? -1 }));
+    const nova = leitura.ler(notas);
+    if (nova === null) return;
+    this.novas.porta(nome, antes, nova, Date.now());
+    this.girarPorta(k, nova);
+    IDS.forEach((id, j) => this.posicionar(j, this.cameras[id]));
+  }
+
+  /** Põe a câmera em um lugar que não veio de seguir a imagem: o que ela gravou no caminho está no lugar errado. */
+  private recolocar(i: number, c: CameraCalibrada): void {
+    this.cameras[IDS[i]] = c;
+    IDS.forEach((id, j) => this.posicionar(j, this.cameras[id])); // as portas podem ter mudado junto
+    Object.assign(this.rastreio[i], { baseEm: -Infinity, mexeuEm: null, perdidaEm: null });
+    this.procurando[i] = false;
+    this.alinhadores[i] = new Alinhador();
+    if (this.memoria) this.esquecerVisto(this.memoria);
+  }
+
+  /** Volta a como o local estava da última vez. O lugar das câmeras ainda vai ser conferido antes de valer. */
+  private lembrarDoLocal(m: Malha): void {
+    this.versaoDoMolde = versaoDaMalha(m);
+    const l = lerMemoria(this.condominio, this.versaoDoMolde, this.portas.length);
+    this.mudancas = new Mudancas(this.versaoDoMolde, l?.mudancas);
+    if (!l) return;
+    l.portas.forEach((aberta, k) => this.girarPorta(k, (this.portas[k].leitura.aberta = aberta)));
+    IDS.forEach((id, i) => {
+      const onde = l.cameras[id];
+      if (onde) this.aprendeuDe[i] = this.cameras[id] = { ...this.cameras[id], ...onde };
+      this.posicionar(i, this.cameras[id]);
+    });
+  }
+
+  private guardarDoLocal(): void {
+    if (!this.temFoto) return;
+    const antes = lerMemoria(this.condominio, this.versaoDoMolde, this.portas.length)?.cameras;
+    const cameras: MemoriaDoLocal['cameras'] = { ...antes };
+    IDS.forEach((id, i) => {
+      const { posicao, giro, inclinacao, rolagem } = this.cameras[id];
+      if (this.lugares[i].estado === 'no_lugar') cameras[id] = { posicao, giro, inclinacao, rolagem };
+    });
+    guardarMemoria(this.condominio, { v: 1, molde: this.versaoDoMolde, cameras, portas: this.portas.map((p) => p.leitura.aberta), mudancas: this.mudancas.exportar() });
+  }
+
+  /** O que mudou no local, do mais novo ao mais velho. */
+  novidades(): Novidade[] {
+    return this.novas.lista;
+  }
+
+  /** O porteiro viu: como está agora passa a ser o normal. */
+  viuNovidade(id: number): void {
+    const m = this.novas.viu(id);
+    if (m) this.mudancas.tratar(m);
+  }
+
+  private verMudancas(i: number, vista: Uint8Array, molde: Uint8Array): void {
+    if (this.suspeitas[i] || this.rastreio[i].mexeuEm !== null) return;
+    const [id, c, de] = [IDS[i], this.cameras[IDS[i]], this.aprendeuDe[i]];
+    if (!de || mudouDeLugar(de, c)) {
+      this.mudancas.recomecar(id);
+      this.aprendeuDe[i] = c;
+    }
+    this.novas.coisas(id, this.mudancas.ler(id, vista, molde, Date.now()), (m) => this.lugarEmPalavras(i, m));
+  }
+
+  /** O que há no molde onde a mudança foi vista: o móvel, o chão ou a parede. */
+  private lugarEmPalavras(i: number, { centro }: Mudanca): string {
+    const c = this.cameras[IDS[i]];
+    const { frente, direita, cima } = baseDaCamera(c);
+    const [u, v] = [(centro.x - 0.5) * 2 * MEIO_CAMPO, (centro.y - 0.5) * 2 * MEIO_CAMPO];
+    this.mira.set(new THREE.Vector3(...c.posicao), new THREE.Vector3(...frente.map((f, k) => f + u * direita[k] + v * cima[k])).normalize());
+    [this.mira.near, this.mira.far] = [0.08, 40];
+    const p = this.molde && this.mira.intersectObject(this.molde, false)[0]?.point.toArray();
+    if (!p) return `na imagem de ${IDS[i] === 'facial' ? 'terminal facial' : 'webcam'}`;
+    const longe = (m: Cena['caixas'][number]) => Math.hypot(...p.map((x, k) => Math.max(m.min[k] - x, 0, x - m.max[k])));
+    const movel = [...this.cena.caixas].sort((a, b) => longe(a) - longe(b))[0];
+    if (movel && longe(movel) < PERTO_DO_MOVEL_M) return `perto de: ${movel.nome.toLowerCase()}`;
+    return p[1] < 0.1 ? 'no chão' : p[1] > this.cena.sala.max[1] - 0.1 ? 'no teto' : 'na parede';
+  }
+
+  /** Portas e portões do local, e se estão abertos. */
+  portasAgora(): { nome: string; aberta: boolean }[] {
+    return this.portas.map((p) => ({ nome: p.nome, aberta: p.leitura.aberta > 0.1 }));
+  }
+
+  /** Dois corpos, um em cada câmera: o 3D os vê no mesmo lugar? Os pontos são o centro da cabeça em cada imagem. */
+  mesmoCorpo(naFacial: { x: number; y: number }, naWebcam: { x: number; y: number }): 'juntos' | 'separados' | null {
+    const { em, achados } = this.corposVistos;
+    if (performance.now() - em > CORPOS_VALEM_MS) return null;
+    const todos = achados.flatMap((p) => (p.outra ? [p, p.outra] : [p]));
+    const quem = (de: IdCamera, { x, y }: { x: number; y: number }) => {
+      const longe = (p: PessoaNaCena) => Math.hypot(p.corpo.pontos[0].x - x, p.corpo.pontos[0].y - y);
+      const p = todos.filter((q) => q.de === de).sort((a, b) => longe(a) - longe(b))[0];
+      return p && longe(p) < MESMA_CABECA ? p : null;
+    };
+    const [a, b] = [quem('facial', naFacial), quem('webcam', naWebcam)];
+    if (!a || !b) return null;
+    if (a.outra === b || b.outra === a) return 'juntos';
+    return Math.hypot(a.p[0] - b.p[0], a.p[2] - b.p[2]) > SEPARADOS_M ? 'separados' : null;
+  }
+
+  /** O lugar de cada câmera agora, e se dá para acreditar nele. */
+  ondeEstao(agora: number): Record<IdCamera, { estado: EstadoDoLugar; camera: CameraCalibrada }> {
+    const de = (i: number) => ({ estado: agora - this.conferidoEm[i] < LUGAR_VALE_MS ? this.lugares[i].estado : ('conferindo' as const), camera: this.cameras[IDS[i]] });
+    return { facial: de(0), webcam: de(1) };
   }
 
   /** Alguém esbarrou na câmera? Procura o giro que faz a imagem dela voltar a casar com o molde. */
   private alinhar(i: number, e: EstadoDoPalco, agora: number): void {
     const [id, molde] = [IDS[i], this.relevos[i]];
-    if (!e.noAr[id] || !molde || !this.amostraFina || this.rastreio[i].mexeuEm !== null) return;
-    const { width: W, height: H } = this.amostraFina.canvas;
-    this.amostraFina.drawImage(this.fontes[id], 0, 0, W, H);
-    const px = this.amostraFina.getImageData(0, 0, W, H).data;
-    const l = e.corpos[id];
-    if (l?.corpos.length) {
-      const [halo, larg, alt] = [emTorno(l), ...HALO];
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (halo[Math.floor((y * alt) / H) * larg + Math.floor((x * larg) / W)] > 20) px[(y * W + x) * 4 + 3] = 0;
-    }
+    if (!e.noAr[id] || !molde || this.rastreio[i].mexeuEm !== null || this.lugares[i].estado === 'fora' || this.suspeitas[i]) return;
+    const imagem = this.semGenteNaFrente(i, e);
+    if (!imagem) return;
+    const { px, larg: W, alt: H } = imagem;
     const ampla = this.procurando[i] || this.conferencias++ % (AMPLA_A_CADA * IDS.length) < IDS.length;
     const m = medirDesvio(molde, MEIO_CAMPO, relevo(px, W, H), this.cameras[id], ampla);
     this.procurando[i] = ampla && !!m && m.antes < NOTA_BOA && m.nota >= NOTA_BOA;
-    if (m) this.confianca[i].ler(m.nota);
     const casa = this.cena.cameras[id];
-    const { perdida } = this.confianca[i];
-    if (perdida) this.rastreio[i].conferirAte = agora + CONFERIR_JA_MS; // não espera a vez para se achar
     // Fora do lugar da calibração, confere de vez em quando se ele não explica melhor: a sobra de um tranco some aqui.
-    if (perdida || (ampla && Math.hypot(...casa.posicao.map((v, k) => v - this.cameras[id].posicao[k])) > LONGE_DE_CASA_M)) {
+    if (ampla && Math.hypot(...casa.posicao.map((v, k) => v - this.cameras[id].posicao[k])) > LONGE_DE_CASA_M) {
       const daCasa = this.relevosDaCasa[i] && medirDesvio(this.relevosDaCasa[i]!, MEIO_CAMPO, relevo(px, W, H), casa);
-      if (daCasa && this.confianca[i].volta(m?.nota ?? -1, daCasa.nota)) {
-        this.cameras[id] = girar(casa, daCasa.desvio);
-        this.posicionar(i, this.cameras[id]);
-        this.rastreio[i].baseEm = -Infinity;
-        if (this.memoria) this.esquecerVisto(this.memoria); // o que ela gravou perdida está no lugar errado
-        return;
-      }
-      if (perdida) return;
+      if (daCasa && casaExplicaMelhor(m?.nota ?? -1, daCasa.nota)) return this.recolocar(i, girar(casa, daCasa.desvio));
     }
     const giro = this.alinhadores[i].conferir(m);
     if (!giro) return;
-    this.cameras[id] = girar(this.cameras[id], giro);
+    const girada = girar(this.cameras[id], giro);
+    // Ripas e grades se repetem: só gira se a conferência do lugar também achar melhor.
+    if (Math.hypot(...giro) > GIRO_A_CONFERIR_RAD && (this.combina(imagem, girada) ?? -1) < (this.combina(imagem, this.cameras[id]) ?? -1)) return;
+    this.cameras[id] = girada;
     this.posicionar(i, this.cameras[id]);
     this.rastreio[i].baseEm = -Infinity; // a próxima imagem vira a base, já no lugar certo
     this.rastreio[i].conferirAte = Math.max(this.rastreio[i].conferirAte, agora + 1_000);
   }
 
   private vista(olho: THREE.Camera, alvo: THREE.WebGLRenderTarget, fragmentShader: string, side: THREE.Side, vazio: number, comCadeira: boolean): void {
-    const mat = new THREE.ShaderMaterial({ vertexShader: VERTICE_VISTA, fragmentShader, side, uniforms: { foto: this.molde!.material.uniforms['foto'] } });
+    const mat = this.tintas.get(fragmentShader) ?? this.guardar(new THREE.ShaderMaterial({ vertexShader: VERTICE_VISTA, fragmentShader, side, uniforms: { foto: this.molde!.material.uniforms['foto'] } }));
+    this.tintas.set(fragmentShader, mat);
     const cena = new THREE.Scene();
-    for (const de of [this.molde!, comCadeira ? this.cadeira?.malha : null]) {
+    for (const de of [this.molde!, ...this.portas.map((p) => p.malha), comCadeira ? this.cadeira?.malha : null]) {
       if (!de) continue;
       const m = new THREE.Mesh(de.geometry, mat);
       m.matrixAutoUpdate = false;
@@ -713,7 +1075,6 @@ export class Palco3d {
     this.render.clear();
     this.render.render(cena, olho);
     this.render.setRenderTarget(null);
-    mat.dispose();
   }
 
   /** Compara cada câmera com o molde e deixa as duas e o molde na mesma luz. */
@@ -724,7 +1085,7 @@ export class Palco3d {
     IDS.forEach((id, i) => {
       const sem = this.semCadeira[i];
       const molde = this.cadeiraNoLugar ? this.moldeVisto[i] : sem;
-      if (!e.noAr[id] || !molde) {
+      if (!e.noAr[id] || !molde || this.lugares[i].estado !== 'no_lugar') {
         this.ganhos[i] = null;
         return;
       }
@@ -746,6 +1107,7 @@ export class Palco3d {
         const o = (Math.floor(y * H) * W + Math.floor(x * W)) * 4;
         vista.set([px[o], px[o + 1], px[o + 2], 255], k * 4);
       }
+      this.verMudancas(i, vista, molde);
       if (this.moldeVisto[i] && sem) contarCadeira(vista, this.moldeVisto[i]!, sem, this.ganhos[i], votos);
       const g = ganhoDaCamera(vista, molde);
       const antes = this.ganhos[i];
@@ -793,11 +1155,16 @@ export class Palco3d {
       const cena = { ...this.cena, cameras: this.cameras };
       const roupas = this.imagemDaRoupa(agora);
       const montar = (p: PessoaNaCena) => ({ ...montarEsqueleto(p, this.cameras[p.de], this.cena.caixas), roupa: roupas?.(p) });
-      const achados = corposNaCena(e.corpos, cena);
+      // Câmera sem o lugar conferido não põe gente na cena: poria no lugar errado, e a pessoa apareceria duas vezes.
+      const vale = (id: IdCamera) => this.podePintar(IDS.indexOf(id));
+      const achados = corposNaCena({ facial: vale('facial') ? e.corpos.facial : null, webcam: vale('webcam') ? e.corpos.webcam : null }, cena, undefined, { por: this.firmeza, agora: performance.now() });
+      this.provar(achados, montar, e, performance.now());
+      this.corposVistos = { em: performance.now(), achados };
       const ids = this.acompanha.ler(achados.map((p) => (p.outra ? juntarEsqueletos(montar(p), montar(p.outra)) : montar(p))), agora);
+      this.rostosNovos = achados.map((p, i) => ({ id: ids[i], p }));
       achados.forEach((p, i) => [p, p.outra].forEach((o) => o && this.quem.viu(ids[i], o.de, o.corpo.caixa, performance.now())));
       // Rosto sem corpo (a pessoa colada na câmera): pose padrão embaixo da cabeça.
-      const soRosto = (id: IdCamera) => (e.corpos[id]?.corpos.length ? [] : e.rostos[id]);
+      const soRosto = (id: IdCamera) => (!vale(id) || e.corpos[id]?.corpos.length ? [] : e.rostos[id]);
       const rostos = pessoasNaCena({ facial: soRosto('facial'), webcam: soRosto('webcam') }, cena);
       const novos = rostos.filter((r) => !this.acompanha.pessoas.some((p) => p.vistaEm === agora && perto(p.esqueleto, r)));
       this.acompanha.ler(novos.map((r) => emPe(r)), agora).forEach((pessoa, i) => {
@@ -807,9 +1174,11 @@ export class Palco3d {
         }
       });
     }
-    this.acompanha.andar(agora, (p) => this.semVisao(p, e.noAr));
+    this.acompanha.andar(agora, (p) => this.semVisao(p, { facial: e.noAr.facial && this.lugares[0].estado === 'no_lugar', webcam: e.noAr.webcam && this.lugares[1].estado === 'no_lugar' }));
     this.puxarCadeira();
     const vivos = new Set(this.acompanha.pessoas.map((p) => p.id));
+    const rostos = this.rostosNovos;
+    this.rostosNovos = [];
     this.quem.soVivos(vivos);
     for (const id of vivos) {
       if (!this.aquecido || this.pessoas.has(id)) continue;
@@ -823,6 +1192,18 @@ export class Palco3d {
       p.dispose();
       this.pessoas.delete(id);
     }
+    this.desenrolador ??= this.guardar(new Desenrolador(this.render));
+    for (const { id, p } of rostos)
+      this.pessoas.get(id)?.rosto.ler([p, p.outra].flatMap((o) => (o ? [{ p: o, c: this.cameras[o.de], video: this.imagemLida(e, o.de) }] : [])), this.desenrolador, agora);
+  }
+
+  /** Uma pessoa só à vista das duas câmeras: a que tem lugar diz onde ela está, para a outra se achar. */
+  private provar(achados: PessoaNaCena[], montar: (p: PessoaNaCena) => Esqueleto, e: EstadoDoPalco, agora: number): void {
+    if (achados.length !== 1) return;
+    const outra = IDS.find((id) => id !== achados[0].de)!;
+    const [la, aqui] = [e.corpos[achados[0].de], e.corpos[outra]];
+    if (this.lugares[IDS.indexOf(outra)].estado !== 'fora' || la?.corpos.length !== 1 || aqui?.corpos.length !== 1 || !this.prova.quer(outra, agora)) return;
+    this.prova.viu(outra, montar(achados[0]).juntas, aqui.corpos[0], agora);
   }
 
   /** De tempos em tempos, quem lê a cor da roupa de cada pessoa na câmera que a vê; null = ainda não é hora. */
@@ -840,13 +1221,21 @@ export class Palco3d {
     };
   }
 
+  private girarPorta(k: number, aberta: number): void {
+    const p = this.portas[k];
+    const [x, z] = p.dobradica;
+    const abre = p.corre ? new THREE.Matrix4().makeTranslation(p.corre[0] * aberta, 0, p.corre[1] * aberta) : new THREE.Matrix4().makeRotationY(p.abre * aberta);
+    p.malha.matrix.makeTranslation(x, 0, z).multiply(abre).multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z));
+    p.malha.matrixWorldNeedsUpdate = true;
+  }
+
   /** Quem senta perto da mesa está na cadeira: ela vai junto, virada para o mesmo lado. */
   private puxarCadeira(): void {
     const c = this.cadeira;
     if (!c) return;
     for (const p of this.acompanha.pessoas) {
       const a = assento(p.esqueleto);
-      if (!a || Math.hypot(a.x - c.x, a.z - c.z) > 0.9) continue;
+      if (!a || this.cena.caixas.some((m) => m.max[1] < 0.9 && !/cadeira/i.test(m.nome) && a.x > m.min[0] && a.x < m.max[0] && a.z > m.min[2] && a.z < m.max[2]) || Math.hypot(a.x - c.x, a.z - c.z) > 0.9) continue;
       c.x += (a.x - c.x) * 0.12;
       c.z += (a.z - c.z) * 0.12;
       c.giro += Math.atan2(Math.sin(a.giro - c.giro), Math.cos(a.giro - c.giro)) * 0.08;
@@ -872,6 +1261,22 @@ export class Palco3d {
   }
 
   /** A placa reserva a textura no tamanho da primeira imagem e recusa outra maior: se mudou, começa de novo. */
+  /** A imagem em que os traços do rosto foram achados. A do vídeo já andou: com a pessoa em movimento, sairia borrada e fora do lugar. */
+  private imagemLida(e: EstadoDoPalco, de: IdCamera): THREE.Texture {
+    const i = IDS.indexOf(de);
+    const quadro = e.corpos[de]?.quadro;
+    if (!quadro) return this.videos[i];
+    if (!this.lidasNaImagem[i]) {
+      const nova = this.guardar(new THREE.CanvasTexture(quadro));
+      nova.generateMipmaps = false;
+      nova.minFilter = THREE.LinearFilter;
+      this.lidasNaImagem[i] = nova;
+    }
+    const t = this.lidasNaImagem[i]!;
+    this.enviar(t, quadro);
+    return t;
+  }
+
   private enviar(t: THREE.Texture, imagem: HTMLCanvasElement): void {
     const tamanho = `${imagem.width}x${imagem.height}`;
     if (t.userData['tamanho'] !== tamanho) t.dispose();
@@ -921,7 +1326,8 @@ const perto = (e: Esqueleto, r: Ponto) => Math.hypot(e.juntas[JUNTA.cabeca][0] -
 function assento({ juntas: j }: Esqueleto): { x: number; z: number; giro: number } | null {
   const [a, b] = [j[JUNTA.quadril], j[JUNTA.quadril + 1]];
   const [y, joelho] = [(a[1] + b[1]) / 2, (j[JUNTA.joelho][1] + j[JUNTA.joelho + 1][1]) / 2];
-  if (y > 0.72 || y - joelho > 0.25) return null;
+  const ombros = (j[JUNTA.ombro][1] + j[JUNTA.ombro + 1][1]) / 2;
+  if (y > 0.72 || y - joelho > 0.25 || ombros - y < 0.3) return null; // em pé ou deitado
   const giro = Math.atan2(a[0] - b[0], b[2] - a[2]); // de frente: 90° à esquerda de quem vai do quadril esquerdo ao direito
   return { x: (a[0] + b[0]) / 2 + 0.05 * Math.cos(giro), z: (a[2] + b[2]) / 2 + 0.05 * Math.sin(giro), giro };
 }

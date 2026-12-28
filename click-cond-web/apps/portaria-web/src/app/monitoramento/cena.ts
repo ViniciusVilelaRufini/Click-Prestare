@@ -1,3 +1,4 @@
+import type { Porta } from './portas';
 import { RostoNoQuadro } from '../shared/rosto-guia/dica-rosto';
 
 /** Metros. x e z no chão, y é a altura. */
@@ -38,6 +39,7 @@ export interface Malha {
   /** Tela do monitor: cantos superior esquerdo, superior direito e inferior esquerdo de quem olha para ela. */
   tela?: [Ponto, Ponto, Ponto];
   cadeira?: { de: number; centro: [number, number]; giro: number };
+  portas?: Porta[];
 }
 
 export interface Base {

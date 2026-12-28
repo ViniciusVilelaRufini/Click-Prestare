@@ -1,4 +1,5 @@
 import { CameraCalibrada, Cena, IdCamera, Ponto, baseDaCamera } from './cena';
+import type { Firmeza } from './firmeza';
 
 /** Ponto do esqueleto: `x`/`y` no quadro (0 a 1) e `m` em metros a partir do quadril, nos eixos da câmera (y para baixo). */
 export interface PontoCorpo {
@@ -21,6 +22,8 @@ export interface LeituraCorpos {
   mascara: Uint8Array;
   larg: number;
   alt: number;
+  /** A imagem em que estes pontos foram achados: a do vídeo já é outra quando a análise acaba. Refeita a cada leitura. */
+  quadro?: HTMLCanvasElement;
 }
 
 export interface PessoaNaCena {
@@ -153,9 +156,10 @@ export function alturaNaPessoa(x: number, y: number, p: Ponto, c: CameraCalibrad
 const PESO: Record<IdCamera, number> = { facial: 1, webcam: 2 };
 const aVista = (p: PessoaNaCena) => PESO[p.de] * p.corpo.pontos.reduce((s, q) => s + (q.visivel >= VISIVEL_MIN ? 1 : 0), 0);
 
-/** A mesma pessoa nas duas câmeras conta uma vez; a leitura da outra câmera vai junto, em `outra`. */
-export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, cena: Cena, raio = 0.8): PessoaNaCena[] {
+/** A mesma pessoa nas duas câmeras conta uma vez; a leitura da outra câmera vai junto, em `outra`. `firme` lembra as leituras anteriores. */
+export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, cena: Cena, raio = 0.8, firme?: { por: Firmeza; agora: number }): PessoaNaCena[] {
   const { min, max } = cena.sala;
+  const naSala = (p: Ponto) => p.map((v, i) => Math.min(max[i], Math.max(min[i], v))) as Ponto;
   const todas: PessoaNaCena[] = [];
   for (const de of ['facial', 'webcam'] as const) {
     for (const corpo of leituras[de]?.corpos ?? []) {
@@ -163,7 +167,9 @@ export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, c
       if (!p) continue;
       const escala = assentar(corpo, p, cena.cameras[de], cena);
       const q = p.map((v, i) => cena.cameras[de].posicao[i] + (v - cena.cameras[de].posicao[i]) * escala);
-      todas.push({ de, corpo, escala, p: q.map((v, i) => Math.min(max[i], Math.max(min[i], v))) as Ponto });
+      const lida: PessoaNaCena = { de, corpo, escala, p: q as Ponto };
+      const certa = firme?.por.firmar(lida, cena.cameras[de], firme.agora) ?? lida;
+      todas.push({ ...certa, p: naSala(certa.p) });
     }
   }
   todas.sort((a, b) => aVista(b) - aVista(a));
@@ -173,5 +179,10 @@ export function corposNaCena(leituras: Record<IdCamera, LeituraCorpos | null>, c
     if (!mesma) ficam.push(t);
     else mesma.outra ??= t;
   }
-  return ficam;
+  if (!firme) return ficam;
+  return ficam.map((f) => {
+    if (!f.outra) return f;
+    const [a, b] = firme.por.escolher(...firme.por.cruzar({ ...f, outra: undefined }, f.outra, cena.cameras, firme.agora), aVista, firme.agora);
+    return { ...a, p: naSala(a.p), outra: { ...b, p: naSala(b.p) } };
+  });
 }

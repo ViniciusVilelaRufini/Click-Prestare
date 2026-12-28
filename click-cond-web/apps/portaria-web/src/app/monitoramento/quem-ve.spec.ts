@@ -32,4 +32,14 @@ describe('QuemVe', () => {
     expect(q.soDela('b', [achado(0.4, 1)], pessoas, 100)).toHaveLength(1); // esta lê o corpo: passa a mandar
     expect(q.soDela('b', [achado(0.4)], pessoas, 1_000)).toHaveLength(1); // a primeira parou de ver
   });
+
+  it('a câmera saiu do lugar: diz quem só ela via há pouco, e poupa quem outra também vê ou já tinha sumido', () => {
+    const q = new QuemVe();
+    q.viu(1, 'a', caixa(0.1), 9_000);
+    q.viu(2, 'a', caixa(0.1), 9_000);
+    q.viuTambem(2, 'b', caixa(0.1), 9_500);
+    q.viu(3, 'a', caixa(0.1), 1_000);
+    q.viu(4, 'b', caixa(0.1), 9_000);
+    expect(q.soPor('a', 10_000)).toEqual([1]);
+  });
 });

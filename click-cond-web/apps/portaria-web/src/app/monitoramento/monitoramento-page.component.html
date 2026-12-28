@@ -66,7 +66,7 @@
         @if (desenho()) { <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="trocarModelo()">Ver a planta</button> }
       </div>
       @defer {
-        <app-visao-3d #visaoMolde [cena]="c" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verPessoa($event)" (camera)="verCamera($event)" />
+        <app-visao-3d #visaoMolde [cena]="c" [condominio]="condominio()" [telaFacial]="telaFacial" [telaWebcam]="telaWebcam" [noAr]="noAr()" [rostos]="rostos()" [corpos]="corpos" (pessoa)="verPessoa($event)" (camera)="verCamera($event)" />
       } @placeholder {
         <div class="aspect-[4/3] min-[760px]:aspect-[21/9] bg-black"></div>
       }
@@ -77,7 +77,7 @@
   <section class="ps-panel" aria-label="Agora no local">
     <div class="ps-panel-head">
       <h2 class="ps-h2">Agora no local</h2>
-      <span class="ps-tag" data-teste="total-no-local">{{ noLocal().length === 1 ? '1 pessoa' : noLocal().length + ' pessoas' }}</span>
+      <span class="ps-tag" data-teste="total-no-local">{{ quantas(noLocal()) }}</span>
     </div>
     <ul data-teste="no-local">
       @for (p of noLocal(); track p.id) {
@@ -85,7 +85,10 @@
           <span class="ps-dot shrink-0" [class.ps-dot-ok]="p.identidade?.nivel === 'certo'"></span>
           <span class="min-w-0 flex-1">
             <span class="block text-sm truncate">{{ p.titulo }}</span>
-            <span class="ps-cap">{{ camerasDe(p) }} · {{ haQuanto(p.desde) }}</span>
+            <span class="ps-cap block">{{ camerasDe(p) }} · {{ haQuanto(p.desde) }}</span>
+            @if (acessoDe(p); as acesso) {
+              <span class="ps-cap block" data-teste="acesso">{{ acesso }}</span>
+            }
           </span>
           <button type="button" class="ps-btn ps-btn-sec ps-btn-sm shrink-0" [attr.aria-label]="'Ver rosto: ' + p.titulo" (click)="verRosto(p)">Ver rosto</button>
         </li>

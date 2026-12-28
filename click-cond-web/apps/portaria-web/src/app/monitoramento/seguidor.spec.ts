@@ -19,10 +19,15 @@ const mancha = (p: Ponto) => {
 interface Extra {
   luz?: number;
   gente?: { x: number; larg: number; fase: number };
+  /** Contraste do cenário: parede lisa tem pouco. */
+  contraste?: number;
+  /** Faixas da lâmpada (50/60 Hz) rolando na imagem: a posição delas, em voltas. */
+  faixas?: number;
+  forca?: number;
 }
 
 /** O que a câmera `c` enxerga da sala, com 3 × 3 amostras por ponto. */
-function foto(c: CameraCalibrada, { luz = 1, gente }: Extra = {}): Amostra {
+function foto(c: CameraCalibrada, { luz = 1, gente, contraste = 1, faixas, forca = 0.14 }: Extra = {}): Amostra {
   const b = baseDaCamera(c);
   const px = new Uint8ClampedArray(LARG_SEGUE * ALT_SEGUE * 4);
   for (let y = 0; y < ALT_SEGUE; y++) for (let x = 0; x < LARG_SEGUE; x++) {
@@ -41,9 +46,10 @@ function foto(c: CameraCalibrada, { luz = 1, gente }: Extra = {}): Amostra {
       }
       const d = [0, 1, 2].map((i) => b.frente[i] + b.direita[i] * p + b.cima[i] * q) as Ponto;
       const t = raio(c.posicao, d);
-      soma += mancha([0, 1, 2].map((i) => c.posicao[i] + d[i] * t) as Ponto);
+      soma += 125 + contraste * (mancha([0, 1, 2].map((i) => c.posicao[i] + d[i] * t) as Ponto) - 125);
     }
-    px.fill((soma / 9) * luz, (y * LARG_SEGUE + x) * 4, (y * LARG_SEGUE + x) * 4 + 3);
+    const lampada = faixas === undefined ? 1 : 1 + forca * Math.sin(2 * Math.PI * ((3 * y) / ALT_SEGUE + faixas));
+    px.fill((soma / 9) * luz * lampada, (y * LARG_SEGUE + x) * 4, (y * LARG_SEGUE + x) * 4 + 3);
     px[(y * LARG_SEGUE + x) * 4 + 3] = 255;
   }
   return px;
@@ -68,6 +74,19 @@ describe('acompanhar a câmera quadro a quadro', () => {
   it('câmera parada não treme, nem com a luz mudando', () => {
     const s = comecar();
     for (const luz of [1, 0.8, 1.2]) expect(s.seguir(foto(camera, { luz }))).toEqual({ situacao: 'parada' });
+  });
+
+  it.each([1, 0.3])('faixas da lâmpada rolando na imagem não são a câmera subindo (contraste %s)', (contraste) => {
+    const s = comecar({ contraste, faixas: 0 });
+    for (let k = 1; k <= 12; k++) expect(s.seguir(foto(camera, { contraste, faixas: 0.045 * k })).situacao).toBe('parada');
+  });
+
+  it('com as faixas rolando ainda percebe a câmera inclinando', () => {
+    const s = comecar({ contraste: 0.4, faixas: 0, forca: 0.06 });
+    const agora = mover(camera, [0.02, 0.05, 0], [0, 0, 0]);
+    const r = s.seguir(foto(agora, { contraste: 0.4, faixas: 0.3, forca: 0.06 }));
+    expect(r.situacao).toBe('mexeu');
+    if (r.situacao === 'mexeu') expect(graus(r.camera, agora)).toBeLessThan(0.6);
   });
 
   it.each([

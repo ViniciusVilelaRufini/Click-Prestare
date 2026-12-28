@@ -14,12 +14,17 @@ export interface Rastro {
   vistoEm: number;
   /** Leituras em que apareceu. Uma só pode ser engano do detector. */
   leituras: number;
+  /** Já se viu o rosto dela alguma vez. */
+  teveRosto?: boolean;
 }
 
 /** Sem ver a pessoa por este tempo, ela saiu. */
 export const SUMIU_MS = 3_000;
 /** Aparece na lista depois de vista este número de vezes. */
 const LEITURAS_PARA_VALER = 2;
+/** Só o corpo engana mais: um objeto de mesa vira gente por um instante. Precisa durar, sem falhar nenhuma leitura. */
+const SO_CORPO = { leituras: 3, ms: 600 };
+const vale = (r: Rastro) => (r.teveRosto ? r.leituras >= LEITURAS_PARA_VALER : r.leituras >= SO_CORPO.leituras && r.vistoEm - r.desde >= SO_CORPO.ms);
 
 type Achado = Pick<Rastro, 'rosto' | 'cabeca'>;
 
@@ -77,7 +82,7 @@ export class Rastros {
 
   /** Quem está nas câmeras agora (inclui quem sumiu há menos de `SUMIU_MS`). */
   get lista(): Rastro[] {
-    return this.todos.filter((r) => r.leituras >= LEITURAS_PARA_VALER);
+    return this.todos.filter(vale);
   }
 
   ler(camera: IdCamera, rostos: RostoNoQuadro[], corpos: Corpo[], agora: number): { chegaram: Rastro[]; sairam: Rastro[] } {
@@ -94,15 +99,24 @@ export class Rastros {
       if (usados.has(r) || !novos.has(a)) continue;
       usados.add(r);
       novos.delete(a);
+      const valia = vale(r);
       r.rosto = a.rosto;
+      r.teveRosto ||= !!a.rosto;
       r.cabeca = a.cabeca;
       r.vistoEm = agora;
-      if (++r.leituras === LEITURAS_PARA_VALER) chegaram.push(r);
+      r.leituras++;
+      if (!valia && vale(r)) chegaram.push(r);
     }
-    for (const a of novos) this.todos.push({ id: this.proximo++, camera, ...a, desde: agora, vistoEm: agora, leituras: 1 });
+    for (const a of novos) this.todos.push({ id: this.proximo++, camera, ...a, desde: agora, vistoEm: agora, leituras: 1, teveRosto: !!a.rosto });
     for (const r of daqui) if (!usados.has(r)) r.rosto = null;
-    const foi = (r: Rastro) => r.camera === camera && agora - r.vistoEm >= (r.leituras < LEITURAS_PARA_VALER ? 1 : SUMIU_MS);
-    const sairam = this.todos.filter((r) => foi(r) && r.leituras >= LEITURAS_PARA_VALER);
+    // Chegou alguém no lugar de quem acabou de sumir: é ela mesma que saltou, ou quem saiu. Contar os dois mostraria gente a mais.
+    const trocados = new Set<Rastro>();
+    for (const n of chegaram) {
+      const velho = daqui.filter((r) => !usados.has(r) && !trocados.has(r) && r.vistoEm < n.desde).sort((a, b) => distancia(a.cabeca, n.cabeca) - distancia(b.cabeca, n.cabeca))[0];
+      if (velho) trocados.add(velho);
+    }
+    const foi = (r: Rastro) => trocados.has(r) || (r.camera === camera && agora - r.vistoEm >= (vale(r) ? SUMIU_MS : 1));
+    const sairam = this.todos.filter((r) => foi(r) && vale(r));
     this.todos = this.todos.filter((r) => !foi(r));
     return { chegaram, sairam };
   }

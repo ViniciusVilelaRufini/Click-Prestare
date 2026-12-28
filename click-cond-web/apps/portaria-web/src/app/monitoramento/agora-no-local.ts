@@ -1,5 +1,6 @@
-import { Cena, IdCamera, posicaoDoRosto } from './cena';
+import { IdCamera } from './cena';
 import { Identidade, Identidades, textoDaIdentidade } from './identidades';
+import { Certeza } from './mesma-pessoa';
 import { Caixa } from './quem-ve';
 import { Rastro } from './rastros';
 import { deFrente } from './recorte-rosto';
@@ -8,36 +9,63 @@ import { deFrente } from './recorte-rosto';
 export interface PessoaNoLocal {
   /** O menor número de rastro dela: não muda enquanto ela for seguida. */
   id: number;
+  /** Só os que são dela com certeza. */
   rastros: Rastro[];
   identidade: Identidade | null;
   titulo: string;
   desde: number;
+  /** Quem outra câmera vê e talvez seja ela. Fica à parte: sem prova, o nome e o rosto de um não valem para o outro. */
+  talvez: PessoaNoLocal[];
 }
 
-/** Duas câmeras veem a mesma pessoa se ela está a menos disto no chão. */
-const MESMO_LUGAR_M = 0.7;
 const FORCA = { certo: 3, provavel: 2, nao_identificado: 1 } as const;
 const forca = (i: Identidade | null) => (i ? FORCA[i.nivel] : 0);
 
-export function agoraNoLocal(rastros: Rastro[], identidades: Identidades, cena: Cena | null): PessoaNoLocal[] {
-  const lugar = (r: Rastro) => (cena && r.rosto ? posicaoDoRosto(r.rosto, cena.cameras[r.camera]) : null);
-  const mesma = (a: Rastro, b: Rastro) => {
-    if (a.camera === b.camera) return false;
-    const [ia, ib] = [identidades.de(a.id), identidades.de(b.id)];
-    if (ia?.nivel === 'certo' && ib?.nivel === 'certo') return ia.pessoa?.chave === ib.pessoa?.chave;
-    const [pa, pb] = [lugar(a), lugar(b)];
-    return !!pa && !!pb && Math.hypot(pa[0] - pb[0], pa[2] - pb[2]) < MESMO_LUGAR_M;
-  };
+/** Uma linha por pessoa. `junta` diz se dois rastros são da mesma (ver `MesmaPessoa`). */
+export function agoraNoLocal(rastros: Rastro[], identidades: Identidades, junta: (a: Rastro, b: Rastro) => Certeza | null): PessoaNoLocal[] {
   const grupos: Rastro[][] = [];
   for (const r of [...rastros].sort((a, b) => a.id - b.id)) {
-    const g = grupos.find((x) => x.every((o) => mesma(o, r)));
+    const g = grupos.find((x) => x.every((o) => junta(o, r) === 'sim'));
     if (g) g.push(r);
     else grupos.push([r]);
   }
-  return grupos.map((g) => {
+  const pessoas = grupos.map((g): PessoaNoLocal => {
     const identidade = g.map((r) => identidades.de(r.id)).reduce((m, i) => (forca(i) > forca(m) ? i : m), null);
-    return { id: g[0].id, rastros: g, identidade, titulo: textoDaIdentidade(identidade), desde: Math.min(...g.map((r) => r.desde)) };
+    return { id: g[0].id, rastros: g, identidade, titulo: textoDaIdentidade(identidade), desde: Math.min(...g.map((r) => r.desde)), talvez: [] };
   });
+  const parceiro = emDuvida(pessoas, (a, b) => a.rastros.every((x) => b.rastros.every((y) => junta(x, y) === 'talvez')));
+  // Das duas, dá nome à linha a que se sabe melhor quem é.
+  const daLinha = (p: PessoaNoLocal, o: PessoaNoLocal) => forca(p.identidade) > forca(o.identidade) || (forca(p.identidade) === forca(o.identidade) && p.id < o.id);
+  return pessoas.flatMap((p) => {
+    const o = parceiro.get(p);
+    return !o ? [p] : daLinha(p, o) ? [{ ...p, talvez: [o] }] : [];
+  });
+}
+
+/** Casa o maior número de pessoas que talvez sejam a mesma: é o que dá o menor total possível. */
+function emDuvida(pessoas: PessoaNoLocal[], talvez: (a: PessoaNoLocal, b: PessoaNoLocal) => boolean): Map<PessoaNoLocal, PessoaNoLocal> {
+  const par = new Map<PessoaNoLocal, PessoaNoLocal>();
+  const casar = (p: PessoaNoLocal, vistos: Set<PessoaNoLocal>): boolean =>
+    pessoas.some((o) => {
+      if (o === p || vistos.has(o) || !talvez(p, o)) return false;
+      vistos.add(o);
+      const antes = par.get(o);
+      if (antes && !casar(antes, vistos)) return false;
+      par.set(p, o).set(o, p);
+      return true;
+    });
+  for (const p of pessoas) if (p.rastros[0].camera === 'facial') casar(p, new Set());
+  return par;
+}
+
+/** Todos os da lista, também os que talvez sejam a pessoa de outra linha. */
+export const cadaUm = (l: PessoaNoLocal[]): PessoaNoLocal[] => l.flatMap((p) => [p, ...p.talvez]);
+
+/** "1 pessoa", "3 pessoas" ou, enquanto falta prova de que duas câmeras veem a mesma, "1 a 2 pessoas". */
+export function quantasPessoas(l: PessoaNoLocal[]): string {
+  const [minimo, maximo] = [l.length, cadaUm(l).length];
+  if (maximo > minimo) return `${minimo} a ${maximo} pessoas`;
+  return minimo === 1 ? '1 pessoa' : `${minimo} pessoas`;
 }
 
 /** Outra câmera só assume depois de ver melhor por este tempo: a imagem não fica pulando. */
@@ -70,11 +98,11 @@ export class MelhorCamera {
   }
 }
 
-/** De quem é a pessoa que esta câmera vê dentro de `caixa`: a linha da lista cuja cabeça está ali. */
+/** De quem é a pessoa que esta câmera vê dentro de `caixa`: quem da lista tem a cabeça ali. */
 export function pessoaNaCaixa(lista: PessoaNoLocal[], camera: string, caixa: Caixa): PessoaNoLocal | null {
   const meio = (caixa.esq + caixa.dir) / 2;
   const longe = (p: PessoaNoLocal) =>
     Math.min(...p.rastros.filter((r) => r.camera === camera && r.cabeca.x > caixa.esq - 0.02 && r.cabeca.x < caixa.dir + 0.02 && r.cabeca.y > caixa.topo - 0.05 && r.cabeca.y < caixa.base).map((r) => Math.abs(r.cabeca.x - meio)), Infinity);
-  const p = [...lista].sort((a, b) => longe(a) - longe(b))[0];
+  const p = cadaUm(lista).sort((a, b) => longe(a) - longe(b))[0];
   return p && longe(p) < Infinity ? p : null;
 }

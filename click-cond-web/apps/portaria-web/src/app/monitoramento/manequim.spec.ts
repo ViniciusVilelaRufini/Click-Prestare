@@ -39,6 +39,26 @@ describe('posar', () => {
     expect(r[JUNTA.ombro][1]).toBeCloseTo(0.6);
   });
 
+  it('sentado atrás da mesa: as pernas que ninguém viu não empurram a cabeça nem os ombros', () => {
+    const sentado = (alto: number) => {
+      const j = emPe().map(([x, y, z]) => [x, y - 0.54 + alto, z] as Ponto);
+      for (const s of [0, 1]) {
+        const z = s ? 0.1 : -0.1;
+        j[JUNTA.quadril + s] = [0, 0.46, z];
+        j[JUNTA.joelho + s] = [0.42, 0.46, z];
+        j[JUNTA.tornozelo + s] = [0.42, 0.08, z];
+        j[JUNTA.pe + s] = [0.58, 0.03, z];
+      }
+      return posar({ juntas: j, escala: 1, visto: j.map((_, i) => (i < JUNTA.cotovelo ? 1 : 0)) });
+    };
+    for (const alto of [-0.06, 0, 0.06]) {
+      const r = sentado(alto);
+      expect(r[JUNTA.ombro][1]).toBeCloseTo(0.86 + alto, 1);
+      expect(Math.abs(r[JUNTA.ombro][1] - 0.86 - alto)).toBeLessThan(0.02);
+      expect(r[JUNTA.tornozelo][1]).toBeLessThan(0.12); // e os pés continuam no chão
+    }
+  });
+
   it('juntas no mesmo ponto não geram número inválido', () => {
     const r = posar({ juntas: Array.from({ length: TOTAL_JUNTAS }, () => [1, 1, 1] as Ponto), escala: 1 });
     expect(r.flat().every(Number.isFinite)).toBe(true);

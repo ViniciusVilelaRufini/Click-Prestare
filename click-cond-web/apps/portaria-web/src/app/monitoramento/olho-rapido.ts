@@ -5,7 +5,7 @@ import { DetectorCorpo } from './detector-corpo';
 const CONFERIR_MS = 1_000;
 const SEM_GENTE_MS = 120;
 /** Análise até este tempo cabe entre duas imagens da câmera (33 ms) e sobra para a tela. */
-const LEVE_MS = 22;
+const LEVE_MS = 26;
 
 /**
  * Segue os movimentos no ritmo da câmera. Procurar várias pessoas custa quase o triplo de seguir uma: com uma só, usa o

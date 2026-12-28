@@ -14,6 +14,7 @@ export interface PessoaNaCamera {
 const VALE_MS = 1_000;
 const DONA_MS = 700;
 const MESMA_M = 1.1;
+const HA_POUCO_MS = 4_000;
 
 /** Qual câmera está vendo cada pessoa, e em que parte da imagem. */
 export class QuemVe {
@@ -60,6 +61,12 @@ export class QuemVe {
     const area = (c: Caixa) => (c.dir - c.esq) * (c.base - c.topo);
     const [camera, v] = vendo.find(([c]) => c === atual) ?? vendo.sort((a, b) => area(b[1].caixa) - area(a[1].caixa))[0];
     return { camera, caixa: v.caixa };
+  }
+
+  /** Quem, há pouco, só esta câmera via. */
+  soPor(camera: string, agora: number): number[] {
+    const recentes = (v: Map<string, { em: number }>) => [...v].filter(([, x]) => agora - x.em < HA_POUCO_MS).map(([c]) => c);
+    return [...this.vistas].filter(([, v]) => recentes(v).join() === camera).map(([id]) => id);
   }
 
   soVivos(ids: Set<number>): void {

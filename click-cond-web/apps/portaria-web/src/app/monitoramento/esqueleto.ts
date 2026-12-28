@@ -1,7 +1,11 @@
 import { CameraCalibrada, Cena, Ponto, baseDaCamera, cruz } from './cena';
 import { encaixarCabeca } from './cabeca';
 import { PessoaNaCena, VISIVEL_MIN, direcaoNoMundo } from './corpo';
+import { deitadaEm, emCimaDe, servePraDeitar } from './deitado';
+import { MAO_RELAXADA, Mao, lerMao } from './maos';
+import { Porte, juntarPorte, lerPorte } from './porte';
 import { Roupa, juntarRoupa } from './roupa';
+import { entre, mais, rumoA, suave, tam, unidade } from './vetor';
 
 /** Juntas do corpo na cena, em metros. Pares: esquerda da pessoa, depois direita. */
 export const JUNTA = {
@@ -16,19 +20,14 @@ export interface Esqueleto {
   escala: number;
   /** O que se viu da roupa nesta leitura. */
   roupa?: Partial<Roupa>;
+  /** Gesto de cada mão (esquerda, direita). Sem isto, relaxada. */
+  maos?: [Mao, Mao];
+  /** Largura do corpo, se deu para medir. */
+  porte?: Porte;
 }
 
 /** Ponto equivalente no detector (MediaPipe Pose, 33 pontos). A cabeça sai das orelhas. */
 const NO_DETECTOR = [-1, 0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28, 31, 32, 21, 22, -1];
-
-const mais = (a: Ponto, b: Ponto, k = 1): Ponto => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-const entre = (a: Ponto, b: Ponto, k: number): Ponto => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * k) as Ponto;
-const tam = (a: Ponto) => Math.hypot(...a);
-const unidade = (a: Ponto, senao: Ponto): Ponto => (tam(a) > 1e-4 ? (a.map((v) => v / tam(a)) as Ponto) : senao);
-const suave = (x: number, a: number, b: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
 
 /** Quadril abaixo disto, com as pernas escondidas: pessoa sentada. */
 const SENTADO_M = 0.74;
@@ -38,28 +37,37 @@ const SENTADO_M = 0.74;
  * da mesa, braço fora do quadro) é completado numa pose natural, em pé ou sentada, com as mãos na mesa se houver uma.
  */
 export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cena['caixas'] = []): Esqueleto {
-  const e = p.escala;
+  const cama = deitadaEm(p, c, moveis);
+  const deita = cama?.quanto ?? 0;
+  const e = p.escala + (1 - p.escala) * deita;
+  const aqui = cama ? entre(p.p, cama.quadril, deita) : p.p;
   const base = baseDaCamera(c);
-  const fundo = [0, 1, 2].reduce((s, i) => s + (p.p[i] - c.posicao[i]) * base.frente[i], 0);
+  const fundo = [0, 1, 2].reduce((s, i) => s + (aqui[i] - c.posicao[i]) * base.frente[i], 0);
   const lido = (i: number): { q: Ponto; v: number } => {
     const k = p.corpo.pontos[i];
-    if (!k) return { q: p.p, v: 0 };
+    if (!k) return { q: aqui, v: 0 };
     // Na beira do quadro o detector espreme ali o que na verdade ficou de fora.
     const dentro = k.x > 0.01 && k.x < 0.99 && k.y > 0.01 && k.y < 0.95;
-    const z = fundo + k.m[2] * e;
-    const doModelo = mais(mais(mais(p.p, base.direita, k.m[0] * e), base.cima, -k.m[1] * e), base.frente, k.m[2] * e);
+    const solto = fundo + k.m[2] * e;
+    const z = solto + ((cama?.fundo[i] ?? solto) - solto) * deita;
+    const doModelo = mais(mais(mais(aqui, base.direita, k.m[0] * e), base.cima, -k.m[1] * e), base.frente, k.m[2] * e);
     if (!dentro || z <= 0.1) return { q: doModelo, v: dentro ? k.visivel : 0 };
     // Passagem gradual: no limite, um ponto que ora é visto ora não ficaria pulando entre as duas contas.
     const visto = suave(k.visivel, VISIVEL_MIN - 0.25, VISIVEL_MIN + 0.2);
     return { q: entre(doModelo, mais(c.posicao, direcaoNoMundo(k.x, k.y, c), z), visto), v: k.visivel };
   };
-  const lidas = NO_DETECTOR.map((i) => (i < 0 ? { q: p.p, v: 0 } : lido(i)));
+  const lidas = NO_DETECTOR.map((i) => (i < 0 ? { q: aqui, v: 0 } : lido(i)));
   const [oe, od] = [lido(7), lido(8)];
   lidas[JUNTA.cabeca] = { q: entre(oe.q, od.q, 0.5), v: Math.max(oe.v, od.v) };
   const cabeca = encaixarCabeca(p.corpo.pontos, c, Math.max(0.15, [0, 1, 2].reduce((s, i) => s + (lidas[JUNTA.cabeca].q[i] - c.posicao[i]) * base.frente[i], 0)), e);
   if (cabeca) {
     lidas[JUNTA.cabeca].q = cabeca.centro;
     lidas[JUNTA.nariz].q = mais(cabeca.centro, cabeca.frente, 0.12 * cabeca.tamanho);
+  }
+  // A mão aponta para o meio dos dedos, não só para o indicador.
+  for (const s of [0, 1]) {
+    const mindinho = lido(17 + s);
+    lidas[JUNTA.mao + s].q = entre(lidas[JUNTA.mao + s].q, mindinho.q, 0.4 * suave(mindinho.v, 0.25, 0.6));
   }
   const q = lidas.map((l) => l.q);
   const visto = lidas.map((l) => suave(l.v, 0.25, 0.6));
@@ -72,19 +80,29 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
   q[JUNTA.topo] = cabeca ? mais(cabeca.centro, cabeca.cima, 0.12 * e) : mais(q[JUNTA.cabeca], unidade(mais(unidade(mais(q[JUNTA.cabeca], ombros, -1), [0, 1, 0]), [0, 1, 0]), [0, 1, 0]), 0.12 * e);
   const lado = unidade([q[3][0] - q[2][0], 0, q[3][2] - q[2][2]], base.direita);
   const frente = cruz([0, 1, 0], lado);
+  // Sem ver o rosto, ela olha para onde o corpo está virado.
+  if (!cabeca) q[JUNTA.nariz] = mais(q[JUNTA.cabeca], unidade(entre(frente, unidade(mais(q[JUNTA.nariz], q[JUNTA.cabeca], -1), frente), visto[JUNTA.nariz]), frente), 0.12 * e);
 
-  // Tronco com comprimento de gente: escondido, o detector o encolhe ou estica.
-  if (Math.max(visto[10], visto[11]) < 0.5) {
-    const desce = unidade(mais(meio(JUNTA.quadril), ombros, -1), [0, -1, 0]);
-    const reto = unidade(mais([0, -1, 0], desce, 0.6), [0, -1, 0]);
-    const bacia = mais(ombros, reto, 0.5 * e);
-    bacia[1] = Math.max(0.46, bacia[1]);
-    [q[10], q[11]] = [mais(bacia, lado, -0.1 * e), mais(bacia, lado, 0.1 * e)];
+  // Quadril só vale se foi visto de verdade: na borda do quadro o detector inventa um corpo de bruços. Inclinado demais,
+  // precisa também do joelho. Sem ele, o tronco fica quase em pé, com comprimento de gente.
+  const lida = meio(JUNTA.quadril);
+  const pende = mais(lida, ombros, -1);
+  const reto = suave(-pende[1] / Math.max(0.05, tam(pende)), 0.45, 0.8);
+  const inteiro = suave(tam(pende) / e, 0.22, 0.32) * (1 - suave(tam(pende) / e, 0.68, 0.85));
+  const certeza = Math.max(visto[10], visto[11]) * Math.max(reto, visto[12], visto[13]) * Math.max(inteiro, visto[12], visto[13]);
+  if (certeza < 1) {
+    const deLado = unidade([pende[0], 0, pende[2]], [0, 0, 0]);
+    const ideal = mais(ombros, unidade(mais([0, -1, 0], deLado, 0.08), [0, -1, 0]), 0.5 * e);
+    ideal[1] = Math.max(0.46, ideal[1]);
+    for (const s of [0, 1]) {
+      q[JUNTA.quadril + s] = entre(mais(ideal, lado, (s ? 0.1 : -0.1) * e), q[JUNTA.quadril + s], certeza);
+      // Perna presa a um quadril inventado é invenção também.
+      for (const j of [JUNTA.quadril, JUNTA.joelho, JUNTA.tornozelo, JUNTA.pe]) visto[j + s] *= certeza;
+    }
   }
-  const bacia = meio(JUNTA.quadril);
-  const sentado = bacia[1] < SENTADO_M;
+  const sentado = 1 - suave(meio(JUNTA.quadril)[1], SENTADO_M - 0.06, SENTADO_M + 0.06);
   // Em pé, sem ver os pés, o detector espreme o corpo no que aparece e o quadril sai alto: vale a proporção do corpo.
-  if (!sentado && Math.max(visto[14], visto[15]) < 0.5) {
+  if (sentado < 0.5 && deita < 0.5 && Math.max(visto[14], visto[15]) < 0.5) {
     const alto = 0.62 * (ombros[1] + 0.02);
     for (const s of [0, 1]) {
       const j = JUNTA.quadril + s;
@@ -93,30 +111,44 @@ export function montarEsqueleto(p: PessoaNaCena, c: CameraCalibrada, moveis: Cen
       visto[JUNTA.joelho + s] = 0;
     }
   }
+  // Deitada, o que não se vê segue ao longo do corpo, e não para o chão.
+  const aoLongo = unidade(mais(meio(JUNTA.quadril), ombros, -1), [0, -1, 0]);
+  const outra = (emPe: Ponto, de: Ponto, para: Ponto, osso: number) => entre(emPe, mais(de, para, osso * e), deita);
   for (const s of [0, 1]) {
     const abre = (s ? 1 : -1) * 0.03 * e;
     const completa = (j: number, ideal: Ponto) => (q[j + s] = entre(ideal, q[j + s], visto[j + s]));
     const ombro = q[JUNTA.ombro + s];
-    completa(JUNTA.cotovelo, mais(mais(ombro, [0, -0.28 * e, 0]), lado, abre));
+    completa(JUNTA.cotovelo, outra(mais(mais(ombro, [0, -0.28 * e, 0]), lado, abre), ombro, aoLongo, 0.28));
     const cot = q[JUNTA.cotovelo + s];
     const pousa = mais(mais(cot, frente, 0.24 * e), lado, -abre * 1.5);
-    const mesa = sentado ? tampo(mais(pousa, frente, 0.1 * e), moveis) : null;
+    const mesa = sentado > 0.5 ? tampo(mais(pousa, frente, 0.1 * e), moveis) : null;
     if (mesa !== null) pousa[1] = mesa + 0.045 * e;
-    completa(JUNTA.punho, sentado ? pousa : mais(mais(cot, frente, 0.05 * e), [0, -0.24 * e, 0]));
+    completa(JUNTA.punho, outra(entre(mais(mais(cot, frente, 0.05 * e), [0, -0.24 * e, 0]), pousa, sentado), cot, aoLongo, 0.24));
     const pun = q[JUNTA.punho + s];
     const rumo = unidade(mais(pun, cot, -1), frente);
     completa(JUNTA.mao, mais(pun, mesa !== null ? unidade([rumo[0], Math.min(0, rumo[1]) * 0.3, rumo[2]], frente) : rumo, 0.09 * e));
     completa(JUNTA.polegar, mais(mais(entre(pun, q[JUNTA.mao + s], 0.55), lado, (s ? -1 : 1) * 0.045 * e), frente, 0.012 * e));
 
     const qua = q[JUNTA.quadril + s];
-    completa(JUNTA.joelho, sentado ? mais([qua[0], Math.min(qua[1], 0.52), qua[2]], frente, 0.42 * e) : mais([qua[0], qua[1] * 0.54, qua[2]], frente, 0.03));
+    completa(JUNTA.joelho, outra(entre(mais([qua[0], qua[1] * 0.54, qua[2]], frente, 0.03), mais([qua[0], Math.min(qua[1], 0.52), qua[2]], frente, 0.42 * e), sentado), qua, aoLongo, 0.42));
     const joe = q[JUNTA.joelho + s];
-    completa(JUNTA.tornozelo, [joe[0], Math.min(0.08, joe[1]), joe[2]]);
+    const perna = unidade(mais(joe, qua, -1), aoLongo);
+    completa(JUNTA.tornozelo, outra([joe[0], Math.min(0.08, joe[1]), joe[2]], joe, unidade([perna[0], Math.min(0, perna[1]), perna[2]], aoLongo), 0.4));
     const tor = q[JUNTA.tornozelo + s];
-    completa(JUNTA.pe, mais([tor[0], Math.max(0.03, tor[1] - 0.05), tor[2]], frente, 0.17 * e));
+    completa(JUNTA.pe, outra(mais([tor[0], Math.max(0.03, tor[1] - 0.05), tor[2]], frente, 0.17 * e), tor, unidade(mais([0, 1, 0], perna, 0.6), [0, 1, 0]), 0.17));
   }
   for (const j of q) j[1] = Math.max(0.02, j[1]);
-  return { juntas: q, visto, escala: e };
+  if (cama) for (const j of q) if (cama.emCima(j)) j[1] = Math.max(j[1], (cama.topo + 0.06) * deita);
+  // Leitura ruim (coberta, notebook na frente) põe o quadril dentro do colchão: sobe o corpo todo, sem mudar a pose.
+  const bacia = meio(JUNTA.quadril);
+  const embaixo = moveis.find((m) => emCimaDe(m, bacia, -0.05) && servePraDeitar(m) && bacia[1] < m.max[1] + 0.1 && ombros[1] < m.max[1] + 0.5);
+  if (embaixo && deita < 1) {
+    const sobe = embaixo.max[1] + 0.1 - bacia[1];
+    for (const j of q) j[1] += sobe;
+    for (const j of q) if (emCimaDe(embaixo, j)) j[1] = Math.max(j[1], embaixo.max[1] + 0.06);
+  }
+  const maos = [0, 1].map((s) => (visto[JUNTA.mao + s] > 0.9 ? lerMao(p.corpo.pontos, s) : MAO_RELAXADA)) as [Mao, Mao];
+  return { juntas: q, visto, escala: e, maos, porte: lerPorte(p.corpo.pontos) ?? undefined };
 }
 
 /** Cada junta e de onde ela sai, na ordem em que o corpo se monta. */
@@ -136,7 +168,8 @@ export function juntarEsqueletos(a: Esqueleto, b: Esqueleto): Esqueleto {
     juntas[j] = k > 0 || juntas[d] !== a.juntas[d] ? mais(juntas[d], osso) : a.juntas[j];
     visto[j] = Math.max(visto[j], k);
   }
-  return { ...a, juntas, visto };
+  const maos = a.maos && b.maos && (a.maos.map((m, s) => (a.visto[JUNTA.mao + s] < 0.5 ? b.maos![s] : m)) as [Mao, Mao]);
+  return { ...a, juntas, visto, maos, porte: a.porte ?? b.porte };
 }
 
 /** Altura do móvel de apoio (mesa, balcão) sob o ponto. */
@@ -151,9 +184,12 @@ const RAIO_MESMA_M = 1.2;
 /** Quem some onde nenhuma câmera alcança continua marcado ali, apagado, por este tempo. */
 const CEGO_MS = 120_000;
 const PRESENCA_CEGO = 0.4;
+const CONFIRMA_MS = 600;
 /** Enquanto ninguém a vê ela pode ter andado: procura cada vez mais longe. */
 const ANDA_M_POR_S = 1;
 const RAIO_CEGO_MAX_M = 4;
+/** Tempo de abrir ou fechar a mão: uma leitura errada não chega a aparecer. */
+const MAO_S = 0.3;
 
 export interface PessoaAcompanhada {
   id: number;
@@ -161,6 +197,8 @@ export interface PessoaAcompanhada {
   /** 0 a 1: aparece e some aos poucos. */
   presenca: number;
   vistaEm: number;
+  /** Desde quando é vista: um engano do detector dura menos que `CONFIRMA_MS`. */
+  desde: number;
   /** Sumiu num ponto cego: a posição é a última conhecida. */
   cego: boolean;
   roupa?: Roupa;
@@ -199,6 +237,9 @@ const MOLA_S = { fracao: 0.35, min: 0.035, max: 0.09 };
 
 interface Alvo {
   esqueleto: Esqueleto;
+  /** Há quanto cada junta é vista (0 a 1) e onde fica em relação aos ombros. */
+  firme: number[];
+  doOmbro: Ponto[];
   juntas: Junta[];
   /** Velocidade de cada junta desenhada. */
   anda: Ponto[];
@@ -208,6 +249,21 @@ interface Alvo {
   intervalo: number;
 }
 
+/** Junta que acabou de aparecer, ou que ninguém vê, vai devagar para o lugar: a pose não salta quando a leitura muda. */
+const FIRMA_S = 0.4;
+const COMPLETA_S = 0.5;
+const meioDosOmbros = (j: Ponto[]) => entre(j[JUNTA.ombro], j[JUNTA.ombro + 1], 0.5);
+
+function firmar(antes: Alvo, novo: Esqueleto, dt: number): Pick<Alvo, 'esqueleto' | 'firme' | 'doOmbro'> {
+  const om = meioDosOmbros(novo.juntas);
+  const firme = antes.firme.map((f, i) => Math.min(novo.visto[i] ?? 1, f + ((novo.visto[i] ?? 1) - f) * rumoA(dt, FIRMA_S)));
+  const doOmbro = novo.juntas.map((n, i) => {
+    const agora = mais(n, om, -1);
+    return i < JUNTA.cotovelo || i === JUNTA.topo ? agora : entre(antes.doOmbro[i], agora, Math.max(rumoA(dt, COMPLETA_S), suave(firme[i], 0.4, 0.95)));
+  });
+  return { esqueleto: { ...novo, juntas: doOmbro.map((d) => mais(om, d)) }, firme, doOmbro };
+}
+
 /** Ganha velocidade aos poucos, mas freia na hora: senão o braço passaria do ponto em que parou. */
 function frear(media: Ponto, agora: Ponto): Ponto {
   const t2 = media[0] ** 2 + media[1] ** 2 + media[2] ** 2;
@@ -215,8 +271,9 @@ function frear(media: Ponto, agora: Ponto): Ponto {
   return media.map((x) => x * Math.min(1, Math.max(0, k))) as Ponto;
 }
 
-function filtrar(antes: Alvo, novo: Esqueleto, agora: number): Alvo {
+function filtrar(antes: Alvo, lido: Esqueleto, agora: number): Alvo {
   const dt = Math.max(0.001, (agora - antes.em) / 1000);
+  const { esqueleto: novo, firme, doOmbro } = firmar(antes, lido, dt);
   const juntas = novo.juntas.map((n, i) => {
     const { q, v, lida, embalo } = antes.juntas[i];
     const crua = n.map((x, k) => (x - lida[k]) / dt) as Ponto;
@@ -224,7 +281,7 @@ function filtrar(antes: Alvo, novo: Esqueleto, agora: number): Alvo {
     return { q: entre(q, n, alfa(PARADO_HZ + POR_VELOCIDADE * Math.max(0, tam(veloz) - TREMIDA), dt)), v: veloz, lida: n, embalo: antes.leituras < 2 ? embalo : frear(entre(embalo, crua, alfa(EMBALO_HZ, dt)), crua) };
   });
   const intervalo = Math.min(1000, dt * 1000);
-  return { esqueleto: novo, juntas, anda: antes.anda, leituras: antes.leituras + 1, em: agora, intervalo: antes.intervalo + (intervalo - antes.intervalo) * 0.3 };
+  return { esqueleto: novo, firme, doOmbro, juntas, anda: antes.anda, leituras: antes.leituras + 1, em: agora, intervalo: antes.intervalo + (intervalo - antes.intervalo) * 0.3 };
 }
 
 /** Cada pessoa continua a mesma de uma leitura para a outra: anda em vez de saltar e não pisca se o detector falha. */
@@ -242,17 +299,27 @@ export class Acompanhamento {
       const raio = (q: PessoaAcompanhada) => (q.cego ? Math.min(RAIO_CEGO_MAX_M, RAIO_MESMA_M + ((agora - q.vistaEm) / 1000) * ANDA_M_POR_S) : RAIO_MESMA_M);
       let p = perto && longe(perto) < raio(perto) ? perto : null;
       if (!p) {
-        p = { id: this.proximo++, esqueleto: { ...a, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora, cego: false };
+        p = { id: this.proximo++, esqueleto: { ...a, porte: undefined, juntas: a.juntas.map((j) => [...j] as Ponto) }, presenca: 0, vistaEm: agora, desde: agora, cego: false };
         this.pessoas.push(p);
       }
       livres.delete(p);
       p.vistaEm = agora;
       p.roupa = juntarRoupa(p.roupa, a.roupa);
+      p.esqueleto.porte = juntarPorte(p.esqueleto.porte, a.porte);
       const antes = p.cego ? undefined : this.alvos.get(p.id);
       p.cego = false;
-      this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0], lida: q, embalo: [0, 0, 0] })), anda: a.juntas.map(() => [0, 0, 0]), leituras: 1, em: agora, intervalo: 100 });
+      this.alvos.set(p.id, antes ? filtrar(antes, a, agora) : { esqueleto: a, firme: a.juntas.map((_, i) => a.visto[i] ?? 1), doOmbro: a.juntas.map((q) => mais(q, meioDosOmbros(a.juntas), -1)), juntas: a.juntas.map((q) => ({ q, v: [0, 0, 0], lida: q, embalo: [0, 0, 0] })), anda: a.juntas.map(() => [0, 0, 0]), leituras: 1, em: agora, intervalo: 100 });
       return p.id;
     });
+  }
+
+  /** Tira já, sem tratar como quem entrou num ponto cego. */
+  esquecer(ids: number[]): void {
+    for (const id of ids) {
+      const i = this.pessoas.findIndex((p) => p.id === id);
+      if (i >= 0) this.pessoas.splice(i, 1);
+      this.alvos.delete(id);
+    }
   }
 
   /** `semVisao`: nenhuma câmera enxerga este ponto agora. */
@@ -261,8 +328,9 @@ export class Acompanhamento {
     this.antes = agora;
     for (const p of [...this.pessoas]) {
       const sumiu = agora - p.vistaEm > SEGURA_MS;
-      p.cego = sumiu && agora - p.vistaEm < CEGO_MS && semVisao(p.esqueleto.juntas[JUNTA.cabeca]);
-      const meta = p.cego ? PRESENCA_CEGO : sumiu ? 0 : 1;
+      const certa = p.vistaEm - p.desde >= CONFIRMA_MS;
+      p.cego = sumiu && certa && agora - p.vistaEm < CEGO_MS && semVisao(p.esqueleto.juntas[JUNTA.cabeca]);
+      const meta = p.cego ? PRESENCA_CEGO : sumiu || !certa ? 0 : 1;
       const muda = (dt * 1000) / SOME_MS;
       p.presenca += Math.max(-muda, Math.min(muda, meta - p.presenca));
       if (sumiu && !p.cego && p.presenca === 0) {
@@ -274,6 +342,11 @@ export class Acompanhamento {
       if (!alvo) continue;
       p.esqueleto.escala += (alvo.esqueleto.escala - p.esqueleto.escala) * Math.min(1, dt * 3);
       p.esqueleto.visto = alvo.esqueleto.visto;
+      const abre = rumoA(dt, MAO_S);
+      p.esqueleto.maos = p.esqueleto.maos?.map((m, s) => {
+        const n = alvo.esqueleto.maos?.[s] ?? MAO_RELAXADA;
+        return { dobra: m.dobra + (n.dobra - m.dobra) * abre, aponta: m.aponta + (n.aponta - m.aponta) * abre };
+      }) as [Mao, Mao] | undefined;
       const idade = ADIANTA_S + Math.max(0, (agora - alvo.em) / 1000);
       const embalo = EMBALO_S * (1 - Math.exp(-Math.min(idade, EMBALO_MAX_S) / EMBALO_S));
       const w = 1 / Math.min(MOLA_S.max, Math.max(MOLA_S.min, (MOLA_S.fracao * alvo.intervalo) / 1000));

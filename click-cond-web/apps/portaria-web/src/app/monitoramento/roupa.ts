@@ -20,6 +20,8 @@ const PESO = 0.15;
 /** Enquanto a câmera não viu a pessoa: nem clara nem escura. */
 export const ROUPA_NEUTRA: Roupa = { pele: [0.56, 0.43, 0.345], cabelo: [0.03, 0.024, 0.02], camisa: [0.3, 0.32, 0.35], calca: [0.05, 0.055, 0.07], manga: 0, perna: 1 };
 const CALCA_PADRAO: Cor3 = [0.05, 0.055, 0.07];
+/** Quem está sem camisa aparece com esta: o boneco está sempre vestido. */
+const CAMISETA_CLARA: Cor3 = [0.66, 0.66, 0.64];
 /** Pontos do detector: ombros, quadris, joelhos, tornozelos, cotovelos e punhos. */
 const [OMBRO, COTOVELO, PUNHO, QUADRIL, JOELHO, TORNOZELO] = [11, 13, 15, 23, 25, 27];
 
@@ -39,6 +41,25 @@ function luzNaPessoa(rosto: Cor3 | null): { luz: Cor3; forca: number } {
   const forca = 0.6 * Math.min(1, Math.log(falta) / Math.log(4));
   const tinta = ROSTO.map((v, k) => (v / claro(ROSTO) / (Math.max(0.001, rosto[k]) / Math.max(0.001, claro(rosto)))) ** forca);
   return { luz: tinta.map((t) => Math.min(8, falta ** 0.8) * t) as Cor3, forca };
+}
+
+/** A cor é a da pele desta pessoa, no claro ou na sombra? Compara o tom, com pouca folga na claridade. */
+function ehPele(c: Cor3, pele: Cor3, folga = 0.38): boolean {
+  const [a, b] = [claro(c), claro(pele)].map((v) => Math.max(0.001, v));
+  const tom = Math.hypot(...c.map((v, k) => v / a - pele[k] / b));
+  return c[0] > 1.15 * c[1] && a / b > 0.3 && a / b < 1.9 && tom < folga;
+}
+
+/** Peito e rosto pegam luz diferente: na dúvida, camiseta clara. Trocar uma camisa marrom é melhor que mostrar um peito nu. */
+const FOLGA_NO_PEITO = 0.6;
+
+/** Peça da cor da pele é pele à mostra: entra uma roupa neutra no lugar. */
+function vestir(r: Partial<Roupa>, pele: Cor3): Partial<Roupa> {
+  return {
+    ...r,
+    ...(r.camisa && ehPele(r.camisa, pele, FOLGA_NO_PEITO) && { camisa: CAMISETA_CLARA, manga: 0 }),
+    ...(r.calca && ehPele(r.calca, pele) && { calca: CALCA_PADRAO, perna: 0 }),
+  };
 }
 
 type Lugar = readonly [number, number];
@@ -113,6 +134,10 @@ export function lerRoupa(px: Uint8ClampedArray, larg: number, alt: number, { pon
   // Punho fora do quadro (sentado à mesa): o cotovelo já diz se a manga é curta.
   const braco = cor(bracos.flatMap((s) => (v(PUNHO + s) ? faixa(COTOVELO + s, PUNHO + s, 0.2, 0.65) : faixa(OMBRO + s, COTOVELO + s, 0.85, 1))));
   if (braco && camisa) r.manga = longe(braco, camisa) < 0.22 ? 1 : 0;
+  // Compara antes da correção de luz: rosto e peito estão na mesma luz.
+  const nu = rosto && vestir({ ...(camisa && { camisa }), ...(calca && { calca }) }, rosto);
+  if (nu?.camisa === CAMISETA_CLARA) Object.assign(r, { camisa: CAMISETA_CLARA, manga: 0 });
+  if (nu?.calca === CALCA_PADRAO) Object.assign(r, { calca: CALCA_PADRAO, perna: 0 });
   return r;
 }
 
@@ -125,14 +150,19 @@ function longe(a: Cor3, b: Cor3): number {
 /** Junta a leitura nova ao que já se sabia. Sem camisa vista ainda, continua sem roupa conhecida. */
 export function juntarRoupa(antes: Roupa | undefined, nova: Partial<Roupa> | undefined): Roupa | undefined {
   if (!nova || (!antes && !nova.camisa)) return antes;
+  // De costas não se vê o rosto: vale a pele que já se conhecia dela.
+  if (antes && !nova.pele && longe(antes.pele, ROUPA_NEUTRA.pele) > 0.02) nova = vestir(nova, antes.pele);
   if (!antes) return { ...ROUPA_NEUTRA, calca: CALCA_PADRAO, ...nova };
   // Visto pela primeira vez, vai aos poucos do neutro para a cor certa.
   const rumo = (a: Cor3, b?: Cor3) => (b ? (a.map((v, i) => v + (b[i] - v) * PESO) as Cor3) : a);
   const numero = (a: number, b?: number) => a + ((b ?? a) - a) * PESO;
+  const pele = rumo(antes.pele, nova.pele);
+  const camisa = rumo(antes.camisa, nova.camisa);
   return {
-    pele: rumo(antes.pele, nova.pele),
+    pele,
     cabelo: rumo(antes.cabelo, nova.cabelo),
-    camisa: rumo(antes.camisa, nova.camisa),
+    // A mistura de leituras de luzes diferentes também não pode acabar na cor da pele.
+    camisa: longe(pele, ROUPA_NEUTRA.pele) > 0.02 && ehPele(camisa, pele, FOLGA_NO_PEITO) ? CAMISETA_CLARA : camisa,
     calca: rumo(antes.calca, nova.calca),
     manga: numero(antes.manga, nova.manga),
     perna: numero(antes.perna, nova.perna),

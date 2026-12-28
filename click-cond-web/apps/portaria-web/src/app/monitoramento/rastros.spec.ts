@@ -67,6 +67,33 @@ describe('Rastros', () => {
     ({ caixa: { esq, dir, topo: 0.2, base: 1 }, pontos: Array.from({ length: 33 }, () => ({ x: cabecaX, y: 0.3, visivel: 1, m: [0, 0, 0] })) }) as any;
   const rostoEm = (x: number) => ({ esq: x - 0.05, topo: 0.22, larg: 0.1, alt: 0.16, confianca: 0.9, giro: 0 }) as any;
 
+  it('objeto que o detector toma por gente de vez em quando não entra; corpo de costas que fica, entra', () => {
+    const r = new Rastros();
+    for (let t = 0; t < 12_000; t += 250) r.ler('facial', [], (t / 250) % 4 < 2 ? [corpo(0.24)] : [], t);
+    expect(r.lista).toHaveLength(0);
+    for (let t = 12_000; t <= 13_000; t += 250) r.ler('facial', [], [corpo(0.24)], t);
+    expect(r.lista).toHaveLength(1);
+  });
+
+  it('salto rápido (a pessoa correu ou viraram a câmera): continua sendo uma só, sem contar o rastro velho', () => {
+    const r = new Rastros();
+    r.ler('facial', [rosto(0.2)], [], 0);
+    r.ler('facial', [rosto(0.2)], [], 300);
+    r.ler('facial', [rosto(0.7)], [], 600);
+    expect(r.lista).toHaveLength(1);
+    const { chegaram, sairam } = r.ler('facial', [rosto(0.7)], [], 900);
+    expect([chegaram.length, sairam.length, r.lista.length]).toEqual([1, 1, 1]);
+    expect(r.lista[0].cabeca.x).toBeCloseTo(0.7);
+  });
+
+  it('quem já era visto junto do outro não some por causa dele', () => {
+    const r = new Rastros();
+    for (const t of [0, 300]) r.ler('facial', [rosto(0.2), rosto(0.7)], [], t);
+    r.ler('facial', [rosto(0.7)], [], 600);
+    r.ler('facial', [rosto(0.7)], [], 900);
+    expect(r.lista).toHaveLength(2);
+  });
+
   it('pessoa andando rápido, com o corpo lido um instante antes, é uma só', () => {
     const r = new Rastros();
     for (let i = 0; i < 6; i++) r.ler('webcam', [rostoEm(0.3 + i * 0.03)], [corpoEm(0.1 + i * 0.03, 0.55 + i * 0.03, 0.14 + i * 0.03)], i * 300);
